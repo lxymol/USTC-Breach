@@ -288,10 +288,10 @@ func _build_old_library_nodes() -> void:
 # 5. Hero #3 — 水上报告厅 (Bridges + Colonnade + Lobby + Auditorium + Roofs!)
 # ---------------------------------------------------------------------------
 func _build_h2o_auditorium_nodes() -> void:
-	_add("h2o_bridge_n", Vector3(84.2, 0.32, 14.8), 0, "h2o_auditorium", "bridge")
+	_add("h2o_bridge_n", Vector3(84.2, 0.32, 9.8), 0, "h2o_auditorium", "bridge")
 	_add("h2o_bridge_s", Vector3(84.2, 0.32, 32.0), 0, "h2o_auditorium", "bridge")
 	_add("h2o_deck_w", Vector3(90.5, 0.32, 22.0), 0, "h2o_auditorium", "plaza")
-	_add("h2o_lobby_n", Vector3(109.5, 1.32, 14.8), 0, "h2o_auditorium", "corridor")
+	_add("h2o_lobby_n", Vector3(109.5, 1.32, 9.8), 0, "h2o_auditorium", "corridor")
 	_add("h2o_lobby_s", Vector3(109.5, 1.32, 32.0), 0, "h2o_auditorium", "corridor")
 	_add("h2o_foyer", Vector3(111.5, 1.32, 22.0), 0, "h2o_auditorium", "corridor")
 	_add("h2o_aud_stage", Vector3(93.5, 1.50, 21.6), 0, "h2o_auditorium", "room")

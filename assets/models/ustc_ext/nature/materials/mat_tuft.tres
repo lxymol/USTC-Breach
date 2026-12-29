@@ -12,4 +12,4 @@ vertex_color_use_as_albedo = true
 albedo_texture = ExtResource("1_epn70")
 roughness = 0.9
 backlight_enabled = true
-backlight = Color(0.24, 0.32, 0.12, 1)
+backlight = Color(0.06, 0.10, 0.03, 1)

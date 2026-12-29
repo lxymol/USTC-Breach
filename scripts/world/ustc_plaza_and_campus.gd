@@ -180,19 +180,18 @@ func _build_guo_moruo_plaza_surface_and_lawns() -> void:
 			hedge_green_xf.append(Transform3D(b2, Vector3(edge_x, 0.56 + 0.28, tz)))
 
 	# GPU-batched authentic williamjoe-hub/USTC 8-card splayed leafy shrubs (ustc_bush_cluster.res + ustc_bush.png)!
-	# Tinted exact USTC boxwood green (#698a42/#466437) and wine-red 红花继木 (#99535d/#823b48) in 1 single draw call!
+	# Deep linear-space boxwood green (#243d18..#385422) and burgundy 红花继木 (#42171d..#582028) in 1 single draw call!
 	var bush_xforms: Array[Transform3D] = []
 	var bush_colors: Array[Color] = []
 	for xf in hedge_green_xf:
-		# Lower Y from SphereMesh center offset back to ground-sitting lawn surface (0.56m)
 		var gpos := Vector3(xf.origin.x, 0.56, xf.origin.z)
-		bush_xforms.append(Transform3D(xf.basis.scaled(Vector3(0.82, 0.95, 0.82)), gpos))
-		var gpick: Color = Color(0.41, 0.54, 0.26, 1.0) if (hrng.randf() < 0.5) else Color(0.27, 0.39, 0.22, 1.0)
+		bush_xforms.append(Transform3D(xf.basis.scaled(Vector3(0.86, 0.98, 0.86)), gpos))
+		var gpick: Color = Color(0.22, 0.33, 0.13, 1.0) if (hrng.randf() < 0.5) else Color(0.14, 0.24, 0.09, 1.0)
 		bush_colors.append(gpick)
 	for xf in hedge_red_xf:
 		var rpos := Vector3(xf.origin.x, 0.56, xf.origin.z)
-		bush_xforms.append(Transform3D(xf.basis.scaled(Vector3(0.85, 0.95, 0.85)), rpos))
-		var rpick: Color = Color(0.60, 0.33, 0.36, 1.0) if (hrng.randf() < 0.5) else Color(0.51, 0.23, 0.28, 1.0)
+		bush_xforms.append(Transform3D(xf.basis.scaled(Vector3(0.88, 0.98, 0.88)), rpos))
+		var rpick: Color = Color(0.35, 0.13, 0.16, 1.0) if (hrng.randf() < 0.5) else Color(0.26, 0.09, 0.11, 1.0)
 		bush_colors.append(rpick)
 
 	# Also scatter the 32 exact aligned williamjoe-hub/USTC plaza_clipped_shrubs flanking Guo Moruo Plaza pools!
@@ -210,10 +209,10 @@ func _build_guo_moruo_plaza_surface_and_lawns() -> void:
 			if lr.has_point(Vector2(px, pz)):
 				py = 0.56
 				break
-		var pb := Basis(Vector3.UP, hrng.randf_range(0.0, TAU)).scaled(Vector3(pr * 0.85, ph, pr * 0.85))
+		var pb := Basis(Vector3.UP, hrng.randf_range(0.0, TAU)).scaled(Vector3(pr * 0.88, ph, pr * 0.88))
 		bush_xforms.append(Transform3D(pb, Vector3(px, py, pz)))
 		var tier: int = int(psd.get("tier", 0))
-		bush_colors.append(Color(0.58, 0.31, 0.35, 1.0) if (tier % 2 == 1) else Color(0.36, 0.50, 0.24, 1.0))
+		bush_colors.append(Color(0.31, 0.11, 0.14, 1.0) if (tier % 2 == 1) else Color(0.18, 0.29, 0.11, 1.0))
 
 	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/ustc_bush_cluster.res") and not bush_xforms.is_empty():
 		var bush_mesh: Mesh = load("res://assets/models/ustc_ext/nature/ustc_bush_cluster.res") as Mesh

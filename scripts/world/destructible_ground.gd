@@ -212,10 +212,11 @@ void fragment() {
 	vec3 g_broad = texture(tex_grass, rot_uv * 0.085).rgb;
 	float macro_n = vnoise(wp * 0.055) * 0.65 + vnoise(wp * 0.17) * 0.35;
 	float micro_n = vnoise(wp * 0.95);
-	vec3 grass_tint = mix(vec3(0.36, 0.56, 0.25), vec3(0.64, 0.78, 0.36), macro_n);
+	// Linear-space deep natural USTC meadow greens (avoids sRGB->linear chalky mint washout!)
+	vec3 grass_tint = mix(vec3(0.11, 0.24, 0.06), vec3(0.24, 0.39, 0.10), macro_n);
 	// Subtle mossy edge darkening near road/plaza curbs
 	float curb_moss = smoothstep(0.55, 0.98, w.b);
-	vec3 c_grass = mix(g_fine, g_broad, 0.42) * grass_tint * mix(0.76, 1.02, curb_moss) * mix(0.86, 1.12, micro_n);
+	vec3 c_grass = mix(g_fine, g_broad, 0.42) * grass_tint * mix(0.76, 1.02, curb_moss) * mix(0.86, 1.10, micro_n);
 
 	// 1. Authentic Guo Moruo Plaza 4m x 4m Inlaid Terracotta-Maroon Granite Stripes!
 	if (wp.x > -24.2 && wp.x < 28.2 && wp.y > -7.5 && wp.y < 89.2 && w.r > 0.5) {
@@ -357,9 +358,10 @@ void fragment() {
 	vec3 g_broad = texture(tex_grass, rot_uv * 0.085).rgb;
 	float macro_n = vnoise(wp * 0.055) * 0.65 + vnoise(wp * 0.17) * 0.35;
 	float micro_n = vnoise(wp * 0.95);
-	vec3 tint = mix(vec3(0.35, 0.55, 0.24), vec3(0.64, 0.78, 0.36), macro_n);
-	ALBEDO = mix(g_fine, g_broad, 0.42) * tint * mix(0.85, 1.13, micro_n);
-	ROUGHNESS = mix(0.86, 0.95, 1.0 - macro_n);
+	// Linear-space deep natural USTC meadow greens (ZERO pale chalky mint!)
+	vec3 tint = mix(vec3(0.11, 0.24, 0.06), vec3(0.24, 0.39, 0.10), macro_n);
+	ALBEDO = mix(g_fine, g_broad, 0.42) * tint * mix(0.86, 1.10, micro_n);
+	ROUGHNESS = mix(0.90, 0.96, 1.0 - macro_n);
 	METALLIC = 0.0;
 	NORMAL_MAP = texture(nor_grass, wp * 0.30).rgb;
 	NORMAL_MAP_DEPTH = 0.82;
@@ -503,8 +505,8 @@ func _pt_in_rects(x: float, z: float, rects: Array[Rect2]) -> bool:
 
 func _append_grass_tuft(pos: Vector3, grng: RandomNumberGenerator, xforms: Array[Transform3D], colors: Array[Color]) -> void:
 	var idx: int = xforms.size()
-	var sc_xz: float = grng.randf_range(0.72, 1.38)
-	var sc_y: float = grng.randf_range(0.75, 1.48)
+	var sc_xz: float = grng.randf_range(1.15, 1.75)
+	var sc_y: float = grng.randf_range(0.88, 1.45)
 	var yaw: float = grng.randf_range(0.0, TAU)
 	var tilt_x: float = grng.randf_range(-0.14, 0.14)
 	var tilt_z: float = grng.randf_range(-0.14, 0.14)
@@ -512,16 +514,18 @@ func _append_grass_tuft(pos: Vector3, grng: RandomNumberGenerator, xforms: Array
 	xforms.append(Transform3D(basis, pos))
 	_grass_positions.append(pos)
 
-	# Natural emerald/olive/sunlit meadow color palette + ~7% delicate campus clover/daisy flower highlights!
+	# Rich deep linear-space emerald & olive meadow greens (ZERO chalky white grass clumps!)
 	var roll: float = grng.randf()
 	var col: Color
-	if roll < 0.045:
-		col = Color(1.18, 1.18, 1.06, 1.0) # Subtle white campus clover blossom tip
-	elif roll < 0.072:
-		col = Color(1.22, 1.14, 0.62, 1.0) # Delicate dandelion/yellow wildflower fleck
+	if roll < 0.035:
+		col = Color(0.36, 0.44, 0.13, 1.0) # Warm sunlit golden-olive grass accent
 	else:
-		var shade: float = grng.randf_range(0.76, 1.18)
-		col = Color(shade * grng.randf_range(0.84, 1.06), shade * grng.randf_range(0.94, 1.12), shade * grng.randf_range(0.76, 0.96), 1.0)
+		col = Color(
+			grng.randf_range(0.17, 0.33),
+			grng.randf_range(0.34, 0.50),
+			grng.randf_range(0.10, 0.16),
+			1.0
+		)
 	colors.append(col)
 
 	var bkey := Vector2i(int(floor(pos.x / 8.0)), int(floor(pos.z / 8.0)))
@@ -602,14 +606,11 @@ void fragment() {
 	if (tex.a < 0.35) {
 		discard;
 	}
-	vec3 root_ao = mix(vec3(0.68, 0.72, 0.64), vec3(1.08, 1.10, 1.02), v_tip);
-	vec3 base_c = tex.rgb * v_col * root_ao;
-	// Subtle clover/wildflower blossom fleck on bright-tinted tufts
-	float is_flower = step(1.15, v_col.r) * smoothstep(0.72, 0.95, v_tip);
-	ALBEDO = mix(base_c, v_col * vec3(0.88, 0.88, 0.82), is_flower * 0.75);
-	ROUGHNESS = mix(0.90, 0.74, v_tip);
+	vec3 root_ao = mix(vec3(0.58, 0.64, 0.54), vec3(1.04, 1.06, 0.96), v_tip);
+	ALBEDO = tex.rgb * v_col * root_ao;
+	ROUGHNESS = mix(0.92, 0.80, v_tip);
 	METALLIC = 0.0;
-	BACKLIGHT = vec3(0.24, 0.34, 0.12) * v_tip;
+	BACKLIGHT = vec3(0.06, 0.10, 0.03) * v_tip;
 }
 """
 	var mat := ShaderMaterial.new()

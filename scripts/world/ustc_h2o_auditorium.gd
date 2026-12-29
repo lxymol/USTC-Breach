@@ -78,7 +78,8 @@ func _build_reflecting_pond_and_bridges() -> void:
 	_decor_root.add_child(water_mi)
 
 	# Wide Stone Entry Bridges connecting 天使路 (X=+79.0) across the pond to Auditorium Deck (X=+89.5)
-	for bz in [14.8, 32.0]:
+	# Symmetrically aligned at Z=+9.8 (North entry clear of cantilever!) and Z=+32.0 (South entry)!
+	for bz in [9.8, 32.0]:
 		_add_static_box(Vector3(84.2, DECK_Y - 0.16, bz), Vector3(11.0, 0.32, 4.6), "granite_plaza", true)
 		# Bridge piers dipping into the pond
 		_add_static_box(Vector3(84.0, -0.55, bz - 1.8), Vector3(0.55, 1.4, 0.55), "concrete", false)
@@ -89,12 +90,11 @@ func _build_reflecting_pond_and_bridges() -> void:
 		_add_five_bar_railing(Vector3(79.0, DECK_Y, bz - 2.2), Vector3(88.6, DECK_Y, bz - 2.2))
 		_add_five_bar_railing(Vector3(79.0, DECK_Y, bz + 2.2), Vector3(88.6, DECK_Y, bz + 2.2))
 
-	# West & South Waterside Promenade Terrace Deck wrapping around the colonnade piers!
-	_add_static_box(Vector3(97.5, DECK_Y - 0.16, 22.0), Vector3(19.5, 0.32, 25.0), "granite_plaza", true)
+	# West, North & South Waterside Promenade Terrace Deck (Z[+7.5..+34.5]) wrapping cleanly outside the cantilever!
+	_add_static_box(Vector3(97.5, DECK_Y - 0.16, 21.0), Vector3(19.5, 0.32, 27.0), "granite_plaza", true)
 	# Waterside railings along open deck edges between bridges
-	_add_five_bar_railing(Vector3(87.9, DECK_Y, 17.2), Vector3(87.9, DECK_Y, 29.6))
-	_add_five_bar_railing(Vector3(87.9, DECK_Y, 9.6), Vector3(87.9, DECK_Y, 12.4))
-	_add_five_bar_railing(Vector3(87.9, DECK_Y, 9.6), Vector3(106.5, DECK_Y, 9.6))
+	_add_five_bar_railing(Vector3(87.9, DECK_Y, 12.2), Vector3(87.9, DECK_Y, 29.6))
+	_add_five_bar_railing(Vector3(87.9, DECK_Y, 7.6), Vector3(106.5, DECK_Y, 7.6))
 	_add_five_bar_railing(Vector3(87.9, DECK_Y, 34.4), Vector3(106.5, DECK_Y, 34.4))
 
 
@@ -248,14 +248,16 @@ func _build_east_lobby_and_curtain_wall() -> void:
 	_add_static_box(Vector3(113.5, (LOBBY_Y + POND_FLOOR_Y) * 0.5, 21.8), Vector3(14.6, LOBBY_Y - POND_FLOOR_Y, 29.0), "concrete", true)
 	_add_static_box(Vector3(113.5, LOBBY_Y + 0.02, 21.8), Vector3(14.0, 0.05, 28.4), "terrazzo", false)
 
-	# Wide Flight of 10 Grey Granite Steps ascending from the South Promenade Deck (Z=+34.4, Y=0.25) to Lobby Deck (Y=1.25)
-	# Plus North Promenade Entry Ramp at Z=+14.8!
-	for s in range(10):
-		var sh: float = DECK_Y + (LOBBY_Y - DECK_Y) * (float(s + 1) / 10.0)
-		var sx: float = 103.5 + float(s) * 0.32
-		_add_decor_box_rotated(Vector3(sx, sh * 0.5, 32.0), Vector3(0.34, sh, 4.4), 0.0, "granite_plaza")
-	_add_stair_ramp(Vector3(103.2, DECK_Y, 32.0), Vector3(106.5, LOBBY_Y, 32.0), 4.4)
-	_add_stair_ramp(Vector3(103.2, DECK_Y, 14.8), Vector3(106.5, LOBBY_Y, 14.8), 4.4)
+	# Symmetrical Wide Flights of 10 Grey Granite Steps ascending to Lobby Deck (Y=1.25):
+	#   - North Entry at Z=+9.8 (100% clear of cantilever Z>=12.2 & plinth Z>=14.6 -> full 8.25m open headroom!)
+	#   - South Entry at Z=+32.0 (100% clear of cantilever Z<=31.0!)
+	for entry_z in [9.8, 32.0]:
+		var step_w: float = 3.8 if entry_z < 20.0 else 4.4
+		for s in range(10):
+			var sh: float = DECK_Y + (LOBBY_Y - DECK_Y) * (float(s + 1) / 10.0)
+			var sx: float = 103.5 + float(s) * 0.32
+			_add_decor_box_rotated(Vector3(sx, sh * 0.5, entry_z), Vector3(0.34, sh, step_w), 0.0, "granite_plaza")
+		_add_stair_ramp(Vector3(103.2, DECK_Y, entry_z), Vector3(106.5, LOBBY_Y, entry_z), step_w)
 
 	var lobby_h: float = LOBBY_ROOF_Y - LOBBY_Y # 8.25m
 	var lobby_cy: float = LOBBY_Y + lobby_h * 0.5
@@ -265,35 +267,36 @@ func _build_east_lobby_and_curtain_wall() -> void:
 	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 36.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.46, 0.38)
 	_add_static_box(Vector3(120.8, lobby_cy, 21.8), Vector3(0.42, lobby_h, 29.0), "concrete", true)
 
-	# Full-Height Black-Mullion Glass Curtain Wall along West Lobby Face (X = +106.2, Z[+7.3..+12.2] & Z[+31.0..+36.3])
-	# Leaves wide open entrance bays at Z[+12.5..+16.5] and Z[+30.5..+34.0]!
+	# Upper Black-Mullion Glass Curtain Transom along West Lobby Face (starts at Y = LOBBY_Y + 3.2m = 4.45m,
+	# leaving wide 3.2m-tall unobstructed entrance portals over BOTH Z=+9.8 North steps and Z=+32.0 South steps!)
 	var curtain_spots: Array[Dictionary] = [
-		{"z": 9.8, "w": 4.8},
-		{"z": 33.8, "w": 5.0},
+		{"z": 9.8, "w": 4.6},
+		{"z": 33.8, "w": 4.8},
 	]
 	for cs in curtain_spots:
 		var cw: float = float(cs["w"])
 		var cz: float = float(cs["z"])
-		# Upper shatterable glass curtain wall (Y = LOBBY_Y + 2.8 .. LOBBY_ROOF_Y - 0.5)
-		var g_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(106.2, LOBBY_Y + 5.2, cz), Vector3(cw, 4.8, 0.10), "glass_window", -PI * 0.5, 0.62, 0.55)
-		# Crisp destructible black aluminum mullions (blow away cleanly with explosions!)
+		var glass_h: float = 4.6
+		var glass_cy: float = LOBBY_Y + 3.2 + glass_h * 0.5 # Y = 6.75m (base at Y = 4.45m, 3.2m clear doorway!)
+		var g_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(106.2, glass_cy, cz), Vector3(cw, glass_h, 0.10), "glass_window", -PI * 0.5, 0.62, 0.55)
+		# Crisp destructible black aluminum transom mullions (only above Y = 4.45m so doorways stay 100% clear!)
 		var m_root := Node3D.new()
-		m_root.position = Vector3(106.18, LOBBY_Y + 5.2, cz)
+		m_root.position = Vector3(106.18, glass_cy, cz)
 		_decor_root.add_child(m_root)
 		for mz in [-cw * 0.48, 0.0, cw * 0.48]:
-			_add_child_box(m_root, Vector3(0.0, (lobby_cy - (LOBBY_Y + 5.2)), mz), Vector3(0.14, lobby_h, 0.14), "mullion_black")
-		for my in [LOBBY_Y + 2.8, LOBBY_Y + 5.2, LOBBY_Y + 7.6]:
-			_add_child_box(m_root, Vector3(0.0, my - (LOBBY_Y + 5.2), 0.0), Vector3(0.14, 0.12, cw), "mullion_black")
+			_add_child_box(m_root, Vector3(0.0, 0.0, mz), Vector3(0.14, glass_h, 0.14), "mullion_black")
+		for my in [-glass_h * 0.5, 0.0, glass_h * 0.5]:
+			_add_child_box(m_root, Vector3(0.0, my, 0.0), Vector3(0.14, 0.12, cw), "mullion_black")
 		var m_body := StaticBody3D.new()
 		m_body.collision_mask = 0
-		m_body.position = Vector3(106.18, LOBBY_Y + 5.2, cz)
+		m_body.position = Vector3(106.18, glass_cy, cz)
 		var m_cs := CollisionShape3D.new()
 		var m_sh := BoxShape3D.new()
 		m_sh.size = Vector3(0.14, 0.16, cw)
 		m_cs.shape = m_sh
 		m_body.add_child(m_cs)
 		_static_root.add_child(m_body)
-		_destruction.register_destructible_prop(BUILDING_ID, m_body, m_root, 38.0, "mullion_black", Vector3(0.25, 1.4, cw * 0.5), 34.0, g_pid, Rect2(0.0, 0.0, cw, 4.8))
+		_destruction.register_destructible_prop(BUILDING_ID, m_body, m_root, 38.0, "mullion_black", Vector3(0.25, 1.4, cw * 0.5), 34.0, g_pid, Rect2(0.0, 0.0, cw, glass_h))
 
 	# Illuminated Bilingual Signage above South Entrance Curtain Wall: 水上报告厅 / H2O Auditorium!
 	var lobby_sign: Node3D = _al.call("create_sign_node",
