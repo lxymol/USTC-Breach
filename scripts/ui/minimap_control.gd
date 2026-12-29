@@ -130,11 +130,11 @@ func clear_pings() -> void:
 # ---------------------------------------------------------------------------
 # Event Hooks
 # ---------------------------------------------------------------------------
-func _on_explosion_requested(pos: Vector3, radius: float, _sd: float, _imp: float, _src: Node3D, _w: String) -> void:
+func _on_explosion_requested(pos: Vector3, radius: float, _sd: float, _imp: float, _src: Variant, _w: String) -> void:
 	add_explosion_ping(pos, radius)
 
 
-func _on_bomb_detonated(pos: Vector3, _normal: Vector3, radius: float, _shooter: Node3D) -> void:
+func _on_bomb_detonated(pos: Vector3, _normal: Vector3, radius: float, _shooter: Variant) -> void:
 	add_explosion_ping(pos, radius)
 
 

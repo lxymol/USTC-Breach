@@ -51,8 +51,7 @@ func setup(player: CharacterBody3D, weapon_manager: Node3D) -> void:
 
 
 func _exit_tree() -> void:
-	if _laser_root != null and is_instance_valid(_laser_root):
-		_laser_root.queue_free()
+	pass
 
 
 func _build_laser_sight() -> void:
@@ -287,22 +286,23 @@ func try_launch_bomb(cam: Camera3D, muzzle_world_pos: Vector3) -> bool:
 
 ## Public helper callable by AI BotManager/BotAgent via launch_bomb_cb!
 func spawn_straight_bomb(
-	world_parent: Node,
+	world_parent: Variant,
 	origin: Vector3,
 	dir: Vector3,
 	owner_id: String,
 	owner_name: String,
 	team: String = "red",
 	exclude_rids: Array = [],
-	owner_node: Node3D = null
+	owner_node: Variant = null
 ) -> Node3D:
-	var target_parent: Node = world_parent
-	if target_parent == null and _player != null:
+	var target_parent: Variant = world_parent if is_instance_valid(world_parent) else null
+	if target_parent == null and is_instance_valid(_player):
 		target_parent = _player.get_parent()
-	if target_parent == null:
+	if target_parent == null and get_tree() != null:
 		target_parent = get_tree().current_scene
+	var safe_owner: Variant = owner_node if is_instance_valid(owner_node) else null
 	return StraightBombScript.spawn_straight_bomb(
-		target_parent, origin, dir, owner_id, owner_name, team, exclude_rids, owner_node
+		target_parent, origin, dir, owner_id, owner_name, team, exclude_rids, safe_owner
 	)
 
 
@@ -318,13 +318,16 @@ func reset_charges() -> void:
 
 func _raycast_aim_point(origin: Vector3, dir: Vector3) -> Dictionary:
 	var end_pos: Vector3 = origin + dir * LASER_MAX_RANGE
-	if _player == null or _player.get_world_3d() == null:
+	if _player == null or not is_instance_valid(_player) or not _player.is_inside_tree():
+		return {"hit": false, "position": end_pos, "normal": -dir, "distance": LASER_MAX_RANGE}
+	var world3d := _player.get_world_3d()
+	if world3d == null or world3d.direct_space_state == null:
 		return {"hit": false, "position": end_pos, "normal": -dir, "distance": LASER_MAX_RANGE}
 	var query := PhysicsRayQueryParameters3D.create(origin, end_pos, _GameConfig.MASK_BOMB_HIT)
 	query.collide_with_bodies = true
 	query.collide_with_areas = true
 	query.exclude = [_player.get_rid()]
-	var hit: Dictionary = _player.get_world_3d().direct_space_state.intersect_ray(query)
+	var hit: Dictionary = world3d.direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
 		var pos: Vector3 = hit["position"]
 		return {

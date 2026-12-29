@@ -270,6 +270,7 @@ func get_world_stats() -> Dictionary:
 		"total_blocks": destruction_system.get_total_block_count() if destruction_system != null else 0,
 		"destroyed_blocks": destruction_system.get_destroyed_block_count() if destruction_system != null else 0,
 		"destructible_panels": destruction_system.get_panel_count() if destruction_system != null else 0,
+		"static_jolt_shapes": destruction_system.get_static_shape_count() if destruction_system != null else 0,
 		"active_debris": destruction_system.get_active_debris_count() if destruction_system != null else 0,
 		"total_trees": tree_manager.get_total_tree_count() if tree_manager != null else 0,
 		"playable_trees": tree_manager.get_playable_tree_count() if tree_manager != null else 0,

@@ -62,12 +62,14 @@ var _arms_skel: Skeleton3D = null
 var _ik_bones: Dictionary = {}
 
 # Weapon-specific hip/ADS/sprint local poses relative to FPS Camera
-# Note: grip_r / grip_l target wrist.r / wrist.l (~0.085m behind palm socket) so palms & fingers wrap the grip/forend!
+# Note: rifle & shotgun mount a wide-window open-frame Holographic Reflex Sight on a tactical riser;
+# ads_pos.y aligns camera center ray (0,0,-Z) DEAD-CENTER through the open holo window,
+# 4.4–8.0cm CLEAR ABOVE the receiver, front sight post, barrel, and gloved hands!
 const WEAPON_POSES: Dictionary = {
 	"rifle": {
-		"hip_pos": Vector3(0.20, -0.24, -0.44),
+		"hip_pos": Vector3(0.20, -0.245, -0.44),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
-		"ads_pos": Vector3(0.0, -0.252, -0.34),
+		"ads_pos": Vector3(0.0, -0.310, -0.36),
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
 		"sprint_pos": Vector3(0.14, -0.32, -0.38),
 		"sprint_rot": Vector3(-0.30, 0.52, -0.24),
@@ -75,11 +77,14 @@ const WEAPON_POSES: Dictionary = {
 		"muzzle": Vector3(0.0, 0.23, -0.49),
 		"grip_r": Vector3(0.025, 0.055, 0.16),
 		"grip_l": Vector3(-0.035, 0.115, -0.04),
+		"holo_base_y": 0.290,
+		"holo_dot_y": 0.3647, # 0.3647 * 0.85 = 0.3100m -> exact 0.000m dead-center!
+		"holo_z": 0.05,
 	},
 	"shotgun": {
-		"hip_pos": Vector3(0.21, -0.232, -0.43),
+		"hip_pos": Vector3(0.21, -0.235, -0.43),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
-		"ads_pos": Vector3(0.0, -0.228, -0.33),
+		"ads_pos": Vector3(0.0, -0.289, -0.35),
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
 		"sprint_pos": Vector3(0.15, -0.31, -0.37),
 		"sprint_rot": Vector3(-0.28, 0.48, -0.22),
@@ -87,6 +92,9 @@ const WEAPON_POSES: Dictionary = {
 		"muzzle": Vector3(0.0, 0.22, -0.49),
 		"grip_r": Vector3(0.025, 0.055, 0.13),
 		"grip_l": Vector3(-0.035, 0.105, -0.06),
+		"holo_base_y": 0.272,
+		"holo_dot_y": 0.3440, # 0.3440 * 0.84 = 0.2890m -> exact 0.000m dead-center!
+		"holo_z": 0.05,
 	},
 	"launcher": {
 		"hip_pos": Vector3(0.25, -0.23, -0.47),
@@ -101,6 +109,11 @@ const WEAPON_POSES: Dictionary = {
 		"grip_l": Vector3(-0.040, -0.065, 0.02),
 	},
 }
+
+# Shared cached holographic optic materials (zero per-weapon duplicate shaders)
+var _holo_frame_mat: StandardMaterial3D = null
+var _holo_glass_mat: StandardMaterial3D = null
+var _holo_dot_mat: StandardMaterial3D = null
 
 
 func _events() -> Node:
@@ -227,6 +240,10 @@ func _build_weapon_slot(slot_key: String, scene_key: String) -> void:
 		box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		slot_root.add_child(box)
 
+	# Mount AAA wide-window open-frame Holographic Reflex Sight on Rifle & Shotgun receivers!
+	if pose.has("holo_dot_y"):
+		_build_holo_sight(slot_root, float(pose["holo_base_y"]), float(pose["holo_dot_y"]), float(pose.get("holo_z", 0.05)))
+
 	# Clean bazooka silhouette with compact side readiness LED (zero oversized ring blocking ADS!)
 	if slot_key == "launcher":
 		var led := MeshInstance3D.new()
@@ -263,6 +280,114 @@ func _build_weapon_slot(slot_key: String, scene_key: String) -> void:
 	_muzzle_markers[slot_key] = muz
 	_grip_r_markers[slot_key] = gr
 	_grip_l_markers[slot_key] = gl
+
+
+## Builds a slim, wide-window open-frame Holographic Reflex Sight with ZERO rear solid obstruction.
+## The center glowing dot sits at exact local (0, dot_y, z_pos) aligned dead-on to camera (0, 0) in ADS!
+func _build_holo_sight(slot_root: Node3D, base_y: float, dot_y: float, z_pos: float) -> void:
+	if _holo_frame_mat == null:
+		_holo_frame_mat = StandardMaterial3D.new()
+		_holo_frame_mat.albedo_color = Color(0.09, 0.10, 0.12, 1.0)
+		_holo_frame_mat.metallic = 0.72
+		_holo_frame_mat.roughness = 0.34
+	if _holo_glass_mat == null:
+		_holo_glass_mat = StandardMaterial3D.new()
+		_holo_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_holo_glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_holo_glass_mat.albedo_color = Color(0.28, 0.85, 0.72, 0.09)
+		_holo_glass_mat.roughness = 0.04
+		_holo_glass_mat.metallic = 0.15
+		_holo_glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if _holo_dot_mat == null:
+		_holo_dot_mat = StandardMaterial3D.new()
+		_holo_dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_holo_dot_mat.albedo_color = Color(0.18, 1.0, 0.48, 1.0)
+		_holo_dot_mat.emission_enabled = true
+		_holo_dot_mat.emission = Color(0.15, 1.0, 0.42)
+		_holo_dot_mat.emission_energy_multiplier = 4.2
+
+	var holo := Node3D.new()
+	holo.name = "HoloReflexSight"
+	slot_root.add_child(holo)
+
+	# Generous open window dimensions in weapon-local units (~7.8cm wide x 6.5cm tall at 0.85 scale!)
+	var win_half_w: float = 0.046
+	var win_half_h: float = 0.038
+	var win_bot_y: float = dot_y - win_half_h
+	var win_top_y: float = dot_y + win_half_h
+	var post_t: float = 0.0055
+	var frame_depth: float = 0.048
+
+	# Slim Picatinny riser connecting receiver top (base_y) to bottom of optic deck (win_bot_y)
+	var riser_h: float = maxf(0.012, win_bot_y - base_y)
+	var riser := MeshInstance3D.new()
+	riser.name = "HoloRiser"
+	var riser_mesh := BoxMesh.new()
+	riser_mesh.size = Vector3(0.034, riser_h, 0.088)
+	riser.mesh = riser_mesh
+	riser.position = Vector3(0.0, base_y + riser_h * 0.5, z_pos)
+	riser.material_override = _holo_frame_mat
+	riser.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holo.add_child(riser)
+
+	# Optic lower deck bar (sits well below win_bot_y)
+	var bot_bar := MeshInstance3D.new()
+	bot_bar.name = "HoloBottomBar"
+	var bot_mesh := BoxMesh.new()
+	bot_mesh.size = Vector3(win_half_w * 2.0 + post_t * 2.0, post_t * 1.4, frame_depth)
+	bot_bar.mesh = bot_mesh
+	bot_bar.position = Vector3(0.0, win_bot_y - post_t * 0.7, z_pos)
+	bot_bar.material_override = _holo_frame_mat
+	bot_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holo.add_child(bot_bar)
+
+	# Slim left & right open-window frame posts
+	for side_sign in [-1.0, 1.0]:
+		var post := MeshInstance3D.new()
+		post.name = "HoloPostL" if side_sign < 0.0 else "HoloPostR"
+		var pm := BoxMesh.new()
+		pm.size = Vector3(post_t, win_half_h * 2.0, frame_depth * 0.72)
+		post.mesh = pm
+		post.position = Vector3(side_sign * (win_half_w + post_t * 0.5), dot_y, z_pos)
+		post.material_override = _holo_frame_mat
+		post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holo.add_child(post)
+
+	# Slim top hood arch (well above center dot!)
+	var top_bar := MeshInstance3D.new()
+	top_bar.name = "HoloTopBar"
+	var top_mesh := BoxMesh.new()
+	top_mesh.size = Vector3(win_half_w * 2.0 + post_t * 2.0, post_t, frame_depth * 0.72)
+	top_bar.mesh = top_mesh
+	top_bar.position = Vector3(0.0, win_top_y + post_t * 0.5, z_pos)
+	top_bar.material_override = _holo_frame_mat
+	top_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holo.add_child(top_bar)
+
+	# Ultra-clear anti-reflective tinted reflex glass pane
+	var glass := MeshInstance3D.new()
+	glass.name = "HoloGlass"
+	var gm := QuadMesh.new()
+	gm.size = Vector2(win_half_w * 1.98, win_half_h * 1.98)
+	glass.mesh = gm
+	glass.position = Vector3(0.0, dot_y, z_pos)
+	glass.material_override = _holo_glass_mat
+	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holo.add_child(glass)
+
+	# Crisp glowing green holographic micro center dot (1.8mm radius, exact optical alignment!)
+	var dot := MeshInstance3D.new()
+	dot.name = "HoloReticleDot"
+	var dm := SphereMesh.new()
+	dm.radius = 0.0018
+	dm.height = 0.0036
+	dm.radial_segments = 8
+	dm.rings = 4
+	dot.mesh = dm
+	dot.position = Vector3(0.0, dot_y, z_pos - 0.004)
+	dot.material_override = _holo_dot_mat
+	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holo.add_child(dot)
 
 
 func _build_fps_arms() -> void:
@@ -455,17 +580,17 @@ func get_current_ammo() -> Dictionary:
 
 func get_active_muzzle_world_pos() -> Vector3:
 	var key: String = get_active_visual_key()
-	var m: Marker3D = _muzzle_markers.get(key) as Marker3D
-	if m != null and is_instance_valid(m):
-		return m.global_position
+	var raw_m: Variant = _muzzle_markers.get(key, null)
+	if is_instance_valid(raw_m) and raw_m is Marker3D:
+		return (raw_m as Marker3D).global_position
 	return global_position - global_basis.z * 0.6
 
 
 func get_left_hand_world_pos() -> Vector3:
 	var key: String = get_active_visual_key()
-	var gl: Marker3D = _grip_l_markers.get(key) as Marker3D
-	if gl != null and is_instance_valid(gl):
-		return gl.global_position
+	var raw_gl: Variant = _grip_l_markers.get(key, null)
+	if is_instance_valid(raw_gl) and raw_gl is Marker3D:
+		return (raw_gl as Marker3D).global_position
 	return global_position - global_basis.x * 0.25 - global_basis.y * 0.2 - global_basis.z * 0.35
 
 
@@ -558,9 +683,14 @@ func trigger_launcher_recoil() -> void:
 
 
 func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pressed: bool) -> bool:
-	if _is_skill_equipped or _player == null or cam == null:
+	if _is_skill_equipped or _player == null or not is_instance_valid(_player) or not _player.is_inside_tree():
+		return false
+	if cam == null or not is_instance_valid(cam):
 		return false
 	if is_reloading or _fire_cooldown > 0.0:
+		return false
+	var world3d := _player.get_world_3d()
+	if world3d == null:
 		return false
 
 	var cfg := get_current_weapon_config()
@@ -593,7 +723,9 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 	var cam_origin: Vector3 = cam.global_position
 	var cam_basis: Basis = cam.global_basis
 	var muzzle_world: Vector3 = get_active_muzzle_world_pos()
-	var space_state := _player.get_world_3d().direct_space_state
+	var space_state := world3d.direct_space_state
+	if space_state == null:
+		return false
 	var exclude_rids: Array[RID] = [_player.get_rid()]
 
 	var hit_any_headshot: bool = false
@@ -619,7 +751,8 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 
 		var hit_pos: Vector3 = hit["position"]
 		var hit_normal: Vector3 = hit.get("normal", -ray_dir)
-		var collider: Object = hit.get("collider")
+		var raw_col: Variant = hit.get("collider", null)
+		var collider: Variant = raw_col if is_instance_valid(raw_col) else null
 		var shape_idx: int = int(hit.get("shape", 0))
 		var surface: String = _detect_surface_type(collider)
 
@@ -627,8 +760,9 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 			ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, hit_pos, hit_normal, surface)
 
 		var victim_info := _resolve_victim(collider, hit_pos)
-		if victim_info["victim"] != null:
-			var victim: Node3D = victim_info["victim"]
+		var raw_victim: Variant = victim_info.get("victim", null)
+		if is_instance_valid(raw_victim) and raw_victim is Node3D:
+			var victim := raw_victim as Node3D
 			var is_hs: bool = bool(victim_info["is_headshot"])
 			if victim != _player and not _is_friendly(victim):
 				var dmg: float = base_dmg * (hs_mult if is_hs else 1.0)
@@ -644,13 +778,13 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 						ray_dir * (3.2 if current_weapon_id == "shotgun" else 1.4),
 						is_hs
 					)
-				var killed: bool = was_alive and victim.has_method("is_alive") and not bool(victim.call("is_alive"))
+				var killed: bool = was_alive and is_instance_valid(victim) and victim.has_method("is_alive") and not bool(victim.call("is_alive"))
 				total_actor_dmg += dmg
 				hit_any_headshot = hit_any_headshot or is_hs
 				hit_any_kill = hit_any_kill or killed
 				if ev != null:
 					ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, "flesh", 0.9 if is_hs else 0.7)
-		elif collider != null:
+		elif is_instance_valid(collider):
 			_apply_world_hit(collider, shape_idx, wall_dmg_per_pellet, hit_pos, ray_dir, hit_normal, surface)
 
 	if total_actor_dmg > 0.0 and ev != null:
@@ -660,12 +794,13 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 
 	var rec_pitch: float = float(cfg.get("recoil_pitch", 1.35)) * (0.72 if is_ads else 1.0)
 	var rec_yaw: float = float(cfg.get("recoil_yaw", 0.42)) * (0.65 if is_ads else 1.0)
-	var kick_z: float = 0.095 if current_weapon_id == "shotgun" else 0.042
-	_recoil_pos_target += Vector3(0.0, 0.008, kick_z)
+	var vm_ads_mult: float = 0.52 if is_ads else 1.0
+	var kick_z: float = (0.095 if current_weapon_id == "shotgun" else 0.042) * (0.75 if is_ads else 1.0)
+	_recoil_pos_target += Vector3(0.0, 0.006 * vm_ads_mult, kick_z)
 	_recoil_rot_target += Vector3(
-		deg_to_rad(6.5 if current_weapon_id == "shotgun" else 2.2),
-		randf_range(-0.012, 0.012),
-		randf_range(-0.025, 0.025)
+		deg_to_rad((6.5 if current_weapon_id == "shotgun" else 2.2) * vm_ads_mult),
+		randf_range(-0.010, 0.010) * vm_ads_mult,
+		randf_range(-0.020, 0.020) * vm_ads_mult
 	)
 	if _camera_recoil_cb.is_valid():
 		_camera_recoil_cb.call(rec_pitch, rec_yaw)
@@ -869,19 +1004,19 @@ func _emit_ammo_only() -> void:
 		)
 
 
-func _resolve_victim(collider: Object, hit_pos: Vector3) -> Dictionary:
-	if collider == null:
+func _resolve_victim(collider: Variant, hit_pos: Vector3) -> Dictionary:
+	if not is_instance_valid(collider):
 		return {"victim": null, "is_headshot": false}
 	if collider is Node:
 		var node := collider as Node
 		if node.has_meta("bot_owner"):
 			var owner_obj: Variant = node.get_meta("bot_owner")
-			if owner_obj is Node3D:
+			if is_instance_valid(owner_obj) and owner_obj is Node3D:
 				var is_hs: bool = bool(node.get_meta("is_head", true))
 				return {"victim": owner_obj as Node3D, "is_headshot": is_hs}
 		if node is CollisionObject3D and ((node as CollisionObject3D).collision_layer & _GameConfig.LAYER_BOT_HEAD) != 0:
 			var p := node.get_parent()
-			while p != null:
+			while is_instance_valid(p):
 				if p.is_in_group("combatants") and p is Node3D:
 					return {"victim": p as Node3D, "is_headshot": true}
 				p = p.get_parent()
@@ -892,8 +1027,8 @@ func _resolve_victim(collider: Object, hit_pos: Vector3) -> Dictionary:
 	return {"victim": null, "is_headshot": false}
 
 
-func _is_friendly(victim: Node3D) -> bool:
-	if _player == null or victim == null:
+func _is_friendly(victim: Variant) -> bool:
+	if not is_instance_valid(_player) or not is_instance_valid(victim):
 		return false
 	var my_team: String = str(_player.get("team")).to_lower()
 	var their_team: String = str(victim.get("team")).to_lower()
@@ -903,7 +1038,7 @@ func _is_friendly(victim: Node3D) -> bool:
 
 
 func _apply_world_hit(
-	collider: Object,
+	collider: Variant,
 	shape_idx: int,
 	wall_dmg: float,
 	hit_pos: Vector3,
@@ -911,6 +1046,8 @@ func _apply_world_hit(
 	hit_normal: Vector3,
 	surface: String
 ) -> void:
+	if not is_instance_valid(collider):
+		return
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, surface, 0.85 if current_weapon_id == "shotgun" else 1.0)
@@ -925,20 +1062,20 @@ func _apply_world_hit(
 		is_destructible = ((collider as CollisionObject3D).collision_layer & _GameConfig.LAYER_DESTRUCTIBLE) != 0
 
 	if is_destructible:
-		var aid: String = str(_player.get("actor_id")) if _player else "player"
-		var aname: String = str(_player.get("actor_name")) if _player else "科大战士"
+		var aid: String = str(_player.get("actor_id")) if is_instance_valid(_player) else "player"
+		var aname: String = str(_player.get("actor_name")) if is_instance_valid(_player) else "科大战士"
 		if _destruction_damage_cb.is_valid():
 			_destruction_damage_cb.call(collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
 		elif collider.has_method("damage_collider"):
 			collider.call("damage_collider", collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
 		elif get_tree() != null:
 			var ds := get_tree().get_first_node_in_group("destruction_system")
-			if ds != null and ds.has_method("damage_collider"):
+			if is_instance_valid(ds) and ds.has_method("damage_collider"):
 				ds.call("damage_collider", collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
 
 
-func _detect_surface_type(collider: Object) -> String:
-	if collider == null:
+func _detect_surface_type(collider: Variant) -> String:
+	if not is_instance_valid(collider):
 		return "concrete"
 	if collider is Node:
 		var n := collider as Node

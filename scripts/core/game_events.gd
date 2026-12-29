@@ -14,11 +14,12 @@ signal domination_point_updated(point_id: String, owner_team: int, progress: flo
 
 # ---------------------------------------------------------------------------
 # Player State & HUD Updates
+# (Object params use Variant to avoid Release-build Object::is_class() AV on freed nodes)
 # ---------------------------------------------------------------------------
-signal player_spawned(player: Node3D)
+signal player_spawned(player: Variant)
 signal player_health_changed(current_hp: float, max_hp: float)
 signal player_died(killer_name: String, weapon_id: String)
-signal player_respawned(player: Node3D)
+signal player_respawned(player: Variant)
 signal weapon_changed(weapon_id: String, weapon_name: String, slot: int)
 signal ammo_changed(mag: int, mag_max: int, reserve: int, is_reloading: bool)
 signal ads_changed(is_ads: bool, target_fov: float)
@@ -39,30 +40,31 @@ signal grapple_released()
 # ---------------------------------------------------------------------------
 signal skill_equip_toggled(is_equipped: bool)
 signal skill_charges_changed(charges: int, max_charges: int, recharge_ratio: float)
-signal bomb_launched(origin: Vector3, direction: Vector3, shooter: Node3D)
-signal bomb_detonated(position: Vector3, normal: Vector3, radius: float, shooter: Node3D)
+signal bomb_launched(origin: Vector3, direction: Vector3, shooter: Variant)
+signal bomb_detonated(position: Vector3, normal: Vector3, radius: float, shooter: Variant)
 
 # ---------------------------------------------------------------------------
 # Combat, Damage & Killfeed
 # ---------------------------------------------------------------------------
-signal weapon_fired(shooter: Node3D, weapon_id: String, muzzle_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, hit_surface: String)
-signal actor_damaged(victim: Node3D, amount: float, hit_pos: Vector3, source: Node3D, weapon_id: String, is_headshot: bool)
+signal weapon_fired(shooter: Variant, weapon_id: String, muzzle_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, hit_surface: String)
+signal actor_damaged(victim: Variant, amount: float, hit_pos: Vector3, source: Variant, weapon_id: String, is_headshot: bool)
 signal actor_killed(victim_name: String, victim_team: int, killer_name: String, killer_team: int, weapon_id: String, is_headshot: bool, is_debris_crush: bool)
 signal killfeed_entry(killer_name: String, victim_name: String, weapon_label: String, is_headshot: bool, is_crush: bool)
 
 # ---------------------------------------------------------------------------
 # Fine-Grained Destruction, Structural Collapse, Debris Crush & Trees
 # ---------------------------------------------------------------------------
-signal explosion_requested(position: Vector3, radius: float, structural_damage: float, impulse: float, source: Node3D, weapon_id: String)
+signal explosion_requested(position: Vector3, radius: float, structural_damage: float, impulse: float, source: Variant, weapon_id: String)
 signal block_damaged(building_id: String, world_pos: Vector3, damage: float, material_type: String)
 signal blocks_destroyed(building_id: String, count: int, center: Vector3, material_type: String)
 signal structural_collapse_triggered(building_id: String, collapsed_count: int, center: Vector3)
-signal debris_crush_impact(victim: Node3D, debris: RigidBody3D, damage: float, impact_pos: Vector3, attacker: Node3D)
-signal tree_felled(tree_id: String, base_pos: Vector3, fall_dir: Vector3, attacker: Node3D)
+signal debris_crush_impact(victim: Variant, debris: Variant, damage: float, impact_pos: Vector3, attacker: Variant)
+signal tree_felled(tree_id: String, base_pos: Vector3, fall_dir: Vector3, attacker: Variant)
 
 # ---------------------------------------------------------------------------
-# VFX, Camera Feedback & Audio
+# VFX, Graphics Preset, Camera Feedback & Audio
 # ---------------------------------------------------------------------------
+signal graphics_preset_changed(preset: String)
 signal camera_shake_requested(intensity: float, duration: float, origin: Vector3)
 signal impact_vfx_requested(position: Vector3, normal: Vector3, surface_type: String, scale: float)
 signal sfx_requested(sfx_id: String, world_pos: Vector3, volume_db: float, pitch_scale: float)

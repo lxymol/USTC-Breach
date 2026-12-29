@@ -51,6 +51,7 @@ var _nav: BotNavClass = null
 var _destruction_damage_cb: Callable = Callable()
 var _launch_bomb_cb: Callable = Callable()
 var _respawn_provider_cb: Callable = Callable()
+var _can_launch_bomb_cb: Callable = Callable()
 
 # Difficulty Profile Parameters
 var _difficulty_key: String = "normal"
@@ -72,7 +73,7 @@ var _state: AIState = AIState.PATROL
 var _state_timer: float = 0.0
 var _respawn_timer: float = 0.0
 
-var _target_actor: Node3D = null
+var _target_actor: Variant = null
 var _last_known_target_pos: Vector3 = Vector3.ZERO
 var _has_last_known_target: bool = false
 var _time_since_saw_target: float = 99.0
@@ -101,6 +102,8 @@ var _bomb_cooldown: float = 9.0
 var _grapple_cooldown: float = 12.0
 var _retreat_hold_timer: float = 0.0
 var _aim_pitch: float = 0.0
+var _ground_probe_timer: float = 0.0
+var _ground_ahead_ok: bool = true
 
 # Grappling & Fall State
 var _grapple_anchor: Vector3 = Vector3.ZERO
@@ -124,6 +127,7 @@ func configure(params: Dictionary) -> void:
 	_destruction_damage_cb = params.get("destruction_damage_cb", _destruction_damage_cb)
 	_launch_bomb_cb = params.get("launch_bomb_cb", _launch_bomb_cb)
 	_respawn_provider_cb = params.get("respawn_provider_cb", _respawn_provider_cb)
+	_can_launch_bomb_cb = params.get("can_launch_bomb_cb", _can_launch_bomb_cb)
 	apply_difficulty(str(params.get("difficulty", "normal")))
 
 
@@ -180,12 +184,24 @@ func _ready() -> void:
 
 	# Stagger per-bot scan/skill timers so bots never spike raycasts or bombs simultaneously
 	_scan_timer = randf_range(0.05, 0.28)
-	_bomb_cooldown = randf_range(7.0, 13.0)
+	_bomb_cooldown = randf_range(9.0, 15.0)
 	_grapple_cooldown = randf_range(10.0, 18.0)
 	_strafe_dir = 1.0 if randf() < 0.5 else -1.0
 	_stuck_last_pos = global_position
 	_air_peak_y = global_position.y
 	_sync_head_hitbox()
+
+
+func _exit_tree() -> void:
+	_target_actor = null
+	_nav = null
+	_destruction_damage_cb = Callable()
+	_launch_bomb_cb = Callable()
+	_respawn_provider_cb = Callable()
+	_can_launch_bomb_cb = Callable()
+	_path_nodes.clear()
+	if is_instance_valid(_rig):
+		_rig.clear_grapple_line()
 
 
 func _build_colliders() -> void:
@@ -260,11 +276,11 @@ func _physics_process(delta: float) -> void:
 			_rig.update_animation(delta, Vector3.ZERO, is_on_floor(), false, false, false, 0.0)
 		return
 
-	# Staggered LOS target acquisition
+	# Staggered LOS target acquisition (0.18-0.26s to keep 7-bot physics raycast cost tiny)
 	_scan_timer -= delta
 	if _scan_timer <= 0.0:
 		_scan_for_targets()
-		_scan_timer = 0.14 if _state == AIState.ENGAGE else 0.24
+		_scan_timer = randf_range(0.18, 0.22) if _state == AIState.ENGAGE else randf_range(0.22, 0.28)
 
 	var desired_horiz_vel := Vector3.ZERO
 	var is_aiming := false
@@ -323,7 +339,8 @@ func _tick_engage(delta: float) -> Vector3:
 		_enter_state(AIState.RETREAT)
 		return Vector3.ZERO
 
-	if not _has_valid_target():
+	var tgt := _get_valid_target()
+	if tgt == null or not _is_actor_alive(tgt) or not _is_enemy(tgt):
 		_target_actor = null
 		if _has_last_known_target and _time_since_saw_target < 5.0:
 			_enter_state(AIState.ADVANCE)
@@ -331,7 +348,7 @@ func _tick_engage(delta: float) -> Vector3:
 			_enter_state(AIState.PATROL)
 		return Vector3.ZERO
 
-	var target_eye := _get_actor_eye(_target_actor)
+	var target_eye := _get_actor_eye(tgt)
 	var to_target := target_eye - get_eye_position()
 	var dist := to_target.length()
 	var horiz_dir := Vector3(to_target.x, 0.0, to_target.z)
@@ -345,7 +362,7 @@ func _tick_engage(delta: float) -> Vector3:
 	var has_los := (_time_since_saw_target < 0.45)
 	if has_los:
 		_target_seen_duration += delta
-		_last_known_target_pos = _target_actor.global_position
+		_last_known_target_pos = tgt.global_position
 		_has_last_known_target = true
 	else:
 		# Target slipped behind cover — consider demolition bomb on their cover or advance!
@@ -356,9 +373,9 @@ func _tick_engage(delta: float) -> Vector3:
 			_enter_state(AIState.ADVANCE)
 			return Vector3.ZERO
 
-	# Straight-line Demolition Bomb skill (every 10-15s at 10-35m range)
+	# Straight-line Demolition Bomb skill (every 12-17s at 10-35m range)
 	if _bomb_cooldown <= 0.0 and dist >= BOMB_MIN_RANGE and dist <= BOMB_MAX_RANGE and _target_seen_duration >= _reaction_time:
-		if _try_fire_demolition_bomb(_target_actor.global_position + Vector3(0.0, 0.75, 0.0)):
+		if _try_fire_demolition_bomb(tgt.global_position + Vector3(0.0, 0.75, 0.0)):
 			return Vector3.ZERO
 
 	# Burst rifle fire once reaction time is met
@@ -386,9 +403,14 @@ func _tick_engage(delta: float) -> Vector3:
 	if move_dir.length_squared() > 0.001:
 		move_dir = move_dir.normalized()
 
-	# Avoid strafing right off a rooftop ledge!
-	if not _has_ground_ahead(move_dir, 1.35):
+	# Avoid strafing right off a rooftop ledge! (Throttled 0.18s probe instead of 60Hz raycast)
+	_ground_probe_timer -= delta
+	if _ground_probe_timer <= 0.0:
+		_ground_probe_timer = 0.18
+		_ground_ahead_ok = _has_ground_ahead(move_dir, 1.35)
+	if not _ground_ahead_ok:
 		_strafe_dir = -_strafe_dir
+		_ground_ahead_ok = true
 		move_dir = -move_dir * 0.5
 
 	return move_dir * (_move_speed * 0.76)
@@ -505,18 +527,20 @@ func _tick_retreat(delta: float) -> Vector3:
 			hp = minf(max_hp * 0.45, hp + 8.0 * delta)
 			if _rig != null:
 				_rig.update_health_bar(hp / maxf(max_hp, 1.0), false)
-		if _has_valid_target() and _time_since_saw_target < 0.35:
-			_turn_toward(_get_actor_eye(_target_actor), delta, 9.0)
+		var hold_tgt := _get_valid_target()
+		if hold_tgt != null and _is_actor_alive(hold_tgt) and _is_enemy(hold_tgt) and _time_since_saw_target < 0.35:
+			_turn_toward(_get_actor_eye(hold_tgt), delta, 9.0)
 			if _target_seen_duration >= _reaction_time:
-				_tick_rifle_burst(_get_actor_eye(_target_actor))
+				_tick_rifle_burst(_get_actor_eye(hold_tgt))
 		if _retreat_hold_timer <= 0.0:
 			_enter_state(AIState.PATROL)
 		return Vector3.ZERO
 
 	if not _has_active_path() and not _has_direct_goal:
 		var threat := _last_known_target_pos if _has_last_known_target else (global_position - global_transform.basis.z * 12.0)
-		if _has_valid_target():
-			threat = _target_actor.global_position
+		var live_tgt := _get_valid_target()
+		if live_tgt != null and _is_actor_alive(live_tgt):
+			threat = live_tgt.global_position
 		var picked := _nav.find_retreat_node(global_position, threat) if _nav != null else {}
 		if not picked.is_empty():
 			_set_destination(picked["pos"])
@@ -590,9 +614,10 @@ func _fire_rifle_shot(target_world_pos: Vector3) -> void:
 	if not hit.is_empty():
 		hit_pos = hit["position"]
 		hit_normal = hit["normal"]
-		var collider: Object = hit["collider"]
+		var raw_collider: Variant = hit.get("collider", null)
 		var shape_idx: int = int(hit.get("shape", 0))
-		hit_surface = _resolve_hit_and_apply_damage(collider, shape_idx, hit_pos, hit_normal, shot_dir)
+		if is_instance_valid(raw_collider):
+			hit_surface = _resolve_hit_and_apply_damage(raw_collider, shape_idx, hit_pos, hit_normal, shot_dir)
 
 	if _rig != null:
 		_rig.trigger_muzzle_flash()
@@ -603,30 +628,34 @@ func _fire_rifle_shot(target_world_pos: Vector3) -> void:
 
 
 func _resolve_hit_and_apply_damage(
-	collider: Object,
+	collider_raw: Variant,
 	shape_idx: int,
 	hit_pos: Vector3,
 	hit_normal: Vector3,
 	shot_dir: Vector3
 ) -> String:
-	if collider == null:
+	if not is_instance_valid(collider_raw):
 		return "concrete"
 
-	# Check dedicated head hitbox or combatant body
+	# Check dedicated head hitbox or combatant body (ALWAYS check is_instance_valid before is/as!)
 	var hit_actor: Node3D = null
 	var is_head := false
-	if collider is Node:
-		var cnode := collider as Node
+	if collider_raw is Node:
+		var cnode := collider_raw as Node
 		if cnode.has_meta("bot_owner"):
-			hit_actor = cnode.get_meta("bot_owner") as Node3D
-			is_head = bool(cnode.get_meta("is_head", false))
+			var owner_ref: Variant = cnode.get_meta("bot_owner")
+			if is_instance_valid(owner_ref) and owner_ref is Node3D:
+				hit_actor = owner_ref as Node3D
+				is_head = bool(cnode.get_meta("is_head", false))
 		elif cnode.has_meta("owner_actor"):
-			hit_actor = cnode.get_meta("owner_actor") as Node3D
-			is_head = bool(cnode.get_meta("is_head", false))
+			var owner_ref: Variant = cnode.get_meta("owner_actor")
+			if is_instance_valid(owner_ref) and owner_ref is Node3D:
+				hit_actor = owner_ref as Node3D
+				is_head = bool(cnode.get_meta("is_head", false))
 		elif cnode is Node3D and cnode.has_method("take_damage"):
 			hit_actor = cnode as Node3D
 
-	if hit_actor != null and hit_actor != self:
+	if is_instance_valid(hit_actor) and hit_actor != self:
 		if _is_enemy(hit_actor) and hit_actor.has_method("take_damage"):
 			var base_dmg := 10.5 * _damage_mult
 			var final_dmg := base_dmg * (1.55 if is_head else 1.0)
@@ -637,21 +666,22 @@ func _resolve_hit_and_apply_damage(
 		return "armor"
 
 	# Check destructible architecture / trees / props (LAYER_DESTRUCTIBLE)
-	if collider is CollisionObject3D:
-		var col_obj := collider as CollisionObject3D
+	if is_instance_valid(collider_raw) and collider_raw is CollisionObject3D:
+		var col_obj := collider_raw as CollisionObject3D
 		if (col_obj.collision_layer & _GameConfig.LAYER_DESTRUCTIBLE) != 0:
 			var wall_dmg: float = float(_GameConfig.WEAPONS["rifle"].get("wall_damage", 22.0))
 			if _destruction_damage_cb.is_valid():
-				_destruction_damage_cb.call(collider, shape_idx, wall_dmg, hit_pos, shot_dir, actor_id, actor_name, "rifle")
-			elif collider.has_method("apply_damage"):
-				collider.call("apply_damage", wall_dmg, hit_pos, shot_dir, actor_id, actor_name)
-			var surf := str(col_obj.get_meta("surface_type", "brick")) if col_obj.has_meta("surface_type") else "brick"
+				_destruction_damage_cb.call(col_obj, shape_idx, wall_dmg, hit_pos, shot_dir, actor_id, actor_name, "rifle")
+			elif col_obj.has_method("apply_damage"):
+				col_obj.call("apply_damage", wall_dmg, hit_pos, shot_dir, actor_id, actor_name)
+			var surf := str(col_obj.get_meta("surface_type", "brick")) if (is_instance_valid(col_obj) and col_obj.has_meta("surface_type")) else "brick"
 			var ev_dest := _events()
 			if ev_dest != null:
 				ev_dest.impact_vfx_requested.emit(hit_pos, hit_normal, surf, 0.95)
 			return surf
-		if (col_obj.collision_layer & _GameConfig.LAYER_DEBRIS) != 0 and collider is RigidBody3D:
-			(collider as RigidBody3D).apply_impulse(shot_dir * 28.0, hit_pos - (collider as RigidBody3D).global_position)
+		if (col_obj.collision_layer & _GameConfig.LAYER_DEBRIS) != 0 and is_instance_valid(collider_raw) and collider_raw is RigidBody3D:
+			var rb := collider_raw as RigidBody3D
+			rb.apply_impulse(shot_dir * 28.0, hit_pos - rb.global_position)
 			var ev_deb := _events()
 			if ev_deb != null:
 				ev_deb.impact_vfx_requested.emit(hit_pos, hit_normal, "concrete", 0.8)
@@ -670,10 +700,8 @@ func _try_fire_demolition_bomb(aim_target_pos: Vector3) -> bool:
 	if dist < BOMB_MIN_RANGE or dist > BOMB_MAX_RANGE:
 		return false
 
-	# Pure STRAIGHT-LINE vector (ZERO parabolic upward lob!)
-	var straight_dir := to_target / dist
-
 	# Safety check: verify at least 4.0m clearance in front of muzzle so bot never blows itself up
+	var straight_dir := to_target / dist
 	var space := get_world_3d().direct_space_state
 	if space != null:
 		var safe_query := PhysicsRayQueryParameters3D.create(origin, origin + straight_dir * 4.2, _GameConfig.MASK_SOLID_WORLD)
@@ -681,7 +709,11 @@ func _try_fire_demolition_bomb(aim_target_pos: Vector3) -> bool:
 		if not space.intersect_ray(safe_query).is_empty():
 			return false
 
-	_bomb_cooldown = randf_range(10.5, 15.0)
+	# Consume squad-wide bomb slot ONLY once distance + muzzle clearance pass!
+	if _can_launch_bomb_cb.is_valid() and not bool(_can_launch_bomb_cb.call()):
+		return false
+
+	_bomb_cooldown = randf_range(12.0, 17.0)
 	var excludes := _get_self_exclude_rids()
 	var ev := _events()
 
@@ -750,16 +782,38 @@ func _scan_for_targets() -> void:
 		return
 
 	var my_eye := get_eye_position()
+	var current_target := _get_valid_target()
 	var best_enemy: Node3D = null
 	var best_score: float = INF
 	var combatants := tree.get_nodes_in_group("combatants")
+	var scan_range_sq := SCAN_RANGE * SCAN_RANGE
+	var candidates: Array = []
 
 	for node in combatants:
-		if not (node is Node3D) or node == self:
+		if not is_instance_valid(node) or not (node is Node3D) or node == self:
 			continue
 		var candidate := node as Node3D
 		if not _is_actor_alive(candidate) or not _is_enemy(candidate):
 			continue
+		var d_sq := my_eye.distance_squared_to(candidate.global_position)
+		if d_sq > scan_range_sq:
+			continue
+		var priority_score := d_sq - (360.0 if candidate == current_target else 0.0)
+		candidates.append([priority_score, candidate])
+
+	if candidates.size() > 4:
+		candidates.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+
+	var checked := 0
+	var self_rids := _get_self_exclude_rids()
+	for entry in candidates:
+		if checked >= 4:
+			break
+		checked += 1
+		var raw_cand: Variant = entry[1]
+		if not is_instance_valid(raw_cand) or not (raw_cand is Node3D):
+			continue
+		var candidate: Node3D = raw_cand as Node3D
 		var enemy_eye := _get_actor_eye(candidate)
 		var dist := my_eye.distance_to(enemy_eye)
 		if dist > SCAN_RANGE:
@@ -770,32 +824,38 @@ func _scan_for_targets() -> void:
 			enemy_eye,
 			_GameConfig.LAYER_WORLD | _GameConfig.LAYER_DESTRUCTIBLE | _GameConfig.LAYER_PLAYER | _GameConfig.LAYER_BOT | _GameConfig.LAYER_BOT_HEAD
 		)
-		query.exclude = _get_self_exclude_rids()
+		query.exclude = self_rids
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():
 			continue
 
-		var hit_col: Object = hit["collider"]
-		var hit_matches := (hit_col == candidate)
-		if not hit_matches and hit_col is Node:
-			var cn := hit_col as Node
-			if cn.has_meta("bot_owner") and cn.get_meta("bot_owner") == candidate:
-				hit_matches = true
-			elif cn.has_meta("owner_actor") and cn.get_meta("owner_actor") == candidate:
-				hit_matches = true
+		var raw_hit_col: Variant = hit.get("collider", null)
+		if not is_instance_valid(raw_hit_col):
+			continue
+		var hit_matches: bool = (raw_hit_col == candidate)
+		if not hit_matches and raw_hit_col is Node:
+			var cn := raw_hit_col as Node
+			if cn.has_meta("bot_owner"):
+				var bo: Variant = cn.get_meta("bot_owner")
+				if is_instance_valid(bo) and bo == candidate:
+					hit_matches = true
+			if not hit_matches and cn.has_meta("owner_actor"):
+				var oa: Variant = cn.get_meta("owner_actor")
+				if is_instance_valid(oa) and oa == candidate:
+					hit_matches = true
 		if not hit_matches:
 			continue
 
 		# Prefer closer targets and sticky focus on current target
 		var score := dist
-		if candidate == _target_actor:
+		if candidate == current_target:
 			score -= 6.0
 		if score < best_score:
 			best_score = score
 			best_enemy = candidate
 
-	if best_enemy != null:
-		if best_enemy != _target_actor:
+	if is_instance_valid(best_enemy):
+		if best_enemy != current_target:
 			_target_seen_duration = 0.0
 		_target_actor = best_enemy
 		_last_known_target_pos = best_enemy.global_position
@@ -896,8 +956,8 @@ func _apply_locomotion_physics(delta: float, desired_horiz_vel: Vector3) -> void
 	elif velocity.y < 0.0:
 		velocity.y = -0.2
 
-	# Smooth multi-story stair step-up helper so bots climb 一教/老图书馆/水上报告厅 stairs effortlessly
-	if is_on_floor() and desired_horiz_vel.length_squared() > 0.25:
+	# Smooth multi-story stair step-up helper (only runs when actually contacting a wall/riser!)
+	if is_on_floor() and is_on_wall() and desired_horiz_vel.length_squared() > 0.25:
 		_try_step_up_stair(desired_horiz_vel.normalized(), delta)
 
 	_last_vertical_vel = velocity.y
@@ -1000,7 +1060,7 @@ func _turn_toward(world_pos: Vector3, delta: float, turn_speed: float) -> void:
 
 
 func _sync_head_hitbox() -> void:
-	if _head_body == null or not is_inside_tree():
+	if not _alive or not is_inside_tree() or not is_instance_valid(_head_body) or not _head_body.is_inside_tree():
 		return
 	var head_world := get_head_world_pos()
 	_head_body.global_position = head_world
@@ -1080,29 +1140,32 @@ func take_damage(
 	var atk_name_str := attacker_name
 	var source_node: Node3D = null
 
-	if source is Node3D:
+	# ALWAYS call is_instance_valid() BEFORE `is Node3D` (Release build Object::is_class safety!)
+	if is_instance_valid(source) and source is Node3D:
 		source_node = source as Node3D
 		if source_node.get("actor_id") != null:
 			atk_id_str = str(source_node.get("actor_id"))
 		if atk_name_str == "" and source_node.get("actor_name") != null:
 			atk_name_str = str(source_node.get("actor_name"))
-	else:
+	elif typeof(source) != TYPE_OBJECT:
 		weapon_id = str(source)
 
-	if attacker_id is Node3D:
+	if is_instance_valid(attacker_id) and attacker_id is Node3D:
 		source_node = attacker_id as Node3D
 		if source_node.get("actor_id") != null:
 			atk_id_str = str(source_node.get("actor_id"))
 		if atk_name_str == "" and source_node.get("actor_name") != null:
 			atk_name_str = str(source_node.get("actor_name"))
-	elif str(attacker_id) != "":
+	elif typeof(attacker_id) != TYPE_OBJECT and str(attacker_id) != "":
 		atk_id_str = str(attacker_id)
 
-	if source_node == null and atk_id_str != "":
+	if not is_instance_valid(source_node) and atk_id_str != "":
 		source_node = _find_combatant_by_id(atk_id_str)
+	if not is_instance_valid(source_node):
+		source_node = null
 
 	if atk_name_str == "":
-		if source_node != null and source_node.get("actor_name") != null:
+		if is_instance_valid(source_node) and source_node.get("actor_name") != null:
 			atk_name_str = str(source_node.get("actor_name"))
 		elif weapon_id in ["debris", "crush", "falling_debris"]:
 			atk_name_str = "建筑坍塌"
@@ -1111,7 +1174,7 @@ func take_damage(
 
 	# Prevent friendly fire in team modes (except self-explosion/fall/debris crush!)
 	var is_debris_crush := weapon_id in ["debris", "crush", "falling_debris"]
-	if source_node != null and source_node != self and not is_debris_crush:
+	if is_instance_valid(source_node) and source_node != self and not is_debris_crush:
 		if not _is_enemy(source_node):
 			return false
 
@@ -1124,7 +1187,7 @@ func take_damage(
 		push.y = clampf(push.y, -4.0, 7.5)
 		velocity += push.limit_length(12.0)
 
-	if _rig != null:
+	if is_instance_valid(_rig):
 		_rig.update_health_bar(hp / maxf(max_hp, 1.0), true)
 		_rig.play_flinch(is_headshot or is_debris_crush or amount >= 34.0)
 
@@ -1133,7 +1196,7 @@ func take_damage(
 		ev.actor_damaged.emit(self, amount, actual_hit_pos, source_node, weapon_id, is_headshot)
 
 	# Alert AI immediately toward attacker when damaged!
-	if source_node != null and source_node != self and _is_enemy(source_node) and _is_actor_alive(source_node):
+	if is_instance_valid(source_node) and source_node != self and _is_enemy(source_node) and _is_actor_alive(source_node):
 		_target_actor = source_node
 		_last_known_target_pos = source_node.global_position
 		_has_last_known_target = true
@@ -1153,7 +1216,7 @@ func take_damage(
 func _die(
 	atk_id: String,
 	atk_name: String,
-	source_node: Node3D,
+	source_node: Variant,
 	weapon_id: String,
 	is_headshot: bool,
 	is_debris_crush: bool
@@ -1166,15 +1229,15 @@ func _die(
 	velocity = Vector3.ZERO
 	_clear_path()
 
-	if _body_shape != null:
+	if is_instance_valid(_body_shape):
 		_body_shape.set_deferred("disabled", true)
-	if _head_shape != null:
+	if is_instance_valid(_head_shape):
 		_head_shape.set_deferred("disabled", true)
-	if _rig != null:
+	if is_instance_valid(_rig):
 		_rig.set_dead(true)
 
 	var killer_team_int := -1
-	if source_node != null and source_node.get("team") != null:
+	if is_instance_valid(source_node) and source_node.get("team") != null:
 		killer_team_int = team_to_int(source_node.get("team"))
 
 	var weapon_label := _weapon_id_to_label(weapon_id, is_debris_crush)
@@ -1220,11 +1283,11 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_shot_cooldown = 0.0
 	_burst_pause_timer = 0.0
 
-	if _body_shape != null:
-		_body_shape.disabled = false
-	if _head_shape != null:
-		_head_shape.disabled = false
-	if _rig != null:
+	if is_instance_valid(_body_shape):
+		_body_shape.set_deferred("disabled", false)
+	if is_instance_valid(_head_shape):
+		_head_shape.set_deferred("disabled", false)
+	if is_instance_valid(_rig):
 		_rig.reset_pose()
 	_sync_head_hitbox()
 	_enter_state(AIState.PATROL)
@@ -1233,34 +1296,46 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+func _get_valid_target() -> Node3D:
+	if is_instance_valid(_target_actor) and _target_actor is Node3D:
+		return _target_actor as Node3D
+	return null
+
+
 func _has_valid_target() -> bool:
-	return is_instance_valid(_target_actor) and _is_actor_alive(_target_actor) and _is_enemy(_target_actor)
+	var tgt := _get_valid_target()
+	return tgt != null and _is_actor_alive(tgt) and _is_enemy(tgt)
 
 
-func _is_actor_alive(actor: Node3D) -> bool:
-	if not is_instance_valid(actor):
+func _is_actor_alive(actor: Variant) -> bool:
+	if not is_instance_valid(actor) or not (actor is Node3D):
 		return false
-	if actor.has_method("is_alive"):
-		return bool(actor.call("is_alive"))
-	var hp_val: Variant = actor.get("hp")
+	var a := actor as Node3D
+	if a.has_method("is_alive"):
+		return bool(a.call("is_alive"))
+	var hp_val: Variant = a.get("hp")
 	if hp_val != null:
 		return float(hp_val) > 0.0
 	return true
 
 
-func _get_actor_eye(actor: Node3D) -> Vector3:
-	if actor.has_method("get_eye_position"):
-		return actor.call("get_eye_position") as Vector3
-	return actor.global_position + Vector3(0.0, 1.52, 0.0)
+func _get_actor_eye(actor: Variant) -> Vector3:
+	if not is_instance_valid(actor) or not (actor is Node3D):
+		return global_position + Vector3(0.0, 1.52, 0.0)
+	var a := actor as Node3D
+	if a.has_method("get_eye_position"):
+		return a.call("get_eye_position") as Vector3
+	return a.global_position + Vector3(0.0, 1.52, 0.0)
 
 
-func _is_enemy(other: Node) -> bool:
-	if other == self or other == null:
+func _is_enemy(other: Variant) -> bool:
+	if not is_instance_valid(other) or not (other is Node) or other == self:
 		return false
+	var o := other as Node
 	var my_norm := normalize_team(team)
-	var other_raw: Variant = other.get("team")
+	var other_raw: Variant = o.get("team")
 	if other_raw == null:
-		other_raw = other.get("team_id")
+		other_raw = o.get("team_id")
 	var other_norm := normalize_team(other_raw)
 	if my_norm == "ffa" or other_norm == "ffa":
 		return true
@@ -1272,15 +1347,21 @@ func _find_combatant_by_id(id_str: String) -> Node3D:
 	if tree == null:
 		return null
 	for n in tree.get_nodes_in_group("combatants"):
-		if n is Node3D and str(n.get("actor_id")) == id_str:
+		if is_instance_valid(n) and n is Node3D and str(n.get("actor_id")) == id_str:
 			return n as Node3D
 	return null
 
 
 func _get_self_exclude_rids() -> Array[RID]:
-	var rids: Array[RID] = [get_rid()]
-	if _head_body != null:
-		rids.append(_head_body.get_rid())
+	var rids: Array[RID] = []
+	if is_inside_tree():
+		var my_rid := get_rid()
+		if my_rid.is_valid():
+			rids.append(my_rid)
+	if is_instance_valid(_head_body) and _head_body.is_inside_tree():
+		var head_rid := _head_body.get_rid()
+		if head_rid.is_valid():
+			rids.append(head_rid)
 	return rids
 
 

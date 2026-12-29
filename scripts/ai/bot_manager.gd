@@ -25,8 +25,11 @@ const USTC_CALLSIGNS: Array[String] = [
 	"科大猎鹰",
 ]
 
+const GLOBAL_BOMB_COOLDOWN_SEC: float = 3.6
+
 var _nav: BotNavClass = BotNavClass.new()
-var _bots: Array[BotAgentClass] = []
+# Untyped Array prevents Release-mode Object::is_class on any freed element before is_instance_valid()!
+var _bots: Array = []
 var _spawn_points_blue: Array[Vector3] = []
 var _spawn_points_red: Array[Vector3] = []
 var _spawn_points_all: Array[Vector3] = []
@@ -35,6 +38,7 @@ var _destruction_damage_cb: Callable = Callable()
 var _launch_bomb_cb: Callable = Callable()
 var _current_config: Dictionary = {}
 var _combat_enabled: bool = true
+var _global_bomb_cooldown: float = 2.0
 
 
 func _ready() -> void:
@@ -49,6 +53,21 @@ func _exit_tree() -> void:
 	var ev := _events()
 	if ev != null and ev.actor_killed.is_connected(_on_global_actor_killed):
 		ev.actor_killed.disconnect(_on_global_actor_killed)
+	_destruction_damage_cb = Callable()
+	_launch_bomb_cb = Callable()
+
+
+func _physics_process(delta: float) -> void:
+	if _global_bomb_cooldown > 0.0:
+		_global_bomb_cooldown = maxf(0.0, _global_bomb_cooldown - delta)
+
+
+## Squad-wide bomb rate limiter so multiple bots never stack simultaneous demolition blasts.
+func _try_consume_global_bomb_slot() -> bool:
+	if _global_bomb_cooldown > 0.0:
+		return false
+	_global_bomb_cooldown = GLOBAL_BOMB_COOLDOWN_SEC
+	return true
 
 
 ## Primary dependency injection entrypoint from main.gd (zero hard cross-module imports).
@@ -67,13 +86,15 @@ func setup(
 	_launch_bomb_cb = launch_bomb_cb
 
 	# Propagate updated callbacks/nav to any already-spawned bots
-	for bot in _bots:
-		if is_instance_valid(bot):
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			var bot := raw_bot as BotAgentClass
 			bot.configure({
 				"nav": _nav,
 				"destruction_damage_cb": _destruction_damage_cb,
 				"launch_bomb_cb": _launch_bomb_cb,
 				"respawn_provider_cb": Callable(self, "pick_respawn_transform"),
+				"can_launch_bomb_cb": Callable(self, "_try_consume_global_bomb_slot"),
 			})
 
 
@@ -122,9 +143,9 @@ func set_launch_bomb_cb(cb: Callable) -> void:
 
 func set_combat_enabled(enabled: bool) -> void:
 	_combat_enabled = enabled
-	for bot in _bots:
-		if is_instance_valid(bot):
-			bot.combat_enabled = enabled
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			(raw_bot as BotAgentClass).combat_enabled = enabled
 
 
 func spawn_bots(config: Dictionary = {}) -> void:
@@ -170,6 +191,7 @@ func spawn_bots(config: Dictionary = {}) -> void:
 			"destruction_damage_cb": _destruction_damage_cb,
 			"launch_bomb_cb": _launch_bomb_cb,
 			"respawn_provider_cb": Callable(self, "pick_respawn_transform"),
+			"can_launch_bomb_cb": Callable(self, "_try_consume_global_bomb_slot"),
 		})
 		bot.combat_enabled = _combat_enabled
 		bot.bot_died.connect(_on_bot_died)
@@ -191,25 +213,36 @@ func reset_bots(config: Dictionary = {}) -> void:
 
 
 func clear_bots() -> void:
-	for bot in _bots:
-		if is_instance_valid(bot):
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			var bot := raw_bot as BotAgentClass
+			if bot.bot_died.is_connected(_on_bot_died):
+				bot.bot_died.disconnect(_on_bot_died)
+			bot.set_physics_process(false)
+			bot.set_process(false)
+			bot.remove_from_group("combatants")
+			bot.remove_from_group("bots")
 			bot.queue_free()
 	_bots.clear()
+	_global_bomb_cooldown = 2.0
 
 
 func get_all_bots() -> Array[BotAgentClass]:
 	var alive_refs: Array[BotAgentClass] = []
-	for bot in _bots:
-		if is_instance_valid(bot):
-			alive_refs.append(bot)
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			alive_refs.append(raw_bot as BotAgentClass)
 	return alive_refs
 
 
 func get_alive_count(team_filter: String = "") -> int:
 	var count := 0
 	var norm_filter := BotAgentClass.normalize_team(team_filter) if team_filter != "" else ""
-	for bot in _bots:
-		if not is_instance_valid(bot) or not bot.is_alive():
+	for raw_bot in _bots:
+		if not is_instance_valid(raw_bot) or not (raw_bot is BotAgentClass):
+			continue
+		var bot := raw_bot as BotAgentClass
+		if not bot.is_alive():
 			continue
 		if norm_filter == "" or BotAgentClass.normalize_team(bot.team) == norm_filter:
 			count += 1
@@ -218,9 +251,10 @@ func get_alive_count(team_filter: String = "") -> int:
 
 func get_minimap_entities() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	for bot in _bots:
-		if not is_instance_valid(bot):
+	for raw_bot in _bots:
+		if not is_instance_valid(raw_bot) or not (raw_bot is BotAgentClass):
 			continue
+		var bot := raw_bot as BotAgentClass
 		out.append({
 			"id": bot.actor_id,
 			"name": bot.actor_name,
@@ -238,9 +272,10 @@ func get_minimap_entities() -> Array[Dictionary]:
 
 func get_score_rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
-	for bot in _bots:
-		if not is_instance_valid(bot):
+	for raw_bot in _bots:
+		if not is_instance_valid(raw_bot) or not (raw_bot is BotAgentClass):
 			continue
+		var bot := raw_bot as BotAgentClass
 		rows.append({
 			"id": bot.actor_id,
 			"name": bot.actor_name,
@@ -260,16 +295,17 @@ func get_score_rows() -> Array[Dictionary]:
 	return rows
 
 
-func pick_respawn_transform(team: String, exclude_bot: BotAgentClass = null) -> Dictionary:
+func pick_respawn_transform(team: String, exclude_bot: Variant = null) -> Dictionary:
 	var pool := _get_spawn_pool(team)
 	if pool.is_empty():
 		return {"pos": Vector3(0.0, 0.25, 24.0), "yaw": 0.0}
 
+	var valid_exclude: Variant = exclude_bot if is_instance_valid(exclude_bot) else null
 	var enemy_positions: Array[Vector3] = []
 	var tree := get_tree()
 	if tree != null:
 		for node in tree.get_nodes_in_group("combatants"):
-			if not (node is Node3D) or node == exclude_bot:
+			if not is_instance_valid(node) or not (node is Node3D) or node == valid_exclude:
 				continue
 			var actor := node as Node3D
 			if actor.has_method("is_alive") and not bool(actor.call("is_alive")):
@@ -365,19 +401,22 @@ func _append_spawn_vec3s(raw: Variant, target: Array[Vector3]) -> void:
 
 
 func _on_bot_died(
-	victim: BotAgentClass,
+	victim: Variant,
 	attacker_id: String,
 	_attacker_name: String,
 	_weapon_id: String,
 	_is_headshot: bool,
 	_is_debris_crush: bool
 ) -> void:
-	if attacker_id == "" or attacker_id == victim.actor_id:
+	var victim_id := str(victim.get("actor_id")) if is_instance_valid(victim) else ""
+	if attacker_id == "" or attacker_id == victim_id:
 		return
-	for bot in _bots:
-		if is_instance_valid(bot) and bot.actor_id == attacker_id:
-			bot.kills += 1
-			break
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			var bot := raw_bot as BotAgentClass
+			if bot.actor_id == attacker_id:
+				bot.kills += 1
+				break
 
 
 func _on_global_actor_killed(
@@ -392,10 +431,13 @@ func _on_global_actor_killed(
 	# Credit bot kills when a bot eliminates the human player (bot-vs-bot already credited in _on_bot_died)
 	if killer_name == "" or killer_name == victim_name:
 		return
-	for bot in _bots:
-		if is_instance_valid(bot) and bot.actor_name == victim_name:
-			return
-	for bot in _bots:
-		if is_instance_valid(bot) and bot.actor_name == killer_name:
-			bot.kills += 1
-			break
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			if (raw_bot as BotAgentClass).actor_name == victim_name:
+				return
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			var bot := raw_bot as BotAgentClass
+			if bot.actor_name == killer_name:
+				bot.kills += 1
+				break

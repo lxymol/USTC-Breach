@@ -150,7 +150,13 @@ func _spawn_bot_straight_bomb(
 	team: String,
 	exclude_rids: Array
 ) -> Node3D:
-	return StraightBombScript.spawn_straight_bomb(self, origin, dir, owner_id, owner_name, team, exclude_rids)
+	if not is_instance_valid(self) or not is_inside_tree():
+		return null
+	var valid_rids: Array = []
+	for r in exclude_rids:
+		if r is RID and (r as RID).is_valid():
+			valid_rids.append(r)
+	return StraightBombScript.spawn_straight_bomb(self, origin, dir, owner_id, owner_name, team, valid_rids)
 
 
 func _connect_signals() -> void:
@@ -307,10 +313,13 @@ func start_match(settings: Dictionary = {}) -> void:
 
 	if current_settings.has("graphics_preset"):
 		var preset := str(current_settings["graphics_preset"])
-		if atmosphere != null:
+		if is_instance_valid(atmosphere):
 			atmosphere.set_graphics_preset(preset)
-		if vfx_manager != null:
+		if is_instance_valid(vfx_manager):
 			vfx_manager.set_graphics_preset(preset)
+		var ge_preset := get_node_or_null("/root/GameEvents")
+		if ge_preset != null and ge_preset.has_signal("graphics_preset_changed"):
+			ge_preset.emit_signal("graphics_preset_changed", preset)
 
 	# Reset destructible campus & VFX cleanly on restarts / subsequent matches
 	if _has_started_once:
@@ -601,14 +610,17 @@ func _on_hud_mute_toggled(muted: bool) -> void:
 
 
 func _on_hud_graphics_preset_changed(preset: String) -> void:
-	if atmosphere != null:
+	if is_instance_valid(atmosphere):
 		atmosphere.set_graphics_preset(preset)
-	if vfx_manager != null:
+	if is_instance_valid(vfx_manager):
 		vfx_manager.set_graphics_preset(preset)
+	var ev := get_node_or_null("/root/GameEvents")
+	if ev != null and ev.has_signal("graphics_preset_changed"):
+		ev.emit_signal("graphics_preset_changed", preset)
 
 
 func _on_camera_mode_changed(_is_third_person: bool) -> void:
-	if vfx_manager != null and player != null:
+	if is_instance_valid(vfx_manager) and is_instance_valid(player):
 		vfx_manager.attach_shake_camera(player.get_active_camera())
 
 
@@ -661,34 +673,38 @@ func _on_actor_killed(
 
 # ---------------------------------------------------------------------------
 # Automated Native RTX 5060 Forward+ Vulkan QA Driver Hook
+# Supports: --qa-capture (qa_runner.gd), --qa-stress (stress_and_ads_qa.gd), --qa-script <res://...>
 # ---------------------------------------------------------------------------
 func _check_and_launch_qa_driver() -> void:
-	var user_args := OS.get_cmdline_user_args()
-	var all_args := OS.get_cmdline_args()
-	var has_qa := false
-	for a in user_args:
-		if a == "--qa-capture":
-			has_qa = true
+	var combined_args: PackedStringArray = PackedStringArray()
+	combined_args.append_array(OS.get_cmdline_user_args())
+	combined_args.append_array(OS.get_cmdline_args())
+
+	var qa_path := ""
+	for i in range(combined_args.size()):
+		var a := combined_args[i]
+		if a == "--qa-script" and i + 1 < combined_args.size():
+			qa_path = combined_args[i + 1]
 			break
-	if not has_qa:
-		for a in all_args:
-			if a == "--qa-capture":
-				has_qa = true
-				break
-	if not has_qa:
+		elif a == "--qa-stress":
+			qa_path = "res://scripts/qa/stress_and_ads_qa.gd"
+			break
+		elif a == "--qa-capture":
+			qa_path = "res://scripts/qa/qa_runner.gd"
+
+	if qa_path == "":
 		return
 
 	_qa_mode = true
-	if game_hud != null:
+	if is_instance_valid(game_hud):
 		game_hud.auto_quit_on_button = false
 
-	const QA_PATH := "res://scripts/qa/qa_runner.gd"
-	if not ResourceLoader.exists(QA_PATH):
-		push_warning("[Main] --qa-capture requested, but %s was not found." % QA_PATH)
+	if not ResourceLoader.exists(qa_path):
+		push_warning("[Main] QA flag requested, but %s was not found." % qa_path)
 		return
-	var qa_script := load(QA_PATH) as GDScript
+	var qa_script := load(qa_path) as GDScript
 	if qa_script == null:
-		push_error("[Main] Failed to load %s" % QA_PATH)
+		push_error("[Main] Failed to load %s" % qa_path)
 		return
 	var qa_node: Node = qa_script.new()
 	qa_node.name = "QARunner"
@@ -696,3 +712,5 @@ func _check_and_launch_qa_driver() -> void:
 	add_child(qa_node)
 	if qa_node.has_method("run_qa"):
 		qa_node.call_deferred("run_qa", self)
+	elif qa_node.has_method("run_stress_qa"):
+		qa_node.call_deferred("run_stress_qa", self)

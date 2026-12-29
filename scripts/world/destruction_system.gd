@@ -15,8 +15,12 @@ extends Node3D
 
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 
-const MAX_ACTIVE_DEBRIS: int = 110
-const DEBRIS_LIFETIME: float = 13.5
+const MAX_ACTIVE_DEBRIS_HIGH: int = 48
+const MAX_ACTIVE_DEBRIS_PERF: int = 32
+const MAX_DEBRIS_PER_EXPLOSION: int = 14
+const DEBRIS_LIFETIME: float = 12.0
+const DEBRIS_SETTLE_SPEED_SQ: float = 0.0625 # 0.25^2 m/s
+const DEBRIS_SETTLE_TIME: float = 1.5
 const CRUSH_MIN_SPEED: float = 3.0
 const CRUSH_MIN_MASS: float = 14.0
 const CRUSH_MIN_DAMAGE: float = 14.0
@@ -35,7 +39,10 @@ var _body_to_panel: Dictionary = {}        # int(instance_id) -> int(panel_idx)
 var _props: Dictionary = {}               # int(body_instance_id) -> Dictionary
 var _active_debris: Array[Dictionary] = []
 var _pending_collapses: Array[Dictionary] = []
+var _dirty_collider_panels: Dictionary = {} # int(panel_idx) -> true (debounced once-per-frame rebuild)
+var _collider_flush_queued: bool = false
 var _victim_crush_times: Dictionary = {}  # int(victim_instance_id) -> float(time_sec)
+var _max_active_debris: int = MAX_ACTIVE_DEBRIS_HIGH
 
 var _panels_root: Node3D
 var _debris_root: Node3D
@@ -66,14 +73,27 @@ func _ready() -> void:
 	_build_fractured_chunk_variants()
 
 	var ge := _events()
-	if ge != null and not ge.explosion_requested.is_connected(_on_explosion_requested):
-		ge.explosion_requested.connect(_on_explosion_requested)
+	if ge != null:
+		if not ge.explosion_requested.is_connected(_on_explosion_requested):
+			ge.explosion_requested.connect(_on_explosion_requested)
+		if ge.has_signal("graphics_preset_changed") and not ge.graphics_preset_changed.is_connected(_on_graphics_preset_changed):
+			ge.graphics_preset_changed.connect(_on_graphics_preset_changed)
 
 
 func _exit_tree() -> void:
 	var ge := _events()
-	if ge != null and ge.explosion_requested.is_connected(_on_explosion_requested):
-		ge.explosion_requested.disconnect(_on_explosion_requested)
+	if ge != null:
+		if ge.explosion_requested.is_connected(_on_explosion_requested):
+			ge.explosion_requested.disconnect(_on_explosion_requested)
+		if ge.has_signal("graphics_preset_changed") and ge.graphics_preset_changed.is_connected(_on_graphics_preset_changed):
+			ge.graphics_preset_changed.disconnect(_on_graphics_preset_changed)
+
+
+func _on_graphics_preset_changed(preset_name: String) -> void:
+	var p := preset_name.to_lower()
+	_max_active_debris = MAX_ACTIVE_DEBRIS_PERF if (p == "performance" or p == "low" or p == "medium") else MAX_ACTIVE_DEBRIS_HIGH
+	while _active_debris.size() > _max_active_debris:
+		_retire_oldest_debris()
 
 
 func _events() -> Node:
@@ -84,9 +104,73 @@ func _assets() -> Node:
 	return get_node_or_null("/root/AssetLibrary")
 
 
+func _safe_node3d(raw: Variant) -> Node3D:
+	if is_instance_valid(raw) and raw is Node3D:
+		return raw as Node3D
+	return null
+
+
+func _safe_rigidbody(raw: Variant) -> RigidBody3D:
+	if is_instance_valid(raw) and raw is RigidBody3D:
+		return raw as RigidBody3D
+	return null
+
+
+func _safe_staticbody(raw: Variant) -> StaticBody3D:
+	if is_instance_valid(raw) and raw is StaticBody3D:
+		return raw as StaticBody3D
+	return null
+
+
+func _safe_mesh_instance(raw: Variant) -> MeshInstance3D:
+	if is_instance_valid(raw) and raw is MeshInstance3D:
+		return raw as MeshInstance3D
+	return null
+
+
+func _obj_id(raw: Variant) -> int:
+	if is_instance_valid(raw) and raw is Object:
+		return (raw as Object).get_instance_id()
+	return 0
+
+
+func _safe_node3d_from_id(id: int) -> Node3D:
+	if id <= 0:
+		return null
+	var obj: Variant = instance_from_id(id)
+	if is_instance_valid(obj) and obj is Node3D:
+		return obj as Node3D
+	return null
+
+
+func _safe_rigidbody_from_id(id: int) -> RigidBody3D:
+	if id <= 0:
+		return null
+	var obj: Variant = instance_from_id(id)
+	if is_instance_valid(obj) and obj is RigidBody3D:
+		return obj as RigidBody3D
+	return null
+
+
+func _dispose_debris_entry(entry: Dictionary) -> void:
+	var rb := _safe_rigidbody(entry.get("body", null))
+	entry["body"] = null
+	entry["mesh_node"] = null
+	var cb: Variant = entry.get("body_entered_cb", null)
+	entry["body_entered_cb"] = null
+	if rb != null:
+		rb.contact_monitor = false
+		rb.max_contacts_reported = 0
+		if cb is Callable and rb.body_entered.is_connected(cb as Callable):
+			rb.body_entered.disconnect(cb as Callable)
+		rb.queue_free()
+
+
 func _physics_process(delta: float) -> void:
 	if not _pending_collapses.is_empty():
 		_process_pending_collapses(delta)
+	if not _dirty_collider_panels.is_empty():
+		_flush_dirty_panel_colliders()
 	if not _active_debris.is_empty():
 		_process_active_debris(delta)
 
@@ -387,7 +471,7 @@ func register_wall_panel(
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_glass else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	panel_node.add_child(mmi)
 
-	# Jolt Physics StaticBody3D compound collider on LAYER_DESTRUCTIBLE
+	# Jolt Physics StaticBody3D using lazy intact-box / greedy 2D merged strip colliders (40x+ fewer shapes!)
 	var body := StaticBody3D.new()
 	body.name = "PanelCollider"
 	body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
@@ -397,12 +481,6 @@ func register_wall_panel(
 	body.set_meta("material_key", material_key)
 	panel_node.add_child(body)
 
-	var shared_shape := BoxShape3D.new()
-	shared_shape.size = Vector3(cell_w, cell_h, thickness)
-
-	var cell_owner_ids := PackedInt32Array()
-	cell_owner_ids.resize(active_count)
-	var owner_to_cell: Dictionary = {}
 	var cell_hp := PackedFloat32Array()
 	cell_hp.resize(active_count)
 	var cell_alive := PackedByteArray()
@@ -410,15 +488,8 @@ func register_wall_panel(
 
 	for i in range(active_count):
 		var lp: Vector3 = cell_local_pos[i]
-		var xform := Transform3D(Basis.IDENTITY, lp)
-		mm.set_instance_transform(i, xform)
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, lp))
 		mm.set_instance_color(i, cell_base_colors[i])
-
-		var oid: int = body.create_shape_owner(body)
-		body.shape_owner_set_transform(oid, xform)
-		body.shape_owner_add_shape(oid, shared_shape)
-		cell_owner_ids[i] = oid
-		owner_to_cell[oid] = i
 		cell_hp[i] = max_hp
 		cell_alive[i] = 1
 
@@ -443,6 +514,7 @@ func register_wall_panel(
 		"max_hp": max_hp,
 		"is_glass": is_glass,
 		"is_horizontal_slab": is_horizontal_slab,
+		"is_solid_intact": (active_count == cols * rows),
 		"anchored_bottom": anchored_bottom,
 		"anchored_sides": anchored_sides,
 		"center": panel_center,
@@ -457,8 +529,9 @@ func register_wall_panel(
 		"cell_local_pos": cell_local_pos,
 		"cell_world_pos": cell_world_pos,
 		"cell_base_colors": cell_base_colors,
-		"cell_owner_ids": cell_owner_ids,
-		"owner_to_cell": owner_to_cell,
+		"merged_owner_ids": PackedInt32Array(),
+		"collider_dirty": false,
+		"was_damaged": false,
 		"cell_hp": cell_hp,
 		"cell_alive": cell_alive,
 		"alive_count": active_count,
@@ -466,6 +539,7 @@ func register_wall_panel(
 		"attached_props": [] as Array[int],
 	}
 
+	_rebuild_panel_collider(panel_data)
 	_panels.append(panel_data)
 	_body_to_panel[body.get_instance_id()] = panel_idx
 	_total_block_count += active_count
@@ -591,12 +665,6 @@ func register_window_glass_batch(
 	body.set_meta("material_key", material_key)
 	panel_node.add_child(body)
 
-	var shared_shape := BoxShape3D.new()
-	shared_shape.size = Vector3(cell_w, cell_h, thickness)
-
-	var cell_owner_ids := PackedInt32Array()
-	cell_owner_ids.resize(active_count)
-	var owner_to_cell: Dictionary = {}
 	var cell_hp := PackedFloat32Array()
 	cell_hp.resize(active_count)
 	var cell_alive := PackedByteArray()
@@ -604,14 +672,8 @@ func register_window_glass_batch(
 
 	for i in range(active_count):
 		var lp: Vector3 = cell_local_pos[i]
-		var xform := Transform3D(Basis.IDENTITY, lp)
-		mm.set_instance_transform(i, xform)
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, lp))
 		mm.set_instance_color(i, Color.WHITE)
-		var oid: int = body.create_shape_owner(body)
-		body.shape_owner_set_transform(oid, xform)
-		body.shape_owner_add_shape(oid, shared_shape)
-		cell_owner_ids[i] = oid
-		owner_to_cell[oid] = i
 		cell_hp[i] = max_hp
 		cell_alive[i] = 1
 
@@ -635,6 +697,7 @@ func register_window_glass_batch(
 		"max_hp": max_hp,
 		"is_glass": true,
 		"is_horizontal_slab": false,
+		"is_solid_intact": false,
 		"anchored_bottom": false,
 		"anchored_sides": false,
 		"center": panel_center,
@@ -649,14 +712,16 @@ func register_window_glass_batch(
 		"cell_local_pos": cell_local_pos,
 		"cell_world_pos": cell_world_pos,
 		"cell_base_colors": cell_base_colors,
-		"cell_owner_ids": cell_owner_ids,
-		"owner_to_cell": owner_to_cell,
+		"merged_owner_ids": PackedInt32Array(),
+		"collider_dirty": false,
+		"was_damaged": false,
 		"cell_hp": cell_hp,
 		"cell_alive": cell_alive,
 		"alive_count": active_count,
 		"total_count": active_count,
 		"attached_props": [] as Array[int],
 	}
+	_rebuild_panel_collider(panel_data)
 	_panels.append(panel_data)
 	_body_to_panel[body.get_instance_id()] = panel_idx
 	_total_block_count += active_count
@@ -815,30 +880,33 @@ func register_destructible_prop(
 # Public Damage & Explosion API
 # ---------------------------------------------------------------------------
 func damage_collider(
-	collider: Object,
-	shape_idx: int,
+	collider: Variant,
+	_shape_idx: int,
 	damage: float,
 	hit_pos: Vector3,
 	hit_dir: Vector3,
 	attacker_id: String = "",
 	attacker_name: String = "",
 	source: String = "weapon",
-	attacker_node: Node3D = null
+	attacker_node: Variant = null
 ) -> Dictionary:
-	if collider == null or damage <= 0.0:
+	if not is_instance_valid(collider) or damage <= 0.0:
 		return {"hit": false, "destroyed": 0}
+	if not (collider is Object):
+		return {"hit": false, "destroyed": 0}
+	var safe_att: Node3D = _safe_node3d(attacker_node)
 
 	# 1. Check destructible tree trunk
 	if collider is Node and (collider as Node).has_meta("destructible_tree_id"):
-		if tree_manager != null and tree_manager.has_method("damage_tree"):
+		if is_instance_valid(tree_manager) and tree_manager.has_method("damage_tree"):
 			var tid: String = str((collider as Node).get_meta("destructible_tree_id"))
-			var felled: bool = tree_manager.damage_tree(tid, damage, hit_pos, hit_dir, attacker_id, attacker_name, attacker_node)
+			var felled: bool = tree_manager.damage_tree(tid, damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att)
 			return {"hit": true, "destroyed": 1 if felled else 0, "surface": "wood", "tree_felled": felled}
 
 	# 2. Check standalone destructible prop
-	var cid: int = collider.get_instance_id()
+	var cid: int = (collider as Object).get_instance_id()
 	if _props.has(cid):
-		return _damage_prop(_props[cid], damage, hit_pos, hit_dir, attacker_id, attacker_name, attacker_node)
+		return _damage_prop(_props[cid], damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att)
 
 	# 3. Check fine-grained destructible wall/slab grid panel
 	if not _body_to_panel.has(cid):
@@ -846,7 +914,7 @@ func damage_collider(
 
 	var panel_idx: int = int(_body_to_panel[cid])
 	var panel: Dictionary = _panels[panel_idx]
-	var cell_idx: int = _resolve_cell_index(panel, collider as StaticBody3D, shape_idx, hit_pos)
+	var cell_idx: int = _resolve_cell_index(panel, hit_pos, hit_dir)
 	if cell_idx < 0:
 		return {"hit": false, "destroyed": 0}
 
@@ -866,16 +934,16 @@ func damage_collider(
 
 	var destroyed_count: int = 0
 	if cell_hp[cell_idx] <= 0.0:
-		_destroy_panel_cell(panel, cell_idx, hit_dir.normalized() * clampf(damage * 0.14, 3.5, 11.0), attacker_id, attacker_name, attacker_node, true)
+		_destroy_panel_cell(panel, cell_idx, hit_dir.normalized() * clampf(damage * 0.14, 3.5, 11.0), attacker_id, attacker_name, safe_att, true)
 		destroyed_count = 1
 		# Glass panes sympathetically shatter immediate adjacent glass cells for realistic window bursts!
 		if bool(panel["is_glass"]) and damage >= 10.0:
-			destroyed_count += _shatter_neighbor_glass(panel, cell_idx, hit_dir, attacker_id, attacker_name, attacker_node)
+			destroyed_count += _shatter_neighbor_glass(panel, cell_idx, hit_dir, attacker_id, attacker_name, safe_att)
 		# Shotgun / heavy caliber splash chips 20% damage to immediate neighbors for organic chipped peepholes
 		elif source == "shotgun" or damage >= 48.0:
 			_chip_neighbor_cells(panel, cell_idx, damage * 0.32)
 
-		_check_panel_structural_support(panel, cell_wpos, attacker_id, attacker_name, attacker_node)
+		_check_panel_structural_support(panel, cell_wpos, attacker_id, attacker_name, safe_att)
 
 		if ge != null:
 			ge.blocks_destroyed.emit(building_id, destroyed_count, cell_wpos, surface_tag)
@@ -899,14 +967,19 @@ func apply_explosion(
 	max_damage: float,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	source_node: Node3D = null,
+	source_node: Variant = null,
 	impulse_strength: float = 24.0
 ) -> Dictionary:
+	var safe_source: Node3D = _safe_node3d(source_node)
+	var safe_source_id: int = _obj_id(safe_source)
 	var total_destroyed: int = 0
 	var total_collapsed: int = 0
 	var affected_buildings: Dictionary = {}
 
-	# 1. Carve organic jagged circular craters across all fine-grained panels inside blast sphere
+	# 1. Collect all fine blocks destroyed across panels in blast sphere so we can enforce a strict
+	#    per-explosion rubble budget (<= MAX_DEBRIS_PER_EXPLOSION) fairly across every impacted wall!
+	var hit_batches: Array[Dictionary] = []
+	var total_panel_cells_hit: int = 0
 	for panel in _panels:
 		if int(panel["alive_count"]) <= 0:
 			continue
@@ -944,32 +1017,44 @@ func apply_explosion(
 				_mark_cell_cracked_visual(panel, i)
 
 		if not panel_destroyed_cells.is_empty():
-			# Cluster debris spawning so large explosions spawn punchy heavy multi-brick rubble chunks
-			# while staying silky smooth under the active debris cap!
-			var stride: int = maxi(1, int(ceil(float(panel_destroyed_cells.size()) / 14.0)))
-			for k in range(panel_destroyed_cells.size()):
-				var cidx: int = panel_destroyed_cells[k]
-				var cpos: Vector3 = cell_wpos_arr[cidx]
-				var out_dir: Vector3 = (cpos - center)
-				var d: float = maxf(out_dir.length(), 0.25)
-				out_dir = (out_dir / d) + Vector3(0.0, 0.32, 0.0)
-				var speed: float = clampf(impulse_strength * (1.0 - d / (radius * 1.35)) * _rng.randf_range(0.55, 1.05), 4.5, 22.0)
-				var spawn_chunk: bool = (k % stride == 0)
-				var chunk_scale: float = 1.0 if stride == 1 else clampf(1.0 + float(stride - 1) * 0.22, 1.15, 1.85)
-				_destroy_panel_cell(panel, cidx, out_dir.normalized() * speed, attacker_id, attacker_name, source_node, spawn_chunk, chunk_scale)
+			hit_batches.append({"panel": panel, "cells": panel_destroyed_cells})
+			total_panel_cells_hit += panel_destroyed_cells.size()
 
-			total_destroyed += panel_destroyed_cells.size()
-			var b_id: String = panel["building_id"]
-			affected_buildings[b_id] = int(affected_buildings.get(b_id, 0)) + panel_destroyed_cells.size()
-			total_collapsed += _check_panel_structural_support(panel, center, attacker_id, attacker_name, source_node)
+	var explosion_debris_budget: int = MAX_DEBRIS_PER_EXPLOSION
+	var panel_budget: int = mini(explosion_debris_budget, maxi(1, total_panel_cells_hit))
+	var global_stride: int = maxi(1, int(ceil(float(maxi(1, total_panel_cells_hit)) / float(maxi(1, panel_budget)))))
+	var global_cell_counter: int = 0
 
-	# 2. Damage standalone destructible props inside blast radius (accounting for prop extent!)
+	for batch in hit_batches:
+		var panel: Dictionary = batch["panel"]
+		var panel_destroyed_cells: Array[int] = batch["cells"]
+		var cell_wpos_arr: Array[Vector3] = panel["cell_world_pos"]
+		for k in range(panel_destroyed_cells.size()):
+			var cidx: int = panel_destroyed_cells[k]
+			var cpos: Vector3 = cell_wpos_arr[cidx]
+			var out_dir: Vector3 = (cpos - center)
+			var d: float = maxf(out_dir.length(), 0.25)
+			out_dir = (out_dir / d) + Vector3(0.0, 0.32, 0.0)
+			var speed: float = clampf(impulse_strength * (1.0 - d / (radius * 1.35)) * _rng.randf_range(0.55, 1.05), 4.5, 22.0)
+			var spawn_chunk: bool = (explosion_debris_budget > 0) and (global_cell_counter % global_stride == 0)
+			if spawn_chunk:
+				explosion_debris_budget -= 1
+			var chunk_scale: float = 1.0 if global_stride == 1 else clampf(1.15 + float(global_stride - 1) * 0.08, 1.18, 1.75)
+			_destroy_panel_cell(panel, cidx, out_dir.normalized() * speed, attacker_id, attacker_name, safe_source, spawn_chunk, chunk_scale)
+			global_cell_counter += 1
+
+		total_destroyed += panel_destroyed_cells.size()
+		var b_id: String = panel["building_id"]
+		affected_buildings[b_id] = int(affected_buildings.get(b_id, 0)) + panel_destroyed_cells.size()
+		total_collapsed += _check_panel_structural_support(panel, center, attacker_id, attacker_name, safe_source)
+
+	# 2. Damage standalone destructible props inside blast radius (accounting for prop extent & debris budget!)
 	for pid_key in _props.keys():
 		var prop: Dictionary = _props[pid_key]
 		if not bool(prop["alive"]):
 			continue
-		var body: StaticBody3D = prop["body"]
-		if not is_instance_valid(body):
+		var body: StaticBody3D = _safe_staticbody(prop.get("body", null))
+		if body == null:
 			continue
 		var ppos: Vector3 = body.global_position
 		var csize: Vector3 = prop["chunk_size"]
@@ -980,13 +1065,18 @@ func apply_explosion(
 		var falloff: float = clampf(1.0 - eff_dist / (radius * 1.15), 0.15, 1.0)
 		var out_dir: Vector3 = (ppos - center)
 		out_dir = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3.UP
-		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, source_node)
-		total_destroyed += int(res.get("destroyed", 0))
+		var prop_chunk_cap: int = mini(1, explosion_debris_budget)
+		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, safe_source, prop_chunk_cap)
+		if int(res.get("destroyed", 0)) > 0:
+			total_destroyed += int(res.get("destroyed", 0))
+			explosion_debris_budget = maxi(0, explosion_debris_budget - prop_chunk_cap)
 
-	# 3. Blast nearby existing RigidBody3D debris outward (chain-reaction rubble scatter!)
+	# 3. Blast nearby active unfrozen RigidBody3D debris outward (skip frozen settled rubble to save solver cost!)
 	for entry in _active_debris:
-		var rb: RigidBody3D = entry["body"]
-		if not is_instance_valid(rb):
+		if bool(entry.get("settled", false)):
+			continue
+		var rb: RigidBody3D = _safe_rigidbody(entry.get("body", null))
+		if rb == null:
 			continue
 		var diff: Vector3 = rb.global_position - center
 		var dist: float = diff.length()
@@ -996,12 +1086,12 @@ func apply_explosion(
 			rb.apply_central_impulse(push_dir * rb.mass * impulse_strength * 0.45 * falloff)
 			entry["attacker_id"] = attacker_id
 			entry["attacker_name"] = attacker_name
-			entry["attacker_node"] = source_node
+			entry["attacker_obj_id"] = safe_source_id
 
 	# 4. Fell/damage destructible USTC trees inside blast radius
 	var trees_felled: int = 0
-	if tree_manager != null and tree_manager.has_method("apply_explosion"):
-		trees_felled = int(tree_manager.apply_explosion(center, radius, max_damage, attacker_id, attacker_name, source_node))
+	if is_instance_valid(tree_manager) and tree_manager.has_method("apply_explosion"):
+		trees_felled = int(tree_manager.apply_explosion(center, radius, max_damage, attacker_id, attacker_name, safe_source))
 
 	var ge := _events()
 	if total_destroyed > 0 and ge != null:
@@ -1020,35 +1110,172 @@ func _on_explosion_requested(
 	radius: float,
 	structural_damage: float,
 	impulse: float,
-	source: Node3D,
+	source: Variant,
 	_weapon_id: String
 ) -> void:
 	var att_id: String = ""
 	var att_name: String = ""
-	if source != null and is_instance_valid(source):
-		if source.get("actor_id") != null:
-			att_id = str(source.get("actor_id"))
-		elif source.name != "":
-			att_id = source.name
-		if source.get("actor_name") != null:
-			att_name = str(source.get("actor_name"))
+	var safe_src: Node3D = _safe_node3d(source)
+	if safe_src != null:
+		if safe_src.get("actor_id") != null:
+			att_id = str(safe_src.get("actor_id"))
+		elif safe_src.name != "":
+			att_id = safe_src.name
+		if safe_src.get("actor_name") != null:
+			att_name = str(safe_src.get("actor_name"))
 		else:
 			att_name = att_id
-	apply_explosion(position, radius, structural_damage, att_id, att_name, source, impulse)
+	apply_explosion(position, radius, structural_damage, att_id, att_name, safe_src, impulse)
+
+
+# ---------------------------------------------------------------------------
+# Lazy Intact-Box -> Greedy 2D Rectangle-Merged Strip Colliders (Debounced!)
+# ---------------------------------------------------------------------------
+func _mark_panel_collider_dirty(panel: Dictionary) -> void:
+	panel["was_damaged"] = true
+	panel["collider_dirty"] = true
+	_dirty_collider_panels[int(panel["id"])] = true
+	if not _collider_flush_queued:
+		_collider_flush_queued = true
+		call_deferred("_flush_dirty_panel_colliders")
+
+
+func _flush_dirty_panel_colliders() -> void:
+	_collider_flush_queued = false
+	if _dirty_collider_panels.is_empty():
+		return
+	var panel_ids: Array = _dirty_collider_panels.keys()
+	_dirty_collider_panels.clear()
+	for pid in panel_ids:
+		var idx: int = int(pid)
+		if idx >= 0 and idx < _panels.size():
+			_rebuild_panel_collider(_panels[idx])
+
+
+func _rebuild_panel_collider(panel: Dictionary) -> void:
+	var body: StaticBody3D = _safe_staticbody(panel.get("body", null))
+	if body == null:
+		panel["collider_dirty"] = false
+		return
+
+	var owners: PackedInt32Array = panel["merged_owner_ids"]
+	for oid in owners:
+		body.remove_shape_owner(oid)
+	owners.clear()
+
+	var alive_count: int = int(panel["alive_count"])
+	if alive_count <= 0:
+		body.collision_layer = 0
+		panel["merged_owner_ids"] = owners
+		panel["collider_dirty"] = false
+		return
+
+	body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
+	var thickness: float = float(panel["thickness"])
+	var width: float = float(panel["width"])
+	var height: float = float(panel["height"])
+
+	# Fast intact path: 1 single BoxShape3D for any 100%-intact solid panel!
+	if alive_count == int(panel["total_count"]) and bool(panel["is_solid_intact"]):
+		var bsh := BoxShape3D.new()
+		bsh.size = Vector3(width, height, thickness)
+		var oid: int = body.create_shape_owner(body)
+		body.shape_owner_set_transform(oid, Transform3D(Basis.IDENTITY, Vector3(width * 0.5, height * 0.5, 0.0)))
+		body.shape_owner_add_shape(oid, bsh)
+		owners.append(oid)
+		panel["merged_owner_ids"] = owners
+		panel["collider_dirty"] = false
+		return
+
+	# General path (openings or damaged craters): Greedy 2D Maximal-Rectangle merging!
+	var cell_w: float = float(panel["cell_w"])
+	var cell_h: float = float(panel["cell_h"])
+	var rects: Array[Rect2i] = _compute_greedy_merged_rects(panel)
+	for rect in rects:
+		var rw: float = float(rect.size.x) * cell_w
+		var rh: float = float(rect.size.y) * cell_h
+		var cx: float = (float(rect.position.x) + float(rect.size.x) * 0.5) * cell_w
+		var cy: float = (float(rect.position.y) + float(rect.size.y) * 0.5) * cell_h
+		var bsh := BoxShape3D.new()
+		bsh.size = Vector3(rw, rh, thickness)
+		var oid: int = body.create_shape_owner(body)
+		body.shape_owner_set_transform(oid, Transform3D(Basis.IDENTITY, Vector3(cx, cy, 0.0)))
+		body.shape_owner_add_shape(oid, bsh)
+		owners.append(oid)
+
+	panel["merged_owner_ids"] = owners
+	panel["collider_dirty"] = false
+
+
+func _compute_greedy_merged_rects(panel: Dictionary) -> Array[Rect2i]:
+	var cols: int = int(panel["cols"])
+	var rows: int = int(panel["rows"])
+	var grid_to_cell: PackedInt32Array = panel["grid_to_cell"]
+	var cell_alive: PackedByteArray = panel["cell_alive"]
+
+	var visited := PackedByteArray()
+	visited.resize(cols * rows)
+	visited.fill(0)
+
+	var rects: Array[Rect2i] = []
+	for r in range(rows):
+		var row_off: int = r * cols
+		for c in range(cols):
+			var idx: int = row_off + c
+			if visited[idx] == 1:
+				continue
+			var cidx: int = grid_to_cell[idx]
+			if cidx < 0 or cell_alive[cidx] == 0:
+				continue
+
+			# Expand contiguous horizontal run along row r
+			var w: int = 1
+			while (c + w) < cols:
+				var nidx: int = row_off + (c + w)
+				if visited[nidx] == 1:
+					break
+				var ncidx: int = grid_to_cell[nidx]
+				if ncidx < 0 or cell_alive[ncidx] == 0:
+					break
+				w += 1
+
+			# Expand contiguous vertical strip of width w
+			var h: int = 1
+			while (r + h) < rows:
+				var next_off: int = (r + h) * cols
+				var can_extend: bool = true
+				for cc in range(c, c + w):
+					var nidx: int = next_off + cc
+					if visited[nidx] == 1:
+						can_extend = false
+						break
+					var ncidx: int = grid_to_cell[nidx]
+					if ncidx < 0 or cell_alive[ncidx] == 0:
+						can_extend = false
+						break
+				if not can_extend:
+					break
+				h += 1
+
+			# Mark merged rectangle cells visited
+			for rr in range(r, r + h):
+				var ro: int = rr * cols
+				for cc in range(c, c + w):
+					visited[ro + cc] = 1
+
+			rects.append(Rect2i(c, r, w, h))
+	return rects
 
 
 # ---------------------------------------------------------------------------
 # Internal Cell Damage, Structural BFS Collapse & Prop Shatter
 # ---------------------------------------------------------------------------
-func _resolve_cell_index(panel: Dictionary, body: StaticBody3D, shape_idx: int, hit_pos: Vector3) -> int:
-	if body != null and shape_idx >= 0:
-		var oid: int = body.shape_find_owner(shape_idx)
-		var owner_to_cell: Dictionary = panel["owner_to_cell"]
-		if owner_to_cell.has(oid):
-			return int(owner_to_cell[oid])
-
-	# Fallback: transform hit_pos into panel-local coordinates and locate nearest alive cell
-	var local_hit: Vector3 = (panel["inv_basis"] as Basis) * (hit_pos - (panel["origin"] as Vector3))
+func _resolve_cell_index(panel: Dictionary, hit_pos: Vector3, hit_dir: Vector3 = Vector3.ZERO) -> int:
+	# Compute exact (col, row) mathematically in panel-local coordinates from ray hit point
+	var probe_pos: Vector3 = hit_pos
+	if hit_dir.length_squared() > 0.0001:
+		probe_pos = hit_pos + hit_dir.normalized() * 0.015
+	var local_hit: Vector3 = (panel["inv_basis"] as Basis) * (probe_pos - (panel["origin"] as Vector3))
 	var cols: int = int(panel["cols"])
 	var rows: int = int(panel["rows"])
 	var c: int = clampi(int(floor(local_hit.x / float(panel["cell_w"]))), 0, cols - 1)
@@ -1171,10 +1398,8 @@ func _destroy_panel_cell(
 	var mm: MultiMesh = panel["mm"]
 	mm.set_instance_transform(cell_idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0)))
 
-	# Disable Jolt shape owner so bullets/players/bots/debris pass cleanly through the breach!
-	var body: StaticBody3D = panel["body"]
-	var oid: int = (panel["cell_owner_ids"] as PackedInt32Array)[cell_idx]
-	body.shape_owner_set_disabled(oid, true)
+	# Schedule debounced greedy 2D merged collider rebuild (at most once per frame per damaged panel!)
+	_mark_panel_collider_dirty(panel)
 
 	if spawn_chunk:
 		var wpos: Vector3 = (panel["cell_world_pos"] as Array[Vector3])[cell_idx]
@@ -1286,7 +1511,8 @@ func _check_panel_structural_support(
 		return 0
 
 	var collapse_center: Vector3 = center_acc / float(unsupported.size())
-	var stride: int = maxi(1, int(ceil(float(unsupported.size()) / 12.0)))
+	var stride: int = maxi(1, int(ceil(float(unsupported.size()) / 6.0)))
+	var safe_att_id: int = _obj_id(attacker_node)
 	for k in range(unsupported.size()):
 		var cidx: int = unsupported[k]
 		var wpos: Vector3 = cell_wpos_arr[cidx]
@@ -1297,10 +1523,10 @@ func _check_panel_structural_support(
 			"cell_idx": cidx,
 			"delay": delay,
 			"spawn_chunk": (k % stride == 0),
-			"chunk_scale": 1.15 if stride == 1 else clampf(1.25 + float(stride - 1) * 0.25, 1.3, 2.0),
+			"chunk_scale": 1.15 if stride == 1 else clampf(1.25 + float(stride - 1) * 0.14, 1.3, 1.8),
 			"attacker_id": attacker_id,
 			"attacker_name": attacker_name,
-			"attacker_node": attacker_node,
+			"attacker_obj_id": safe_att_id,
 		})
 
 	_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node)
@@ -1335,9 +1561,9 @@ func _check_attached_props_support(
 			if ci >= 0 and ci < cell_alive.size() and cell_alive[ci] == 1:
 				alive_ring += 1
 		if float(alive_ring) / float(ring_cells.size()) < 0.45:
-			var body: StaticBody3D = prop["body"]
-			var bpos: Vector3 = body.global_position if is_instance_valid(body) else (panel["center"] as Vector3)
-			_damage_prop(prop, float(prop["hp"]) + 10.0, bpos, Vector3(0.0, -0.4, 0.0), attacker_id, attacker_name, attacker_node)
+			var body: StaticBody3D = _safe_staticbody(prop.get("body", null))
+			var bpos: Vector3 = body.global_position if body != null else (panel["center"] as Vector3)
+			_damage_prop(prop, float(prop["hp"]) + 10.0, bpos, Vector3(0.0, -0.4, 0.0), attacker_id, attacker_name, attacker_node, 1)
 
 
 func _process_pending_collapses(delta: float) -> void:
@@ -1357,7 +1583,7 @@ func _process_pending_collapses(delta: float) -> void:
 				var vel := Vector3(_rng.randf_range(-1.6, 1.6), -1.8, _rng.randf_range(-1.6, 1.6))
 				last_att_id = str(item["attacker_id"])
 				last_att_name = str(item["attacker_name"])
-				last_att_node = item["attacker_node"] as Node3D
+				last_att_node = _safe_node3d_from_id(int(item.get("attacker_obj_id", 0)))
 				_destroy_panel_cell(
 					panel,
 					cidx,
@@ -1382,7 +1608,8 @@ func _damage_prop(
 	hit_dir: Vector3,
 	attacker_id: String,
 	attacker_name: String,
-	attacker_node: Node3D
+	attacker_node: Variant,
+	max_chunks: int = 2
 ) -> Dictionary:
 	if not bool(prop["alive"]):
 		return {"hit": false, "destroyed": 0}
@@ -1397,20 +1624,21 @@ func _damage_prop(
 	if float(prop["hp"]) <= 0.0:
 		prop["alive"] = false
 		_destroyed_block_count += 1
-		var body: StaticBody3D = prop["body"]
-		var visual: Node3D = prop["visual"]
-		var base_pos: Vector3 = body.global_position
-		body.collision_layer = 0
-		if is_instance_valid(visual):
+		var body: StaticBody3D = _safe_staticbody(prop.get("body", null))
+		var visual: Node3D = _safe_node3d(prop.get("visual", null))
+		var base_pos: Vector3 = body.global_position if body != null else hit_pos
+		if body != null:
+			body.collision_layer = 0
+		if visual != null:
 			visual.visible = false
-		# Shatter into 3-4 jagged heavy rubble chunks!
 		var csize: Vector3 = prop["chunk_size"]
 		var total_mass: float = float(prop["mass"])
-		for k in range(3):
+		var safe_att: Node3D = _safe_node3d(attacker_node)
+		for k in range(maxi(0, max_chunks)):
 			var off := Vector3(_rng.randf_range(-0.35, 0.35), _rng.randf_range(0.1, 0.65), _rng.randf_range(-0.35, 0.35))
 			var v := (hit_dir.normalized() + Vector3(_rng.randf_range(-0.5, 0.5), 0.45, _rng.randf_range(-0.5, 0.5))).normalized() * _rng.randf_range(4.0, 10.5)
 			var ang := Vector3(_rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0))
-			spawn_debris_chunk(base_pos + off, csize * _rng.randf_range(0.65, 0.95), str(prop["material_key"]), total_mass * 0.4, v, ang, attacker_id, attacker_name, attacker_node)
+			spawn_debris_chunk(base_pos + off, csize * _rng.randf_range(0.65, 0.95), str(prop["material_key"]), total_mass * 0.45, v, ang, attacker_id, attacker_name, safe_att)
 		if ge != null:
 			ge.blocks_destroyed.emit(building_id, 1, base_pos, surface_tag)
 			ge.sfx_requested.emit("brick_crumble", base_pos, 0.0, _rng.randf_range(0.82, 1.05))
@@ -1420,7 +1648,7 @@ func _damage_prop(
 
 
 # ---------------------------------------------------------------------------
-# Tier 2 — Heavy Jolt RigidBody3D Debris Chunks with Kinetic Crush Damage
+# Tier 2 — Heavy Jolt RigidBody3D Debris Chunks with Deferred Kinetic Crush Damage
 # ---------------------------------------------------------------------------
 func spawn_debris_chunk(
 	world_pos: Vector3,
@@ -1431,10 +1659,10 @@ func spawn_debris_chunk(
 	ang_vel: Vector3,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	attacker_node: Node3D = null
+	attacker_node: Variant = null
 ) -> RigidBody3D:
-	# Enforce hard cap for silky 60-120 FPS by retiring oldest settled debris first
-	while _active_debris.size() >= MAX_ACTIVE_DEBRIS:
+	# Enforce aggressive hard cap (48 High / 32 Perf) by retiring oldest settled debris first
+	while _active_debris.size() >= _max_active_debris:
 		_retire_oldest_debris()
 
 	var variant: int = _rng.randi_range(0, _chunk_meshes.size() - 1)
@@ -1444,8 +1672,8 @@ func spawn_debris_chunk(
 	rb.collision_mask = GameConfigScript.LAYER_WORLD | GameConfigScript.LAYER_DESTRUCTIBLE | GameConfigScript.LAYER_DEBRIS | GameConfigScript.LAYER_PLAYER | GameConfigScript.LAYER_BOT
 	rb.mass = clampf(mass, 4.0, 260.0)
 	rb.gravity_scale = 1.0
-	rb.linear_damp = 0.08
-	rb.angular_damp = 0.14
+	rb.linear_damp = 0.10
+	rb.angular_damp = 0.18
 	rb.contact_monitor = true
 	rb.max_contacts_reported = 4
 	rb.can_sleep = true
@@ -1481,25 +1709,34 @@ func spawn_debris_chunk(
 		"mesh_node": mi,
 		"base_scale": scale_vec,
 		"age": 0.0,
-		"lifetime": DEBRIS_LIFETIME + _rng.randf_range(-2.0, 2.5),
+		"lifetime": DEBRIS_LIFETIME + _rng.randf_range(-1.2, 1.5),
+		"settle_time": 0.0,
+		"settled": false,
 		"spawn_y": world_pos.y,
 		"mass": rb.mass,
 		"prev_velocity": velocity,
 		"attacker_id": attacker_id,
 		"attacker_name": attacker_name,
-		"attacker_node": attacker_node,
+		"attacker_obj_id": _obj_id(attacker_node),
+		"body_entered_cb": null,
 	}
+	var cb := _on_debris_body_entered.bind(entry)
+	entry["body_entered_cb"] = cb
 	_active_debris.append(entry)
 
-	rb.body_entered.connect(_on_debris_body_entered.bind(entry))
+	rb.body_entered.connect(cb)
 	return rb
 
 
-func _on_debris_body_entered(other: Node, entry: Dictionary) -> void:
-	if other == null or not is_instance_valid(other):
+func _on_debris_body_entered(other: Variant, entry: Dictionary) -> void:
+	# NEVER mutate physics state, add/free nodes, or call take_damage synchronously inside Jolt contact flush!
+	# Always use Variant + is_instance_valid() BEFORE any class check (Release-template Object::is_class safety!).
+	if bool(entry.get("settled", false)):
 		return
-	var rb: RigidBody3D = entry["body"]
-	if not is_instance_valid(rb):
+	if not is_instance_valid(other):
+		return
+	var rb: RigidBody3D = _safe_rigidbody(entry.get("body", null))
+	if rb == null:
 		return
 
 	var victim: Node3D = _resolve_crush_victim(other)
@@ -1534,21 +1771,44 @@ func _on_debris_body_entered(other: Node, entry: Dictionary) -> void:
 	var impulse: Vector3 = best_rel.normalized() * clampf(mass * speed * 0.05, 3.0, 14.0)
 	var att_id: String = str(entry["attacker_id"])
 	var att_name: String = str(entry["attacker_name"])
-	var att_node: Node3D = entry["attacker_node"] as Node3D
+	var att_obj_id: int = int(entry.get("attacker_obj_id", 0))
+
+	# Pass plain int ObjectIDs so deferred dispatch can NEVER dereference a freed Object* in Release builds!
+	call_deferred("_apply_deferred_debris_crush", vid, rb.get_instance_id(), dmg, contact_pos, impulse, att_id, att_name, att_obj_id)
+
+
+func _apply_deferred_debris_crush(
+	victim_id: int,
+	rb_id: int,
+	dmg: float,
+	contact_pos: Vector3,
+	impulse: Vector3,
+	att_id: String,
+	att_name: String,
+	att_obj_id: int
+) -> void:
+	var victim: Node3D = _safe_node3d_from_id(victim_id)
+	if victim == null:
+		return
+	var safe_rb: RigidBody3D = _safe_rigidbody_from_id(rb_id)
+	var safe_att: Node3D = _safe_node3d_from_id(att_obj_id)
 
 	if victim.has_method("take_damage"):
 		victim.call("take_damage", dmg, "debris", att_id, att_name, contact_pos, impulse, false)
 
 	var ge := _events()
 	if ge != null:
-		ge.debris_crush_impact.emit(victim, rb, dmg, contact_pos, att_node)
+		ge.debris_crush_impact.emit(victim, safe_rb, dmg, contact_pos, safe_att)
 		ge.sfx_requested.emit("debris_crush", contact_pos, 1.0, _rng.randf_range(0.84, 1.08))
 
 
-func _resolve_crush_victim(node: Node) -> Node3D:
+func _resolve_crush_victim(raw_node: Variant) -> Node3D:
+	if not is_instance_valid(raw_node) or not (raw_node is Node):
+		return null
+	var node := raw_node as Node
 	if node.has_meta("bot_owner"):
 		var owner_node: Variant = node.get_meta("bot_owner")
-		if owner_node is Node3D and is_instance_valid(owner_node):
+		if is_instance_valid(owner_node) and owner_node is Node3D:
 			return owner_node as Node3D
 	if node is Node3D and (node.is_in_group("combatants") or node.is_in_group("player") or node.is_in_group("bots") or node.has_method("take_damage")):
 		return node as Node3D
@@ -1559,26 +1819,42 @@ func _process_active_debris(delta: float) -> void:
 	var i: int = _active_debris.size() - 1
 	while i >= 0:
 		var entry: Dictionary = _active_debris[i]
-		var rb: RigidBody3D = entry["body"]
-		if not is_instance_valid(rb):
+		var rb: RigidBody3D = _safe_rigidbody(entry.get("body", null))
+		if rb == null:
 			_active_debris.remove_at(i)
 			i -= 1
 			continue
 
 		var age: float = float(entry["age"]) + delta
 		entry["age"] = age
-		entry["prev_velocity"] = rb.linear_velocity
 		var life: float = float(entry["lifetime"])
 
-		# Cleanly shrink & fade out during final 1.2s
-		if age >= life - 1.2:
-			var t: float = clampf((life - age) / 1.2, 0.01, 1.0)
-			var mi: MeshInstance3D = entry["mesh_node"]
-			if is_instance_valid(mi):
+		# Auto-sleep & freeze settled rubble chunks (speed < 0.25 m/s for 1.5s) to zero out Jolt solver cost!
+		if not bool(entry["settled"]):
+			var lv: Vector3 = rb.linear_velocity
+			entry["prev_velocity"] = lv
+			if lv.length_squared() < DEBRIS_SETTLE_SPEED_SQ and rb.angular_velocity.length_squared() < 0.25:
+				var st: float = float(entry["settle_time"]) + delta
+				entry["settle_time"] = st
+				if st >= DEBRIS_SETTLE_TIME:
+					entry["settled"] = true
+					rb.contact_monitor = false
+					rb.max_contacts_reported = 0
+					rb.linear_velocity = Vector3.ZERO
+					rb.angular_velocity = Vector3.ZERO
+					rb.freeze = true
+			else:
+				entry["settle_time"] = 0.0
+
+		# Cleanly shrink & fade out during final 1.0s
+		if age >= life - 1.0:
+			var t: float = clampf((life - age) / 1.0, 0.01, 1.0)
+			var mi: MeshInstance3D = _safe_mesh_instance(entry.get("mesh_node", null))
+			if mi != null:
 				mi.scale = (entry["base_scale"] as Vector3) * t
 
 		if age >= life or rb.global_position.y < -25.0:
-			rb.queue_free()
+			_dispose_debris_entry(entry)
 			_active_debris.remove_at(i)
 		i -= 1
 
@@ -1586,17 +1862,22 @@ func _process_active_debris(delta: float) -> void:
 func _retire_oldest_debris() -> void:
 	if _active_debris.is_empty():
 		return
-	# Prefer retiring an older settled/slow chunk so fast midair crush chunks stay alive
+	# Prefer retiring an older settled/frozen chunk first so live falling crush chunks stay active
 	var best_idx: int = 0
-	for i in range(mini(16, _active_debris.size())):
-		var rb: RigidBody3D = _active_debris[i]["body"]
-		if is_instance_valid(rb) and rb.linear_velocity.length_squared() < 1.2:
+	var found_settled: bool = false
+	for i in range(mini(20, _active_debris.size())):
+		if bool(_active_debris[i].get("settled", false)):
 			best_idx = i
+			found_settled = true
 			break
+	if not found_settled:
+		for i in range(mini(16, _active_debris.size())):
+			var rb: RigidBody3D = _safe_rigidbody(_active_debris[i].get("body", null))
+			if rb != null and rb.linear_velocity.length_squared() < 1.2:
+				best_idx = i
+				break
 	var victim_entry: Dictionary = _active_debris[best_idx]
-	var vrb: RigidBody3D = victim_entry["body"]
-	if is_instance_valid(vrb):
-		vrb.queue_free()
+	_dispose_debris_entry(victim_entry)
 	_active_debris.remove_at(best_idx)
 
 
@@ -1619,26 +1900,31 @@ func get_panel_count() -> int:
 	return _panels.size()
 
 
+func get_static_shape_count() -> int:
+	var count: int = 0
+	for panel in _panels:
+		count += (panel["merged_owner_ids"] as PackedInt32Array).size()
+	return count
+
+
 func reset() -> void:
 	_pending_collapses.clear()
+	_dirty_collider_panels.clear()
+	_collider_flush_queued = false
 	_victim_crush_times.clear()
 
-	# Clear all active dynamic debris
+	# Clear all active dynamic debris safely (disconnecting signals before queue_free!)
 	for entry in _active_debris:
-		var rb: RigidBody3D = entry["body"]
-		if is_instance_valid(rb):
-			rb.queue_free()
+		_dispose_debris_entry(entry)
 	_active_debris.clear()
 
-	# Restore every fine-grained panel block & Jolt collision shape owner
+	# Restore every damaged fine-grained panel block & rebuild its intact merged Jolt collider
 	for panel in _panels:
 		var mm: MultiMesh = panel["mm"]
-		var body: StaticBody3D = panel["body"]
 		var cell_alive: PackedByteArray = panel["cell_alive"]
 		var cell_hp: PackedFloat32Array = panel["cell_hp"]
 		var cell_local_pos: Array[Vector3] = panel["cell_local_pos"]
 		var cell_base_colors: Array[Color] = panel["cell_base_colors"]
-		var cell_owner_ids: PackedInt32Array = panel["cell_owner_ids"]
 		var max_hp: float = float(panel["max_hp"])
 
 		for i in range(cell_alive.size()):
@@ -1646,20 +1932,23 @@ func reset() -> void:
 			cell_hp[i] = max_hp
 			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, cell_local_pos[i]))
 			mm.set_instance_color(i, cell_base_colors[i])
-			body.shape_owner_set_disabled(cell_owner_ids[i], false)
 
+		var needs_rebuild: bool = bool(panel.get("was_damaged", false)) or (int(panel["alive_count"]) != int(panel["total_count"]))
 		panel["alive_count"] = int(panel["total_count"])
+		panel["was_damaged"] = false
+		if needs_rebuild:
+			_rebuild_panel_collider(panel)
 
 	# Restore all destructible props
 	for pid_key in _props.keys():
 		var prop: Dictionary = _props[pid_key]
 		prop["alive"] = true
 		prop["hp"] = float(prop["max_hp"])
-		var body: StaticBody3D = prop["body"]
-		var visual: Node3D = prop["visual"]
-		if is_instance_valid(body):
+		var body: StaticBody3D = _safe_staticbody(prop.get("body", null))
+		var visual: Node3D = _safe_node3d(prop.get("visual", null))
+		if body != null:
 			body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
-		if is_instance_valid(visual):
+		if visual != null:
 			visual.visible = true
 
 	_destroyed_block_count = 0

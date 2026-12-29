@@ -1,6 +1,6 @@
 # USTC 校园战境 — USTC Campus Combat
 
-一款基于 **Godot 4.8-stable (Forward+ Vulkan 渲染 + 内置 Jolt Physics 物理引擎)** 打造的 **Windows 原生 3D 校园可破坏战术射击桌面软件**，以 1:1 真实地理尺度与实景考据复原 **中国科学技术大学东区（合肥市包河区金寨路96号）郭沫若广场核心区**。
+一款基于 **Godot 4.8-stable (Forward+ Direct3D 12 渲染 + 内置 Jolt Physics 物理引擎)** 打造的 **Windows 原生 3D 校园可破坏战术射击桌面软件**，以 1:1 真实地理尺度与实景考据复原 **中国科学技术大学东区（合肥市包河区金寨路96号）郭沫若广场核心区**。
 
 > 早期浏览器原型已完整保留在 Git 标签 `v0.1-web-prototype` 中。
 
@@ -14,8 +14,8 @@
 
 ### 方式 2：通过命令行启动或重新打包
 ```powershell
-# 使用 RTX / Vulkan Forward+ 渲染运行开发版
-.\tools\godot\Godot_v4.8-stable_win64_console.exe --path . --rendering-driver vulkan --rendering-method forward_plus
+# 使用默认 Forward+ Direct3D 12 渲染运行开发版
+.\tools\godot\Godot_v4.8-stable_win64_console.exe --path .
 
 # 一键导出独立 Windows x86_64 桌面可执行文件
 .\tools\godot\Godot_v4.8-stable_win64_console.exe --headless --path . --export-release "Windows Desktop" build/USTC_Campus_Combat.exe

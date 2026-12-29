@@ -2,8 +2,20 @@ class_name StraightBombProjectile
 extends Node3D
 ## Zero-drop straight-line Demolition Bomb warhead shared by Player (Q Skill) and AI Bots.
 ## Uses swept PhysicsRayQueryParameters3D every physics tick so it never tunnels through thin masonry.
+## Hardened for 60s+ intense combat stability: shared cached GPU materials/meshes, strict concurrent
+## cap (MAX_CONCURRENT_BOMBS = 10), zero SceneTreeTimer closures, and full is_instance_valid guards.
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
+const MAX_CONCURRENT_BOMBS: int = 10
+
+# Shared cached visual resources (eliminates Vulkan shader/material/mesh churn during 7-bot combat!)
+static var _active_bombs: Array = []
+static var _shared_cone_mesh: CylinderMesh = null
+static var _shared_cone_mat: StandardMaterial3D = null
+static var _shared_fallback_mesh: CylinderMesh = null
+static var _shared_fallback_mat: StandardMaterial3D = null
+static var _shared_trail_pmat: ParticleProcessMaterial = null
+static var _shared_spark_mesh: SphereMesh = null
 
 var speed: float = float(_GameConfig.BOMB_SKILL.get("speed", 38.0))
 var gravity: float = float(_GameConfig.BOMB_SKILL.get("gravity", 0.0)) # Strictly 0.0 = straight line!
@@ -24,24 +36,96 @@ var exclude_rids: Array[RID] = []
 
 var _elapsed: float = 0.0
 var _detonated: bool = false
+var _post_detonate_timer: float = -1.0
 var _warhead_pivot: Node3D = null
+var _thruster_cone: MeshInstance3D = null
 var _thruster_light: OmniLight3D = null
 var _trail_particles: GPUParticles3D = null
 
 
+static func _prune_active_bombs() -> void:
+	var kept: Array = []
+	for b in _active_bombs:
+		if is_instance_valid(b) and b is Node and not (b as Node).is_queued_for_deletion():
+			kept.append(b)
+	_active_bombs = kept
+
+
+static func _ensure_shared_visuals() -> void:
+	if _shared_cone_mesh == null:
+		_shared_cone_mesh = CylinderMesh.new()
+		_shared_cone_mesh.top_radius = 0.075
+		_shared_cone_mesh.bottom_radius = 0.012
+		_shared_cone_mesh.height = 0.42
+		_shared_cone_mesh.radial_segments = 10
+	if _shared_cone_mat == null:
+		_shared_cone_mat = StandardMaterial3D.new()
+		_shared_cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shared_cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_shared_cone_mat.albedo_color = Color(1.0, 0.58, 0.18, 0.92)
+		_shared_cone_mat.emission_enabled = true
+		_shared_cone_mat.emission = Color(1.0, 0.42, 0.10)
+		_shared_cone_mat.emission_energy_multiplier = 4.2
+	if _shared_fallback_mesh == null:
+		_shared_fallback_mesh = CylinderMesh.new()
+		_shared_fallback_mesh.top_radius = 0.045
+		_shared_fallback_mesh.bottom_radius = 0.085
+		_shared_fallback_mesh.height = 0.34
+	if _shared_fallback_mat == null:
+		_shared_fallback_mat = StandardMaterial3D.new()
+		_shared_fallback_mat.albedo_color = Color(0.24, 0.26, 0.29)
+		_shared_fallback_mat.metallic = 0.7
+		_shared_fallback_mat.roughness = 0.35
+	if _shared_trail_pmat == null:
+		_shared_trail_pmat = ParticleProcessMaterial.new()
+		_shared_trail_pmat.direction = Vector3(0.0, 0.0, 1.0)
+		_shared_trail_pmat.spread = 18.0
+		_shared_trail_pmat.initial_velocity_min = 3.0
+		_shared_trail_pmat.initial_velocity_max = 7.5
+		_shared_trail_pmat.gravity = Vector3(0.0, -3.5, 0.0)
+		_shared_trail_pmat.scale_min = 0.035
+		_shared_trail_pmat.scale_max = 0.090
+		_shared_trail_pmat.color = Color(1.0, 0.62, 0.22, 0.95)
+	if _shared_spark_mesh == null:
+		_shared_spark_mesh = SphereMesh.new()
+		_shared_spark_mesh.radius = 0.5
+		_shared_spark_mesh.height = 1.0
+		_shared_spark_mesh.radial_segments = 6
+		_shared_spark_mesh.rings = 4
+		var spark_mat := StandardMaterial3D.new()
+		spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		spark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		spark_mat.albedo_color = Color(1.0, 0.7, 0.25)
+		spark_mat.emission_enabled = true
+		spark_mat.emission = Color(1.0, 0.5, 0.14)
+		spark_mat.emission_energy_multiplier = 3.5
+		_shared_spark_mesh.material = spark_mat
+
+
 ## Public static spawner usable by BOTH Player SkillManager and AI BotManager/BotAgent.
 static func spawn_straight_bomb(
-	world_parent: Node,
+	world_parent: Variant,
 	origin: Vector3,
 	dir: Vector3,
 	p_owner_id: String,
 	p_owner_name: String,
 	p_team: String = "blue",
 	p_exclude_rids: Array = [],
-	p_owner_node: Node3D = null
+	p_owner_node: Variant = null
 ) -> Node3D:
-	if world_parent == null:
+	if not is_instance_valid(world_parent) or not (world_parent is Node):
 		return null
+	var parent_node := world_parent as Node
+
+	_prune_active_bombs()
+	while _active_bombs.size() >= MAX_CONCURRENT_BOMBS:
+		var raw_oldest: Variant = _active_bombs.pop_front()
+		if is_instance_valid(raw_oldest) and raw_oldest is Node:
+			var oldest := raw_oldest as Node
+			if not oldest.is_queued_for_deletion():
+				oldest.queue_free()
+
 	var proj_script := load("res://scripts/player/straight_bomb_projectile.gd") as GDScript
 	if proj_script == null:
 		return null
@@ -50,19 +134,21 @@ static func spawn_straight_bomb(
 	proj.set("owner_id", p_owner_id)
 	proj.set("owner_name", p_owner_name)
 	proj.set("team", p_team)
-	proj.set("owner_node", p_owner_node)
+	var valid_owner: Node3D = (p_owner_node as Node3D) if (is_instance_valid(p_owner_node) and p_owner_node is Node3D) else null
+	proj.set("owner_node", valid_owner)
 	var clean_dir: Vector3 = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
 	proj.set("direction", clean_dir)
 	var rids: Array[RID] = []
 	for r in p_exclude_rids:
-		if r is RID:
+		if r is RID and (r as RID).is_valid():
 			rids.append(r)
 	proj.set("exclude_rids", rids)
 
-	world_parent.add_child(proj)
+	parent_node.add_child(proj)
 	proj.global_position = origin
 	proj.call("_orient_along", clean_dir)
 	proj.set("velocity", clean_dir * float(proj.get("speed")))
+	_active_bombs.append(proj)
 	return proj
 
 
@@ -75,9 +161,10 @@ func _assets() -> Node:
 
 
 func _ready() -> void:
-	if owner_node == null and get_tree() != null:
+	if (not is_instance_valid(owner_node)) and get_tree() != null:
+		owner_node = null
 		for actor in get_tree().get_nodes_in_group("combatants"):
-			if actor is Node3D and str(actor.get("actor_id")) == owner_id:
+			if is_instance_valid(actor) and actor is Node3D and str(actor.get("actor_id")) == owner_id:
 				owner_node = actor as Node3D
 				break
 	if velocity.length_squared() < 0.001:
@@ -85,12 +172,17 @@ func _ready() -> void:
 	_build_visuals()
 
 
+func _exit_tree() -> void:
+	_active_bombs.erase(self)
+
+
 func _build_visuals() -> void:
+	_ensure_shared_visuals()
+
 	_warhead_pivot = Node3D.new()
 	_warhead_pivot.name = "WarheadPivot"
 	add_child(_warhead_pivot)
 
-	# Real 3D demolition charge warhead GLB scaled cleanly & nose-aligned along -Z
 	var assets := _assets()
 	var warhead: Node3D = null
 	if assets != null and assets.has_method("instantiate_scene"):
@@ -105,86 +197,41 @@ func _build_visuals() -> void:
 		_warhead_pivot.add_child(warhead)
 	else:
 		var fallback := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.045
-		cyl.bottom_radius = 0.085
-		cyl.height = 0.34
-		fallback.mesh = cyl
+		fallback.mesh = _shared_fallback_mesh
 		fallback.rotation.x = PI * 0.5
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.24, 0.26, 0.29)
-		mat.metallic = 0.7
-		mat.roughness = 0.35
-		fallback.material_override = mat
+		fallback.material_override = _shared_fallback_mat
 		_warhead_pivot.add_child(fallback)
 
-	# Glowing amber/red rocket thruster cone at tail (+Z in local -Z forward frame)
-	var cone_mi := MeshInstance3D.new()
-	var cone_mesh := CylinderMesh.new()
-	cone_mesh.top_radius = 0.075
-	cone_mesh.bottom_radius = 0.012
-	cone_mesh.height = 0.42
-	cone_mesh.radial_segments = 12
-	cone_mi.mesh = cone_mesh
-	cone_mi.rotation.x = -PI * 0.5
-	cone_mi.position = Vector3(0.0, 0.0, 0.34)
-	cone_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var cone_mat := StandardMaterial3D.new()
-	cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	cone_mat.albedo_color = Color(1.0, 0.58, 0.18, 0.92)
-	cone_mat.emission_enabled = true
-	cone_mat.emission = Color(1.0, 0.42, 0.10)
-	cone_mat.emission_energy_multiplier = 4.2
-	cone_mi.material_override = cone_mat
-	add_child(cone_mi)
+	_thruster_cone = MeshInstance3D.new()
+	_thruster_cone.mesh = _shared_cone_mesh
+	_thruster_cone.rotation.x = -PI * 0.5
+	_thruster_cone.position = Vector3(0.0, 0.0, 0.34)
+	_thruster_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_thruster_cone.material_override = _shared_cone_mat
+	add_child(_thruster_cone)
 
-	# Dynamic warm OmniLight3D illuminating walls/corridors as the straight-line bomb streaks past
-	_thruster_light = OmniLight3D.new()
-	_thruster_light.light_color = Color(1.0, 0.55, 0.18)
-	_thruster_light.light_energy = 4.2
-	_thruster_light.omni_range = 8.5
-	_thruster_light.shadow_enabled = false
-	_thruster_light.position = Vector3(0.0, 0.0, 0.24)
-	add_child(_thruster_light)
+	# Keep dynamic lights bounded: only player rockets or first 3 concurrent rockets spawn an OmniLight3D!
+	if owner_id == "player" or _active_bombs.size() <= 3:
+		_thruster_light = OmniLight3D.new()
+		_thruster_light.light_color = Color(1.0, 0.55, 0.18)
+		_thruster_light.light_energy = 4.0
+		_thruster_light.omni_range = 8.0
+		_thruster_light.shadow_enabled = false
+		_thruster_light.position = Vector3(0.0, 0.0, 0.24)
+		add_child(_thruster_light)
 
-	# High-speed amber spark & smoke trail
 	_trail_particles = GPUParticles3D.new()
-	_trail_particles.amount = 36
-	_trail_particles.lifetime = 0.32
+	_trail_particles.amount = 24
+	_trail_particles.lifetime = 0.26
 	_trail_particles.local_coords = false
 	_trail_particles.position = Vector3(0.0, 0.0, 0.26)
-	var pmat := ParticleProcessMaterial.new()
-	pmat.direction = Vector3(0.0, 0.0, 1.0)
-	pmat.spread = 18.0
-	pmat.initial_velocity_min = 3.0
-	pmat.initial_velocity_max = 7.5
-	pmat.gravity = Vector3(0.0, -3.5, 0.0)
-	pmat.scale_min = 0.035
-	pmat.scale_max = 0.095
-	pmat.color = Color(1.0, 0.62, 0.22, 0.95)
-	_trail_particles.process_material = pmat
-
-	var spark_sphere := SphereMesh.new()
-	spark_sphere.radius = 0.5
-	spark_sphere.height = 1.0
-	spark_sphere.radial_segments = 6
-	spark_sphere.rings = 4
-	var spark_mat := StandardMaterial3D.new()
-	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	spark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	spark_mat.albedo_color = Color(1.0, 0.7, 0.25)
-	spark_mat.emission_enabled = true
-	spark_mat.emission = Color(1.0, 0.5, 0.14)
-	spark_mat.emission_energy_multiplier = 3.5
-	spark_sphere.material = spark_mat
-	_trail_particles.draw_pass_1 = spark_sphere
+	_trail_particles.process_material = _shared_trail_pmat
+	_trail_particles.draw_pass_1 = _shared_spark_mesh
 	add_child(_trail_particles)
 
 
 func _orient_along(dir: Vector3) -> void:
-	if dir.length_squared() < 0.0001:
+	if dir.length_squared() < 0.0001 or not is_inside_tree():
 		return
 	var up_ref := Vector3.UP
 	if absf(dir.normalized().dot(Vector3.UP)) > 0.98:
@@ -193,14 +240,22 @@ func _orient_along(dir: Vector3) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if not is_inside_tree():
+		return
+
+	# Clean post-detonation trail fade without SceneTreeTimer closure leaks!
 	if _detonated:
+		if _post_detonate_timer > 0.0:
+			_post_detonate_timer -= delta
+			if _post_detonate_timer <= 0.0:
+				queue_free()
 		return
 
 	_elapsed += delta
-	if _warhead_pivot != null:
+	if _warhead_pivot != null and is_instance_valid(_warhead_pivot):
 		_warhead_pivot.rotation.z += delta * 10.5
-	if _thruster_light != null:
-		_thruster_light.light_energy = 3.8 + sin(_elapsed * 48.0) * 0.75
+	if _thruster_light != null and is_instance_valid(_thruster_light):
+		_thruster_light.light_energy = 3.6 + sin(_elapsed * 48.0) * 0.65
 
 	# Pure straight-line flight: gravity stays 0.0!
 	if absf(gravity) > 0.0001:
@@ -210,8 +265,14 @@ func _physics_process(delta: float) -> void:
 	var cur_pos: Vector3 = global_position
 	var next_pos: Vector3 = cur_pos + step
 
-	# Swept collision raycast prevents tunneling through thin destructible bricks/glass
-	var space_state := get_world_3d().direct_space_state
+	var world3d := get_world_3d()
+	if world3d == null or world3d.direct_space_state == null:
+		global_position = next_pos
+		if _elapsed >= max_lifetime:
+			queue_free()
+		return
+
+	var space_state := world3d.direct_space_state
 	var hit_mask: int = (
 		_GameConfig.LAYER_WORLD
 		| _GameConfig.LAYER_DESTRUCTIBLE
@@ -246,18 +307,18 @@ func detonate(det_pos: Vector3, det_normal: Vector3 = Vector3.UP) -> void:
 	_detonated = true
 
 	var nrm: Vector3 = det_normal.normalized() if det_normal.length_squared() > 0.001 else Vector3.UP
+	var safe_owner: Node3D = owner_node if is_instance_valid(owner_node) else null
 
-	# Emit global signals for VFXManager, DestructionSystem, AudioManager & CameraShake
 	var ev := _events()
 	if ev != null:
-		ev.emit_signal("bomb_detonated", det_pos, nrm, blast_radius, owner_node)
+		ev.emit_signal("bomb_detonated", det_pos, nrm, blast_radius, safe_owner)
 		ev.emit_signal(
 			"explosion_requested",
 			det_pos,
 			blast_radius,
 			structural_damage,
 			impulse_strength,
-			owner_node,
+			safe_owner,
 			"demolition_bomb"
 		)
 		ev.emit_signal("camera_shake_requested", 1.0, 0.52, det_pos)
@@ -270,30 +331,33 @@ func detonate(det_pos: Vector3, det_normal: Vector3 = Vector3.UP) -> void:
 
 	_apply_entity_blast_damage(det_pos)
 
-	# Hide warhead immediately and allow spark trail to fade cleanly
-	if _warhead_pivot != null:
-		_warhead_pivot.visible = false
-	if _thruster_light != null:
-		_thruster_light.visible = false
-	for child in get_children():
-		if child is MeshInstance3D:
-			(child as MeshInstance3D).visible = false
-	if _trail_particles != null:
+	# Immediately free heavy warhead mesh & OmniLight3D so lights never linger!
+	if _warhead_pivot != null and is_instance_valid(_warhead_pivot):
+		_warhead_pivot.queue_free()
+		_warhead_pivot = null
+	if _thruster_cone != null and is_instance_valid(_thruster_cone):
+		_thruster_cone.queue_free()
+		_thruster_cone = null
+	if _thruster_light != null and is_instance_valid(_thruster_light):
+		_thruster_light.queue_free()
+		_thruster_light = null
+
+	if _trail_particles != null and is_instance_valid(_trail_particles):
 		_trail_particles.emitting = false
-		var timer := get_tree().create_timer(0.36)
-		timer.timeout.connect(queue_free)
+		_post_detonate_timer = 0.28
 	else:
 		queue_free()
 
 
 func _apply_entity_blast_damage(det_pos: Vector3) -> void:
-	if get_tree() == null:
+	if get_tree() == null or not is_inside_tree():
 		return
 	var ev := _events()
-	var space_state := get_world_3d().direct_space_state
+	var world3d := get_world_3d()
+	var space_state: PhysicsDirectSpaceState3D = world3d.direct_space_state if world3d != null else null
 	var combatants := get_tree().get_nodes_in_group("combatants")
 	for node in combatants:
-		if not (node is Node3D):
+		if not is_instance_valid(node) or not (node is Node3D):
 			continue
 		var actor := node as Node3D
 		if actor.has_method("is_alive") and not bool(actor.call("is_alive")):
@@ -311,13 +375,11 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 		var target_team: String = str(actor.get("team"))
 		var is_self: bool = (target_id == owner_id)
 
-		# Skip friendly fire in team modes (allow self-damage with cap; allow all in FFA)
 		if not is_self and _is_friendly_team(team, target_team):
 			continue
 
 		var falloff: float = clampf(1.0 - (dist / blast_radius) * 0.80, 0.20, 1.0)
 
-		# Light cover attenuation if solid world slab completely blocks direct line
 		if dist > 1.2 and space_state != null:
 			var cover_q := PhysicsRayQueryParameters3D.create(
 				det_pos + Vector3(0.0, 0.15, 0.0),
@@ -351,7 +413,7 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 			false
 		)
 
-		if owner_id == "player" and not is_self and ev != null:
+		if owner_id == "player" and not is_self and ev != null and is_instance_valid(actor):
 			var killed: bool = was_alive and actor.has_method("is_alive") and not bool(actor.call("is_alive"))
 			ev.emit_signal("hit_marker_triggered", false, killed, final_dmg)
 			ev.emit_signal("sfx_requested", "kill_confirm" if killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)

@@ -5,6 +5,7 @@ extends Node
 ## Exclusively owned by godot-verifier inside scripts/qa/.
 
 const DEFAULT_OUTPUT_DIR: String = "C:/Users/13043/.gemini/antigravity/brain/b2c02323-20cb-48cd-ab43-c688a767f6a0/qa_screenshots"
+const StressAndAdsScript := preload("res://scripts/qa/stress_and_ads_qa.gd")
 
 var _main: Node = null
 var _output_dir: String = DEFAULT_OUTPUT_DIR
@@ -29,6 +30,14 @@ func run_qa(main_node: Node) -> void:
 	_main = main_node
 	_output_dir = _parse_output_dir()
 	DirAccess.make_dir_recursive_absolute(_output_dir)
+
+	# Delegate directly to StressAndAdsQA when --stress-ads is passed!
+	if _has_user_flag("--stress-ads"):
+		var runner := StressAndAdsScript.new()
+		runner.name = "StressAndAdsQA"
+		add_child(runner)
+		runner.call_deferred("run_stress_and_ads", main_node, _output_dir)
+		return
 
 	print("[QA] ============================================================")
 	print("[QA] Starting Native RTX 5060 Forward+ Vulkan QA Suite")
@@ -814,27 +823,27 @@ func _disconnect_telemetry_signals() -> void:
 		ge.weapon_fired.disconnect(_on_weapon_fired)
 
 
-func _on_bomb_launched(_origin: Vector3, _direction: Vector3, _shooter: Node3D) -> void:
+func _on_bomb_launched(_origin: Vector3, _direction: Vector3, _shooter: Variant) -> void:
 	_bombs_launched_count += 1
 
 
-func _on_bomb_detonated(pos: Vector3, _normal: Vector3, _radius: float, _shooter: Node3D) -> void:
+func _on_bomb_detonated(pos: Vector3, _normal: Vector3, _radius: float, _shooter: Variant) -> void:
 	_bombs_detonated_count += 1
 	_last_bomb_detonation_pos = pos
 
 
-func _on_debris_crush_impact(_victim: Node3D, _debris: RigidBody3D, damage: float, _impact_pos: Vector3, _attacker: Node3D) -> void:
+func _on_debris_crush_impact(_victim: Variant, _debris: Variant, damage: float, _impact_pos: Vector3, _attacker: Variant) -> void:
 	_debris_crush_count += 1
 	_debris_crush_max_dmg = maxf(_debris_crush_max_dmg, damage)
 
 
-func _on_tree_felled(tree_id: String, _base_pos: Vector3, _fall_dir: Vector3, _attacker: Node3D) -> void:
+func _on_tree_felled(tree_id: String, _base_pos: Vector3, _fall_dir: Vector3, _attacker: Variant) -> void:
 	_tree_felled_count += 1
 	_last_felled_tree_id = tree_id
 
 
-func _on_weapon_fired(shooter: Node3D, _weapon_id: String, _muzzle: Vector3, _hit: Vector3, _normal: Vector3, _surf: String) -> void:
-	if shooter != null and shooter.is_in_group("bots"):
+func _on_weapon_fired(shooter: Variant, _weapon_id: String, _muzzle: Vector3, _hit: Vector3, _normal: Vector3, _surf: String) -> void:
+	if is_instance_valid(shooter) and shooter is Node and (shooter as Node).is_in_group("bots"):
 		_weapon_fired_by_bots += 1
 
 
@@ -953,6 +962,16 @@ func _yaw_toward(from_pos: Vector3, to_pos: Vector3) -> float:
 	var dx: float = to_pos.x - from_pos.x
 	var dz: float = to_pos.z - from_pos.z
 	return atan2(-dx, -dz)
+
+
+func _has_user_flag(flag: String) -> bool:
+	for a in OS.get_cmdline_user_args():
+		if a == flag:
+			return true
+	for a in OS.get_cmdline_args():
+		if a == flag:
+			return true
+	return false
 
 
 func _parse_output_dir() -> String:

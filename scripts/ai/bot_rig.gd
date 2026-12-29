@@ -15,6 +15,21 @@ const TPS_HERO_SCALE: float = 1.12
 const SOLDIER_SCALE: float = 0.96
 const OVERHEAD_VISIBLE_DIST: float = 35.0
 const OVERHEAD_DAMAGED_DIST: float = 65.0
+const IK_MAX_DIST_SQ: float = 65.0 * 65.0
+const IK_HALF_RATE_DIST_SQ: float = 22.0 * 22.0
+
+# Shared caches across all BotRig instances (eliminates per-bot material/mesh/AnimationLibrary churn!)
+static var _shared_team_mats: Dictionary = {}
+static var _shared_loop_libs: Dictionary = {}
+static var _shared_hit_overlay_mat: StandardMaterial3D = null
+static var _shared_flash_mesh: SphereMesh = null
+static var _shared_flash_mat: StandardMaterial3D = null
+static var _shared_cable_mesh: CylinderMesh = null
+static var _shared_orb_mesh: SphereMesh = null
+static var _shared_cable_mats: Dictionary = {}
+static var _shared_hp_bg_mesh: QuadMesh = null
+static var _shared_hp_bg_mat: StandardMaterial3D = null
+static var _shared_hp_fill_mesh: QuadMesh = null
 
 var variant: String = "soldier"
 var team: String = "red"
@@ -44,6 +59,7 @@ var _current_anim: String = ""
 var _flinch_timer: float = 0.0
 var _landing_timer: float = 0.0
 var _hit_flash_timer: float = 0.0
+var _hit_overlay_active: bool = false
 var _aim_weight: float = 1.0
 
 var _is_dead: bool = false
@@ -51,8 +67,12 @@ var _death_progress: float = 0.0
 var _death_fall_dir: float = 1.0
 var _death_fall_side: float = 0.35
 
-var _team_armor_mats: Array[StandardMaterial3D] = []
-var _team_armor_base_colors: Array[Color] = []
+# Untyped Array prevents Release-mode Object::is_class on any freed mesh reference
+var _body_meshes: Array = []
+var _ik_active: bool = false
+var _ik_tick_counter: int = 0
+var _cached_cam_dist_sq: float = 100.0
+var _lod_check_timer: float = 0.0
 
 # Grapple cable visual (world-space top_level so coordinates never double-transform)
 var _grapple_cable: MeshInstance3D = null
@@ -79,8 +99,16 @@ func setup(p_variant: String, p_team: String, p_callsign: String) -> void:
 
 
 func _ready() -> void:
+	_ik_tick_counter = randi() % 2
+	_lod_check_timer = randf_range(0.0, 0.14)
 	if _rig_pivot == null:
 		_build_rig()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_skeleton):
+		_skeleton.clear_bones_global_pose_override()
+	_body_meshes.clear()
 
 
 func _build_rig() -> void:
@@ -88,8 +116,9 @@ func _build_rig() -> void:
 	for child in get_children():
 		child.queue_free()
 
-	_team_armor_mats.clear()
-	_team_armor_base_colors.clear()
+	_body_meshes.clear()
+	_hit_overlay_active = false
+	_ik_active = false
 	_skeleton = null
 	_anim_player = null
 	_head_bone_idx = -1
@@ -169,15 +198,19 @@ func _ensure_looping_clips() -> void:
 					break
 		if not needs_clone:
 			continue
-		# Duplicate library and animations so we never mutate shared PackedScene resources
-		var new_lib := orig_lib.duplicate(true) as AnimationLibrary
-		for anim_name in loop_names:
-			if new_lib.has_animation(anim_name):
-				var anim := new_lib.get_animation(anim_name)
-				if anim != null and anim.loop_mode == Animation.LOOP_NONE:
-					anim.loop_mode = Animation.LOOP_LINEAR
+		# Cache one cloned looping AnimationLibrary per (variant, lib_name) across ALL bots!
+		var cache_key := "%s::%s" % [variant, str(lib_name)]
+		var shared_lib: AnimationLibrary = _shared_loop_libs.get(cache_key, null) as AnimationLibrary
+		if shared_lib == null:
+			shared_lib = orig_lib.duplicate(true) as AnimationLibrary
+			for anim_name in loop_names:
+				if shared_lib.has_animation(anim_name):
+					var anim := shared_lib.get_animation(anim_name)
+					if anim != null and anim.loop_mode == Animation.LOOP_NONE:
+						anim.loop_mode = Animation.LOOP_LINEAR
+			_shared_loop_libs[cache_key] = shared_lib
 		_anim_player.remove_animation_library(lib_name)
-		_anim_player.add_animation_library(lib_name, new_lib)
+		_anim_player.add_animation_library(lib_name, shared_lib)
 
 
 func _cache_bones() -> void:
@@ -213,7 +246,8 @@ func _apply_team_materials(p_team: String) -> void:
 	if _model_root == null:
 		return
 	var is_blue := (p_team == "blue")
-	# Realistic tactical PBR team palettes (preserving weathered diffuse + normal detail maps):
+	var team_key := "blue" if is_blue else "red"
+	# Realistic tactical PBR team palettes (shared across all bots of the same team — zero per-bot duplication!):
 	# - "blue" allies: USTC Navy Blue / tactical steel tint + crisp cyan visor
 	# - "red"/"ffa" enemies: dark tactical Crimson/Charcoal combat gear (NO neon flat red!) + amber visor
 	var trim_color: Color = Color(0.0, 0.298, 0.592, 1.0) if is_blue else Color(0.46, 0.12, 0.12, 1.0)
@@ -227,48 +261,62 @@ func _apply_team_materials(p_team: String) -> void:
 		if mi.mesh == null:
 			continue
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		var is_body_mesh := false
 		for s in range(mi.mesh.get_surface_count()):
 			var orig_mat := mi.get_active_material(s)
-			var mat: StandardMaterial3D
-			if orig_mat is StandardMaterial3D:
-				mat = (orig_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-			else:
-				mat = StandardMaterial3D.new()
-
 			var surf_name: String = (mi.mesh as ArrayMesh).surface_get_name(s).to_lower() if mi.mesh is ArrayMesh else ""
-			var mat_name: String = mat.resource_name.to_lower()
+			var orig_mat_name: String = orig_mat.resource_name.to_lower() if orig_mat != null else ""
 			var mesh_name: String = mi.name.to_lower()
 			var is_visor: bool = (
 				surf_name.contains("emitter") or surf_name.contains("visor")
-				or mat_name.contains("emitter") or mat_name.contains("visor")
+				or orig_mat_name.contains("emitter") or orig_mat_name.contains("visor")
 				or mesh_name.contains("visor")
 			)
 
-			if is_visor:
-				# Clear diffuse texture on visor so dark cracked-glass UV patch doesn't dull team visor glow
-				mat.albedo_texture = null
-				mat.albedo_color = visor_albedo
-				mat.emission_enabled = true
-				mat.emission = visor_emissive
-				mat.emission_energy_multiplier = 1.48
-				mat.roughness = 0.14
-				mat.metallic = 0.38
-			else:
-				# Preserve existing photographic diffuse & normal maps cleanly!
-				mat.emission_enabled = false
-				if mat.albedo_texture != null:
-					mat.albedo_color = textured_tint
-					mat.roughness = 0.54
-					mat.metallic = 0.30
+			var cache_key := "%s::%s::%s::%s" % [variant, team_key, "visor" if is_visor else "body", orig_mat_name]
+			var mat: StandardMaterial3D = _shared_team_mats.get(cache_key, null) as StandardMaterial3D
+			if mat == null:
+				if orig_mat is StandardMaterial3D:
+					mat = (orig_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 				else:
-					var armored_col := trim_color.lerp(Color(0.18, 0.20, 0.24, 1.0), 0.28)
-					mat.albedo_color = armored_col
-					mat.metallic = maxf(mat.metallic, 0.36)
-					mat.roughness = clampf(mat.roughness, 0.38, 0.56)
-				_team_armor_mats.append(mat)
-				_team_armor_base_colors.append(mat.albedo_color)
+					mat = StandardMaterial3D.new()
+				if is_visor:
+					# Clear diffuse texture on visor so dark cracked-glass UV patch doesn't dull team visor glow
+					mat.albedo_texture = null
+					mat.albedo_color = visor_albedo
+					mat.emission_enabled = true
+					mat.emission = visor_emissive
+					mat.emission_energy_multiplier = 1.48
+					mat.roughness = 0.14
+					mat.metallic = 0.38
+				else:
+					# Preserve existing photographic diffuse & normal maps cleanly!
+					mat.emission_enabled = false
+					if mat.albedo_texture != null:
+						mat.albedo_color = textured_tint
+						mat.roughness = 0.54
+						mat.metallic = 0.30
+					else:
+						var armored_col := trim_color.lerp(Color(0.18, 0.20, 0.24, 1.0), 0.28)
+						mat.albedo_color = armored_col
+						mat.metallic = maxf(mat.metallic, 0.36)
+						mat.roughness = clampf(mat.roughness, 0.38, 0.56)
+				_shared_team_mats[cache_key] = mat
 
+			if not is_visor:
+				is_body_mesh = true
 			mi.set_surface_override_material(s, mat)
+		if is_body_mesh:
+			_body_meshes.append(mi)
+
+	if _shared_hit_overlay_mat == null:
+		_shared_hit_overlay_mat = StandardMaterial3D.new()
+		_shared_hit_overlay_mat.albedo_color = Color(1.0, 0.94, 0.88, 0.34)
+		_shared_hit_overlay_mat.emission_enabled = true
+		_shared_hit_overlay_mat.emission = Color(1.0, 0.92, 0.82, 1.0)
+		_shared_hit_overlay_mat.emission_energy_multiplier = 1.2
+		_shared_hit_overlay_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shared_hit_overlay_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 
 func _build_weapon_mount() -> void:
@@ -293,23 +341,26 @@ func _build_weapon_mount() -> void:
 	_muzzle_marker.position = Vector3(0.0, 0.07, -0.52)
 	_weapon_mount.add_child(_muzzle_marker)
 
-	# Crisp luminous muzzle flash star (briefly shown when bot fires)
-	var flash_mesh := SphereMesh.new()
-	flash_mesh.radius = 0.085
-	flash_mesh.height = 0.22
-	flash_mesh.radial_segments = 8
-	flash_mesh.rings = 4
-	var flash_mat := StandardMaterial3D.new()
-	flash_mat.albedo_color = Color(1.0, 0.86, 0.45, 0.92)
-	flash_mat.emission_enabled = true
-	flash_mat.emission = Color(1.0, 0.78, 0.28, 1.0)
-	flash_mat.emission_energy_multiplier = 4.5
-	flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Shared luminous muzzle flash mesh/material across all bots
+	if _shared_flash_mesh == null:
+		_shared_flash_mesh = SphereMesh.new()
+		_shared_flash_mesh.radius = 0.085
+		_shared_flash_mesh.height = 0.22
+		_shared_flash_mesh.radial_segments = 8
+		_shared_flash_mesh.rings = 4
+	if _shared_flash_mat == null:
+		_shared_flash_mat = StandardMaterial3D.new()
+		_shared_flash_mat.albedo_color = Color(1.0, 0.86, 0.45, 0.92)
+		_shared_flash_mat.emission_enabled = true
+		_shared_flash_mat.emission = Color(1.0, 0.78, 0.28, 1.0)
+		_shared_flash_mat.emission_energy_multiplier = 4.5
+		_shared_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shared_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
 	_muzzle_flash_mesh = MeshInstance3D.new()
 	_muzzle_flash_mesh.name = "MuzzleFlash"
-	_muzzle_flash_mesh.mesh = flash_mesh
-	_muzzle_flash_mesh.material_override = flash_mat
+	_muzzle_flash_mesh.mesh = _shared_flash_mesh
+	_muzzle_flash_mesh.material_override = _shared_flash_mat
 	_muzzle_flash_mesh.rotation.x = PI * 0.5
 	_muzzle_flash_mesh.visible = false
 	_muzzle_flash_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -318,37 +369,43 @@ func _build_weapon_mount() -> void:
 
 func _build_grapple_visual() -> void:
 	var is_blue := (team == "blue")
-	var cable_col := Color(0.10, 0.88, 1.0, 1.0) if is_blue else Color(1.0, 0.55, 0.16, 1.0)
+	var team_key := "blue" if is_blue else "red"
 
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.028
-	cyl.bottom_radius = 0.028
-	cyl.height = 1.0
-	cyl.radial_segments = 8
+	if _shared_cable_mesh == null:
+		_shared_cable_mesh = CylinderMesh.new()
+		_shared_cable_mesh.top_radius = 0.028
+		_shared_cable_mesh.bottom_radius = 0.028
+		_shared_cable_mesh.height = 1.0
+		_shared_cable_mesh.radial_segments = 8
+	if _shared_orb_mesh == null:
+		_shared_orb_mesh = SphereMesh.new()
+		_shared_orb_mesh.radius = 0.14
+		_shared_orb_mesh.height = 0.28
 
-	var cable_mat := StandardMaterial3D.new()
-	cable_mat.albedo_color = cable_col
-	cable_mat.emission_enabled = true
-	cable_mat.emission = cable_col
-	cable_mat.emission_energy_multiplier = 3.2
-	cable_mat.roughness = 0.2
-	cable_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var cable_mat: StandardMaterial3D = _shared_cable_mats.get(team_key, null) as StandardMaterial3D
+	if cable_mat == null:
+		var cable_col := Color(0.10, 0.88, 1.0, 1.0) if is_blue else Color(1.0, 0.55, 0.16, 1.0)
+		cable_mat = StandardMaterial3D.new()
+		cable_mat.albedo_color = cable_col
+		cable_mat.emission_enabled = true
+		cable_mat.emission = cable_col
+		cable_mat.emission_energy_multiplier = 3.2
+		cable_mat.roughness = 0.2
+		cable_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_cable_mats[team_key] = cable_mat
 
 	_grapple_cable = MeshInstance3D.new()
 	_grapple_cable.name = "GrappleCable"
-	_grapple_cable.mesh = cyl
+	_grapple_cable.mesh = _shared_cable_mesh
 	_grapple_cable.material_override = cable_mat
 	_grapple_cable.top_level = true
 	_grapple_cable.visible = false
 	_grapple_cable.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_grapple_cable)
 
-	var orb := SphereMesh.new()
-	orb.radius = 0.14
-	orb.height = 0.28
 	_grapple_anchor_orb = MeshInstance3D.new()
 	_grapple_anchor_orb.name = "GrappleAnchorOrb"
-	_grapple_anchor_orb.mesh = orb
+	_grapple_anchor_orb.mesh = _shared_orb_mesh
 	_grapple_anchor_orb.material_override = cable_mat
 	_grapple_anchor_orb.top_level = true
 	_grapple_anchor_orb.visible = false
@@ -380,23 +437,27 @@ func _build_overhead_hud() -> void:
 	_callsign_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_overhead_root.add_child(_callsign_label)
 
-	# Compact 3D HP bar background + fill (billboarded toward active camera in _process)
-	var bg_quad := QuadMesh.new()
-	bg_quad.size = Vector2(_bar_width + 0.04, 0.088)
-	var bg_mat := StandardMaterial3D.new()
-	bg_mat.albedo_color = Color(0.05, 0.06, 0.09, 0.82)
-	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bg_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Shared QuadMesh & BG material across all bots
+	if _shared_hp_bg_mesh == null:
+		_shared_hp_bg_mesh = QuadMesh.new()
+		_shared_hp_bg_mesh.size = Vector2(_bar_width + 0.04, 0.088)
+	if _shared_hp_bg_mat == null:
+		_shared_hp_bg_mat = StandardMaterial3D.new()
+		_shared_hp_bg_mat.albedo_color = Color(0.05, 0.06, 0.09, 0.82)
+		_shared_hp_bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shared_hp_bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_hp_bg_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if _shared_hp_fill_mesh == null:
+		_shared_hp_fill_mesh = QuadMesh.new()
+		_shared_hp_fill_mesh.size = Vector2(_bar_width, 0.058)
+
 	_hp_bg_mesh = MeshInstance3D.new()
 	_hp_bg_mesh.name = "HPBarBG"
-	_hp_bg_mesh.mesh = bg_quad
-	_hp_bg_mesh.material_override = bg_mat
+	_hp_bg_mesh.mesh = _shared_hp_bg_mesh
+	_hp_bg_mesh.material_override = _shared_hp_bg_mat
 	_hp_bg_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_overhead_root.add_child(_hp_bg_mesh)
 
-	var fill_quad := QuadMesh.new()
-	fill_quad.size = Vector2(_bar_width, 0.058)
 	_hp_fill_mat = StandardMaterial3D.new()
 	_hp_fill_mat.albedo_color = Color(0.18, 0.72, 1.0, 0.95) if is_blue else Color(0.95, 0.24, 0.22, 0.95)
 	_hp_fill_mat.emission_enabled = true
@@ -407,7 +468,7 @@ func _build_overhead_hud() -> void:
 	_hp_fill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_hp_fill_mesh = MeshInstance3D.new()
 	_hp_fill_mesh.name = "HPBarFill"
-	_hp_fill_mesh.mesh = fill_quad
+	_hp_fill_mesh.mesh = _shared_hp_fill_mesh
 	_hp_fill_mesh.material_override = _hp_fill_mat
 	_hp_fill_mesh.position = Vector3(0.0, 0.0, 0.004)
 	_hp_fill_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -417,43 +478,59 @@ func _build_overhead_hud() -> void:
 func _process(delta: float) -> void:
 	if _muzzle_flash_timer > 0.0:
 		_muzzle_flash_timer -= delta
-		if _muzzle_flash_timer <= 0.0 and _muzzle_flash_mesh != null:
+		if _muzzle_flash_timer <= 0.0 and is_instance_valid(_muzzle_flash_mesh):
 			_muzzle_flash_mesh.visible = false
 
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
-		var pulse := clampf(_hit_flash_timer / 0.14, 0.0, 1.0)
-		for i in range(_team_armor_mats.size()):
-			var base_col := _team_armor_base_colors[i]
-			_team_armor_mats[i].albedo_color = base_col.lerp(Color(1.0, 0.96, 0.92, 1.0), pulse * 0.55)
+		if not _hit_overlay_active:
+			_set_hit_overlay(true)
+		if _hit_flash_timer <= 0.0:
+			_set_hit_overlay(false)
 
 	if _damage_visible_timer > 0.0:
 		_damage_visible_timer = maxf(0.0, _damage_visible_timer - delta)
 
-	_update_overhead_billboard()
-
-
-func _update_overhead_billboard() -> void:
-	if _overhead_root == null:
-		return
 	if _is_dead:
-		_overhead_root.visible = false
 		return
 
-	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
-	if cam == null:
-		_overhead_root.visible = true
-		return
+	_lod_check_timer -= delta
+	if _lod_check_timer <= 0.0:
+		_lod_check_timer = 0.14
+		_refresh_camera_lod()
+	if is_instance_valid(_overhead_root) and _overhead_root.visible:
+		_orient_hp_bar_to_camera()
 
-	var dist := global_position.distance_to(cam.global_position)
-	var recently_damaged := (_damage_visible_timer > 0.0) or (_hp_ratio < 0.995)
-	var show_max_dist := OVERHEAD_DAMAGED_DIST if recently_damaged else OVERHEAD_VISIBLE_DIST
-	_overhead_root.visible = (dist <= show_max_dist and dist >= 1.2)
-	if not _overhead_root.visible:
-		return
 
-	# Align HP bar parallel to active camera plane (matches Label3D BILLBOARD_ENABLED with zero edge skew)
-	if _hp_bg_mesh != null:
+func _set_hit_overlay(active: bool) -> void:
+	_hit_overlay_active = active
+	var ov: Material = _shared_hit_overlay_mat if active else null
+	for raw_mi in _body_meshes:
+		if is_instance_valid(raw_mi) and raw_mi is MeshInstance3D:
+			(raw_mi as MeshInstance3D).material_overlay = ov
+
+
+func _refresh_camera_lod() -> void:
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	if not is_instance_valid(cam):
+		_cached_cam_dist_sq = 100.0
+		if is_instance_valid(_overhead_root):
+			_overhead_root.visible = not _is_dead
+		return
+	_cached_cam_dist_sq = global_position.distance_squared_to(cam.global_position)
+	if is_instance_valid(_overhead_root):
+		var recently_damaged := (_damage_visible_timer > 0.0) or (_hp_ratio < 0.995)
+		var max_dist := OVERHEAD_DAMAGED_DIST if recently_damaged else OVERHEAD_VISIBLE_DIST
+		_overhead_root.visible = (_cached_cam_dist_sq <= max_dist * max_dist and _cached_cam_dist_sq >= 1.44)
+
+
+func _orient_hp_bar_to_camera() -> void:
+	if not is_instance_valid(_hp_bg_mesh):
+		return
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	if is_instance_valid(cam):
 		_hp_bg_mesh.global_transform.basis = cam.global_transform.basis.orthonormalized()
 
 
@@ -511,7 +588,16 @@ func update_animation(
 
 	_sync_weapon_mount(aim_pitch, delta, is_aiming)
 	if variant == "soldier":
-		_pose_soldier_arms_for_rifle()
+		# LOD: skip expensive 2-bone arm IK for distant bots (>65m), half-rate for mid-range (>22m)
+		if _cached_cam_dist_sq > IK_MAX_DIST_SQ:
+			if _ik_active and is_instance_valid(_skeleton):
+				_skeleton.clear_bones_global_pose_override()
+				_ik_active = false
+		else:
+			_ik_tick_counter += 1
+			if _cached_cam_dist_sq <= IK_HALF_RATE_DIST_SQ or (_ik_tick_counter & 1) == 0:
+				_pose_soldier_arms_for_rifle()
+				_ik_active = true
 
 
 func _select_locomotion_clip(
@@ -716,12 +802,16 @@ func set_dead(dead: bool) -> void:
 		_death_progress = 0.0
 		_death_fall_dir = 1.0 if randf() < 0.7 else -1.0
 		_death_fall_side = randf_range(-0.38, 0.38)
+		_hit_flash_timer = 0.0
+		if _hit_overlay_active:
+			_set_hit_overlay(false)
 		clear_grapple_line()
-		if _skeleton != null:
+		if is_instance_valid(_skeleton):
 			_skeleton.clear_bones_global_pose_override()
-		if _overhead_root != null:
+			_ik_active = false
+		if is_instance_valid(_overhead_root):
 			_overhead_root.visible = false
-		if _anim_player != null:
+		if is_instance_valid(_anim_player):
 			if variant == "tps_hero" and _anim_player.has_animation("flinch_heavy"):
 				_anim_player.play("flinch_heavy", 0.08, 0.65)
 			else:
@@ -731,7 +821,7 @@ func set_dead(dead: bool) -> void:
 
 
 func _update_death_collapse(delta: float) -> void:
-	if _rig_pivot == null:
+	if _rig_pivot == null or _death_progress >= 1.0:
 		return
 	_death_progress = minf(1.0, _death_progress + delta * 2.45)
 	# Smooth ease-out quadratic fall onto ground
@@ -747,8 +837,10 @@ func reset_pose() -> void:
 	_flinch_timer = 0.0
 	_landing_timer = 0.0
 	_hit_flash_timer = 0.0
+	if _hit_overlay_active:
+		_set_hit_overlay(false)
 	_current_anim = ""
-	if _rig_pivot != null:
+	if is_instance_valid(_rig_pivot):
 		_rig_pivot.position = Vector3.ZERO
 		_rig_pivot.rotation = Vector3.ZERO
 	update_health_bar(1.0, false)

@@ -338,51 +338,35 @@ func _populate_planter_shrub_clusters(pos: Vector3, size: Vector3) -> void:
 	var burgundy_mat: StandardMaterial3D = _make_tinted_shrub_material(base_mat, Color(0.72, 0.22, 0.34, 1.0))
 	template.free()
 
+	# Lean high-detail GPU-instanced shrub layout (14 wide-scaled Poly Haven clusters total across both planters
+	# to keep 156k-tri alpha-scissor foliage ultra-fast on 8GB laptop GPUs while looking lush & dense!)
 	var green_xforms: Array[Transform3D] = []
 	var burgundy_xforms: Array[Transform3D] = []
 	var base_y: float = pos.y + size.y + 0.14
-	var half_x: float = size.x * 0.5 - 0.65
-	var half_z: float = size.z * 0.5 - 0.65
+	var half_x: float = size.x * 0.5 - 0.72
+	var half_z: float = size.z * 0.5 - 0.72
+	var mesh_len: float = maxf(aabb.size.x, 0.5)
 
-	# Perimeter dark-green boxwood hedge clusters along North/South edges (aligned along X)
-	var nx: int = maxi(1, int(round((size.x - 1.0) / 2.8)))
-	for ix in range(nx):
-		var frac: float = (float(ix) + 0.5) / float(nx)
-		var wx: float = pos.x - (size.x * 0.5 - 0.5) + frac * (size.x - 1.0)
-		var sx: float = clampf(((size.x - 0.8) / float(nx)) / maxf(aabb.size.x, 0.5), 0.75, 1.45)
-		green_xforms.append(_make_shrub_xform(Vector3(wx, base_y, pos.z - half_z), 0.04 * float((ix % 2) * 2 - 1), Vector3(sx, 1.55, 3.9), local_center_offset))
-		green_xforms.append(_make_shrub_xform(Vector3(wx, base_y, pos.z + half_z), -0.04 * float((ix % 2) * 2 - 1), Vector3(sx, 1.55, 3.9), local_center_offset))
-
-	# Perimeter dark-green boxwood hedge clusters along West/East edges (rotated 90 deg along Z)
-	var nz: int = maxi(1, int(round((size.z - 1.4) / 2.9)))
-	for iz in range(nz):
-		var frac: float = (float(iz) + 0.5) / float(nz)
-		var wz: float = pos.z - (size.z * 0.5 - 0.7) + frac * (size.z - 1.4)
-		var sz: float = clampf(((size.z - 1.2) / float(nz)) / maxf(aabb.size.x, 0.5), 0.75, 1.45)
-		green_xforms.append(_make_shrub_xform(Vector3(pos.x - half_x, base_y, wz), PI * 0.5 + 0.03 * float((iz % 2) * 2 - 1), Vector3(sz, 1.55, 3.9), local_center_offset))
-		green_xforms.append(_make_shrub_xform(Vector3(pos.x + half_x, base_y, wz), PI * 0.5 - 0.03 * float((iz % 2) * 2 - 1), Vector3(sz, 1.55, 3.9), local_center_offset))
-
-	# Lush inner deep-burgundy 红花继木 (Loropetalum) ornamental clusters!
-	var inner_w: float = maxf(1.2, size.x - 2.6)
-	var inner_d: float = maxf(1.2, size.z - 2.6)
-	var b_y: float = base_y + 0.12
-	if inner_d >= inner_w:
-		# North-South elongated planter -> single axial burgundy ridge along Z
-		var bn: int = maxi(2, int(round(inner_d / 2.8)))
-		for k in range(bn):
-			var frac: float = (float(k) + 0.5) / float(bn)
-			var wz: float = pos.z - inner_d * 0.5 + frac * inner_d
-			var yaw: float = PI * 0.5 + (0.08 if (k % 2 == 0) else -0.08)
-			burgundy_xforms.append(_make_shrub_xform(Vector3(pos.x, b_y, wz), yaw, Vector3(1.22, 1.95, 5.4), local_center_offset))
+	if size.z >= size.x:
+		# North elongated planter (4.8m x 19.3m): 4 lush green flank hedges + 3 tall burgundy 红花继木 center clusters
+		var seg_s: float = clampf((size.z * 0.48) / mesh_len, 1.5, 3.6)
+		for zoff in [-size.z * 0.24, size.z * 0.24]:
+			green_xforms.append(_make_shrub_xform(Vector3(pos.x - half_x, base_y, pos.z + zoff), PI * 0.5 + 0.03, Vector3(seg_s, 1.55, 4.4), local_center_offset))
+			green_xforms.append(_make_shrub_xform(Vector3(pos.x + half_x, base_y, pos.z + zoff), PI * 0.5 - 0.03, Vector3(seg_s, 1.55, 4.4), local_center_offset))
+		var b_seg_s: float = clampf((size.z * 0.30) / mesh_len, 1.4, 2.5)
+		for k in range(3):
+			var wz: float = pos.z + (float(k) - 1.0) * (size.z * 0.28)
+			burgundy_xforms.append(_make_shrub_xform(Vector3(pos.x, base_y + 0.12, wz), PI * 0.5 + (0.06 if k % 2 == 0 else -0.06), Vector3(b_seg_s, 1.95, 6.2), local_center_offset))
 	else:
-		# East-West wide planter -> twin lush burgundy rows along X
-		var bn: int = maxi(2, int(round(inner_w / 2.9)))
-		for r in [-0.95, 0.95]:
-			for k in range(bn):
-				var frac: float = (float(k) + 0.5) / float(bn)
-				var wx: float = pos.x - inner_w * 0.5 + frac * inner_w
-				var yaw: float = 0.08 if ((k + int(r > 0.0)) % 2 == 0) else -0.08
-				burgundy_xforms.append(_make_shrub_xform(Vector3(wx, b_y, pos.z + r), yaw, Vector3(1.18, 1.95, 5.2), local_center_offset))
+		# South wide planter (12.6m x 7.0m): 4 lush green N/S hedge bands + 3 tall burgundy 红花继木 center clusters
+		var seg_s: float = clampf((size.x * 0.48) / mesh_len, 1.5, 2.8)
+		for xoff in [-size.x * 0.24, size.x * 0.24]:
+			green_xforms.append(_make_shrub_xform(Vector3(pos.x + xoff, base_y, pos.z - half_z), 0.03, Vector3(seg_s, 1.55, 4.6), local_center_offset))
+			green_xforms.append(_make_shrub_xform(Vector3(pos.x + xoff, base_y, pos.z + half_z), -0.03, Vector3(seg_s, 1.55, 4.6), local_center_offset))
+		var b_seg_s: float = clampf((size.x * 0.30) / mesh_len, 1.2, 2.1)
+		for k in range(3):
+			var wx: float = pos.x + (float(k) - 1.0) * (size.x * 0.27)
+			burgundy_xforms.append(_make_shrub_xform(Vector3(wx, base_y + 0.12, pos.z), 0.06 if k % 2 == 0 else -0.06, Vector3(b_seg_s, 1.95, 7.8), local_center_offset))
 
 	_add_shrub_multimesh(shrub_mesh, green_mat, green_xforms)
 	_add_shrub_multimesh(shrub_mesh, burgundy_mat, burgundy_xforms)
@@ -419,7 +403,7 @@ func _add_shrub_multimesh(mesh: Mesh, mat: Material, xforms: Array[Transform3D])
 	mmi.material_override = mat
 	# Planter base & textured hedge bed cast grounded shadows; skip expensive CSM rasterization on 156k-tri leaf cards
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = 145.0
+	mmi.visibility_range_end = 95.0
 	_decor_root.add_child(mmi)
 
 

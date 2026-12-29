@@ -80,23 +80,26 @@ class TacticalReticleLayer extends Control:
 		_draw_hitmarker(c)
 
 	func _draw_weapon_crosshair(c: Vector2) -> void:
-		var alpha := 0.22 if is_ads else 0.92
-		var gap := (4.0 if is_ads else 8.0) + spread_px
-		var arm := 6.0 if is_ads else 10.5
-		var col := Color(1.0, 1.0, 1.0, alpha)
-		var outline := Color(0.02, 0.04, 0.06, alpha * 0.85)
+		if is_ads:
+			# Collapse outer hip-fire arms cleanly; render razor-sharp pinpoint center ADS dot
+			draw_circle(c, 3.6, Color(0.02, 0.04, 0.06, 0.90))
+			draw_circle(c, 2.5, Color(0.22, 1.0, 0.48, 0.98))
+			draw_circle(c, 1.3, Color(0.96, 1.0, 0.98, 1.0))
+			for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				var p0 := c + dir * 9.0
+				var p1 := c + dir * 13.0
+				draw_line(p0, p1, Color(0.02, 0.04, 0.06, 0.45), 2.4, true)
+				draw_line(p0, p1, Color(0.32, 1.0, 0.58, 0.48), 1.2, true)
+			return
+
+		var gap := 8.0 + spread_px
+		var arm := 10.5
+		var col := Color(1.0, 1.0, 1.0, 0.92)
+		var outline := Color(0.02, 0.04, 0.06, 0.80)
 
 		# Center dot
-		draw_circle(c, 2.2, outline)
-		draw_circle(c, 1.4, Color(0.32, 0.92, 1.0, minf(alpha + 0.35, 0.96)))
-
-		if is_ads:
-			# Subtle precision ADS tick marks
-			for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-				var p0 := c + dir * 7.0
-				var p1 := c + dir * 12.0
-				draw_line(p0, p1, Color(0.32, 0.92, 1.0, 0.45), 1.4, true)
-			return
+		draw_circle(c, 2.4, outline)
+		draw_circle(c, 1.5, Color(0.32, 0.94, 1.0, 0.96))
 
 		for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 			var p0 := c + dir * gap
@@ -143,7 +146,7 @@ class TacticalReticleLayer extends Control:
 			draw_string(cjk_font, c + Vector2(-72.0, bh + 18.0), range_txt, HORIZONTAL_ALIGNMENT_CENTER, 144.0, 12, primary)
 
 	func _draw_grapple_diamond(c: Vector2) -> void:
-		if is_skill_mode:
+		if is_skill_mode or (is_ads and not grapple_pulling):
 			return
 		if not grapple_locked and not grapple_pulling:
 			return
@@ -301,6 +304,7 @@ var _destroyed_blocks_total: int = 0
 var _fps_accum_time: float = 0.0
 var _killfeed_items: Array[Dictionary] = []
 var _last_leaderboard: Array = []
+var _scoreboard_dirty: bool = false
 
 
 func _get_events() -> Node:
@@ -364,14 +368,15 @@ func _process(delta: float) -> void:
 			if _respawn_label != null and _respawn_timer > 0.0:
 				_respawn_label.text = "已阵亡 · %.1f 秒后重返校园战场..." % _respawn_timer
 
-	# Killfeed fade-out
+	# Killfeed fade-out (validate Variant BEFORE casting to Control for Release safety!)
 	var ki := _killfeed_items.size() - 1
 	while ki >= 0:
 		var item: Dictionary = _killfeed_items[ki]
 		item["age"] = float(item["age"]) + delta
-		var node := item["node"] as Control
+		var raw_node: Variant = item.get("node")
 		var life := 6.0
-		if node != null and is_instance_valid(node):
+		if is_instance_valid(raw_node) and raw_node is Control:
+			var node := raw_node as Control
 			if float(item["age"]) > life - 1.0:
 				node.modulate.a = clampf(life - float(item["age"]), 0.0, 1.0)
 			if float(item["age"]) >= life:
@@ -388,10 +393,17 @@ func _process(delta: float) -> void:
 		if _fps_label != null:
 			_fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 
-	# Tab Scoreboard visibility while playing
+	# Tab Scoreboard visibility while playing (only rebuilds rows while visible — zero idle churn!)
 	if _scoreboard_root != null:
 		var want_board := _in_match and not _is_paused and not _result_root.visible and Input.is_action_pressed("scoreboard")
-		_scoreboard_root.visible = want_board
+		if want_board != _scoreboard_root.visible:
+			_scoreboard_root.visible = want_board
+			if want_board and _scoreboard_dirty:
+				_populate_board_container(_scoreboard_rows_box, _last_leaderboard)
+				_scoreboard_dirty = false
+		elif want_board and _scoreboard_dirty:
+			_populate_board_container(_scoreboard_rows_box, _last_leaderboard)
+			_scoreboard_dirty = false
 
 
 # ---------------------------------------------------------------------------
@@ -534,7 +546,11 @@ func set_destroyed_blocks_count(count: int) -> void:
 
 func update_scoreboard(rows: Array) -> void:
 	_last_leaderboard = rows
-	_populate_board_container(_scoreboard_rows_box, rows)
+	if _scoreboard_root != null and _scoreboard_root.visible:
+		_populate_board_container(_scoreboard_rows_box, rows)
+		_scoreboard_dirty = false
+	else:
+		_scoreboard_dirty = true
 
 
 func get_selected_settings() -> Dictionary:
@@ -614,9 +630,9 @@ func push_killfeed(killer_name: String, victim_name: String, weapon_label: Strin
 	_killfeed_items.append({"node": panel, "age": 0.0})
 	while _killfeed_items.size() > 5:
 		var old: Dictionary = _killfeed_items.pop_front()
-		var n := old["node"] as Node
-		if n != null and is_instance_valid(n):
-			n.queue_free()
+		var raw_n: Variant = old.get("node")
+		if is_instance_valid(raw_n) and raw_n is Node:
+			(raw_n as Node).queue_free()
 
 
 func show_debris_crush_banner(custom_text: String = "⚠ 建筑碎块撞击! DEBRIS CRUSH") -> void:
@@ -757,7 +773,7 @@ func _on_player_died(killer_name: String, weapon_id: String) -> void:
 		_respawn_label.text = "被 %s (%s) 击倒 · %.1f 秒后重生" % [killer_name, _format_weapon_tag(weapon_id, false), _respawn_timer]
 
 
-func _on_player_respawned(_player: Node3D) -> void:
+func _on_player_respawned(_player: Variant) -> void:
 	_respawn_timer = 0.0
 	if _respawn_banner != null:
 		_respawn_banner.visible = false
@@ -827,6 +843,8 @@ func _on_damage_indicator_triggered(source_world_pos: Vector3, amount: float) ->
 			"timer": 0.95,
 			"duration": 0.95,
 		})
+		while _reticle.damage_arcs.size() > 6:
+			_reticle.damage_arcs.pop_front()
 
 
 func _on_grapple_state_changed(state: String, anchor_pos: Vector3, cooldown_ratio: float) -> void:
@@ -861,8 +879,8 @@ func _on_skill_charges_changed(charges: int, max_charges: int, recharge_ratio: f
 	_refresh_weapon_card()
 
 
-func _on_weapon_fired_spread(shooter: Node3D, weapon_id: String, _m: Vector3, _h: Vector3, _n: Vector3, _s: String) -> void:
-	if shooter != null and shooter.is_in_group("player"):
+func _on_weapon_fired_spread(shooter: Variant, weapon_id: String, _m: Vector3, _h: Vector3, _n: Vector3, _s: String) -> void:
+	if is_instance_valid(shooter) and shooter is Node and (shooter as Node).is_in_group("player"):
 		add_crosshair_spread(11.0 if weapon_id == "shotgun" else 4.2)
 
 
@@ -891,11 +909,11 @@ func _on_actor_killed(
 		push_killfeed(killer_name, victim_name, weapon_id, is_headshot, is_debris_crush)
 
 
-func _on_debris_crush_impact(victim: Node3D, _debris: RigidBody3D, damage: float, _impact_pos: Vector3, attacker: Node3D) -> void:
-	if victim != null and victim.is_in_group("player"):
+func _on_debris_crush_impact(victim: Variant, _debris: Variant, damage: float, _impact_pos: Vector3, attacker: Variant) -> void:
+	if is_instance_valid(victim) and victim is Node and (victim as Node).is_in_group("player"):
 		show_debris_crush_banner("⚠ 建筑碎块撞击! DEBRIS CRUSH (-%d HP)" % int(round(damage)))
 		_vignette_alpha = 0.52
-	elif attacker != null and attacker.is_in_group("player"):
+	elif is_instance_valid(attacker) and attacker is Node and (attacker as Node).is_in_group("player"):
 		show_debris_crush_banner("🧱 建筑碎块砸中敌方! DEBRIS CRUSH (+%d)" % int(round(damage)))
 		if _reticle != null:
 			_reticle.hitmarker_timer = 0.25

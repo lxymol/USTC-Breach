@@ -117,10 +117,10 @@ func _build_environment() -> void:
 	env.sky = sky
 	env.sky_rotation = Vector3(0.0, deg_to_rad(145.0), 0.0)
 
-	# Ambient & IBL reflections from HDRI
+	# Ambient & IBL reflections from HDRI (rich warm sky IBL keeps campus sunlit without SDFGI cost)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.74
-	env.ambient_light_energy = 0.96
+	env.ambient_light_sky_contribution = 0.80
+	env.ambient_light_energy = 1.06
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	# ACES Filmic Tonemap — crisp sunlit clarity with clean highlight rolloff
@@ -136,30 +136,30 @@ func _build_environment() -> void:
 
 	# SSAO — crisp architectural contact shadows under porticos, stairs, trees & characters
 	env.ssao_enabled = true
-	env.ssao_radius = 1.35
-	env.ssao_intensity = 1.45
+	env.ssao_radius = 1.30
+	env.ssao_intensity = 1.35
 	env.ssao_power = 1.55
-	env.ssao_detail = 0.65
+	env.ssao_detail = 0.60
 	env.ssao_horizon = 0.06
 	env.ssao_sharpness = 0.96
 	env.ssao_light_affect = 0.22
 
-	# SSIL — multi-bounce warm red-brick & sunlit granite indirect bounce
-	env.ssil_enabled = true
-	env.ssil_radius = 4.5
-	env.ssil_intensity = 0.62
+	# SSIL & SDFGI — disabled by default on High/Performance for rock-solid Vulkan stability & FPS
+	# (enabled only when user explicitly selects Ultra!)
+	env.ssil_enabled = false
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.55
 	env.ssil_sharpness = 0.92
 	env.ssil_normal_rejection = 1.0
 
-	# SDFGI — dynamic real-time GI that reacts automatically when destructible walls open up!
-	env.sdfgi_enabled = true
+	env.sdfgi_enabled = false
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_read_sky_light = true
 	env.sdfgi_cascades = 4
 	env.sdfgi_min_cell_size = 0.45
-	env.sdfgi_max_distance = 160.0
-	env.sdfgi_energy = 0.82
-	env.sdfgi_bounce_feedback = 0.45
+	env.sdfgi_max_distance = 140.0
+	env.sdfgi_energy = 0.80
+	env.sdfgi_bounce_feedback = 0.42
 	env.sdfgi_normal_bias = 1.1
 	env.sdfgi_probe_bias = 1.1
 
@@ -220,14 +220,14 @@ func _configure_sun_light() -> void:
 
 	sun_light.shadow_enabled = true
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 220.0
+	sun_light.directional_shadow_max_distance = 160.0
 	sun_light.directional_shadow_blend_splits = true
-	sun_light.directional_shadow_split_1 = 0.08
-	sun_light.directional_shadow_split_2 = 0.22
-	sun_light.directional_shadow_split_3 = 0.50
+	sun_light.directional_shadow_split_1 = 0.09
+	sun_light.directional_shadow_split_2 = 0.25
+	sun_light.directional_shadow_split_3 = 0.54
 	sun_light.shadow_bias = 0.03
 	sun_light.shadow_normal_bias = 1.15
-	sun_light.shadow_blur = 1.15
+	sun_light.shadow_blur = 1.10
 
 
 func _normalize_preset(preset: String) -> String:
@@ -253,54 +253,58 @@ func set_graphics_preset(preset: String) -> void:
 		PRESET_ULTRA:
 			environment_res.sdfgi_enabled = true
 			environment_res.sdfgi_cascades = 4
-			environment_res.sdfgi_energy = 0.85
+			environment_res.sdfgi_energy = 0.82
+			environment_res.ambient_light_sky_contribution = 0.74
+			environment_res.ambient_light_energy = 0.96
 			environment_res.ssao_enabled = true
-			environment_res.ssao_intensity = 1.50
+			environment_res.ssao_intensity = 1.45
 			environment_res.ssil_enabled = true
-			environment_res.ssil_intensity = 0.65
+			environment_res.ssil_intensity = 0.55
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
 			environment_res.fog_density = 0.0010
 			environment_res.volumetric_fog_enabled = true
-			environment_res.volumetric_fog_density = 0.0018
+			environment_res.volumetric_fog_density = 0.0016
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun_light.directional_shadow_max_distance = 220.0
+				sun_light.directional_shadow_max_distance = 200.0
 				sun_light.directional_shadow_blend_splits = true
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_4X
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 		PRESET_HIGH:
-			environment_res.sdfgi_enabled = true
-			environment_res.sdfgi_cascades = 4
-			environment_res.sdfgi_energy = 0.80
+			# Rock-solid high-FPS default: crisp HDRI sky IBL + SSAO + 4-split 160m shadows
+			# (SDFGI, SSIL & Volumetric Fog OFF to avoid dynamic-destruction GPU TDR spikes!)
+			environment_res.sdfgi_enabled = false
+			environment_res.ssil_enabled = false
+			environment_res.volumetric_fog_enabled = false
+			environment_res.ambient_light_sky_contribution = 0.80
+			environment_res.ambient_light_energy = 1.06
 			environment_res.ssao_enabled = true
-			environment_res.ssao_intensity = 1.40
-			environment_res.ssil_enabled = true
-			environment_res.ssil_intensity = 0.55
+			environment_res.ssao_intensity = 1.35
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
 			environment_res.fog_density = 0.0012
-			environment_res.volumetric_fog_enabled = false
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun_light.directional_shadow_max_distance = 220.0
+				sun_light.directional_shadow_max_distance = 160.0
 				sun_light.directional_shadow_blend_splits = true
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_2X
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		PRESET_PERFORMANCE:
 			environment_res.sdfgi_enabled = false
-			environment_res.ssao_enabled = true
-			environment_res.ssao_intensity = 1.05
+			environment_res.ssao_enabled = false
 			environment_res.ssil_enabled = false
+			environment_res.volumetric_fog_enabled = false
+			environment_res.ambient_light_sky_contribution = 0.84
+			environment_res.ambient_light_energy = 1.10
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
 			environment_res.fog_density = 0.0013
-			environment_res.volumetric_fog_enabled = false
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun_light.directional_shadow_max_distance = 155.0
+				sun_light.directional_shadow_max_distance = 110.0
 				sun_light.directional_shadow_blend_splits = false
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -326,14 +330,14 @@ func _on_explosion_flash(
 	radius: float,
 	_structural_damage: float,
 	_impulse: float,
-	_source: Node3D,
+	_source: Variant,
 	_weapon_id: String
 ) -> void:
 	var vp := get_viewport()
 	if vp == null:
 		return
 	var cam := vp.get_camera_3d()
-	if cam == null:
+	if cam == null or not is_instance_valid(cam):
 		return
 	var dist := cam.global_position.distance_to(position_world)
 	var max_dist := maxf(radius * 5.0, 28.0)

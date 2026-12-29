@@ -24,7 +24,7 @@ var can_attach: bool = false
 var target_point: Vector3 = Vector3.ZERO
 var target_normal: Vector3 = Vector3.UP
 var target_distance: float = 0.0
-var target_collider: Object = null
+var target_collider: Variant = null
 
 # Active grapple state
 var is_grappling: bool = false
@@ -34,8 +34,7 @@ var cooldown_timer: float = 0.0
 var fall_protection_timer: float = 0.0
 
 var _player: CharacterBody3D = null
-var _anchor_marker: Marker3D = null
-var _anchor_collider: Object = null
+var _anchor_collider_ref: WeakRef = null
 var _grapple_elapsed: float = 0.0
 var _rest_length: float = 2.0
 var _last_emitted_state: String = ""
@@ -63,9 +62,7 @@ func setup(player: CharacterBody3D) -> void:
 
 
 func _exit_tree() -> void:
-	_cleanup_anchor_marker()
-	if _visual_root != null and is_instance_valid(_visual_root):
-		_visual_root.queue_free()
+	_anchor_collider_ref = null
 
 
 func _build_visual_rig() -> void:
@@ -210,27 +207,30 @@ func update_targeting(cam: Camera3D, delta: float) -> void:
 	target_collider = null
 	target_distance = 0.0
 
-	if cam != null and _player != null:
-		var origin: Vector3 = cam.global_position
-		var forward: Vector3 = -cam.global_basis.z
-		var query := PhysicsRayQueryParameters3D.create(
-			origin,
-			origin + forward * MAX_RANGE,
-			_GameConfig.MASK_GRAPPLE
-		)
-		query.collide_with_bodies = true
-		query.collide_with_areas = false
-		query.exclude = [_player.get_rid()]
-		var hit: Dictionary = _player.get_world_3d().direct_space_state.intersect_ray(query)
-		if not hit.is_empty():
-			var pt: Vector3 = hit["position"]
-			var dist: float = origin.distance_to(pt)
-			if dist >= float(_GameConfig.GRAPPLE.get("min_distance", 2.2)) and dist <= MAX_RANGE:
-				can_attach = true
-				target_point = pt
-				target_normal = hit.get("normal", Vector3.UP)
-				target_distance = dist
-				target_collider = hit.get("collider")
+	if cam != null and is_instance_valid(cam) and _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+		var world3d := _player.get_world_3d()
+		if world3d != null and world3d.direct_space_state != null:
+			var origin: Vector3 = cam.global_position
+			var forward: Vector3 = -cam.global_basis.z
+			var query := PhysicsRayQueryParameters3D.create(
+				origin,
+				origin + forward * MAX_RANGE,
+				_GameConfig.MASK_GRAPPLE
+			)
+			query.collide_with_bodies = true
+			query.collide_with_areas = false
+			query.exclude = [_player.get_rid()]
+			var hit: Dictionary = world3d.direct_space_state.intersect_ray(query)
+			if not hit.is_empty():
+				var pt: Vector3 = hit["position"]
+				var dist: float = origin.distance_to(pt)
+				var raw_col: Variant = hit.get("collider", null)
+				if is_instance_valid(raw_col) and dist >= float(_GameConfig.GRAPPLE.get("min_distance", 2.2)) and dist <= MAX_RANGE:
+					can_attach = true
+					target_point = pt
+					target_normal = hit.get("normal", Vector3.UP)
+					target_distance = dist
+					target_collider = raw_col
 
 	_emit_state_if_needed()
 
@@ -260,19 +260,12 @@ func try_fire_grapple(cam: Camera3D) -> bool:
 	is_grappling = true
 	anchor_point = target_point
 	anchor_normal = target_normal
-	_anchor_collider = target_collider
+	# Store WeakRef instead of mutating StaticBody3D children during Jolt physics stepping!
+	_anchor_collider_ref = weakref(target_collider) if is_instance_valid(target_collider) else null
 	_grapple_elapsed = 0.0
 	_rope_visual_length = 0.25
 	_rope_whip_timer = 0.22
 	fall_protection_timer = FALL_PROTECTION_DURATION
-
-	# Attach marker to hit collider if it's a Node3D so moving/destructible structures track cleanly
-	_cleanup_anchor_marker()
-	if _anchor_collider is Node3D and is_instance_valid(_anchor_collider):
-		_anchor_marker = Marker3D.new()
-		_anchor_marker.name = "GrappleAnchorMarker"
-		(_anchor_collider as Node3D).add_child(_anchor_marker)
-		_anchor_marker.global_position = anchor_point
 
 	var initial_dist: float = _player.global_position.distance_to(anchor_point)
 	_rest_length = maxf(DETACH_DISTANCE, initial_dist * 0.22)
@@ -309,13 +302,10 @@ func apply_grapple_physics(
 	_grapple_elapsed += delta
 	fall_protection_timer = FALL_PROTECTION_DURATION
 
-	# Release gracefully if destructible wall anchor was destroyed mid-flight
-	if _anchor_collider != null and not is_instance_valid(_anchor_collider):
+	# Release gracefully if destructible wall anchor was freed mid-flight (WeakRef = zero dangling ptrs!)
+	if _anchor_collider_ref != null and _anchor_collider_ref.get_ref() == null:
 		release_grapple(true)
 		return
-
-	if _anchor_marker != null and is_instance_valid(_anchor_marker):
-		anchor_point = _anchor_marker.global_position
 
 	var player_center: Vector3 = _player.global_position + Vector3(0.0, 0.95, 0.0)
 	var to_anchor: Vector3 = anchor_point - player_center
@@ -398,9 +388,8 @@ func release_grapple(apply_small_boost: bool = true) -> void:
 		var release_boost: float = float(_GameConfig.GRAPPLE.get("release_boost", 4.8))
 		_player.velocity.y = maxf(_player.velocity.y, release_boost)
 
-	_cleanup_anchor_marker()
-	_anchor_collider = null
-	if _visual_root != null:
+	_anchor_collider_ref = null
+	if _visual_root != null and is_instance_valid(_visual_root):
 		_visual_root.visible = false
 
 	var ev := _events()
@@ -448,12 +437,6 @@ func _align_claw_to_normal(nrm: Vector3) -> void:
 	var n := nrm.normalized() if nrm.length_squared() > 0.001 else Vector3.UP
 	var up_ref := Vector3.UP if absf(n.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
 	_claw_root.look_at(_claw_root.global_position + n, up_ref)
-
-
-func _cleanup_anchor_marker() -> void:
-	if _anchor_marker != null and is_instance_valid(_anchor_marker):
-		_anchor_marker.queue_free()
-	_anchor_marker = null
 
 
 func _emit_state_if_needed(force: bool = false) -> void:

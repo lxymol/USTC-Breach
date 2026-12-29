@@ -73,13 +73,15 @@ func _build_forecourt_and_topiary() -> void:
 	dome.scale = Vector3(1.0, 0.56, 1.0)
 	_decor_root.add_child(dome)
 
-	# Accent shrubs hugging the circular topiary rim
-	for k in range(8):
-		var a: float = float(k) * (TAU / 8.0)
+	# Accent shrubs hugging the circular topiary rim (4 lean non-shadow-casting clusters to save 5M+ CSM tris!)
+	for k in range(4):
+		var a: float = float(k) * (TAU / 4.0) + 0.4
 		var shrub: Node3D = _al.call("instantiate_scene", "shrub")
 		if shrub != null:
-			shrub.position = Vector3(tpos.x + cos(a) * 2.8, 0.42, tpos.z + sin(a) * 2.8)
-			shrub.scale = Vector3(1.3, 1.2, 1.3)
+			shrub.position = Vector3(tpos.x + cos(a) * 2.75, 0.42, tpos.z + sin(a) * 2.75)
+			shrub.rotation.y = -a + PI * 0.5
+			shrub.scale = Vector3(1.35, 1.35, 2.6)
+			_optimize_foliage_node(shrub, 95.0)
 			_decor_root.add_child(shrub)
 
 
@@ -611,6 +613,15 @@ func _add_slab_with_ceiling(center: Vector3, size: Vector3, slab_mat: String, wi
 	var ceil_size := Vector3(maxf(0.2, size.x - 0.08), 0.035, maxf(0.2, size.z - 0.08))
 	var ceil_center := Vector3(center.x, center.y - size.y * 0.5 - 0.018, center.z)
 	_add_decor_box_rotated(ceil_center, ceil_size, 0.0, "plaster_cream")
+
+
+func _optimize_foliage_node(node: Node, max_dist: float) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.visibility_range_end = max_dist
+	for ch in node.get_children():
+		_optimize_foliage_node(ch, max_dist)
 
 
 func _add_child_box(parent: Node3D, local_pos: Vector3, size: Vector3, mat_key: String) -> MeshInstance3D:

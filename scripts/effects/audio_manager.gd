@@ -217,6 +217,13 @@ func play_sfx(
 
 	# Tiny dedup window prevents double-fire when both gameplay event + explicit sfx_requested fire
 	var now_ms := Time.get_ticks_msec()
+	if _last_play_msec.size() > 64:
+		var stale_keys: Array = []
+		for k in _last_play_msec.keys():
+			if now_ms - int(_last_play_msec[k]) > 1500:
+				stale_keys.append(k)
+		for k in stale_keys:
+			_last_play_msec.erase(k)
 	var dedup_key := "%s_%d_%d" % [canonical, int(round(world_pos.x * 0.5)), int(round(world_pos.z * 0.5))]
 	var min_gap_ms := 45 if canonical in ["rifle_fire", "hitmarker", "footstep"] else 85
 	if _last_play_msec.has(dedup_key) and (now_ms - int(_last_play_msec[dedup_key])) < min_gap_ms:
@@ -266,15 +273,15 @@ func _on_sfx_requested(sfx_id: String, world_pos: Vector3, volume_db: float, pit
 	play_sfx(sfx_id, world_pos, volume_db, pitch_scale)
 
 
-func _on_explosion_requested(pos: Vector3, _r: float, _sd: float, _imp: float, _src: Node3D, _w: String) -> void:
+func _on_explosion_requested(pos: Vector3, _r: float, _sd: float, _imp: float, _src: Variant, _w: String) -> void:
 	play_sfx("explosion", pos, 4.0, randf_range(0.92, 1.06))
 
 
-func _on_bomb_detonated(pos: Vector3, _normal: Vector3, _radius: float, _shooter: Node3D) -> void:
+func _on_bomb_detonated(pos: Vector3, _normal: Vector3, _radius: float, _shooter: Variant) -> void:
 	play_sfx("explosion", pos, 4.0, randf_range(0.92, 1.06))
 
 
-func _on_bomb_launched(origin: Vector3, _direction: Vector3, _shooter: Node3D) -> void:
+func _on_bomb_launched(origin: Vector3, _direction: Vector3, _shooter: Variant) -> void:
 	play_sfx("bomb_launch", origin, 1.5, 1.0)
 
 
@@ -293,11 +300,11 @@ func _on_structural_collapse(_bid: String, _count: int, center: Vector3) -> void
 	play_sfx("brick_crumble", center, 3.0, 0.80)
 
 
-func _on_tree_felled(_tid: String, base_pos: Vector3, _dir: Vector3, _attacker: Node3D) -> void:
+func _on_tree_felled(_tid: String, base_pos: Vector3, _dir: Vector3, _attacker: Variant) -> void:
 	play_sfx("wood_snap", base_pos, 2.5, 0.88)
 
 
-func _on_debris_crush_impact(_v: Node3D, _d: RigidBody3D, _dmg: float, impact_pos: Vector3, _att: Node3D) -> void:
+func _on_debris_crush_impact(_v: Variant, _d: Variant, _dmg: float, impact_pos: Vector3, _att: Variant) -> void:
 	play_sfx("debris_crush", impact_pos, 4.5, randf_range(0.92, 1.04))
 
 

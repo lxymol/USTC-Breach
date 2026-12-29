@@ -9,7 +9,10 @@ extends Node3D
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 
 const TREE_MASS_KG: float = 180.0
-const TOPPLE_LIFETIME: float = 16.0
+const MAX_FALLING_TREES: int = 8
+const TOPPLE_LIFETIME: float = 12.0
+const SETTLE_SPEED_SQ: float = 0.0625
+const SETTLE_TIME: float = 1.5
 const CRUSH_MIN_SPEED: float = 3.0
 const CRUSH_MIN_DAMAGE: float = 18.0
 const CRUSH_MAX_DAMAGE: float = 85.0
@@ -58,29 +61,100 @@ func _assets() -> Node:
 	return get_node_or_null("/root/AssetLibrary")
 
 
+func _safe_node3d(raw: Variant) -> Node3D:
+	if is_instance_valid(raw) and raw is Node3D:
+		return raw as Node3D
+	return null
+
+
+func _safe_rigidbody(raw: Variant) -> RigidBody3D:
+	if is_instance_valid(raw) and raw is RigidBody3D:
+		return raw as RigidBody3D
+	return null
+
+
+func _safe_staticbody(raw: Variant) -> StaticBody3D:
+	if is_instance_valid(raw) and raw is StaticBody3D:
+		return raw as StaticBody3D
+	return null
+
+
+func _obj_id(raw: Variant) -> int:
+	if is_instance_valid(raw) and raw is Object:
+		return (raw as Object).get_instance_id()
+	return 0
+
+
+func _safe_node3d_from_id(id: int) -> Node3D:
+	if id <= 0:
+		return null
+	var obj: Variant = instance_from_id(id)
+	if is_instance_valid(obj) and obj is Node3D:
+		return obj as Node3D
+	return null
+
+
+func _safe_rigidbody_from_id(id: int) -> RigidBody3D:
+	if id <= 0:
+		return null
+	var obj: Variant = instance_from_id(id)
+	if is_instance_valid(obj) and obj is RigidBody3D:
+		return obj as RigidBody3D
+	return null
+
+
+func _dispose_falling_tree_entry(entry: Dictionary) -> void:
+	var rb := _safe_rigidbody(entry.get("body", null))
+	entry["body"] = null
+	entry["visual"] = null
+	var cb: Variant = entry.get("body_entered_cb", null)
+	entry["body_entered_cb"] = null
+	if rb != null:
+		rb.contact_monitor = false
+		rb.max_contacts_reported = 0
+		if cb is Callable and rb.body_entered.is_connected(cb as Callable):
+			rb.body_entered.disconnect(cb as Callable)
+		rb.queue_free()
+
+
 func _physics_process(delta: float) -> void:
 	if _falling_trees.is_empty():
 		return
 	var i: int = _falling_trees.size() - 1
 	while i >= 0:
 		var entry: Dictionary = _falling_trees[i]
-		var rb: RigidBody3D = entry["body"]
-		if not is_instance_valid(rb):
+		var rb: RigidBody3D = _safe_rigidbody(entry.get("body", null))
+		if rb == null:
 			_falling_trees.remove_at(i)
 			i -= 1
 			continue
 		var age: float = float(entry["age"]) + delta
 		entry["age"] = age
-		entry["prev_velocity"] = rb.linear_velocity
-		entry["prev_angular"] = rb.angular_velocity
 		var life: float = float(entry["lifetime"])
-		if age >= life - 1.5:
-			var t: float = clampf((life - age) / 1.5, 0.02, 1.0)
-			var vis: Node3D = entry["visual"]
-			if is_instance_valid(vis):
+		if not bool(entry.get("settled", false)):
+			var lv: Vector3 = rb.linear_velocity
+			var av: Vector3 = rb.angular_velocity
+			entry["prev_velocity"] = lv
+			entry["prev_angular"] = av
+			if lv.length_squared() < SETTLE_SPEED_SQ and av.length_squared() < 0.08:
+				var st: float = float(entry.get("settle_time", 0.0)) + delta
+				entry["settle_time"] = st
+				if st >= SETTLE_TIME:
+					entry["settled"] = true
+					rb.contact_monitor = false
+					rb.max_contacts_reported = 0
+					rb.linear_velocity = Vector3.ZERO
+					rb.angular_velocity = Vector3.ZERO
+					rb.freeze = true
+			else:
+				entry["settle_time"] = 0.0
+		if age >= life - 1.2:
+			var t: float = clampf((life - age) / 1.2, 0.02, 1.0)
+			var vis: Node3D = _safe_node3d(entry.get("visual", null))
+			if vis != null:
 				vis.scale = (entry["base_scale"] as Vector3) * t
 		if age >= life or rb.global_position.y < -25.0:
-			rb.queue_free()
+			_dispose_falling_tree_entry(entry)
 			_falling_trees.remove_at(i)
 		i -= 1
 
@@ -245,6 +319,8 @@ func _place_tree(
 
 	_total_tree_count += 1
 	if not is_destructible:
+		# Disable expensive CSM shadow casting on distant North Vista trees (Z < -95m)
+		_disable_shadows_recursive(visual)
 		return
 
 	_playable_tree_count += 1
@@ -368,7 +444,7 @@ func damage_tree(
 	hit_dir: Vector3,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	attacker_node: Node3D = null
+	attacker_node: Variant = null
 ) -> bool:
 	if not _trees.has(tree_id):
 		return false
@@ -382,7 +458,7 @@ func damage_tree(
 		ge.block_damaged.emit("campus_trees", hit_pos, damage, "wood")
 
 	if float(tree["hp"]) <= 0.0:
-		_fell_tree(tree, hit_dir, attacker_id, attacker_name, attacker_node)
+		_fell_tree(tree, hit_dir, attacker_id, attacker_name, _safe_node3d(attacker_node))
 		return true
 	return false
 
@@ -393,8 +469,9 @@ func apply_explosion(
 	max_damage: float,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	attacker_node: Node3D = null
+	attacker_node: Variant = null
 ) -> int:
+	var safe_att: Node3D = _safe_node3d(attacker_node)
 	var felled: int = 0
 	var check_r: float = radius + 1.8
 	for tid in _tree_order:
@@ -410,7 +487,7 @@ func apply_explosion(
 		var out_dir := Vector3(base_pos.x - center.x, 0.0, base_pos.z - center.z)
 		if out_dir.length_squared() < 0.01:
 			out_dir = Vector3(1.0, 0.0, 0.0)
-		if damage_tree(tid, max_damage * falloff, trunk_mid, out_dir.normalized(), attacker_id, attacker_name, attacker_node):
+		if damage_tree(tid, max_damage * falloff, trunk_mid, out_dir.normalized(), attacker_id, attacker_name, safe_att):
 			felled += 1
 	return felled
 
@@ -420,23 +497,31 @@ func _fell_tree(
 	hit_dir: Vector3,
 	attacker_id: String,
 	attacker_name: String,
-	attacker_node: Node3D
+	attacker_node: Variant
 ) -> void:
 	tree["alive"] = false
 	_felled_tree_count += 1
 
-	var intact: Node3D = tree["intact"]
-	var stump: Node3D = tree["stump"]
-	var col: StaticBody3D = tree["collider"]
-	intact.visible = false
-	stump.visible = true
-	col.collision_layer = 0
+	var intact: Node3D = _safe_node3d(tree.get("intact", null))
+	var stump: Node3D = _safe_node3d(tree.get("stump", null))
+	var col: StaticBody3D = _safe_staticbody(tree.get("collider", null))
+	if intact != null:
+		intact.visible = false
+	if stump != null:
+		stump.visible = true
+	if col != null:
+		col.collision_layer = 0
 
 	var base_pos: Vector3 = tree["base_pos"]
 	var fall_dir := Vector3(hit_dir.x, 0.0, hit_dir.z)
 	if fall_dir.length_squared() < 0.01:
 		fall_dir = Vector3(_rng.randf_range(-1.0, 1.0), 0.0, _rng.randf_range(-1.0, 1.0))
 	fall_dir = fall_dir.normalized()
+
+	# Cap concurrent falling tree rigid bodies so Jolt stays lean under heavy bombardment
+	while _falling_trees.size() >= MAX_FALLING_TREES:
+		_dispose_falling_tree_entry(_falling_trees[0])
+		_falling_trees.remove_at(0)
 
 	# Spawn heavy 180 kg toppling RigidBody3D trunk + crown on LAYER_DEBRIS!
 	var rb := RigidBody3D.new()
@@ -485,41 +570,52 @@ func _fell_tree(
 	rb.linear_velocity = fall_dir * 3.8 + Vector3(0.0, 1.2, 0.0)
 	rb.angular_velocity = torque_axis * 1.65
 
+	var safe_att: Node3D = _safe_node3d(attacker_node)
 	var entry: Dictionary = {
 		"body": rb,
 		"visual": vis,
 		"base_scale": t_scale,
 		"age": 0.0,
 		"lifetime": TOPPLE_LIFETIME,
+		"settle_time": 0.0,
+		"settled": false,
 		"prev_velocity": rb.linear_velocity,
 		"prev_angular": rb.angular_velocity,
 		"attacker_id": attacker_id,
 		"attacker_name": attacker_name,
-		"attacker_node": attacker_node,
+		"attacker_obj_id": _obj_id(safe_att),
+		"body_entered_cb": null,
 	}
+	var cb := _on_falling_tree_body_entered.bind(entry)
+	entry["body_entered_cb"] = cb
 	_falling_trees.append(entry)
-	rb.body_entered.connect(_on_falling_tree_body_entered.bind(entry))
+	rb.body_entered.connect(cb)
 
 	var ge := _events()
 	if ge != null:
-		ge.tree_felled.emit(str(tree["id"]), base_pos, fall_dir, attacker_node)
+		ge.tree_felled.emit(str(tree["id"]), base_pos, fall_dir, safe_att)
 		ge.sfx_requested.emit("wood_snap", base_pos + Vector3(0.0, 2.0, 0.0), 1.5, _rng.randf_range(0.86, 1.05))
 
 
-func _on_falling_tree_body_entered(other: Node, entry: Dictionary) -> void:
-	if other == null or not is_instance_valid(other):
+func _on_falling_tree_body_entered(other: Variant, entry: Dictionary) -> void:
+	# NEVER call take_damage or mutate physics state synchronously inside Jolt body_entered contact flush!
+	# Always check is_instance_valid() BEFORE any class check (Release-template Object::is_class safety!).
+	if bool(entry.get("settled", false)):
 		return
-	var rb: RigidBody3D = entry["body"]
-	if not is_instance_valid(rb):
+	if not is_instance_valid(other) or not (other is Node):
+		return
+	var other_node := other as Node
+	var rb: RigidBody3D = _safe_rigidbody(entry.get("body", null))
+	if rb == null:
 		return
 
 	var victim: Node3D = null
-	if other.has_meta("bot_owner"):
-		var bo: Variant = other.get_meta("bot_owner")
-		if bo is Node3D and is_instance_valid(bo):
+	if other_node.has_meta("bot_owner"):
+		var bo: Variant = other_node.get_meta("bot_owner")
+		if is_instance_valid(bo) and bo is Node3D:
 			victim = bo as Node3D
-	elif other is Node3D and (other.is_in_group("combatants") or other.is_in_group("player") or other.is_in_group("bots") or other.has_method("take_damage")):
-		victim = other as Node3D
+	elif other_node is Node3D and (other_node.is_in_group("combatants") or other_node.is_in_group("player") or other_node.is_in_group("bots") or other_node.has_method("take_damage")):
+		victim = other_node as Node3D
 	if victim == null:
 		return
 
@@ -542,14 +638,42 @@ func _on_falling_tree_body_entered(other: Node, entry: Dictionary) -> void:
 	var impulse: Vector3 = (rb.linear_velocity + Vector3(0.0, -3.0, 0.0)).normalized() * 12.0
 	var att_id: String = str(entry["attacker_id"])
 	var att_name: String = str(entry["attacker_name"])
-	var att_node: Node3D = entry["attacker_node"] as Node3D
+	var att_obj_id: int = int(entry.get("attacker_obj_id", 0))
 
+	# Pass plain int ObjectIDs so deferred dispatch can NEVER dereference a freed Object* in Release builds!
+	call_deferred("_apply_deferred_tree_crush", vid, rb.get_instance_id(), dmg, contact_pos, impulse, att_id, att_name, att_obj_id)
+
+
+func _apply_deferred_tree_crush(
+	victim_id: int,
+	rb_id: int,
+	dmg: float,
+	contact_pos: Vector3,
+	impulse: Vector3,
+	att_id: String,
+	att_name: String,
+	att_obj_id: int
+) -> void:
+	var victim: Node3D = _safe_node3d_from_id(victim_id)
+	if victim == null:
+		return
+	var safe_rb: RigidBody3D = _safe_rigidbody_from_id(rb_id)
+	var safe_att: Node3D = _safe_node3d_from_id(att_obj_id)
 	if victim.has_method("take_damage"):
 		victim.call("take_damage", dmg, "debris", att_id, att_name, contact_pos, impulse, false)
 	var ge := _events()
 	if ge != null:
-		ge.debris_crush_impact.emit(victim, rb, dmg, contact_pos, att_node)
+		ge.debris_crush_impact.emit(victim, safe_rb, dmg, contact_pos, safe_att)
 		ge.sfx_requested.emit("debris_crush", contact_pos, 2.0, 0.85)
+
+
+func _disable_shadows_recursive(node: Variant) -> void:
+	if not is_instance_valid(node) or not (node is Node):
+		return
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for ch in (node as Node).get_children():
+		_disable_shadows_recursive(ch)
 
 
 func get_total_tree_count() -> int:
@@ -567,17 +691,21 @@ func get_felled_tree_count() -> int:
 func reset() -> void:
 	_victim_crush_times.clear()
 	for entry in _falling_trees:
-		var rb: RigidBody3D = entry["body"]
-		if is_instance_valid(rb):
-			rb.queue_free()
+		_dispose_falling_tree_entry(entry)
 	_falling_trees.clear()
 
 	for tid in _tree_order:
 		var tree: Dictionary = _trees[tid]
 		tree["alive"] = true
 		tree["hp"] = float(tree["max_hp"])
-		(tree["intact"] as Node3D).visible = true
-		(tree["stump"] as Node3D).visible = false
-		(tree["collider"] as StaticBody3D).collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
+		var intact := _safe_node3d(tree.get("intact", null))
+		var stump := _safe_node3d(tree.get("stump", null))
+		var col := _safe_staticbody(tree.get("collider", null))
+		if intact != null:
+			intact.visible = true
+		if stump != null:
+			stump.visible = false
+		if col != null:
+			col.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
 
 	_felled_tree_count = 0

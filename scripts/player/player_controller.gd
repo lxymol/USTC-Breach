@@ -82,6 +82,11 @@ var _shake_trauma: float = 0.0
 var _shake_time: float = 0.0
 var _shake_noise: FastNoiseLite = FastNoiseLite.new()
 
+# Pre-allocated stair step collision scratch objects (zero per-frame heap allocations!)
+var _stair_col_hit: KinematicCollision3D = KinematicCollision3D.new()
+var _stair_col_up: KinematicCollision3D = KinematicCollision3D.new()
+var _stair_col_down: KinematicCollision3D = KinematicCollision3D.new()
+
 # QA Overrides
 var _qa_sprint_override: bool = false
 var _qa_ads_override: bool = false
@@ -152,6 +157,13 @@ func _connect_events() -> void:
 	if ev != null and ev.has_signal("camera_shake_requested"):
 		if not ev.is_connected("camera_shake_requested", Callable(self, "_on_camera_shake_requested")):
 			ev.connect("camera_shake_requested", Callable(self, "_on_camera_shake_requested"))
+
+
+func _exit_tree() -> void:
+	var ev := _events()
+	if ev != null and ev.has_signal("camera_shake_requested"):
+		if ev.is_connected("camera_shake_requested", Callable(self, "_on_camera_shake_requested")):
+			ev.disconnect("camera_shake_requested", Callable(self, "_on_camera_shake_requested"))
 
 
 func _build_player_rig() -> void:
@@ -539,14 +551,16 @@ func _process_crouch(delta: float) -> void:
 
 
 func _has_standing_headroom() -> bool:
-	var space_state := get_world_3d().direct_space_state
-	if space_state == null:
+	if not is_inside_tree():
+		return true
+	var world3d := get_world_3d()
+	if world3d == null or world3d.direct_space_state == null:
 		return true
 	var from: Vector3 = global_position + Vector3(0.0, CROUCH_HEIGHT - 0.05, 0.0)
 	var to: Vector3 = global_position + Vector3(0.0, STAND_HEIGHT + 0.06, 0.0)
 	var q := PhysicsRayQueryParameters3D.create(from, to, _GameConfig.MASK_SOLID_WORLD)
 	q.exclude = [get_rid()]
-	return space_state.intersect_ray(q).is_empty()
+	return world3d.direct_space_state.intersect_ray(q).is_empty()
 
 
 func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) -> void:
@@ -655,20 +669,17 @@ func _move_with_stair_step(delta: float) -> void:
 		var step_motion: Vector3 = horiz * delta
 		var probe_len: float = maxf(step_motion.length(), 0.14)
 		var probe_vec: Vector3 = horiz.normalized() * probe_len
-		var hit_col := KinematicCollision3D.new()
-		if test_move(global_transform, probe_vec, hit_col):
-			var nrm: Vector3 = hit_col.get_normal()
+		if test_move(global_transform, probe_vec, _stair_col_hit):
+			var nrm: Vector3 = _stair_col_hit.get_normal()
 			if absf(nrm.y) < 0.35:
-				var up_clear := KinematicCollision3D.new()
 				var lift := Vector3(0.0, STAIR_MAX_STEP + 0.04, 0.0)
-				if not test_move(global_transform, lift, up_clear):
+				if not test_move(global_transform, lift, _stair_col_up):
 					var raised_xform: Transform3D = global_transform.translated(lift)
 					if not test_move(raised_xform, probe_vec):
-						var down_col := KinematicCollision3D.new()
 						var moved_xform: Transform3D = raised_xform.translated(probe_vec)
-						if test_move(moved_xform, -lift, down_col):
-							var step_normal: Vector3 = down_col.get_normal()
-							var step_rise: float = (STAIR_MAX_STEP + 0.04) - down_col.get_travel().length()
+						if test_move(moved_xform, -lift, _stair_col_down):
+							var step_normal: Vector3 = _stair_col_down.get_normal()
+							var step_rise: float = (STAIR_MAX_STEP + 0.04) - _stair_col_down.get_travel().length()
 							if step_normal.y >= 0.72 and step_rise > 0.02 and step_rise <= STAIR_MAX_STEP + 0.02:
 								global_position.y += step_rise + 0.01
 								_step_cam_offset -= step_rise
@@ -791,6 +802,8 @@ func _add_camera_recoil(pitch_deg: float, yaw_deg: float) -> void:
 
 
 func _on_camera_shake_requested(intensity: float, _duration: float, origin: Vector3) -> void:
+	if not is_inside_tree():
+		return
 	var atten: float = 1.0
 	if origin != Vector3.ZERO:
 		var dist: float = global_position.distance_to(origin)
