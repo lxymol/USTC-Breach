@@ -1,0 +1,415 @@
+class_name USTCH2OAuditorium
+extends Node3D
+## Hero #3: USTC East Campus Water Auditorium (水上报告厅 / H2O Auditorium, 203#)
+## Exact Coordinates: X[+88.2..+120.8], Z[+7.3..+36.3], sitting over dark-teal reflecting pond X[+81.5..+123.5], Z[+4.0..+40.0].
+## Iconic 2018 Renovated Modern Landmark:
+##   - West Main Auditorium Box (X[+88.2..+106.5], Z[+12.2..+31.0], H=11.5m): bold cantilevered upper volume (Y=4.0..11.5m)
+##     clad in warm horizontal rust-brown terracotta/wood slats hovering over smooth light-grey concrete colonnade piers!
+##   - East Recessed Lobby (X[+106.2..+120.8], Z[+7.3..+36.3], H=9.5m): smooth grey concrete, full-height black-mullion
+##     shatterable glass curtain wall, 10 granite steps, bilingual signage "水上报告厅 / H2O Auditorium"!
+##   - Animated Forward+ reflective teal water shader + wide stone entry bridges from 天使路 (Z=+14.8 & Z=+32.0)
+##     with authentic horizontal 5-bar stainless-steel railings (H=1.05m)!
+##   - Enterable foyer, tiered auditorium seating & stage, fine-grained destructible exterior/interior bays, interior stairs to roof!
+
+const BUILDING_ID: String = "h2o_auditorium"
+const DECK_Y: float = 0.25
+const LOBBY_Y: float = 1.25
+const CANTILEVER_Y: float = 4.0
+const LOBBY_ROOF_Y: float = 9.5
+const MAIN_ROOF_Y: float = 11.5
+const POND_WATER_Y: float = -0.55
+const POND_FLOOR_Y: float = -1.15
+
+const GameConfigScript = preload("res://scripts/core/game_config.gd")
+const DestructionSystemScript = preload("res://scripts/world/destruction_system.gd")
+
+var _destruction: DestructionSystemScript
+var _static_root: Node3D
+var _decor_root: Node3D
+var _al: Node = null
+
+
+func build(destruction: DestructionSystemScript) -> void:
+	name = "USTCH2OAuditorium"
+	_destruction = destruction
+	_al = get_node_or_null("/root/AssetLibrary")
+
+	_static_root = Node3D.new()
+	_static_root.name = "StaticStructure"
+	add_child(_static_root)
+
+	_decor_root = Node3D.new()
+	_decor_root.name = "DetailsAndWater"
+	add_child(_decor_root)
+
+	_build_reflecting_pond_and_bridges()
+	_build_west_cantilevered_auditorium()
+	_build_east_lobby_and_curtain_wall()
+	_build_auditorium_interior_and_roof_stairs()
+
+
+# ---------------------------------------------------------------------------
+# Dark-Teal Reflecting Pond (Animated Water Shader) + Stone Entry Bridges (5-Bar Railings)
+# ---------------------------------------------------------------------------
+func _build_reflecting_pond_and_bridges() -> void:
+	# Solid pond basin floor so players knocked into water never fall out of world + subtle perimeter escape steps
+	_add_static_box(Vector3(102.5, POND_FLOOR_Y - 0.15, 22.0), Vector3(42.5, 0.30, 36.5), "concrete_dark", true)
+
+	# Perimeter dark granite pond retaining curbs
+	_add_static_box(Vector3(81.5, -0.45, 22.0), Vector3(0.6, 1.35, 36.4), "concrete_dark", true)
+	_add_static_box(Vector3(123.5, -0.45, 22.0), Vector3(0.6, 1.35, 36.4), "concrete_dark", true)
+	_add_static_box(Vector3(102.5, -0.45, 4.0), Vector3(42.6, 1.35, 0.6), "concrete_dark", true)
+	_add_static_box(Vector3(102.5, -0.45, 40.0), Vector3(42.6, 1.35, 0.6), "concrete_dark", true)
+
+	# Gentle underwater escape step shelf along West pond curb so players in water can jump/walk back up easily
+	_add_stair_ramp(Vector3(83.2, POND_FLOOR_Y, 22.0), Vector3(81.5, 0.15, 22.0), 8.0)
+
+	# Animated Reflective Teal Water Surface Shader
+	var water_mi := MeshInstance3D.new()
+	water_mi.name = "H2OReflectingPond"
+	var wp := PlaneMesh.new()
+	wp.size = Vector2(41.8, 35.8)
+	wp.subdivide_width = 24
+	wp.subdivide_depth = 24
+	water_mi.mesh = wp
+	water_mi.material_override = create_animated_water_material(Color(0.06, 0.22, 0.26, 0.88), Color(0.16, 0.38, 0.42, 0.92))
+	water_mi.position = Vector3(102.5, POND_WATER_Y, 22.0)
+	water_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_decor_root.add_child(water_mi)
+
+	# Wide Stone Entry Bridges connecting 天使路 (X=+79.0) across the pond to Auditorium Deck (X=+89.5)
+	for bz in [14.8, 32.0]:
+		_add_static_box(Vector3(84.2, DECK_Y - 0.16, bz), Vector3(11.0, 0.32, 4.6), "granite_plaza", true)
+		# Bridge piers dipping into the pond
+		_add_static_box(Vector3(84.0, -0.55, bz - 1.8), Vector3(0.55, 1.4, 0.55), "concrete", false)
+		_add_static_box(Vector3(84.0, -0.55, bz + 1.8), Vector3(0.55, 1.4, 0.55), "concrete", false)
+		# Gentle transition ramp from 天使路 sidewalk onto bridge deck
+		_add_stair_ramp(Vector3(77.8, 0.0, bz), Vector3(79.0, DECK_Y, bz), 4.6)
+		# Iconic 5-Bar Stainless-Steel Railings (H=1.05m) along North & South bridge edges!
+		_add_five_bar_railing(Vector3(79.0, DECK_Y, bz - 2.2), Vector3(88.6, DECK_Y, bz - 2.2))
+		_add_five_bar_railing(Vector3(79.0, DECK_Y, bz + 2.2), Vector3(88.6, DECK_Y, bz + 2.2))
+
+	# West & South Waterside Promenade Terrace Deck wrapping around the colonnade piers!
+	_add_static_box(Vector3(97.5, DECK_Y - 0.16, 22.0), Vector3(19.5, 0.32, 25.0), "granite_plaza", true)
+	# Waterside railings along open deck edges between bridges
+	_add_five_bar_railing(Vector3(87.9, DECK_Y, 17.2), Vector3(87.9, DECK_Y, 29.6))
+	_add_five_bar_railing(Vector3(87.9, DECK_Y, 9.6), Vector3(87.9, DECK_Y, 12.4))
+	_add_five_bar_railing(Vector3(87.9, DECK_Y, 9.6), Vector3(106.5, DECK_Y, 9.6))
+	_add_five_bar_railing(Vector3(87.9, DECK_Y, 34.4), Vector3(106.5, DECK_Y, 34.4))
+
+
+func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
+	var diff := p_end - p_start
+	var length: float = diff.length()
+	if length < 0.2:
+		return
+	var mid := (p_start + p_end) * 0.5
+	var yaw: float = atan2(diff.x, diff.z)
+	var steel: StandardMaterial3D = _al.call("get_material", "steel_silver")
+
+	# 5 Horizontal stainless-steel bars (H = 0.25, 0.45, 0.65, 0.85, 1.05m)
+	for b_idx in range(5):
+		var bar_y: float = 0.24 + float(b_idx) * 0.20
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.035 if b_idx < 4 else 0.06, 0.035 if b_idx < 4 else 0.055, length)
+		mi.mesh = bm
+		mi.material_override = steel
+		mi.position = mid + Vector3(0.0, bar_y, 0.0)
+		mi.rotation.y = yaw
+		_decor_root.add_child(mi)
+
+	# Vertical stanchion posts every ~2.2m
+	var posts: int = maxi(2, int(ceil(length / 2.2)) + 1)
+	for i in range(posts):
+		var frac: float = float(i) / float(posts - 1)
+		var pos := p_start.lerp(p_end, frac)
+		var pmi := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(0.055, 1.05, 0.055)
+		pmi.mesh = pm
+		pmi.material_override = steel
+		pmi.position = pos + Vector3(0.0, 0.525, 0.0)
+		pmi.rotation.y = yaw
+		_decor_root.add_child(pmi)
+
+
+static func create_animated_water_material(deep_col: Color, shallow_col: Color) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode blend_mix, cull_disabled, specular_schlick_ggx;
+
+uniform vec4 deep_color : source_color = vec4(0.06, 0.22, 0.26, 0.88);
+uniform vec4 shallow_color : source_color = vec4(0.16, 0.38, 0.42, 0.92);
+
+void fragment() {
+	vec2 uv = UV * 16.0;
+	float t = TIME * 0.75;
+	float w1 = sin(uv.x * 2.1 + t * 1.3) * cos(uv.y * 1.8 - t * 0.9);
+	float w2 = sin((uv.x - uv.y) * 3.4 - t * 1.7) * 0.5;
+	float ripple = (w1 + w2) * 0.5;
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	vec3 col = mix(deep_color.rgb, shallow_color.rgb, clamp(0.35 + ripple * 0.15 + fresnel * 0.55, 0.0, 1.0));
+	ALBEDO = col;
+	ALPHA = mix(deep_color.a, 0.96, fresnel * 0.5);
+	ROUGHNESS = clamp(0.06 + abs(ripple) * 0.05, 0.04, 0.14);
+	METALLIC = 0.22;
+	NORMAL_MAP_DEPTH = 0.25;
+}
+"""
+	var smat := ShaderMaterial.new()
+	smat.shader = sh
+	smat.set_shader_parameter("deep_color", deep_col)
+	smat.set_shader_parameter("shallow_color", shallow_col)
+	return smat
+
+
+# ---------------------------------------------------------------------------
+# West Main Auditorium Box (X[+88.2..+106.5], Z[+12.2..+31.0], H=11.5m)
+# Cantilevered Rust-Brown Terracotta/Wood Slats (Y=4.0..11.5m) Over Concrete Colonnade Piers!
+# ---------------------------------------------------------------------------
+func _build_west_cantilevered_auditorium() -> void:
+	# Chamfered smooth architectural grey concrete colonnade piers standing over the pond!
+	var pier_coords: Array[Vector2] = [
+		Vector2(89.6, 13.4), Vector2(89.6, 19.2), Vector2(89.6, 25.0), Vector2(89.6, 29.8),
+		Vector2(95.4, 13.4), Vector2(95.4, 29.8),
+		Vector2(101.2, 13.4), Vector2(101.2, 29.8),
+	]
+	for p in pier_coords:
+		_add_static_box(Vector3(p.x, (CANTILEVER_Y + POND_FLOOR_Y) * 0.5, p.y), Vector3(0.88, CANTILEVER_Y - POND_FLOOR_Y, 0.88), "concrete", true)
+
+	# Recessed ground-level auditorium enclosure walls (Y = DECK_Y..CANTILEVER_Y)
+	_add_static_box(Vector3(98.5, DECK_Y + 0.5, 21.6), Vector3(14.5, 1.0, 14.0), "concrete", true) # Under-auditorium plinth
+	# Lower side concrete colonnade fascia beam
+	_add_static_box(Vector3(97.35, CANTILEVER_Y - 0.22, 21.6), Vector3(18.5, 0.44, 19.0), "concrete", true)
+
+	# Bold Cantilevered Upper Volume (Y = 4.0..11.5m, H = 7.5m):
+	# Fine-grained 0.55m x 0.45m destructible warm rust-brown terracotta/wood slat facades!
+	var upper_h: float = MAIN_ROOF_Y - CANTILEVER_Y # 7.5m
+	var upper_cy: float = CANTILEVER_Y + upper_h * 0.5
+
+	# West Facade facing 天使路 & 郭沫若广场 (X = +88.2, Z[+12.2..+31.0]) — Hero Destructible Slat Wall!
+	_destruction.register_wall_box(BUILDING_ID, Vector3(88.2, upper_cy, 21.6), Vector3(18.8, upper_h, 0.42), "h2o_slats", -PI * 0.5, 0.62, 0.50)
+	# North & South Cantilevered Slat Walls (Z = +12.2 & Z = +31.0)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 12.2), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 31.0), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
+
+	# Architectural horizontal rust-brown louver accent ribs wrapping the cantilever volume!
+	for ry in [4.5, 5.7, 6.9, 8.1, 9.3, 10.5, 11.4]:
+		_add_decor_box_rotated(Vector3(87.92, ry, 21.6), Vector3(0.16, 0.14, 19.1), 0.0, "h2o_slats")
+		_add_decor_box_rotated(Vector3(97.35, ry, 11.92), Vector3(18.6, 0.14, 0.16), 0.0, "h2o_slats")
+		_add_decor_box_rotated(Vector3(97.35, ry, 31.28), Vector3(18.6, 0.14, 0.16), 0.0, "h2o_slats")
+
+	# Main Auditorium Flat Roof Slab (Y = 11.5m) + Destructible Concrete Parapet (Y = 11.5..12.35m)
+	_add_static_box(Vector3(97.35, MAIN_ROOF_Y - 0.18, 21.6), Vector3(18.6, 0.36, 19.2), "concrete", true)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(88.25, MAIN_ROOF_Y + 0.42, 21.6), Vector3(18.6, 0.85, 0.32), "concrete", -PI * 0.5, 0.65, 0.42)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 12.25), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.65, 0.42)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 30.95), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.65, 0.42)
+
+	# Prominent Bilingual Facade Sign facing 天使路 on the West Colonnade Beam!
+	var west_sign: Node3D = _al.call("create_sign_node",
+		"水上报告厅",
+		"H2O AUDITORIUM · USTC 203#",
+		Vector2(6.4, 1.35),
+		Color(0.15, 0.18, 0.21, 1.0),
+		Color(0.96, 0.96, 0.94, 1.0),
+		Color(0.76, 0.46, 0.30, 1.0)
+	)
+	west_sign.position = Vector3(87.85, 3.85, 21.6)
+	west_sign.rotation.y = -PI * 0.5
+	_decor_root.add_child(west_sign)
+
+
+# ---------------------------------------------------------------------------
+# East Recessed Entrance Lobby (X[+106.2..+120.8], Z[+7.3..+36.3], H=9.5m)
+# Smooth Grey Concrete + 10 Granite Steps + Full-Height Black-Mullion Glass Curtain Wall!
+# ---------------------------------------------------------------------------
+func _build_east_lobby_and_curtain_wall() -> void:
+	# Lobby floor plinth (Y = -1.15..1.25m)
+	_add_static_box(Vector3(113.5, (LOBBY_Y + POND_FLOOR_Y) * 0.5, 21.8), Vector3(14.6, LOBBY_Y - POND_FLOOR_Y, 29.0), "concrete", true)
+	_add_static_box(Vector3(113.5, LOBBY_Y + 0.02, 21.8), Vector3(14.0, 0.05, 28.4), "terrazzo", false)
+
+	# Wide Flight of 10 Grey Granite Steps ascending from the South Promenade Deck (Z=+34.4, Y=0.25) to Lobby Deck (Y=1.25)
+	# Plus North Promenade Entry Ramp at Z=+14.8!
+	for s in range(10):
+		var sh: float = DECK_Y + (LOBBY_Y - DECK_Y) * (float(s + 1) / 10.0)
+		var sx: float = 103.5 + float(s) * 0.32
+		_add_decor_box_rotated(Vector3(sx, sh * 0.5, 32.0), Vector3(0.34, sh, 4.4), 0.0, "granite_plaza")
+	_add_stair_ramp(Vector3(103.2, DECK_Y, 32.0), Vector3(106.5, LOBBY_Y, 32.0), 4.4)
+	_add_stair_ramp(Vector3(103.2, DECK_Y, 14.8), Vector3(106.5, LOBBY_Y, 14.8), 4.4)
+
+	var lobby_h: float = LOBBY_ROOF_Y - LOBBY_Y # 8.25m
+	var lobby_cy: float = LOBBY_Y + lobby_h * 0.5
+
+	# Smooth grey concrete East, North, South Lobby enclosure walls (with fine-grained destructible center bays!)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 7.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.65, 0.50)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 36.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.65, 0.50)
+	_add_static_box(Vector3(120.8, lobby_cy, 21.8), Vector3(0.42, lobby_h, 29.0), "concrete", true)
+
+	# Full-Height Black-Mullion Glass Curtain Wall along West Lobby Face (X = +106.2, Z[+7.3..+12.2] & Z[+31.0..+36.3])
+	# Leaves wide open entrance bays at Z[+12.5..+16.5] and Z[+30.5..+34.0]!
+	var curtain_spots: Array[Dictionary] = [
+		{"z": 9.8, "w": 4.8},
+		{"z": 33.8, "w": 5.0},
+	]
+	for cs in curtain_spots:
+		var cw: float = float(cs["w"])
+		var cz: float = float(cs["z"])
+		# Upper shatterable glass curtain wall (Y = LOBBY_Y + 2.8 .. LOBBY_ROOF_Y - 0.5)
+		_destruction.register_wall_box(BUILDING_ID, Vector3(106.2, LOBBY_Y + 5.2, cz), Vector3(cw, 4.8, 0.10), "glass_window", -PI * 0.5, 0.62, 0.55)
+		# Crisp black aluminum mullions
+		for mz in [-cw * 0.48, 0.0, cw * 0.48]:
+			_add_decor_box_rotated(Vector3(106.18, lobby_cy, cz + mz), Vector3(0.14, lobby_h, 0.14), 0.0, "mullion_black")
+		for my in [LOBBY_Y + 2.8, LOBBY_Y + 5.2, LOBBY_Y + 7.6]:
+			_add_decor_box_rotated(Vector3(106.18, my, cz), Vector3(0.14, 0.12, cw), 0.0, "mullion_black")
+
+	# Illuminated Bilingual Signage above South Entrance Curtain Wall: 水上报告厅 / H2O Auditorium!
+	var lobby_sign: Node3D = _al.call("create_sign_node",
+		"水上报告厅",
+		"H2O Auditorium",
+		Vector2(5.2, 1.25),
+		Color(0.12, 0.14, 0.16, 1.0),
+		Color(0.98, 0.98, 0.96, 1.0),
+		Color(0.32, 0.72, 0.86, 1.0)
+	)
+	lobby_sign.position = Vector3(105.95, 8.2, 33.6)
+	lobby_sign.rotation.y = -PI * 0.5
+	_decor_root.add_child(lobby_sign)
+
+	# Lobby Flat Roof Slab (Y = 9.5m) with open stairwell cutout at X[+114..+119.5], Z[+9..+21]
+	_add_static_box(Vector3(110.1, LOBBY_ROOF_Y - 0.16, 21.8), Vector3(7.8, 0.32, 29.0), "concrete", true)
+	_add_static_box(Vector3(117.3, LOBBY_ROOF_Y - 0.16, 29.0), Vector3(7.0, 0.32, 14.6), "concrete", true)
+	# Lobby roof parapet
+	_add_static_box(Vector3(120.65, LOBBY_ROOF_Y + 0.45, 21.8), Vector3(0.30, 0.90, 29.0), "concrete", true)
+	_add_static_box(Vector3(113.5, LOBBY_ROOF_Y + 0.45, 7.45), Vector3(14.6, 0.90, 0.30), "concrete", true)
+	_add_static_box(Vector3(113.5, LOBBY_ROOF_Y + 0.45, 36.15), Vector3(14.6, 0.90, 0.30), "concrete", true)
+
+
+# ---------------------------------------------------------------------------
+# Enterable Tiered Auditorium Hall + Smooth Interior Stairs to Roof (Y=9.5m & 11.5m!)
+# ---------------------------------------------------------------------------
+func _build_auditorium_interior_and_roof_stairs() -> void:
+	# Auditorium interior floor at Y = 1.25m (West stage + East tiered lecture seating!)
+	_add_static_box(Vector3(97.35, LOBBY_Y - 0.14, 21.6), Vector3(18.0, 0.28, 18.4), "terrazzo", true)
+
+	# Stage & projection screen on West end (X = +89.5..+93.5)
+	_add_static_box(Vector3(91.4, LOBBY_Y + 0.35, 21.6), Vector3(3.8, 0.70, 11.5), "wood", true)
+	_add_static_box(Vector3(92.6, LOBBY_Y + 1.22, 21.6), Vector3(0.75, 1.05, 1.2), "wood", true) # Speaker lectern
+	# Crisp white cinema/lecture screen
+	_add_decor_box_rotated(Vector3(89.1, LOBBY_Y + 3.8, 21.6), Vector3(0.12, 3.8, 8.8), 0.0, "mullion_white")
+	var screen_lbl := Label3D.new()
+	screen_lbl.font = _al.call("get_cjk_font")
+	screen_lbl.text = "中国科学技术大学 · 水上报告厅\n学术报告会  H2O AUDITORIUM"
+	screen_lbl.modulate = Color(0.12, 0.26, 0.52, 1.0)
+	screen_lbl.font_size = 56
+	screen_lbl.pixel_size = 0.0055
+	screen_lbl.position = Vector3(89.22, LOBBY_Y + 3.9, 21.6)
+	screen_lbl.rotation.y = PI * 0.5
+	_decor_root.add_child(screen_lbl)
+
+	# 5 Tiered Auditorium Seating Rows ascending from X = +95.5 to X = +103.5!
+	var seat_mat := StandardMaterial3D.new()
+	seat_mat.albedo_color = Color(0.54, 0.15, 0.16, 1.0) # Classic auditorium crimson velvet
+	seat_mat.roughness = 0.78
+	for r in range(5):
+		var rx: float = 95.8 + float(r) * 1.75
+		var tier_h: float = 0.22 + float(r) * 0.28
+		_add_static_box(Vector3(rx, LOBBY_Y + tier_h * 0.5, 21.6), Vector3(1.65, tier_h, 13.0), "wood", true)
+		# Split seating blocks left & right of central aisle (Z = 21.6)
+		for side in [-1.0, 1.0]:
+			var bench := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.55, 0.72, 4.4)
+			bench.mesh = bm
+			bench.material_override = seat_mat
+			bench.position = Vector3(rx + 0.2, LOBBY_Y + tier_h + 0.36, 21.6 + side * 3.6)
+			_decor_root.add_child(bench)
+
+	# Fine-grained destructible auditorium-to-lobby dividing wall (with 2 wide side entry doors!)
+	var div_openings: Array = [Rect2(1.0, 0.0, 2.6, 2.8), Rect2(14.8, 0.0, 2.6, 2.8)]
+	_destruction.register_wall_box(BUILDING_ID, Vector3(106.4, LOBBY_Y + 3.6, 21.6), Vector3(18.4, 7.2, 0.28), "plaster_cream", -PI * 0.5, 0.62, 0.50, true, true, div_openings)
+
+	# Smooth Interior Concrete Staircase in Lobby ascending to Lobby Roof (Y=9.5m) -> Main Roof (Y=11.5m)!
+	# Flight 1: Lobby (115.6, 1.25, 21.0) -> Mid-landing (115.6, 5.4, 11.2)
+	_add_static_box(Vector3(117.2, 5.3, 9.6), Vector3(6.2, 0.24, 3.2), "concrete", true)
+	_add_stair_ramp(Vector3(115.5, LOBBY_Y, 21.2), Vector3(115.5, 5.4, 11.2), 2.8)
+	_add_visual_steps(Vector3(115.5, LOBBY_Y, 21.2), Vector3(115.5, 5.4, 11.2), 2.8, 16)
+	# Flight 2: Mid-landing (118.6, 5.4, 11.2) -> Lobby Roof (118.6, 9.5, 21.2)
+	_add_stair_ramp(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.2), 2.8)
+	_add_visual_steps(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.2), 2.8, 16)
+	# Exterior Roof Bridge Stair: Lobby Roof (109.5, 9.5, 21.6) -> Main Cantilevered Roof (106.0, 11.5, 21.6)!
+	_add_stair_ramp(Vector3(110.2, LOBBY_ROOF_Y, 21.6), Vector3(106.2, MAIN_ROOF_Y, 21.6), 3.4)
+	_add_visual_steps(Vector3(110.2, LOBBY_ROOF_Y, 21.6), Vector3(106.2, MAIN_ROOF_Y, 21.6), 3.4, 8)
+
+
+func _add_visual_steps(p_start: Vector3, p_end: Vector3, width: float, steps: int) -> void:
+	var horiz := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
+	var yaw: float = atan2(horiz.x, horiz.z)
+	var tread_d: float = horiz.length() / float(steps)
+	var riser_h: float = (p_end.y - p_start.y) / float(steps)
+	for i in range(steps):
+		var frac: float = (float(i) + 0.5) / float(steps)
+		var pos := p_start.lerp(p_end, frac)
+		pos.y = p_start.y + (float(i) + 0.5) * riser_h
+		_add_decor_box_rotated(pos, Vector3(width, riser_h * 1.15, tread_d * 1.06), yaw, "concrete")
+
+
+# ---------------------------------------------------------------------------
+# Geometry Helpers
+# ---------------------------------------------------------------------------
+func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = center
+	_static_root.add_child(mi)
+
+	if with_collider:
+		var sb := StaticBody3D.new()
+		sb.collision_layer = GameConfigScript.LAYER_WORLD
+		sb.collision_mask = 0
+		sb.position = center
+		var cs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = size
+		cs.shape = bsh
+		sb.add_child(cs)
+		_static_root.add_child(sb)
+	return mi
+
+
+func _add_decor_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_key: String) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = center
+	mi.rotation.y = yaw_rad
+	_decor_root.add_child(mi)
+	return mi
+
+
+func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float) -> void:
+	var diff := p_end - p_start
+	var horiz_len: float = Vector2(diff.x, diff.z).length()
+	if horiz_len < 0.05:
+		return
+	var ramp_len: float = diff.length()
+	var yaw: float = atan2(diff.x, diff.z)
+	var pitch: float = atan2(diff.y, horiz_len)
+
+	var sb := StaticBody3D.new()
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	sb.position = (p_start + p_end) * 0.5 - Vector3(0.0, 0.10, 0.0)
+	sb.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch)
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = Vector3(width, 0.20, ramp_len + 0.18)
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)

@@ -1,0 +1,1062 @@
+class_name PlayerController
+extends CharacterBody3D
+## Native Godot 4.8 Forward+ Player Movement, Weapons, Grapple & Skill-State Controller.
+## EXACT USER CONTROLS (Zero deviations from project.godot InputMap):
+##   - WASD          : Crisp state-machine walk (5.6 m/s) & crouch (3.0 m/s)
+##   - F (sprint)    : Sprint / 疾跑 (9.4 m/s), +6° FOV boost, low-ready pose — NEVER triggers grapple!
+##   - E (grapple)   : Grappling Hook ONLY (46m lock-on, braided cyan cable, winch + swing + Space vault)
+##   - Q (skill_toggle): Toggle Demolition Launcher Skill State ON/OFF (NEVER instant fire!)
+##                       * LMB launches STRAIGHT-LINE ZERO-DROP Demolition Bomb (38 m/s, gravity = 0)
+##                       * RMB ALSO aims / ADS (FOV 75° -> 50°) + 3D precision laser sight!
+##   - Space         : Jump (coyote 0.12s, buffer 0.12s), smooth 0.42m stair step-up, mid-grapple vault boost!
+##   - C / Ctrl      : Smooth crouch (1.75m -> 1.15m) with ceiling clearance check
+##   - V             : Smooth toggle 1st-Person View <-> 3rd-Person View (real rigged animated TPS Hero!)
+
+const _GameConfig := preload("res://scripts/core/game_config.gd")
+const WeaponManagerScript := preload("res://scripts/player/weapon_manager.gd")
+const GrappleControllerScript := preload("res://scripts/player/grapple_controller.gd")
+const SkillManagerScript := preload("res://scripts/player/skill_manager.gd")
+
+const WALK_SPEED: float = 5.6
+const SPRINT_SPEED: float = 9.4
+const CROUCH_SPEED: float = 3.0
+const ADS_SPEED_MULT: float = 0.58
+const GROUND_ACCEL: float = 34.0
+const GROUND_DECEL: float = 30.0
+const AIR_ACCEL: float = 15.0
+const JUMP_VELOCITY: float = 7.2
+const COYOTE_TIME: float = 0.12
+const JUMP_BUFFER_TIME: float = 0.12
+const STAIR_MAX_STEP: float = 0.42
+
+const STAND_HEIGHT: float = 1.75
+const CROUCH_HEIGHT: float = 1.15
+const STAND_EYE: float = 1.62
+const CROUCH_EYE: float = 1.00
+
+const FOV_NORMAL: float = 75.0
+const FOV_SPRINT: float = 81.0 # +6° crisp sprint FOV widen
+const TPS_SPRING_NORMAL: float = 3.45
+const TPS_SPRING_ADS: float = 1.85
+
+# Combatant Contract
+var actor_id: String = "player"
+var actor_name: String = "科大战士"
+var team: String = "blue"
+var team_id: int = _GameConfig.TEAM_DEFENDERS
+var hp: float = _GameConfig.PLAYER_MAX_HP
+var max_hp: float = _GameConfig.PLAYER_MAX_HP
+var input_enabled: bool = true
+
+# Locomotion & View State
+var is_third_person: bool = false
+var is_sprinting: bool = false
+var is_crouching: bool = false
+var is_ads: bool = false
+var movement_state: String = "IDLE"
+
+# Subsystems
+var weapon_manager: Node3D = null
+var grapple_controller: Node3D = null
+var skill_manager: Node3D = null
+
+# Internal Physics & Feel Timers
+var _coyote_timer: float = 0.0
+var _jump_buffer_timer: float = 0.0
+var _spawn_invuln_timer: float = 0.0
+var _fall_peak_vy: float = 0.0
+var _was_on_floor: bool = true
+var _footstep_timer: float = 0.0
+var _current_height: float = STAND_HEIGHT
+var _current_eye_y: float = STAND_EYE
+var _step_cam_offset: float = 0.0
+var _headbob_phase: float = 0.0
+var _headbob_y: float = 0.0
+var _strafe_roll_deg: float = 0.0
+var _pitch_rad: float = 0.0
+
+# Camera Recoil & Trauma Shake (adapted from Jeheno & Godot TPS Demo)
+var _recoil_target: Vector3 = Vector3.ZERO
+var _recoil_current: Vector3 = Vector3.ZERO
+var _shake_trauma: float = 0.0
+var _shake_time: float = 0.0
+var _shake_noise: FastNoiseLite = FastNoiseLite.new()
+
+# QA Overrides
+var _qa_sprint_override: bool = false
+var _qa_ads_override: bool = false
+
+# Scene Hierarchy
+var _collision_shape: CollisionShape3D = null
+var _capsule_shape: CapsuleShape3D = null
+var _head_pivot: Node3D = null
+var _recoil_shake_pivot: Node3D = null
+var _fps_camera: Camera3D = null
+var _tps_spring_arm: SpringArm3D = null
+var _tps_camera: Camera3D = null
+
+# Real Rigged 3rd-Person Character (tps_hero / player.glb)
+var _tps_rig_root: Node3D = null
+var _tps_anim_player: AnimationPlayer = null
+var _tps_meshes: Array[GeometryInstance3D] = []
+var _tps_launcher_prop: Node3D = null
+var _tps_current_anim: String = ""
+var _tps_override_anim: String = ""
+var _tps_override_timer: float = 0.0
+
+
+func _events() -> Node:
+	return get_node_or_null("/root/GameEvents")
+
+
+func _config_node() -> Node:
+	return get_node_or_null("/root/GameConfig")
+
+
+func _assets() -> Node:
+	return get_node_or_null("/root/AssetLibrary")
+
+
+func _ready() -> void:
+	add_to_group("combatants")
+	add_to_group("player")
+
+	collision_layer = _GameConfig.LAYER_PLAYER
+	collision_mask = _GameConfig.MASK_PLAYER_COLLISION
+	floor_max_angle = deg_to_rad(50.0)
+	floor_snap_length = 0.25
+	wall_min_slide_angle = deg_to_rad(15.0)
+
+	_shake_noise.seed = 1958
+	_shake_noise.frequency = 0.025
+	_shake_noise.fractal_octaves = 2
+
+	_build_player_rig()
+	_connect_events()
+
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("player_spawned", self)
+		ev.emit_signal("player_health_changed", hp, max_hp)
+		ev.emit_signal("camera_mode_changed", is_third_person)
+		ev.emit_signal("sprint_state_changed", false)
+
+
+func _connect_events() -> void:
+	var ev := _events()
+	if ev != null and ev.has_signal("camera_shake_requested"):
+		if not ev.is_connected("camera_shake_requested", Callable(self, "_on_camera_shake_requested")):
+			ev.connect("camera_shake_requested", Callable(self, "_on_camera_shake_requested"))
+
+
+func _build_player_rig() -> void:
+	# 1. Capsule CollisionShape3D (1.75m human scale, radius 0.36m)
+	_collision_shape = get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if _collision_shape == null:
+		_collision_shape = CollisionShape3D.new()
+		_collision_shape.name = "CollisionShape3D"
+		add_child(_collision_shape)
+	_capsule_shape = CapsuleShape3D.new()
+	_capsule_shape.radius = _GameConfig.PLAYER_RADIUS
+	_capsule_shape.height = STAND_HEIGHT
+	_collision_shape.shape = _capsule_shape
+	_collision_shape.position = Vector3(0.0, STAND_HEIGHT * 0.5, 0.0)
+
+	# 2. Head & Camera Hierarchy
+	_head_pivot = Node3D.new()
+	_head_pivot.name = "HeadPivot"
+	_head_pivot.position = Vector3(0.0, STAND_EYE, 0.0)
+	add_child(_head_pivot)
+
+	_recoil_shake_pivot = Node3D.new()
+	_recoil_shake_pivot.name = "RecoilShakePivot"
+	_head_pivot.add_child(_recoil_shake_pivot)
+
+	_fps_camera = Camera3D.new()
+	_fps_camera.name = "FPSCamera"
+	_fps_camera.fov = FOV_NORMAL
+	_fps_camera.near = 0.05
+	_fps_camera.far = 620.0
+	_fps_camera.current = not is_third_person
+	_recoil_shake_pivot.add_child(_fps_camera)
+
+	# SpringArm3D prevents 3rd-person camera from ever clipping inside building walls!
+	_tps_spring_arm = SpringArm3D.new()
+	_tps_spring_arm.name = "ThirdPersonSpringArm"
+	_tps_spring_arm.collision_mask = _GameConfig.MASK_SOLID_WORLD
+	_tps_spring_arm.spring_length = TPS_SPRING_NORMAL
+	_tps_spring_arm.margin = 0.24
+	_tps_spring_arm.position = Vector3(0.56, 0.20, 0.0)
+	_tps_spring_arm.add_excluded_object(get_rid())
+	_recoil_shake_pivot.add_child(_tps_spring_arm)
+
+	_tps_camera = Camera3D.new()
+	_tps_camera.name = "TPSCamera"
+	_tps_camera.fov = FOV_NORMAL
+	_tps_camera.near = 0.08
+	_tps_camera.far = 620.0
+	_tps_camera.current = is_third_person
+	_tps_spring_arm.add_child(_tps_camera)
+
+	# 3. FPS Viewmodel & Weapons (mounted under FPSCamera)
+	weapon_manager = WeaponManagerScript.new()
+	weapon_manager.name = "WeaponManager"
+	_fps_camera.add_child(weapon_manager)
+	weapon_manager.call("setup", self, Callable(self, "_add_camera_recoil"))
+
+	# 4. Grappling Hook Controller (E ONLY)
+	grapple_controller = GrappleControllerScript.new()
+	grapple_controller.name = "GrappleController"
+	add_child(grapple_controller)
+	grapple_controller.call("setup", self)
+
+	# 5. Demolition Bomb Skill Manager (Q Toggle -> LMB Launch / RMB Aim)
+	skill_manager = SkillManagerScript.new()
+	skill_manager.name = "SkillManager"
+	add_child(skill_manager)
+	skill_manager.call("setup", self, weapon_manager)
+
+	# 6. Real Rigged 3rd-Person Hero Character (tps_hero / player.glb, 56 animations)
+	_build_tps_hero_rig()
+	_apply_camera_mode_visuals()
+
+
+func _build_tps_hero_rig() -> void:
+	_tps_rig_root = Node3D.new()
+	_tps_rig_root.name = "TPSHeroRoot"
+	add_child(_tps_rig_root)
+
+	var assets := _assets()
+	if assets == null or not assets.has_method("instantiate_scene"):
+		return
+	var hero: Node3D = assets.call("instantiate_scene", "tps_hero") as Node3D
+	if hero == null:
+		return
+	# Verified from geometry dump: tps_hero height is 1.565m and faces +Z -> scale 1.12 & rotate Y = PI!
+	hero.scale = Vector3.ONE * 1.12
+	hero.rotation.y = PI
+	_tps_rig_root.add_child(hero)
+
+	_tps_meshes.clear()
+	_collect_and_tint_tps_meshes(hero)
+
+	_tps_anim_player = _find_animation_player(hero)
+	if _tps_anim_player != null:
+		if _tps_anim_player.has_animation("running_aiming"):
+			var ra := _tps_anim_player.get_animation("running_aiming")
+			if ra != null:
+				ra.loop_mode = Animation.LOOP_LINEAR
+		_play_tps_anim("Idlecombat", 0.0)
+
+	# Shoulder-mounted Demolition Launcher prop visible in 3rd-person when Q Skill State is active!
+	var tps_bazooka: Node3D = assets.call("instantiate_scene", "weapon_launcher") as Node3D
+	if tps_bazooka != null:
+		_tps_launcher_prop = Node3D.new()
+		_tps_launcher_prop.name = "TPSLauncherProp"
+		_tps_launcher_prop.position = Vector3(0.28, 1.38, -0.10)
+		_tps_launcher_prop.visible = false
+		tps_bazooka.scale = Vector3.ONE * 0.82
+		tps_bazooka.rotation.y = PI
+		_tps_launcher_prop.add_child(tps_bazooka)
+		_tps_rig_root.add_child(_tps_launcher_prop)
+		_collect_geometry_nodes(_tps_launcher_prop, _tps_meshes)
+
+
+func _collect_and_tint_tps_meshes(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		_tps_meshes.append(mi)
+		if mi.mesh != null:
+			var sc: int = mi.mesh.get_surface_count()
+			for s in range(sc):
+				var base_mat := mi.get_active_material(s)
+				if base_mat is StandardMaterial3D:
+					var dup := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					var mname := dup.resource_name.to_lower()
+					if "eye" in mname or "visor" in mname or "light" in mname or "glow" in mname:
+						dup.albedo_color = Color(0.18, 0.85, 1.0)
+						dup.emission_enabled = true
+						dup.emission = Color(0.12, 0.82, 1.0)
+						dup.emission_energy_multiplier = 2.6
+					else:
+						dup.albedo_color = dup.albedo_color.lerp(Color(0.12, 0.36, 0.68), 0.28)
+					mi.set_surface_override_material(s, dup)
+	for child in node.get_children():
+		_collect_and_tint_tps_meshes(child)
+
+
+func _collect_geometry_nodes(node: Node, out: Array[GeometryInstance3D]) -> void:
+	if node is GeometryInstance3D:
+		out.append(node as GeometryInstance3D)
+	for child in node.get_children():
+		_collect_geometry_nodes(child, out)
+
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child in node.get_children():
+		var found := _find_animation_player(child)
+		if found != null:
+			return found
+	return null
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not input_enabled or not is_alive():
+		return
+
+	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+		var motion := event as InputEventMouseMotion
+		var base_sens: float = _GameConfig.MOUSE_SENSITIVITY_DEFAULT
+		var cfg_node := _config_node()
+		if cfg_node != null:
+			var ms: Variant = cfg_node.get("match_settings")
+			if ms is Dictionary:
+				base_sens = float((ms as Dictionary).get("mouse_sensitivity", base_sens))
+		var sens: float = base_sens * (_GameConfig.ADS_SENSITIVITY_MULT if is_ads else 1.0)
+		rotate_y(-motion.relative.x * sens)
+		_pitch_rad = clampf(_pitch_rad - motion.relative.y * sens, deg_to_rad(-86.0), deg_to_rad(86.0))
+		if _head_pivot != null:
+			_head_pivot.rotation.x = _pitch_rad
+		if weapon_manager != null:
+			weapon_manager.call("add_mouse_sway", motion.relative)
+		return
+
+	if event is InputEventMouseButton and event.pressed and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_exit_skill_and_cycle_weapon(-1)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_exit_skill_and_cycle_weapon(1)
+
+
+func _physics_process(delta: float) -> void:
+	if _spawn_invuln_timer > 0.0:
+		_spawn_invuln_timer = maxf(0.0, _spawn_invuln_timer - delta)
+
+	var active_cam: Camera3D = get_active_camera()
+
+	if grapple_controller != null:
+		grapple_controller.call("update_targeting", active_cam, delta)
+
+	if not is_alive():
+		_update_camera_effects(delta, Vector2.ZERO, 0.0)
+		if skill_manager != null:
+			skill_manager.call("update_skill", delta, active_cam, false, false)
+		return
+
+	var move_input := Vector2.ZERO
+	if input_enabled:
+		_handle_combat_inputs(active_cam)
+		move_input = _read_move_input()
+		if Input.is_action_just_pressed("jump"):
+			_jump_buffer_timer = JUMP_BUFFER_TIME
+	else:
+		_update_ads_state(_qa_ads_override)
+
+	_process_crouch(delta)
+	_process_movement(delta, move_input, active_cam)
+	_move_with_stair_step(delta)
+	_process_landing_and_footsteps(delta)
+
+	if skill_manager != null:
+		skill_manager.call("update_skill", delta, active_cam, is_ads, is_alive())
+		if weapon_manager != null:
+			weapon_manager.call("set_skill_equipped_visual", bool(skill_manager.get("is_skill_equipped")))
+
+	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
+	if weapon_manager != null:
+		var charges_now: int = int(skill_manager.get("charges")) if skill_manager != null else 0
+		weapon_manager.call("update_viewmodel", delta, is_ads, is_sprinting, horiz_speed, is_on_floor(), charges_now)
+
+	_update_camera_effects(delta, move_input, horiz_speed)
+	_update_tps_character(delta, horiz_speed)
+
+
+func _read_move_input() -> Vector2:
+	var x: float = Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
+	var y: float = Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
+	var vec := Vector2(x, y)
+	if vec.length() > 1.0:
+		vec = vec.normalized()
+	return vec
+
+
+func _handle_combat_inputs(active_cam: Camera3D) -> void:
+	# V -> Toggle 1st-Person <-> 3rd-Person View
+	if Input.is_action_just_pressed("camera_toggle"):
+		set_camera_mode("fps" if is_third_person else "tps")
+
+	# E -> GRAPPLING HOOK ONLY! (NEVER bound to F!)
+	if Input.is_action_just_pressed("grapple"):
+		if grapple_controller != null:
+			grapple_controller.call("try_toggle_grapple", active_cam)
+
+	# Q -> TOGGLE SKILL EQUIP STATE ONLY! (NEVER instant-fires a bomb!)
+	if Input.is_action_just_pressed("skill_toggle"):
+		if skill_manager != null:
+			var now_equipped: bool = bool(skill_manager.call("toggle_skill_equip"))
+			if weapon_manager != null:
+				weapon_manager.call("set_skill_equipped_visual", now_equipped)
+
+	# 1 / 2 -> Weapon slots (also cleanly exit Q Skill Equip State!)
+	if Input.is_action_just_pressed("weapon_1"):
+		_exit_skill_and_switch_weapon("rifle")
+	elif Input.is_action_just_pressed("weapon_2"):
+		_exit_skill_and_switch_weapon("shotgun")
+
+	# R -> Reload active firearm
+	if Input.is_action_just_pressed("reload"):
+		if weapon_manager != null and (skill_manager == null or not bool(skill_manager.get("is_skill_equipped"))):
+			weapon_manager.call("start_reload")
+
+	# RMB (aim) -> ADS in Rifle, Shotgun, AND Skill Launcher Mode! (NEVER cancels Skill State!)
+	var wants_ads: bool = Input.is_action_pressed("aim") or _qa_ads_override
+	_update_ads_state(wants_ads)
+
+	# LMB (fire) -> If Q Skill State active: launch straight-line bomb! Else: fire equipped gun!
+	var fire_just: bool = Input.is_action_just_pressed("fire")
+	var fire_held: bool = Input.is_action_pressed("fire")
+	if fire_just or fire_held:
+		if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
+			if fire_just:
+				var muzzle_pos: Vector3 = _get_skill_muzzle_pos(active_cam)
+				skill_manager.call("try_launch_bomb", active_cam, muzzle_pos)
+		elif weapon_manager != null:
+			var horiz_spd: float = Vector2(velocity.x, velocity.z).length()
+			weapon_manager.call("try_fire", active_cam, is_ads, horiz_spd, fire_just)
+
+
+func _exit_skill_and_switch_weapon(weapon_id: String) -> void:
+	if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
+		skill_manager.call("force_unequip")
+	if weapon_manager != null:
+		weapon_manager.call("switch_weapon", weapon_id)
+
+
+func _exit_skill_and_cycle_weapon(step: int) -> void:
+	if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
+		skill_manager.call("force_unequip")
+	if weapon_manager != null:
+		weapon_manager.call("cycle_weapon", step)
+
+
+func _update_ads_state(wants_ads: bool) -> void:
+	var reloading_gun: bool = (
+		weapon_manager != null
+		and bool(weapon_manager.get("is_reloading"))
+		and (skill_manager == null or not bool(skill_manager.get("is_skill_equipped")))
+	)
+	var next_ads: bool = wants_ads and not reloading_gun
+	if next_ads != is_ads:
+		is_ads = next_ads
+		var target_fov: float = _compute_target_fov()
+		var ev := _events()
+		if ev != null:
+			ev.emit_signal("ads_changed", is_ads, target_fov)
+
+
+func _process_crouch(delta: float) -> void:
+	var wants_crouch: bool = input_enabled and Input.is_action_pressed("crouch")
+	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
+		wants_crouch = false
+
+	if wants_crouch:
+		is_crouching = true
+	elif is_crouching:
+		if _has_standing_headroom():
+			is_crouching = false
+
+	var target_h: float = CROUCH_HEIGHT if is_crouching else STAND_HEIGHT
+	var target_eye: float = CROUCH_EYE if is_crouching else STAND_EYE
+	_current_height = lerpf(_current_height, target_h, clampf(14.0 * delta, 0.0, 1.0))
+	_current_eye_y = lerpf(_current_eye_y, target_eye, clampf(14.0 * delta, 0.0, 1.0))
+
+	if _capsule_shape != null and _collision_shape != null:
+		_capsule_shape.height = _current_height
+		_collision_shape.position.y = _current_height * 0.5
+
+
+func _has_standing_headroom() -> bool:
+	var space_state := get_world_3d().direct_space_state
+	if space_state == null:
+		return true
+	var from: Vector3 = global_position + Vector3(0.0, CROUCH_HEIGHT - 0.05, 0.0)
+	var to: Vector3 = global_position + Vector3(0.0, STAND_HEIGHT + 0.06, 0.0)
+	var q := PhysicsRayQueryParameters3D.create(from, to, _GameConfig.MASK_SOLID_WORLD)
+	q.exclude = [get_rid()]
+	return space_state.intersect_ray(q).is_empty()
+
+
+func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) -> void:
+	if is_on_floor():
+		_coyote_timer = COYOTE_TIME
+	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+	if _jump_buffer_timer > 0.0:
+		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+
+	# 1. Active Grappling Hook Mode (E)
+	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
+		movement_state = "GRAPPLE"
+		_set_sprinting(false)
+		if _jump_buffer_timer > 0.0:
+			_jump_buffer_timer = 0.0
+			_coyote_timer = 0.0
+			grapple_controller.call("release_with_vault_boost")
+			return
+
+		var hand_pos: Vector3 = _get_grapple_source_pos()
+		var cam_basis: Basis = active_cam.global_basis if active_cam != null else global_basis
+		grapple_controller.call("apply_grapple_physics", move_input, cam_basis, hand_pos, delta)
+		return
+
+	# 2. Sprint State (F ONLY — works cleanly moving forward or diagonally!)
+	var sprint_key: bool = (input_enabled and Input.is_action_pressed("sprint")) or _qa_sprint_override
+	var moving_fwd_or_diag: bool = (move_input.y > 0.15) or _qa_sprint_override
+	var next_sprint: bool = sprint_key and moving_fwd_or_diag and not is_crouching and not is_ads
+	_set_sprinting(next_sprint)
+
+	# 3. Desired horizontal direction & speed
+	var wish_dir: Vector3 = (global_basis.x * move_input.x - global_basis.z * move_input.y)
+	wish_dir.y = 0.0
+	if wish_dir.length_squared() > 0.0001:
+		wish_dir = wish_dir.normalized()
+
+	var target_speed: float = WALK_SPEED
+	if is_crouching:
+		target_speed = CROUCH_SPEED
+	elif is_sprinting:
+		target_speed = SPRINT_SPEED
+	if is_ads:
+		target_speed *= ADS_SPEED_MULT
+
+	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
+	if is_on_floor():
+		if wish_dir.length_squared() > 0.001:
+			horiz_vel = horiz_vel.move_toward(wish_dir * target_speed, GROUND_ACCEL * delta)
+		else:
+			horiz_vel = horiz_vel.move_toward(Vector3.ZERO, GROUND_DECEL * delta)
+	else:
+		if wish_dir.length_squared() > 0.001:
+			var air_cap: float = maxf(target_speed, horiz_vel.length())
+			var desired_air: Vector3 = horiz_vel + wish_dir * (AIR_ACCEL * delta)
+			if desired_air.length() > air_cap:
+				desired_air = desired_air.normalized() * air_cap
+			horiz_vel = desired_air
+		velocity.y -= _GameConfig.GRAVITY * delta
+
+	velocity.x = horiz_vel.x
+	velocity.z = horiz_vel.z
+
+	# 4. Crisp Jump (with coyote time + jump buffer)
+	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
+		velocity.y = JUMP_VELOCITY
+		_jump_buffer_timer = 0.0
+		_coyote_timer = 0.0
+		var ev := _events()
+		if ev != null:
+			ev.emit_signal("sfx_requested", "footstep", global_position, -4.0, randf_range(1.12, 1.24))
+
+	# 5. State machine label
+	if not is_on_floor():
+		movement_state = "AIR"
+	elif is_crouching:
+		movement_state = "CROUCH"
+	elif is_sprinting and horiz_vel.length() > 1.2:
+		movement_state = "SPRINT"
+	elif horiz_vel.length() > 0.35:
+		movement_state = "WALK"
+	else:
+		movement_state = "IDLE"
+
+
+func _set_sprinting(val: bool) -> void:
+	if is_sprinting != val:
+		is_sprinting = val
+		var ev := _events()
+		if ev != null:
+			ev.emit_signal("sprint_state_changed", is_sprinting)
+
+
+## Smooth 0.42m stair step-up helper so running up 一教 / 老图书馆 / 水上报告厅 stairs never snags!
+func _move_with_stair_step(delta: float) -> void:
+	var horiz := Vector3(velocity.x, 0.0, velocity.z)
+	var pre_y: float = global_position.y
+	var can_try_step: bool = (
+		is_on_floor()
+		and velocity.y <= 0.6
+		and horiz.length() > 0.35
+		and (grapple_controller == null or not bool(grapple_controller.get("is_grappling")))
+	)
+
+	if can_try_step:
+		var step_motion: Vector3 = horiz * delta
+		var probe_len: float = maxf(step_motion.length(), 0.14)
+		var probe_vec: Vector3 = horiz.normalized() * probe_len
+		var hit_col := KinematicCollision3D.new()
+		if test_move(global_transform, probe_vec, hit_col):
+			var nrm: Vector3 = hit_col.get_normal()
+			if absf(nrm.y) < 0.35:
+				var up_clear := KinematicCollision3D.new()
+				var lift := Vector3(0.0, STAIR_MAX_STEP + 0.04, 0.0)
+				if not test_move(global_transform, lift, up_clear):
+					var raised_xform: Transform3D = global_transform.translated(lift)
+					if not test_move(raised_xform, probe_vec):
+						var down_col := KinematicCollision3D.new()
+						var moved_xform: Transform3D = raised_xform.translated(probe_vec)
+						if test_move(moved_xform, -lift, down_col):
+							var step_normal: Vector3 = down_col.get_normal()
+							var step_rise: float = (STAIR_MAX_STEP + 0.04) - down_col.get_travel().length()
+							if step_normal.y >= 0.72 and step_rise > 0.02 and step_rise <= STAIR_MAX_STEP + 0.02:
+								global_position.y += step_rise + 0.01
+								_step_cam_offset -= step_rise
+
+	move_and_slide()
+
+	var actual_dy: float = global_position.y - pre_y
+	if actual_dy > 0.05 and actual_dy <= STAIR_MAX_STEP + 0.06 and is_on_floor():
+		_step_cam_offset = clampf(_step_cam_offset, -STAIR_MAX_STEP, STAIR_MAX_STEP)
+
+
+func _process_landing_and_footsteps(delta: float) -> void:
+	var ev := _events()
+	var on_floor_now: bool = is_on_floor()
+	if not on_floor_now:
+		_fall_peak_vy = minf(_fall_peak_vy, velocity.y)
+	elif not _was_on_floor:
+		var impact_speed: float = -_fall_peak_vy
+		_fall_peak_vy = 0.0
+		if impact_speed > 7.5:
+			_trigger_tps_override("jump_5_hardlanding", 0.30)
+			if ev != null:
+				ev.emit_signal("sfx_requested", "land", global_position, -2.0, 0.92)
+				ev.emit_signal("camera_shake_requested", clampf(impact_speed * 0.025, 0.12, 0.45), 0.18, global_position)
+		elif impact_speed > 3.0 and ev != null:
+			ev.emit_signal("sfx_requested", "land", global_position, -6.5, 1.04)
+
+		var protected: bool = grapple_controller != null and bool(grapple_controller.call("has_fall_protection"))
+		if impact_speed > 15.0 and not protected:
+			var fall_dmg: float = clampf((impact_speed - 14.5) * 6.5, 6.0, 65.0)
+			take_damage(fall_dmg, "fall", "world", "高空坠落", global_position, Vector3.ZERO, false)
+
+	_was_on_floor = on_floor_now
+
+	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
+	if on_floor_now and horiz_speed > 0.85:
+		_footstep_timer -= delta
+		if _footstep_timer <= 0.0:
+			_footstep_timer = 0.30 if is_sprinting else (0.60 if is_crouching else 0.44)
+			if ev != null:
+				ev.emit_signal(
+					"sfx_requested",
+					"footstep",
+					global_position,
+					-8.5 if is_crouching else (-4.5 if is_sprinting else -6.5),
+					randf_range(0.90, 1.12)
+				)
+	else:
+		_footstep_timer = minf(_footstep_timer, 0.12)
+
+
+func _compute_target_fov() -> float:
+	if is_ads:
+		if weapon_manager != null:
+			return float(weapon_manager.call("get_target_ads_fov"))
+		return _GameConfig.FOV_ADS
+	if is_sprinting:
+		return FOV_SPRINT
+	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
+		return FOV_SPRINT + 3.0
+	return FOV_NORMAL
+
+
+func _update_camera_effects(delta: float, move_input: Vector2, horiz_speed: float) -> void:
+	_step_cam_offset = lerpf(_step_cam_offset, 0.0, clampf(16.0 * delta, 0.0, 1.0))
+
+	if is_on_floor() and horiz_speed > 0.6 and not is_ads and is_alive():
+		var freq: float = 12.2 if is_sprinting else 8.8
+		var amp: float = (0.042 if is_sprinting else 0.024) * clampf(horiz_speed / 6.0, 0.3, 1.35)
+		_headbob_phase += delta * freq
+		_headbob_y = lerpf(_headbob_y, sin(_headbob_phase) * amp, clampf(14.0 * delta, 0.0, 1.0))
+	else:
+		_headbob_y = lerpf(_headbob_y, 0.0, clampf(10.0 * delta, 0.0, 1.0))
+
+	if _head_pivot != null:
+		_head_pivot.position.y = _current_eye_y + _step_cam_offset + _headbob_y
+
+	var target_roll: float = -move_input.x * (0.45 if is_ads else (2.0 if is_sprinting else 1.4))
+	_strafe_roll_deg = lerpf(_strafe_roll_deg, target_roll, clampf(10.0 * delta, 0.0, 1.0))
+
+	_recoil_target = _recoil_target.lerp(Vector3.ZERO, clampf(9.0 * delta, 0.0, 1.0))
+	_recoil_current = _recoil_current.lerp(_recoil_target, clampf(22.0 * delta, 0.0, 1.0))
+
+	var shake_rot := Vector3.ZERO
+	if _shake_trauma > 0.0:
+		_shake_trauma = maxf(0.0, _shake_trauma - 1.75 * delta)
+		_shake_time += delta * 2600.0
+		var s: float = _shake_trauma * _shake_trauma
+		shake_rot.x = 0.048 * s * _shake_noise.get_noise_1d(_shake_time)
+		shake_rot.y = 0.042 * s * _shake_noise.get_noise_1d(_shake_time + 137.0)
+		shake_rot.z = 0.085 * s * _shake_noise.get_noise_1d(_shake_time + 291.0)
+
+	if _recoil_shake_pivot != null:
+		_recoil_shake_pivot.rotation = Vector3(
+			_recoil_current.x + shake_rot.x,
+			_recoil_current.y + shake_rot.y,
+			deg_to_rad(_strafe_roll_deg) + _recoil_current.z + shake_rot.z
+		)
+
+	var desired_fov: float = _compute_target_fov()
+	var fov_t: float = clampf(11.0 * delta, 0.0, 1.0)
+	if _fps_camera != null:
+		_fps_camera.fov = lerpf(_fps_camera.fov, desired_fov, fov_t)
+	if _tps_camera != null:
+		_tps_camera.fov = lerpf(_tps_camera.fov, desired_fov, fov_t)
+	if _tps_spring_arm != null:
+		var target_len: float = TPS_SPRING_ADS if is_ads else TPS_SPRING_NORMAL
+		_tps_spring_arm.spring_length = lerpf(_tps_spring_arm.spring_length, target_len, fov_t)
+		var target_off_x: float = 0.44 if is_ads else 0.56
+		_tps_spring_arm.position.x = lerpf(_tps_spring_arm.position.x, target_off_x, fov_t)
+
+
+func _add_camera_recoil(pitch_deg: float, yaw_deg: float) -> void:
+	_recoil_target.x += deg_to_rad(pitch_deg)
+	_recoil_target.y += deg_to_rad(randf_range(-yaw_deg, yaw_deg))
+	_recoil_target.z += deg_to_rad(randf_range(-yaw_deg * 0.4, yaw_deg * 0.4))
+	_pitch_rad = clampf(_pitch_rad + deg_to_rad(pitch_deg * 0.24), deg_to_rad(-86.0), deg_to_rad(86.0))
+	if _head_pivot != null:
+		_head_pivot.rotation.x = _pitch_rad
+
+
+func _on_camera_shake_requested(intensity: float, _duration: float, origin: Vector3) -> void:
+	var atten: float = 1.0
+	if origin != Vector3.ZERO:
+		var dist: float = global_position.distance_to(origin)
+		atten = clampf(1.0 - (dist / 42.0), 0.0, 1.0)
+	var add_amount: float = clampf(intensity * atten, 0.0, 1.1)
+	if add_amount > 0.01:
+		_shake_trauma = minf(_shake_trauma + add_amount, 1.15)
+
+
+func _update_tps_character(delta: float, horiz_speed: float) -> void:
+	if _tps_launcher_prop != null:
+		var skill_on: bool = skill_manager != null and bool(skill_manager.get("is_skill_equipped"))
+		_tps_launcher_prop.visible = is_third_person and skill_on
+		if _tps_launcher_prop.visible:
+			_tps_launcher_prop.rotation.x = clampf(_pitch_rad * 0.65, -0.55, 0.55)
+
+	if _tps_anim_player == null:
+		return
+
+	if _tps_override_timer > 0.0:
+		_tps_override_timer -= delta
+		if _tps_override_timer <= 0.0:
+			_tps_override_anim = ""
+		else:
+			_play_tps_anim(_tps_override_anim, 0.08)
+			return
+
+	var desired_anim: String = "Idlecombat"
+	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
+		desired_anim = "jump_2_upwards"
+	elif not is_on_floor():
+		desired_anim = "jump_2_upwards" if velocity.y > 0.6 else "jump_4_falling"
+	elif horiz_speed > 0.55:
+		var vel_h := Vector3(velocity.x, 0.0, velocity.z).normalized()
+		var fwd: Vector3 = -global_basis.z
+		var right: Vector3 = global_basis.x
+		var dot_fwd: float = vel_h.dot(fwd)
+		var dot_right: float = vel_h.dot(right)
+
+		if is_sprinting:
+			desired_anim = "running_gun"
+		elif is_ads:
+			if dot_fwd < -0.4:
+				desired_anim = "strafe_back"
+			elif absf(dot_right) > absf(dot_fwd) * 1.15:
+				desired_anim = "strafe_right" if dot_right > 0.0 else "strafe_left"
+			else:
+				desired_anim = "running_aiming"
+		else:
+			if dot_fwd < -0.45:
+				desired_anim = "strafe_back"
+			elif absf(dot_right) > absf(dot_fwd) * 1.15:
+				desired_anim = "strafe_right" if dot_right > 0.0 else "strafe_left"
+			elif horiz_speed > 4.4:
+				desired_anim = "strafe_front"
+			else:
+				desired_anim = "walking_gun"
+	else:
+		desired_anim = "Idlecombat"
+
+	_play_tps_anim(desired_anim, 0.15)
+
+
+func _trigger_tps_override(anim_name: String, duration: float) -> void:
+	if _tps_anim_player != null and _tps_anim_player.has_animation(anim_name):
+		_tps_override_anim = anim_name
+		_tps_override_timer = duration
+		_play_tps_anim(anim_name, 0.06)
+
+
+func _play_tps_anim(anim_name: String, blend_sec: float = 0.15) -> void:
+	if _tps_anim_player == null or anim_name == _tps_current_anim:
+		return
+	if not _tps_anim_player.has_animation(anim_name):
+		return
+	_tps_current_anim = anim_name
+	_tps_anim_player.play(anim_name, blend_sec)
+
+
+func _apply_camera_mode_visuals() -> void:
+	if _fps_camera != null:
+		_fps_camera.current = not is_third_person
+	if _tps_camera != null:
+		_tps_camera.current = is_third_person
+	if weapon_manager != null:
+		weapon_manager.call("set_third_person_hidden", is_third_person)
+
+	for gi in _tps_meshes:
+		if is_instance_valid(gi):
+			gi.cast_shadow = (
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				if is_third_person
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			)
+
+
+func _get_grapple_source_pos() -> Vector3:
+	if not is_third_person and weapon_manager != null:
+		return weapon_manager.call("get_left_hand_world_pos") as Vector3
+	return global_position + Vector3(0.0, 1.32, 0.0) - global_basis.x * 0.34 - global_basis.z * 0.25
+
+
+func _get_skill_muzzle_pos(active_cam: Camera3D) -> Vector3:
+	if not is_third_person and weapon_manager != null:
+		return weapon_manager.call("get_active_muzzle_world_pos") as Vector3
+	if _tps_launcher_prop != null and _tps_launcher_prop.visible:
+		return _tps_launcher_prop.global_position - global_basis.z * 0.52
+	if active_cam != null:
+		return active_cam.global_position - active_cam.global_basis.z * 0.8 + active_cam.global_basis.x * 0.22
+	return get_eye_position() - global_basis.z * 0.7
+
+
+# ---------------------------------------------------------------------------
+# Public Combatant Contract & Match Wiring
+# ---------------------------------------------------------------------------
+func is_alive() -> bool:
+	return hp > 0.0
+
+
+func get_eye_position() -> Vector3:
+	return global_position + Vector3(0.0, _current_eye_y, 0.0)
+
+
+func get_active_camera() -> Camera3D:
+	return _tps_camera if is_third_person else _fps_camera
+
+
+func set_input_enabled(enabled: bool) -> void:
+	input_enabled = enabled
+	if not enabled:
+		_set_sprinting(false)
+		if not _qa_ads_override:
+			_update_ads_state(false)
+
+
+func set_destruction_damage_callback(cb: Callable) -> void:
+	if weapon_manager != null:
+		weapon_manager.call("set_destruction_damage_callback", cb)
+
+
+func set_team(new_team: String) -> void:
+	team = new_team
+	team_id = _GameConfig.TEAM_RAIDERS if new_team.to_lower() == "red" else _GameConfig.TEAM_DEFENDERS
+
+
+func take_damage(
+	amount: float,
+	source: String = "bullet",
+	attacker_id: String = "",
+	attacker_name: String = "",
+	hit_pos: Vector3 = Vector3.ZERO,
+	impulse: Vector3 = Vector3.ZERO,
+	is_headshot: bool = false
+) -> void:
+	if not is_alive() or amount <= 0.0:
+		return
+	if _spawn_invuln_timer > 0.0 and source != "fall":
+		return
+
+	hp = maxf(0.0, hp - amount)
+
+	if impulse.length_squared() > 0.001:
+		var clamped_imp: Vector3 = impulse.limit_length(16.0)
+		velocity += clamped_imp
+
+	_trigger_tps_override("flinch1", 0.28)
+
+	var dmg_origin: Vector3 = hit_pos if hit_pos != Vector3.ZERO else global_position
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("player_health_changed", hp, max_hp)
+		ev.emit_signal("damage_indicator_triggered", dmg_origin, amount)
+		ev.emit_signal("actor_damaged", self, amount, dmg_origin, null, source, is_headshot)
+		ev.emit_signal("camera_shake_requested", clampf(amount * 0.016, 0.14, 0.65), 0.22, Vector3.ZERO)
+		ev.emit_signal("sfx_requested", "debris_crush" if source == "debris" else "impact_flesh", Vector3.ZERO, -2.0, 0.92)
+
+	if hp <= 0.0:
+		_on_death(source, attacker_id, attacker_name, is_headshot)
+
+
+func _on_death(source: String, attacker_id: String, attacker_name: String, is_headshot: bool) -> void:
+	_set_sprinting(false)
+	_update_ads_state(false)
+	if grapple_controller != null:
+		grapple_controller.call("release_grapple", false)
+	if skill_manager != null:
+		skill_manager.call("force_unequip")
+
+	var killer_label: String = attacker_name if attacker_name != "" else (attacker_id if attacker_id != "" else "未知目标")
+	var killer_team_id: int = _GameConfig.TEAM_RAIDERS if team_id == _GameConfig.TEAM_DEFENDERS else _GameConfig.TEAM_DEFENDERS
+	var is_crush: bool = (source == "debris")
+
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("player_died", killer_label, source)
+		ev.emit_signal("actor_killed", actor_name, team_id, killer_label, killer_team_id, source, is_headshot, is_crush)
+		ev.emit_signal("qa_event_logged", "player_died", {
+			"killer": killer_label,
+			"source": source,
+			"pos": global_position,
+		})
+
+
+func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
+	hp = max_hp
+	velocity = Vector3.ZERO
+	_fall_peak_vy = 0.0
+	_spawn_invuln_timer = 1.0
+	_coyote_timer = 0.0
+	_jump_buffer_timer = 0.0
+	is_crouching = false
+	_qa_sprint_override = false
+	_qa_ads_override = false
+	_set_sprinting(false)
+	_update_ads_state(false)
+
+	global_position = spawn_pos
+	rotation = Vector3(0.0, spawn_yaw, 0.0)
+	_pitch_rad = 0.0
+	if _head_pivot != null:
+		_head_pivot.rotation = Vector3.ZERO
+
+	if grapple_controller != null:
+		grapple_controller.call("force_reset")
+	if skill_manager != null:
+		skill_manager.call("reset_charges")
+	if weapon_manager != null:
+		weapon_manager.call("reset_weapons")
+
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("player_health_changed", hp, max_hp)
+		ev.emit_signal("player_respawned", self)
+		ev.emit_signal("qa_event_logged", "player_respawned", {
+			"pos": spawn_pos,
+			"yaw": spawn_yaw,
+		})
+
+
+# ---------------------------------------------------------------------------
+# Automated QA Hooks (Verified in Headless & Live Vulkan Verification Suites!)
+# ---------------------------------------------------------------------------
+func set_camera_mode(mode: String) -> void:
+	var want_tps: bool = (mode.to_lower() == "tps" or mode.to_lower() == "third_person")
+	if is_third_person != want_tps:
+		is_third_person = want_tps
+		_apply_camera_mode_visuals()
+		var ev := _events()
+		if ev != null:
+			ev.emit_signal("camera_mode_changed", is_third_person)
+			ev.emit_signal("qa_event_logged", "camera_mode_changed", {"mode": "tps" if is_third_person else "fps"})
+
+
+func teleport_to(pos: Vector3, yaw: float = 0.0, pitch: float = 0.0) -> void:
+	global_position = pos
+	velocity = Vector3.ZERO
+	rotation = Vector3(0.0, yaw, 0.0)
+	_pitch_rad = clampf(pitch, deg_to_rad(-86.0), deg_to_rad(86.0))
+	if _head_pivot != null:
+		_head_pivot.rotation.x = _pitch_rad
+
+
+func qa_set_skill_equipped(equipped: bool) -> void:
+	if skill_manager != null:
+		skill_manager.call("set_skill_equipped", equipped)
+	if weapon_manager != null:
+		weapon_manager.call("set_skill_equipped_visual", equipped)
+
+
+func qa_set_ads(ads: bool) -> void:
+	_qa_ads_override = ads
+	_update_ads_state(ads)
+
+
+func qa_set_sprint(sprinting: bool) -> void:
+	_qa_sprint_override = sprinting
+	_set_sprinting(sprinting and not is_ads and not is_crouching)
+
+
+func qa_fire_once() -> bool:
+	var active_cam := get_active_camera()
+	if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
+		return bool(skill_manager.call("try_launch_bomb", active_cam, _get_skill_muzzle_pos(active_cam)))
+	if weapon_manager != null:
+		return bool(weapon_manager.call("try_fire", active_cam, is_ads, Vector2(velocity.x, velocity.z).length(), true))
+	return false
+
+
+func qa_trigger_grapple() -> bool:
+	if grapple_controller != null:
+		return bool(grapple_controller.call("try_toggle_grapple", get_active_camera()))
+	return false
+
+
+func get_qa_state() -> Dictionary:
+	var ammo: Dictionary = weapon_manager.call("get_current_ammo") if weapon_manager != null else {"mag": 0, "reserve": 0}
+	var cam := get_active_camera()
+	return {
+		"actor_id": actor_id,
+		"actor_name": actor_name,
+		"team": team,
+		"pos": global_position,
+		"vel": velocity,
+		"yaw": rotation.y,
+		"pitch": _pitch_rad,
+		"hp": hp,
+		"max_hp": max_hp,
+		"alive": is_alive(),
+		"grounded": is_on_floor(),
+		"movement_state": movement_state,
+		"camera_mode": "tps" if is_third_person else "fps",
+		"is_sprinting": is_sprinting,
+		"is_crouching": is_crouching,
+		"is_ads": is_ads,
+		"fov": cam.fov if cam != null else FOV_NORMAL,
+		"weapon_id": str(weapon_manager.get("current_weapon_id")) if weapon_manager != null else "rifle",
+		"mag": int(ammo.get("mag", 0)),
+		"reserve": int(ammo.get("reserve", 0)),
+		"is_reloading": bool(weapon_manager.get("is_reloading")) if weapon_manager != null else false,
+		"is_skill_equipped": bool(skill_manager.get("is_skill_equipped")) if skill_manager != null else false,
+		"skill_charges": int(skill_manager.get("charges")) if skill_manager != null else 0,
+		"skill_max_charges": int(skill_manager.get("max_charges")) if skill_manager != null else 2,
+		"skill_aim_distance": float(skill_manager.call("get_last_aim_distance")) if skill_manager != null else 0.0,
+		"is_grappling": bool(grapple_controller.get("is_grappling")) if grapple_controller != null else false,
+		"grapple_can_attach": bool(grapple_controller.get("can_attach")) if grapple_controller != null else false,
+		"grapple_target_dist": float(grapple_controller.get("target_distance")) if grapple_controller != null else 0.0,
+		"grapple_cooldown": float(grapple_controller.get("cooldown_timer")) if grapple_controller != null else 0.0,
+		"tps_anim": _tps_current_anim,
+	}

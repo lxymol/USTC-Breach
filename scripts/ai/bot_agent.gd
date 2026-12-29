@@ -1,0 +1,1348 @@
+class_name BotAgent
+extends CharacterBody3D
+## Tactical Multi-Story AI Combatant for USTC Campus Combat (Godot 4.8 / Jolt Physics).
+## - 1:1 1.75m collision capsule on LAYER_BOT + live Skeleton3D-tracked head hitbox on LAYER_BOT_HEAD
+## - 6-State Tactical FSM: PATROL, ENGAGE, ADVANCE, CLIMB_HIGH_GROUND, GRAPPLE_ROOF, RETREAT
+## - Staggered LOS raycasts respecting fine-grained building breaches
+## - Straight-line ZERO-drop Demolition Bomb skill + Rooftop Grappling Hook traversal
+## - Full combatant contract handling bullets, headshots, bombs, and falling Jolt debris crush damage
+
+const BotRigClass := preload("res://scripts/ai/bot_rig.gd")
+const BotNavClass := preload("res://scripts/ai/bot_nav.gd")
+const _GameConfig := preload("res://scripts/core/game_config.gd")
+const _GameEvents := preload("res://scripts/core/game_events.gd")
+
+signal bot_died(bot: BotAgent, attacker_id: String, attacker_name: String, weapon_id: String, is_headshot: bool, is_debris_crush: bool)
+
+enum AIState {
+	PATROL,
+	ENGAGE,
+	ADVANCE,
+	CLIMB_HIGH_GROUND,
+	GRAPPLE_ROOF,
+	RETREAT,
+}
+
+const CAPSULE_RADIUS: float = 0.34
+const CAPSULE_HEIGHT: float = 1.75
+const HEAD_SPHERE_RADIUS: float = 0.20
+const RESPAWN_CORPSE_DURATION: float = 4.5
+const STAIR_STEP_HEIGHT: float = 0.44
+const GRAPPLE_MAX_RANGE: float = 42.0
+const BOMB_MIN_RANGE: float = 10.0
+const BOMB_MAX_RANGE: float = 35.0
+const SCAN_RANGE: float = 88.0
+
+# Public Combatant Contract
+var actor_id: String = "bot_1"
+var actor_name: String = "墨子号"
+var team: String = "red"     # "blue" | "red" | "ffa"
+var team_id: int = 1         # 0 = blue, 1 = red, -1 = ffa
+var hp: float = 100.0
+var max_hp: float = 100.0
+var kills: int = 0
+var deaths: int = 0
+var assists: int = 0
+var rig_variant: String = "tps_hero"
+var combat_enabled: bool = true
+
+# Injected Dependencies (Zero cross-module hard imports!)
+var _nav: BotNavClass = null
+var _destruction_damage_cb: Callable = Callable()
+var _launch_bomb_cb: Callable = Callable()
+var _respawn_provider_cb: Callable = Callable()
+
+# Difficulty Profile Parameters
+var _difficulty_key: String = "normal"
+var _aim_spread: float = 0.048
+var _reaction_time: float = 0.32
+var _fire_burst_interval: float = 0.72
+var _damage_mult: float = 0.90
+var _move_speed: float = 5.4
+
+# Rig & Physics Colliders
+var _rig: BotRigClass = null
+var _body_shape: CollisionShape3D = null
+var _head_body: StaticBody3D = null
+var _head_shape: CollisionShape3D = null
+
+# FSM & Combat State
+var _alive: bool = true
+var _state: AIState = AIState.PATROL
+var _state_timer: float = 0.0
+var _respawn_timer: float = 0.0
+
+var _target_actor: Node3D = null
+var _last_known_target_pos: Vector3 = Vector3.ZERO
+var _has_last_known_target: bool = false
+var _time_since_saw_target: float = 99.0
+var _target_seen_duration: float = 0.0
+var _scan_timer: float = 0.0
+
+# Navigation Pathing & Stuck Recovery
+var _path_nodes: Array[Dictionary] = []
+var _path_index: int = 0
+var _direct_goal: Vector3 = Vector3.ZERO
+var _has_direct_goal: bool = false
+var _repath_timer: float = 0.0
+var _stuck_check_timer: float = 0.0
+var _stuck_last_pos: Vector3 = Vector3.ZERO
+var _stuck_strikes: int = 0
+var _unstuck_strafe_timer: float = 0.0
+var _unstuck_strafe_dir: float = 1.0
+
+# Combat Strafing & Weapons
+var _strafe_dir: float = 1.0
+var _strafe_swap_timer: float = 1.4
+var _burst_shots_left: int = 0
+var _shot_cooldown: float = 0.0
+var _burst_pause_timer: float = 0.0
+var _bomb_cooldown: float = 9.0
+var _grapple_cooldown: float = 12.0
+var _retreat_hold_timer: float = 0.0
+var _aim_pitch: float = 0.0
+
+# Grappling & Fall State
+var _grapple_anchor: Vector3 = Vector3.ZERO
+var _grapple_elapsed: float = 0.0
+var _grapple_fall_protection: float = 0.0
+var _was_on_floor: bool = true
+var _air_peak_y: float = 0.0
+var _last_vertical_vel: float = 0.0
+var _footstep_timer: float = 0.0
+
+
+func configure(params: Dictionary) -> void:
+	actor_id = str(params.get("actor_id", actor_id))
+	actor_name = str(params.get("actor_name", actor_name))
+	team = str(params.get("team", team))
+	team_id = team_to_int(team)
+	rig_variant = str(params.get("rig_variant", "tps_hero"))
+	max_hp = float(params.get("max_hp", _GameConfig.BOT_MAX_HP))
+	hp = max_hp
+	_nav = params.get("nav", _nav) as BotNavClass
+	_destruction_damage_cb = params.get("destruction_damage_cb", _destruction_damage_cb)
+	_launch_bomb_cb = params.get("launch_bomb_cb", _launch_bomb_cb)
+	_respawn_provider_cb = params.get("respawn_provider_cb", _respawn_provider_cb)
+	apply_difficulty(str(params.get("difficulty", "normal")))
+
+
+func apply_difficulty(diff_key: String) -> void:
+	_difficulty_key = diff_key
+	var prof: Dictionary = _resolve_difficulty_profile(diff_key)
+	_aim_spread = float(prof.get("aim_spread", 0.048))
+	_reaction_time = float(prof.get("reaction_time", 0.32))
+	_fire_burst_interval = float(prof.get("fire_burst_interval", 0.72))
+	_damage_mult = float(prof.get("damage_mult", 0.90))
+	_move_speed = float(prof.get("move_speed", 5.4))
+
+
+func _resolve_difficulty_profile(diff_key: String) -> Dictionary:
+	var key := diff_key.to_lower()
+	if _GameConfig.DIFFICULTY_PROFILES.has(key):
+		return _GameConfig.DIFFICULTY_PROFILES[key]
+	match key:
+		"tactical":
+			return {
+				"label": "战术",
+				"aim_spread": 0.036,
+				"reaction_time": 0.24,
+				"fire_burst_interval": 0.58,
+				"damage_mult": 1.0,
+				"move_speed": 5.8,
+			}
+		"elite":
+			return {
+				"label": "精英",
+				"aim_spread": 0.022,
+				"reaction_time": 0.15,
+				"fire_burst_interval": 0.42,
+				"damage_mult": 1.15,
+				"move_speed": 6.3,
+			}
+		_:
+			return _GameConfig.DIFFICULTY_PROFILES["normal"]
+
+
+func _ready() -> void:
+	name = actor_id
+	add_to_group("combatants")
+	add_to_group("bots")
+
+	collision_layer = _GameConfig.LAYER_BOT
+	collision_mask = _GameConfig.MASK_BOT_COLLISION
+	floor_max_angle = deg_to_rad(52.0)
+	floor_snap_length = 0.32
+	wall_min_slide_angle = deg_to_rad(12.0)
+
+	_build_colliders()
+	_build_rig()
+
+	# Stagger per-bot scan/skill timers so bots never spike raycasts or bombs simultaneously
+	_scan_timer = randf_range(0.05, 0.28)
+	_bomb_cooldown = randf_range(7.0, 13.0)
+	_grapple_cooldown = randf_range(10.0, 18.0)
+	_strafe_dir = 1.0 if randf() < 0.5 else -1.0
+	_stuck_last_pos = global_position
+	_air_peak_y = global_position.y
+	_sync_head_hitbox()
+
+
+func _build_colliders() -> void:
+	var cap := CapsuleShape3D.new()
+	cap.radius = CAPSULE_RADIUS
+	cap.height = CAPSULE_HEIGHT
+	_body_shape = CollisionShape3D.new()
+	_body_shape.name = "BodyCapsule"
+	_body_shape.shape = cap
+	_body_shape.position = Vector3(0.0, CAPSULE_HEIGHT * 0.5, 0.0)
+	add_child(_body_shape)
+
+	# Dedicated headshot hitbox on LAYER_BOT_HEAD synced to real Skeleton3D head bone each frame
+	_head_body = StaticBody3D.new()
+	_head_body.name = "HeadHitbox"
+	_head_body.collision_layer = _GameConfig.LAYER_BOT_HEAD
+	_head_body.collision_mask = 0
+	_head_body.set_meta("bot_owner", self)
+	_head_body.set_meta("owner_actor", self)
+	_head_body.set_meta("is_head", true)
+	_head_body.set_meta("is_headshot", true)
+	add_child(_head_body)
+
+	var sphere := SphereShape3D.new()
+	sphere.radius = HEAD_SPHERE_RADIUS
+	_head_shape = CollisionShape3D.new()
+	_head_shape.name = "HeadSphere"
+	_head_shape.shape = sphere
+	_head_body.add_child(_head_shape)
+
+
+func _build_rig() -> void:
+	_rig = BotRigClass.new()
+	_rig.name = "BotRig"
+	_rig.setup(rig_variant, team, actor_name)
+	add_child(_rig)
+	_rig.update_health_bar(hp / maxf(max_hp, 1.0), false)
+
+
+func _physics_process(delta: float) -> void:
+	if not _alive:
+		_respawn_timer -= delta
+		if _rig != null:
+			_rig.update_animation(delta, Vector3.ZERO, true, false, false, true, 0.0)
+		if _respawn_timer <= 0.0:
+			_perform_respawn()
+		return
+
+	_state_timer += delta
+	_time_since_saw_target += delta
+	_bomb_cooldown = maxf(0.0, _bomb_cooldown - delta)
+	_grapple_cooldown = maxf(0.0, _grapple_cooldown - delta)
+	_shot_cooldown = maxf(0.0, _shot_cooldown - delta)
+	_burst_pause_timer = maxf(0.0, _burst_pause_timer - delta)
+	_repath_timer = maxf(0.0, _repath_timer - delta)
+	_grapple_fall_protection = maxf(0.0, _grapple_fall_protection - delta)
+	_unstuck_strafe_timer = maxf(0.0, _unstuck_strafe_timer - delta)
+
+	# Out-of-bounds safety recovery (e.g. knocked into abyss after floor collapse)
+	if global_position.y < -12.0:
+		take_damage(max_hp * 2.0, "fall", "", "坠落", global_position, Vector3.ZERO, false)
+		return
+
+	if not combat_enabled:
+		velocity.x = lerpf(velocity.x, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+		velocity.z = lerpf(velocity.z, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+		if not is_on_floor():
+			velocity.y -= _GameConfig.GRAVITY * delta
+		move_and_slide()
+		_sync_head_hitbox()
+		if _rig != null:
+			_rig.update_animation(delta, Vector3.ZERO, is_on_floor(), false, false, false, 0.0)
+		return
+
+	# Staggered LOS target acquisition
+	_scan_timer -= delta
+	if _scan_timer <= 0.0:
+		_scan_for_targets()
+		_scan_timer = 0.14 if _state == AIState.ENGAGE else 0.24
+
+	var desired_horiz_vel := Vector3.ZERO
+	var is_aiming := false
+
+	match _state:
+		AIState.PATROL:
+			desired_horiz_vel = _tick_patrol(delta)
+		AIState.ENGAGE:
+			desired_horiz_vel = _tick_engage(delta)
+			is_aiming = true
+		AIState.ADVANCE:
+			desired_horiz_vel = _tick_advance(delta)
+			is_aiming = (_time_since_saw_target < 1.2)
+		AIState.CLIMB_HIGH_GROUND:
+			desired_horiz_vel = _tick_climb_high_ground(delta)
+		AIState.GRAPPLE_ROOF:
+			_tick_grapple_roof(delta)
+		AIState.RETREAT:
+			desired_horiz_vel = _tick_retreat(delta)
+
+	if _state != AIState.GRAPPLE_ROOF:
+		_apply_locomotion_physics(delta, desired_horiz_vel)
+
+	_handle_fall_and_landing(delta)
+	_sync_head_hitbox()
+	_update_rig_visuals(delta, is_aiming)
+
+
+# ---------------------------------------------------------------------------
+# FSM States
+# ---------------------------------------------------------------------------
+func _tick_patrol(delta: float) -> Vector3:
+	if _has_valid_target() and _time_since_saw_target < 0.35:
+		_enter_state(AIState.ENGAGE)
+		return Vector3.ZERO
+
+	# Periodically consider grappling onto a nearby roof or climbing high ground
+	if _state_timer > 4.5 and _grapple_cooldown <= 0.0 and randf() < delta * 0.22:
+		if _try_start_grapple_roof():
+			return Vector3.ZERO
+
+	if not _has_active_path() and not _has_direct_goal:
+		if randf() < 0.26 and _nav != null and not _nav.get_high_ground_nodes().is_empty():
+			_enter_state(AIState.CLIMB_HIGH_GROUND)
+			return Vector3.ZERO
+		_pick_patrol_destination()
+
+	var vel := _follow_path(delta, _move_speed * 0.86)
+	if not _has_active_path() and not _has_direct_goal:
+		_pick_patrol_destination()
+	return vel
+
+
+func _tick_engage(delta: float) -> Vector3:
+	if hp <= max_hp * 0.28 and _state_timer > 0.6:
+		_enter_state(AIState.RETREAT)
+		return Vector3.ZERO
+
+	if not _has_valid_target():
+		_target_actor = null
+		if _has_last_known_target and _time_since_saw_target < 5.0:
+			_enter_state(AIState.ADVANCE)
+		else:
+			_enter_state(AIState.PATROL)
+		return Vector3.ZERO
+
+	var target_eye := _get_actor_eye(_target_actor)
+	var to_target := target_eye - get_eye_position()
+	var dist := to_target.length()
+	var horiz_dir := Vector3(to_target.x, 0.0, to_target.z)
+	if horiz_dir.length_squared() > 0.001:
+		horiz_dir = horiz_dir.normalized()
+
+	# Smoothly aim body toward target
+	_turn_toward(target_eye, delta, 10.5)
+	_aim_pitch = clampf(asin(clampf(to_target.normalized().y, -0.9, 0.9)), -0.65, 0.65)
+
+	var has_los := (_time_since_saw_target < 0.45)
+	if has_los:
+		_target_seen_duration += delta
+		_last_known_target_pos = _target_actor.global_position
+		_has_last_known_target = true
+	else:
+		# Target slipped behind cover — consider demolition bomb on their cover or advance!
+		if _bomb_cooldown <= 0.0 and dist >= BOMB_MIN_RANGE and dist <= BOMB_MAX_RANGE and _time_since_saw_target < 1.3:
+			if _try_fire_demolition_bomb(_last_known_target_pos + Vector3(0.0, 0.85, 0.0)):
+				return Vector3.ZERO
+		if _time_since_saw_target > 1.75:
+			_enter_state(AIState.ADVANCE)
+			return Vector3.ZERO
+
+	# Straight-line Demolition Bomb skill (every 10-15s at 10-35m range)
+	if _bomb_cooldown <= 0.0 and dist >= BOMB_MIN_RANGE and dist <= BOMB_MAX_RANGE and _target_seen_duration >= _reaction_time:
+		if _try_fire_demolition_bomb(_target_actor.global_position + Vector3(0.0, 0.75, 0.0)):
+			return Vector3.ZERO
+
+	# Burst rifle fire once reaction time is met
+	if has_los and _target_seen_duration >= _reaction_time:
+		_tick_rifle_burst(target_eye)
+	elif _time_since_saw_target < 1.0 and _target_seen_duration >= _reaction_time and randf() < delta * 1.4:
+		# Shoot through destructible cover right where enemy disappeared!
+		_tick_rifle_burst(_last_known_target_pos + Vector3(0.0, 1.15, 0.0))
+
+	# Tactical combat strafing + optimal engagement distance
+	_strafe_swap_timer -= delta
+	if _strafe_swap_timer <= 0.0:
+		_strafe_dir = -_strafe_dir
+		_strafe_swap_timer = randf_range(1.0, 2.2)
+
+	var right_vec := Vector3(-horiz_dir.z, 0.0, horiz_dir.x)
+	var move_dir := right_vec * _strafe_dir
+	if dist < 8.5:
+		move_dir -= horiz_dir * 0.75
+	elif dist > 32.0:
+		move_dir += horiz_dir * 0.72
+	elif dist > 20.0:
+		move_dir += horiz_dir * 0.25
+
+	if move_dir.length_squared() > 0.001:
+		move_dir = move_dir.normalized()
+
+	# Avoid strafing right off a rooftop ledge!
+	if not _has_ground_ahead(move_dir, 1.35):
+		_strafe_dir = -_strafe_dir
+		move_dir = -move_dir * 0.5
+
+	return move_dir * (_move_speed * 0.76)
+
+
+func _tick_advance(delta: float) -> Vector3:
+	if hp <= max_hp * 0.26:
+		_enter_state(AIState.RETREAT)
+		return Vector3.ZERO
+
+	if _has_valid_target() and _time_since_saw_target < 0.35:
+		_enter_state(AIState.ENGAGE)
+		return Vector3.ZERO
+
+	if not _has_last_known_target or _state_timer > 7.5:
+		_enter_state(AIState.PATROL)
+		return Vector3.ZERO
+
+	# Check opportunistic rooftop grapple to gain high ground over target
+	if _grapple_cooldown <= 0.0 and _state_timer > 1.5 and randf() < delta * 0.28:
+		if _try_start_grapple_roof():
+			return Vector3.ZERO
+
+	if (not _has_active_path() and not _has_direct_goal) or _repath_timer <= 0.0:
+		_repath_timer = 2.0
+		var dest := _last_known_target_pos
+		if _nav != null and not _nav.is_empty():
+			var flank := _nav.find_flank_node(global_position, _last_known_target_pos)
+			if not flank.is_empty() and randf() < 0.55:
+				dest = flank["pos"]
+		_set_destination(dest)
+
+	var vel := _follow_path(delta, _move_speed * 1.05)
+	if global_position.distance_to(_last_known_target_pos) < 3.2:
+		_has_last_known_target = false
+		_enter_state(AIState.PATROL)
+	return vel
+
+
+func _tick_climb_high_ground(delta: float) -> Vector3:
+	if _has_valid_target() and _time_since_saw_target < 0.35:
+		_enter_state(AIState.ENGAGE)
+		return Vector3.ZERO
+
+	if _grapple_cooldown <= 0.0 and randf() < delta * 0.45:
+		if _try_start_grapple_roof():
+			return Vector3.ZERO
+
+	if not _has_active_path() and not _has_direct_goal:
+		if _nav != null:
+			var highs := _nav.get_high_ground_nodes()
+			if not highs.is_empty():
+				var picked: Dictionary = highs[randi() % highs.size()]
+				_set_destination(picked["pos"])
+			else:
+				_enter_state(AIState.PATROL)
+				return Vector3.ZERO
+		else:
+			_enter_state(AIState.PATROL)
+			return Vector3.ZERO
+
+	var vel := _follow_path(delta, _move_speed * 0.98)
+	if not _has_active_path() and not _has_direct_goal:
+		_enter_state(AIState.PATROL)
+	elif _state_timer > 14.0:
+		_enter_state(AIState.PATROL)
+	return vel
+
+
+func _tick_grapple_roof(delta: float) -> void:
+	_grapple_elapsed += delta
+	var to_anchor := _grapple_anchor - (global_position + Vector3(0.0, 1.1, 0.0))
+	var dist := to_anchor.length()
+
+	if _rig != null:
+		_rig.set_grapple_line(_rig.get_muzzle_world_pos(), _grapple_anchor)
+
+	_turn_toward(_grapple_anchor, delta, 12.0)
+
+	# Finish grapple cleanly on arrival or safety timeout
+	if dist < 2.2 or _grapple_elapsed > 3.1:
+		var horiz := Vector3(to_anchor.x, 0.0, to_anchor.z)
+		if horiz.length_squared() > 0.01:
+			horiz = horiz.normalized()
+		# Upward rooftop ledge mantle vault so bot clears the parapet cleanly!
+		velocity = horiz * 5.2 + Vector3(0.0, 5.4, 0.0)
+		_grapple_fall_protection = 2.6
+		if _rig != null:
+			_rig.clear_grapple_line()
+		if _has_valid_target() and _time_since_saw_target < 1.2:
+			_enter_state(AIState.ENGAGE)
+		else:
+			_enter_state(AIState.PATROL)
+		return
+
+	var pull_dir := to_anchor / maxf(dist, 0.001)
+	var desired_vel := pull_dir * 21.5
+	# Gentle extra upward lift while ascending over building eaves
+	if _grapple_anchor.y > global_position.y + 1.0:
+		desired_vel.y += 2.6
+	velocity = velocity.lerp(desired_vel, clampf(delta * 12.0, 0.0, 1.0))
+	move_and_slide()
+
+	# If bot hit a wall obstacle mid-zip near the top, boost upward over the parapet
+	if is_on_wall() and _grapple_elapsed > 0.35:
+		velocity.y = maxf(velocity.y, 7.2)
+
+
+func _tick_retreat(delta: float) -> Vector3:
+	if _retreat_hold_timer > 0.0:
+		_retreat_hold_timer -= delta
+		# Subtle tactical catch-breath recovery behind cover (up to 45% HP)
+		if hp < max_hp * 0.45 and _time_since_saw_target > 1.2:
+			hp = minf(max_hp * 0.45, hp + 8.0 * delta)
+			if _rig != null:
+				_rig.update_health_bar(hp / maxf(max_hp, 1.0), false)
+		if _has_valid_target() and _time_since_saw_target < 0.35:
+			_turn_toward(_get_actor_eye(_target_actor), delta, 9.0)
+			if _target_seen_duration >= _reaction_time:
+				_tick_rifle_burst(_get_actor_eye(_target_actor))
+		if _retreat_hold_timer <= 0.0:
+			_enter_state(AIState.PATROL)
+		return Vector3.ZERO
+
+	if not _has_active_path() and not _has_direct_goal:
+		var threat := _last_known_target_pos if _has_last_known_target else (global_position - global_transform.basis.z * 12.0)
+		if _has_valid_target():
+			threat = _target_actor.global_position
+		var picked := _nav.find_retreat_node(global_position, threat) if _nav != null else {}
+		if not picked.is_empty():
+			_set_destination(picked["pos"])
+		else:
+			var away := global_position - threat
+			away.y = 0.0
+			away = away.normalized() if away.length_squared() > 0.01 else Vector3.BACK
+			_direct_goal = _clamp_to_playable(global_position + away * 16.0)
+			_has_direct_goal = true
+
+	var vel := _follow_path(delta, _move_speed * 1.12)
+	if (not _has_active_path() and not _has_direct_goal) or _state_timer > 5.5:
+		_retreat_hold_timer = randf_range(2.2, 3.6)
+	return vel
+
+
+func _enter_state(new_state: AIState) -> void:
+	if _state == AIState.GRAPPLE_ROOF and new_state != AIState.GRAPPLE_ROOF:
+		if _rig != null:
+			_rig.clear_grapple_line()
+	_state = new_state
+	_state_timer = 0.0
+	_retreat_hold_timer = 0.0
+	if new_state == AIState.ENGAGE:
+		_clear_path()
+		_strafe_swap_timer = randf_range(0.8, 1.8)
+	elif new_state in [AIState.PATROL, AIState.ADVANCE, AIState.CLIMB_HIGH_GROUND, AIState.RETREAT]:
+		_clear_path()
+
+
+# ---------------------------------------------------------------------------
+# Combat Actions: Rifle Burst, Straight-Line Demolition Bomb & Rooftop Grapple
+# ---------------------------------------------------------------------------
+func _tick_rifle_burst(target_world_pos: Vector3) -> void:
+	if _shot_cooldown > 0.0:
+		return
+	if _burst_shots_left <= 0:
+		if _burst_pause_timer > 0.0:
+			return
+		_burst_shots_left = randi_range(3, 5)
+
+	_fire_rifle_shot(target_world_pos)
+	_burst_shots_left -= 1
+	_shot_cooldown = 0.11
+	if _burst_shots_left <= 0:
+		_burst_pause_timer = _fire_burst_interval * randf_range(0.82, 1.24)
+
+
+func _fire_rifle_shot(target_world_pos: Vector3) -> void:
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return
+
+	var muzzle := get_muzzle_world_pos()
+	var eye := get_eye_position()
+	var base_dir := (target_world_pos - eye).normalized()
+	var shot_dir := _apply_angular_spread(base_dir, _aim_spread)
+	var range_m: float = float(_GameConfig.WEAPONS["rifle"].get("range", 180.0))
+	var ray_end := eye + shot_dir * range_m
+
+	var query := PhysicsRayQueryParameters3D.create(eye, ray_end, _GameConfig.MASK_BOT_SHOT)
+	query.exclude = _get_self_exclude_rids()
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+
+	var hit := space.intersect_ray(query)
+	var hit_pos := ray_end
+	var hit_normal := -shot_dir
+	var hit_surface := "air"
+
+	if not hit.is_empty():
+		hit_pos = hit["position"]
+		hit_normal = hit["normal"]
+		var collider: Object = hit["collider"]
+		var shape_idx: int = int(hit.get("shape", 0))
+		hit_surface = _resolve_hit_and_apply_damage(collider, shape_idx, hit_pos, hit_normal, shot_dir)
+
+	if _rig != null:
+		_rig.trigger_muzzle_flash()
+	var ev := _events()
+	if ev != null:
+		ev.weapon_fired.emit(self, "rifle", muzzle, hit_pos, hit_normal, hit_surface)
+		ev.sfx_requested.emit("rifle_fire", muzzle, -4.5, randf_range(0.93, 1.07))
+
+
+func _resolve_hit_and_apply_damage(
+	collider: Object,
+	shape_idx: int,
+	hit_pos: Vector3,
+	hit_normal: Vector3,
+	shot_dir: Vector3
+) -> String:
+	if collider == null:
+		return "concrete"
+
+	# Check dedicated head hitbox or combatant body
+	var hit_actor: Node3D = null
+	var is_head := false
+	if collider is Node:
+		var cnode := collider as Node
+		if cnode.has_meta("bot_owner"):
+			hit_actor = cnode.get_meta("bot_owner") as Node3D
+			is_head = bool(cnode.get_meta("is_head", false))
+		elif cnode.has_meta("owner_actor"):
+			hit_actor = cnode.get_meta("owner_actor") as Node3D
+			is_head = bool(cnode.get_meta("is_head", false))
+		elif cnode is Node3D and cnode.has_method("take_damage"):
+			hit_actor = cnode as Node3D
+
+	if hit_actor != null and hit_actor != self:
+		if _is_enemy(hit_actor) and hit_actor.has_method("take_damage"):
+			var base_dmg := 10.5 * _damage_mult
+			var final_dmg := base_dmg * (1.55 if is_head else 1.0)
+			hit_actor.take_damage(final_dmg, "rifle", actor_id, actor_name, hit_pos, shot_dir * 4.5, is_head)
+			var ev_hit := _events()
+			if ev_hit != null:
+				ev_hit.impact_vfx_requested.emit(hit_pos, hit_normal, "armor", 0.9)
+		return "armor"
+
+	# Check destructible architecture / trees / props (LAYER_DESTRUCTIBLE)
+	if collider is CollisionObject3D:
+		var col_obj := collider as CollisionObject3D
+		if (col_obj.collision_layer & _GameConfig.LAYER_DESTRUCTIBLE) != 0:
+			var wall_dmg: float = float(_GameConfig.WEAPONS["rifle"].get("wall_damage", 22.0))
+			if _destruction_damage_cb.is_valid():
+				_destruction_damage_cb.call(collider, shape_idx, wall_dmg, hit_pos, shot_dir, actor_id, actor_name, "rifle")
+			elif collider.has_method("apply_damage"):
+				collider.call("apply_damage", wall_dmg, hit_pos, shot_dir, actor_id, actor_name)
+			var surf := str(col_obj.get_meta("surface_type", "brick")) if col_obj.has_meta("surface_type") else "brick"
+			var ev_dest := _events()
+			if ev_dest != null:
+				ev_dest.impact_vfx_requested.emit(hit_pos, hit_normal, surf, 0.95)
+			return surf
+		if (col_obj.collision_layer & _GameConfig.LAYER_DEBRIS) != 0 and collider is RigidBody3D:
+			(collider as RigidBody3D).apply_impulse(shot_dir * 28.0, hit_pos - (collider as RigidBody3D).global_position)
+			var ev_deb := _events()
+			if ev_deb != null:
+				ev_deb.impact_vfx_requested.emit(hit_pos, hit_normal, "concrete", 0.8)
+			return "concrete"
+
+	var ev_def := _events()
+	if ev_def != null:
+		ev_def.impact_vfx_requested.emit(hit_pos, hit_normal, "concrete", 0.85)
+	return "concrete"
+
+
+func _try_fire_demolition_bomb(aim_target_pos: Vector3) -> bool:
+	var origin := get_eye_position() + (-global_transform.basis.z.normalized()) * 0.72
+	var to_target := aim_target_pos - origin
+	var dist := to_target.length()
+	if dist < BOMB_MIN_RANGE or dist > BOMB_MAX_RANGE:
+		return false
+
+	# Pure STRAIGHT-LINE vector (ZERO parabolic upward lob!)
+	var straight_dir := to_target / dist
+
+	# Safety check: verify at least 4.0m clearance in front of muzzle so bot never blows itself up
+	var space := get_world_3d().direct_space_state
+	if space != null:
+		var safe_query := PhysicsRayQueryParameters3D.create(origin, origin + straight_dir * 4.2, _GameConfig.MASK_SOLID_WORLD)
+		safe_query.exclude = _get_self_exclude_rids()
+		if not space.intersect_ray(safe_query).is_empty():
+			return false
+
+	_bomb_cooldown = randf_range(10.5, 15.0)
+	var excludes := _get_self_exclude_rids()
+	var ev := _events()
+
+	if _launch_bomb_cb.is_valid():
+		_launch_bomb_cb.call(origin, straight_dir, actor_id, actor_name, team, excludes)
+	elif ev != null:
+		# Graceful fallback if spawned in standalone test without SkillManager
+		ev.bomb_launched.emit(origin, straight_dir, self)
+
+	if ev != null:
+		ev.sfx_requested.emit("bomb_launch", origin, -2.5, randf_range(0.95, 1.05))
+	return true
+
+
+func _try_start_grapple_roof() -> bool:
+	if _nav == null or _grapple_cooldown > 0.0:
+		return false
+	var grapple_nodes := _nav.get_grapple_nodes()
+	if grapple_nodes.is_empty():
+		return false
+
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return false
+
+	var eye := get_eye_position()
+	var candidates: Array[Vector3] = []
+	for node in grapple_nodes:
+		var pos: Vector3 = node["pos"]
+		if pos.y < global_position.y + 3.2:
+			continue
+		var dist := eye.distance_to(pos)
+		if dist < 8.5 or dist > GRAPPLE_MAX_RANGE:
+			continue
+		# Verify unobstructed clear-LOS grapple shot to rooftop anchor
+		var aim_pt := pos + Vector3(0.0, 0.35, 0.0)
+		var q := PhysicsRayQueryParameters3D.create(eye, aim_pt, _GameConfig.MASK_GRAPPLE)
+		q.exclude = _get_self_exclude_rids()
+		var hit := space.intersect_ray(q)
+		if hit.is_empty() or (hit["position"] as Vector3).distance_to(aim_pt) < 2.8:
+			candidates.append(aim_pt)
+
+	if candidates.is_empty():
+		return false
+
+	_grapple_anchor = candidates[randi() % candidates.size()]
+	_grapple_elapsed = 0.0
+	_grapple_cooldown = randf_range(14.5, 22.0)
+	_enter_state(AIState.GRAPPLE_ROOF)
+	var ev := _events()
+	if ev != null:
+		ev.sfx_requested.emit("grapple_fire", global_position, -3.0, randf_range(0.95, 1.06))
+		ev.grapple_fired.emit(get_muzzle_world_pos(), _grapple_anchor, true)
+	return true
+
+
+# ---------------------------------------------------------------------------
+# Perception, Navigation & Multi-Story Traversal Physics
+# ---------------------------------------------------------------------------
+func _scan_for_targets() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return
+
+	var my_eye := get_eye_position()
+	var best_enemy: Node3D = null
+	var best_score: float = INF
+	var combatants := tree.get_nodes_in_group("combatants")
+
+	for node in combatants:
+		if not (node is Node3D) or node == self:
+			continue
+		var candidate := node as Node3D
+		if not _is_actor_alive(candidate) or not _is_enemy(candidate):
+			continue
+		var enemy_eye := _get_actor_eye(candidate)
+		var dist := my_eye.distance_to(enemy_eye)
+		if dist > SCAN_RANGE:
+			continue
+
+		var query := PhysicsRayQueryParameters3D.create(
+			my_eye,
+			enemy_eye,
+			_GameConfig.LAYER_WORLD | _GameConfig.LAYER_DESTRUCTIBLE | _GameConfig.LAYER_PLAYER | _GameConfig.LAYER_BOT | _GameConfig.LAYER_BOT_HEAD
+		)
+		query.exclude = _get_self_exclude_rids()
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			continue
+
+		var hit_col: Object = hit["collider"]
+		var hit_matches := (hit_col == candidate)
+		if not hit_matches and hit_col is Node:
+			var cn := hit_col as Node
+			if cn.has_meta("bot_owner") and cn.get_meta("bot_owner") == candidate:
+				hit_matches = true
+			elif cn.has_meta("owner_actor") and cn.get_meta("owner_actor") == candidate:
+				hit_matches = true
+		if not hit_matches:
+			continue
+
+		# Prefer closer targets and sticky focus on current target
+		var score := dist
+		if candidate == _target_actor:
+			score -= 6.0
+		if score < best_score:
+			best_score = score
+			best_enemy = candidate
+
+	if best_enemy != null:
+		if best_enemy != _target_actor:
+			_target_seen_duration = 0.0
+		_target_actor = best_enemy
+		_last_known_target_pos = best_enemy.global_position
+		_has_last_known_target = true
+		_time_since_saw_target = 0.0
+
+
+func _pick_patrol_destination() -> void:
+	if _nav != null and not _nav.is_empty():
+		var kind_choices: Array[String] = ["", "plaza", "corridor", "classroom", "hall", "bridge", ""]
+		var pick := _nav.get_random_node(kind_choices[randi() % kind_choices.size()])
+		if not pick.is_empty():
+			_set_destination(pick["pos"])
+			return
+
+	# Clean fallback when no nav graph has been injected yet
+	var b := _GameConfig.PLAYABLE_BOUNDS
+	var rx := randf_range(b.position.x + 12.0, b.position.x + b.size.x - 12.0)
+	var rz := randf_range(b.position.y + 12.0, b.position.y + b.size.y - 12.0)
+	_direct_goal = Vector3(rx, global_position.y, rz)
+	_has_direct_goal = true
+
+
+func _set_destination(world_goal: Vector3) -> void:
+	_clear_path()
+	if _nav != null and not _nav.is_empty():
+		var start_id: Variant = _nav.find_nearest_node(global_position, 3.2)
+		var goal_id: Variant = _nav.find_nearest_node(world_goal, 4.0)
+		if start_id != null and goal_id != null:
+			var nodes := _nav.find_path(start_id, goal_id)
+			if not nodes.is_empty():
+				_path_nodes = nodes
+				_path_index = 0
+				# Skip first waypoint if we are already standing right on it
+				if _path_nodes.size() > 1 and global_position.distance_to(_path_nodes[0]["pos"]) < 1.8:
+					_path_index = 1
+				return
+	_direct_goal = _clamp_to_playable(world_goal)
+	_has_direct_goal = true
+
+
+func _clear_path() -> void:
+	_path_nodes.clear()
+	_path_index = 0
+	_has_direct_goal = false
+
+
+func _has_active_path() -> bool:
+	return _path_index < _path_nodes.size()
+
+
+func _follow_path(delta: float, speed: float) -> Vector3:
+	var wp: Vector3
+	if _has_active_path():
+		wp = _path_nodes[_path_index]["pos"]
+		var horiz_dist := Vector2(wp.x - global_position.x, wp.z - global_position.z).length()
+		var vert_dist := absf(wp.y - global_position.y)
+		if horiz_dist < 1.35 and vert_dist < 2.2:
+			_path_index += 1
+			if not _has_active_path():
+				return Vector3.ZERO
+			wp = _path_nodes[_path_index]["pos"]
+	elif _has_direct_goal:
+		wp = _direct_goal
+		if Vector2(wp.x - global_position.x, wp.z - global_position.z).length() < 1.6:
+			_has_direct_goal = false
+			return Vector3.ZERO
+	else:
+		return Vector3.ZERO
+
+	var to_wp := wp - global_position
+	var horiz := Vector3(to_wp.x, 0.0, to_wp.z)
+	if horiz.length_squared() < 0.001:
+		return Vector3.ZERO
+	var dir := horiz.normalized()
+
+	if _unstuck_strafe_timer > 0.0:
+		var side := Vector3(-dir.z, 0.0, dir.x) * _unstuck_strafe_dir
+		dir = (dir * 0.45 + side * 0.85).normalized()
+
+	_turn_toward(wp, delta, 8.5)
+	_aim_pitch = lerpf(_aim_pitch, 0.0, clampf(delta * 6.0, 0.0, 1.0))
+
+	# Hop cleanly onto small curbs/ledges or low stairs if waypoint is slightly elevated
+	if is_on_floor() and to_wp.y > 0.45 and to_wp.y < 1.65 and horiz.length() < 2.8 and is_on_wall():
+		velocity.y = _GameConfig.JUMP_VELOCITY * 0.86
+
+	return dir * speed
+
+
+func _apply_locomotion_physics(delta: float, desired_horiz_vel: Vector3) -> void:
+	var accel := 22.0 if is_on_floor() else 7.0
+	velocity.x = lerpf(velocity.x, desired_horiz_vel.x, clampf(delta * accel, 0.0, 1.0))
+	velocity.z = lerpf(velocity.z, desired_horiz_vel.z, clampf(delta * accel, 0.0, 1.0))
+
+	if not is_on_floor():
+		velocity.y -= _GameConfig.GRAVITY * delta
+	elif velocity.y < 0.0:
+		velocity.y = -0.2
+
+	# Smooth multi-story stair step-up helper so bots climb 一教/老图书馆/水上报告厅 stairs effortlessly
+	if is_on_floor() and desired_horiz_vel.length_squared() > 0.25:
+		_try_step_up_stair(desired_horiz_vel.normalized(), delta)
+
+	_last_vertical_vel = velocity.y
+	move_and_slide()
+
+	# Keep within playable campus boundaries
+	var clamped := _clamp_to_playable(global_position)
+	if clamped.x != global_position.x or clamped.z != global_position.z:
+		global_position.x = clamped.x
+		global_position.z = clamped.z
+
+	# Periodic stuck detection & recovery
+	_stuck_check_timer += delta
+	if _stuck_check_timer >= 0.9:
+		_stuck_check_timer = 0.0
+		if desired_horiz_vel.length_squared() > 1.2:
+			var moved := Vector2(global_position.x - _stuck_last_pos.x, global_position.z - _stuck_last_pos.z).length()
+			if moved < 0.35:
+				_stuck_strikes += 1
+				_unstuck_strafe_dir = -_unstuck_strafe_dir
+				_unstuck_strafe_timer = 0.65
+				if is_on_floor():
+					velocity.y = _GameConfig.JUMP_VELOCITY * 0.82
+				if _stuck_strikes >= 2:
+					_stuck_strikes = 0
+					_clear_path()
+					if _state != AIState.ENGAGE:
+						_pick_patrol_destination()
+			else:
+				_stuck_strikes = 0
+		_stuck_last_pos = global_position
+
+	# Subtle spatial footsteps when moving on floor
+	if is_on_floor() and Vector2(velocity.x, velocity.z).length() > 1.6:
+		_footstep_timer -= delta
+		if _footstep_timer <= 0.0:
+			_footstep_timer = clampf(1.95 / maxf(Vector2(velocity.x, velocity.z).length(), 1.5), 0.28, 0.55)
+			var ev_step := _events()
+			if ev_step != null:
+				ev_step.sfx_requested.emit("footstep", global_position, -14.0, randf_range(0.88, 1.12))
+
+
+func _try_step_up_stair(move_dir: Vector3, delta: float) -> void:
+	var motion := move_dir * maxf(_move_speed * delta, 0.24)
+	if not test_move(global_transform, motion):
+		return
+	var raised := global_transform
+	raised.origin.y += STAIR_STEP_HEIGHT
+	if not test_move(raised, motion):
+		# Verify a real stair/floor surface exists beneath the stepped-up position
+		var space := get_world_3d().direct_space_state
+		if space != null:
+			var down_from := raised.origin + motion + Vector3(0.0, 0.05, 0.0)
+			var down_to := down_from - Vector3(0.0, STAIR_STEP_HEIGHT + 0.15, 0.0)
+			var q := PhysicsRayQueryParameters3D.create(down_from, down_to, _GameConfig.MASK_SOLID_WORLD)
+			q.exclude = _get_self_exclude_rids()
+			var hit := space.intersect_ray(q)
+			if not hit.is_empty():
+				var step_y: float = (hit["position"] as Vector3).y
+				if step_y > global_position.y + 0.04 and step_y <= global_position.y + STAIR_STEP_HEIGHT + 0.04:
+					global_position.y = step_y + 0.02
+
+
+func _handle_fall_and_landing(_delta: float) -> void:
+	var on_floor_now := is_on_floor()
+	if not on_floor_now:
+		if _was_on_floor:
+			_air_peak_y = global_position.y
+		else:
+			_air_peak_y = maxf(_air_peak_y, global_position.y)
+	elif not _was_on_floor:
+		var fall_dist := _air_peak_y - global_position.y
+		var impact_speed := absf(_last_vertical_vel)
+		if _rig != null:
+			_rig.notify_landed(impact_speed)
+		if fall_dist > 9.5 and _grapple_fall_protection <= 0.0:
+			var fall_dmg := clampf((fall_dist - 8.5) * 9.5, 10.0, 85.0)
+			take_damage(fall_dmg, "fall", "", "高空坠落", global_position, Vector3.ZERO, false)
+	_was_on_floor = on_floor_now
+
+
+func _has_ground_ahead(dir: Vector3, probe_dist: float) -> bool:
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return true
+	var from_pt := global_position + dir * probe_dist + Vector3(0.0, 0.6, 0.0)
+	var to_pt := from_pt - Vector3(0.0, 3.8, 0.0)
+	var q := PhysicsRayQueryParameters3D.create(from_pt, to_pt, _GameConfig.MASK_SOLID_WORLD)
+	q.exclude = _get_self_exclude_rids()
+	return not space.intersect_ray(q).is_empty()
+
+
+func _turn_toward(world_pos: Vector3, delta: float, turn_speed: float) -> void:
+	var flat := world_pos - global_position
+	flat.y = 0.0
+	if flat.length_squared() < 0.0004:
+		return
+	var target_yaw := atan2(-flat.x, -flat.z)
+	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(delta * turn_speed, 0.0, 1.0))
+
+
+func _sync_head_hitbox() -> void:
+	if _head_body == null or not is_inside_tree():
+		return
+	var head_world := get_head_world_pos()
+	_head_body.global_position = head_world
+
+
+func _update_rig_visuals(delta: float, is_aiming: bool) -> void:
+	if _rig == null:
+		return
+	var local_vel := global_transform.basis.inverse() * velocity
+	_rig.update_animation(
+		delta,
+		local_vel,
+		is_on_floor(),
+		is_aiming,
+		_state == AIState.GRAPPLE_ROOF,
+		not _alive,
+		_aim_pitch
+	)
+
+
+# ---------------------------------------------------------------------------
+# Public Combatant Contract & Damage/Respawn Handling
+# ---------------------------------------------------------------------------
+func is_alive() -> bool:
+	return _alive
+
+
+func get_eye_position() -> Vector3:
+	return global_position + Vector3(0.0, 1.56, 0.0)
+
+
+func get_head_world_pos() -> Vector3:
+	if _rig != null:
+		return _rig.get_head_world_pos()
+	return global_position + Vector3(0.0, 1.56, 0.0)
+
+
+func get_muzzle_world_pos() -> Vector3:
+	if _rig != null:
+		return _rig.get_muzzle_world_pos()
+	var fwd := -global_transform.basis.z.normalized() if is_inside_tree() else Vector3.FORWARD
+	return global_position + Vector3(0.0, 1.32, 0.0) + fwd * 0.65
+
+
+func get_state_name() -> String:
+	match _state:
+		AIState.PATROL:
+			return "PATROL"
+		AIState.ENGAGE:
+			return "ENGAGE"
+		AIState.ADVANCE:
+			return "ADVANCE"
+		AIState.CLIMB_HIGH_GROUND:
+			return "CLIMB_HIGH_GROUND"
+		AIState.GRAPPLE_ROOF:
+			return "GRAPPLE_ROOF"
+		AIState.RETREAT:
+			return "RETREAT"
+	return "PATROL"
+
+
+func take_damage(
+	amount: float,
+	source: Variant = "rifle",
+	attacker_id: Variant = "",
+	attacker_name: String = "",
+	hit_pos: Vector3 = Vector3.ZERO,
+	impulse: Vector3 = Vector3.ZERO,
+	is_headshot: bool = false
+) -> bool:
+	if not _alive or amount <= 0.0:
+		return false
+
+	# Normalize flexible caller arguments (handles bullets, bombs, headshots, AND Jolt debris crush)
+	var weapon_id := "rifle"
+	var atk_id_str := ""
+	var atk_name_str := attacker_name
+	var source_node: Node3D = null
+
+	if source is Node3D:
+		source_node = source as Node3D
+		if source_node.get("actor_id") != null:
+			atk_id_str = str(source_node.get("actor_id"))
+		if atk_name_str == "" and source_node.get("actor_name") != null:
+			atk_name_str = str(source_node.get("actor_name"))
+	else:
+		weapon_id = str(source)
+
+	if attacker_id is Node3D:
+		source_node = attacker_id as Node3D
+		if source_node.get("actor_id") != null:
+			atk_id_str = str(source_node.get("actor_id"))
+		if atk_name_str == "" and source_node.get("actor_name") != null:
+			atk_name_str = str(source_node.get("actor_name"))
+	elif str(attacker_id) != "":
+		atk_id_str = str(attacker_id)
+
+	if source_node == null and atk_id_str != "":
+		source_node = _find_combatant_by_id(atk_id_str)
+
+	if atk_name_str == "":
+		if source_node != null and source_node.get("actor_name") != null:
+			atk_name_str = str(source_node.get("actor_name"))
+		elif weapon_id in ["debris", "crush", "falling_debris"]:
+			atk_name_str = "建筑坍塌"
+		else:
+			atk_name_str = atk_id_str if atk_id_str != "" else "未知"
+
+	# Prevent friendly fire in team modes (except self-explosion/fall/debris crush!)
+	var is_debris_crush := weapon_id in ["debris", "crush", "falling_debris"]
+	if source_node != null and source_node != self and not is_debris_crush:
+		if not _is_enemy(source_node):
+			return false
+
+	var actual_hit_pos := hit_pos if hit_pos != Vector3.ZERO else (get_head_world_pos() if is_headshot else global_position + Vector3(0.0, 1.1, 0.0))
+	hp = maxf(0.0, hp - amount)
+
+	# Knockback impulse from explosions / shotgun / falling debris
+	if impulse.length_squared() > 0.01:
+		var push := impulse * 0.22
+		push.y = clampf(push.y, -4.0, 7.5)
+		velocity += push.limit_length(12.0)
+
+	if _rig != null:
+		_rig.update_health_bar(hp / maxf(max_hp, 1.0), true)
+		_rig.play_flinch(is_headshot or is_debris_crush or amount >= 34.0)
+
+	var ev := _events()
+	if ev != null:
+		ev.actor_damaged.emit(self, amount, actual_hit_pos, source_node, weapon_id, is_headshot)
+
+	# Alert AI immediately toward attacker when damaged!
+	if source_node != null and source_node != self and _is_enemy(source_node) and _is_actor_alive(source_node):
+		_target_actor = source_node
+		_last_known_target_pos = source_node.global_position
+		_has_last_known_target = true
+		_time_since_saw_target = minf(_time_since_saw_target, 0.5)
+		if _state == AIState.PATROL or _state == AIState.CLIMB_HIGH_GROUND:
+			_enter_state(AIState.ENGAGE)
+
+	if hp <= 0.0:
+		_die(atk_id_str, atk_name_str, source_node, weapon_id, is_headshot, is_debris_crush)
+		return true
+
+	if hp <= max_hp * 0.28 and _state != AIState.RETREAT and _state != AIState.GRAPPLE_ROOF:
+		_enter_state(AIState.RETREAT)
+	return false
+
+
+func _die(
+	atk_id: String,
+	atk_name: String,
+	source_node: Node3D,
+	weapon_id: String,
+	is_headshot: bool,
+	is_debris_crush: bool
+) -> void:
+	_alive = false
+	deaths += 1
+	_respawn_timer = RESPAWN_CORPSE_DURATION
+	_target_actor = null
+	_has_last_known_target = false
+	velocity = Vector3.ZERO
+	_clear_path()
+
+	if _body_shape != null:
+		_body_shape.set_deferred("disabled", true)
+	if _head_shape != null:
+		_head_shape.set_deferred("disabled", true)
+	if _rig != null:
+		_rig.set_dead(true)
+
+	var killer_team_int := -1
+	if source_node != null and source_node.get("team") != null:
+		killer_team_int = team_to_int(source_node.get("team"))
+
+	var weapon_label := _weapon_id_to_label(weapon_id, is_debris_crush)
+	var ev := _events()
+	if ev != null:
+		ev.actor_killed.emit(actor_name, team_id, atk_name, killer_team_int, weapon_id, is_headshot, is_debris_crush)
+		ev.killfeed_entry.emit(atk_name, actor_name, weapon_label, is_headshot, is_debris_crush)
+		ev.sfx_requested.emit("debris_crush" if is_debris_crush else "actor_death", global_position, -2.0, randf_range(0.92, 1.08))
+	bot_died.emit(self, atk_id, atk_name, weapon_id, is_headshot, is_debris_crush)
+
+
+func _perform_respawn() -> void:
+	var spawn_pos := global_position
+	var spawn_yaw := randf_range(-PI, PI)
+	if _respawn_provider_cb.is_valid():
+		var info: Variant = _respawn_provider_cb.call(team, self)
+		if info is Dictionary:
+			spawn_pos = info.get("pos", spawn_pos)
+			spawn_yaw = float(info.get("yaw", spawn_yaw))
+		elif info is Vector3:
+			spawn_pos = info
+	respawn(spawn_pos, spawn_yaw)
+
+
+func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
+	_alive = true
+	hp = max_hp
+	global_position = spawn_pos
+	rotation = Vector3(0.0, spawn_yaw, 0.0)
+	velocity = Vector3.ZERO
+	_target_actor = null
+	_has_last_known_target = false
+	_time_since_saw_target = 99.0
+	_target_seen_duration = 0.0
+	_stuck_strikes = 0
+	_stuck_last_pos = spawn_pos
+	_air_peak_y = spawn_pos.y
+	_was_on_floor = true
+	_grapple_fall_protection = 1.5
+	_bomb_cooldown = randf_range(6.0, 11.0)
+	_grapple_cooldown = randf_range(8.0, 15.0)
+	_burst_shots_left = 0
+	_shot_cooldown = 0.0
+	_burst_pause_timer = 0.0
+
+	if _body_shape != null:
+		_body_shape.disabled = false
+	if _head_shape != null:
+		_head_shape.disabled = false
+	if _rig != null:
+		_rig.reset_pose()
+	_sync_head_hitbox()
+	_enter_state(AIState.PATROL)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+func _has_valid_target() -> bool:
+	return is_instance_valid(_target_actor) and _is_actor_alive(_target_actor) and _is_enemy(_target_actor)
+
+
+func _is_actor_alive(actor: Node3D) -> bool:
+	if not is_instance_valid(actor):
+		return false
+	if actor.has_method("is_alive"):
+		return bool(actor.call("is_alive"))
+	var hp_val: Variant = actor.get("hp")
+	if hp_val != null:
+		return float(hp_val) > 0.0
+	return true
+
+
+func _get_actor_eye(actor: Node3D) -> Vector3:
+	if actor.has_method("get_eye_position"):
+		return actor.call("get_eye_position") as Vector3
+	return actor.global_position + Vector3(0.0, 1.52, 0.0)
+
+
+func _is_enemy(other: Node) -> bool:
+	if other == self or other == null:
+		return false
+	var my_norm := normalize_team(team)
+	var other_raw: Variant = other.get("team")
+	if other_raw == null:
+		other_raw = other.get("team_id")
+	var other_norm := normalize_team(other_raw)
+	if my_norm == "ffa" or other_norm == "ffa":
+		return true
+	return my_norm != other_norm
+
+
+func _find_combatant_by_id(id_str: String) -> Node3D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	for n in tree.get_nodes_in_group("combatants"):
+		if n is Node3D and str(n.get("actor_id")) == id_str:
+			return n as Node3D
+	return null
+
+
+func _get_self_exclude_rids() -> Array[RID]:
+	var rids: Array[RID] = [get_rid()]
+	if _head_body != null:
+		rids.append(_head_body.get_rid())
+	return rids
+
+
+func _apply_angular_spread(dir: Vector3, spread_rad: float) -> Vector3:
+	var up_ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
+	var right := dir.cross(up_ref).normalized()
+	var up := right.cross(dir).normalized()
+	var rx := randf_range(-spread_rad, spread_rad)
+	var ry := randf_range(-spread_rad, spread_rad)
+	return (dir + right * rx + up * ry).normalized()
+
+
+func _clamp_to_playable(pos: Vector3) -> Vector3:
+	var b := _GameConfig.PLAYABLE_BOUNDS
+	return Vector3(
+		clampf(pos.x, b.position.x + 2.0, b.position.x + b.size.x - 2.0),
+		pos.y,
+		clampf(pos.z, b.position.y + 2.0, b.position.y + b.size.y - 2.0)
+	)
+
+
+func _events() -> _GameEvents:
+	if is_inside_tree():
+		return get_node_or_null("/root/GameEvents") as _GameEvents
+	return null
+
+
+static func normalize_team(val: Variant) -> String:
+	if val is int:
+		if val == _GameConfig.TEAM_DEFENDERS:
+			return "blue"
+		if val == _GameConfig.TEAM_RAIDERS:
+			return "red"
+		return "ffa"
+	var s := str(val).to_lower()
+	if s in ["blue", "0", "defenders", "ustc", "ally"]:
+		return "blue"
+	if s in ["red", "1", "raiders", "enemy"]:
+		return "red"
+	return "ffa"
+
+
+static func team_to_int(val: Variant) -> int:
+	var norm := normalize_team(val)
+	if norm == "blue":
+		return _GameConfig.TEAM_DEFENDERS
+	if norm == "red":
+		return _GameConfig.TEAM_RAIDERS
+	return -1
+
+
+static func _weapon_id_to_label(weapon_id: String, is_debris_crush: bool) -> String:
+	if is_debris_crush:
+		return "🧱 建筑碎块砸杀"
+	match weapon_id:
+		"rifle":
+			return "步枪"
+		"shotgun":
+			return "霰弹"
+		"bomb", "demolition_bomb", "rocket":
+			return "💥 直线爆破"
+		"fall":
+			return "高空坠落"
+		_:
+			return weapon_id

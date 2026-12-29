@@ -1,0 +1,685 @@
+class_name USTCFirstTeaching
+extends Node3D
+## Hero #1: USTC First Teaching Building (第一教学楼 201#) — Exact 1:1 Metric Architecture
+## Footprint: X[-61.4..+62.4], Z[-77.8..-22.4] (123.8m x 55.4m), 4F, FLAT concrete roof H=17.7m + central attic +1.4m.
+## Authentic 1958 Soviet-style symmetrical 凹 (U-shaped) building opening SOUTH toward Guo Moruo Plaza:
+##   - USTC terracotta red brick (Bricks059) fine-grained 0.55m x 0.45m destructible wall bays!
+##   - Cool light-grey concrete plinth & horizontal belt bands, crisp off-white window mullions & shatterable glass.
+##   - South central portico with 4 stout pale stone columns, 5 granite steps, plaque "第一教学楼 201#".
+##   - Fully enterable 1F-4F + Flat Roof with double-return terrazzo staircases, classrooms (Poly Haven desks/chairs/chalkboards),
+##     fine-grained destructible interior partitions & wing floor spans!
+
+const BUILDING_ID: String = "first_teaching"
+const BASE_Y: float = 0.45
+const FLOOR_H: float = 4.0
+const NUM_FLOORS: int = 4
+const ROOF_Y: float = BASE_Y + FLOOR_H * NUM_FLOORS # 16.45m
+const PARAPET_TOP_Y: float = 17.70                  # Exact 17.7m total roof parapet height!
+
+const GameConfigScript = preload("res://scripts/core/game_config.gd")
+const DestructionSystemScript = preload("res://scripts/world/destruction_system.gd")
+
+var _destruction: DestructionSystemScript
+var _static_root: Node3D
+var _decor_root: Node3D
+var _al: Node = null
+
+
+func build(destruction: DestructionSystemScript) -> void:
+	name = "USTCFirstTeaching"
+	_destruction = destruction
+	_al = get_node_or_null("/root/AssetLibrary")
+
+	_static_root = Node3D.new()
+	_static_root.name = "StaticStructure"
+	add_child(_static_root)
+
+	_decor_root = Node3D.new()
+	_decor_root.name = "InteriorsAndDetails"
+	add_child(_decor_root)
+
+	_build_forecourt()
+	_build_foundation_plinth()
+	_build_floor_and_roof_slabs()
+	_build_structural_frame_and_facades()
+	_build_south_portico_and_north_entrance()
+	_build_staircases()
+	_build_interiors_and_classrooms()
+
+
+# ---------------------------------------------------------------------------
+# Forecourt (96.7m x 35m) with 3 Straight Drives to 勤奋路 (Z=-11.5)
+# ---------------------------------------------------------------------------
+func _build_forecourt() -> void:
+	# Main courtyard granite apron between wings (X[-47.5..+48.8], Z[-54.4..-15.5])
+	_add_static_box(Vector3(0.65, -0.04, -35.0), Vector3(96.5, 0.10, 39.0), "granite_plaza", false)
+
+	# 3 authentic straight drives connecting to 勤奋路 at X = -37.7, 0.0, +38.8
+	var drive_xs: Array[float] = [-37.7, 0.0, 38.8]
+	for dx in drive_xs:
+		_add_static_box(Vector3(dx, 0.015, -24.0), Vector3(6.6, 0.04, 24.0), "concrete", false)
+
+	# Raised rectangular green lawn beds flanking central drive in forecourt
+	_add_raised_lawn_bed(Vector3(-19.0, 0.0, -32.0), Vector3(26.0, 0.38, 17.5))
+	_add_raised_lawn_bed(Vector3(19.5, 0.0, -32.0), Vector3(27.0, 0.38, 17.5))
+
+
+func _add_raised_lawn_bed(pos: Vector3, size: Vector3) -> void:
+	_add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true)
+	_add_static_box(Vector3(pos.x, size.y + 0.02, pos.z), Vector3(size.x - 0.5, 0.06, size.z - 0.5), "grass", false)
+
+
+# ---------------------------------------------------------------------------
+# Foundation Plinth (0..0.45m Concrete034)
+# ---------------------------------------------------------------------------
+func _build_foundation_plinth() -> void:
+	# Main North Spine: X[-61.4..+62.4], Z[-77.8..-59.0]
+	_add_static_box(Vector3(0.5, BASE_Y * 0.5, -68.4), Vector3(123.8, BASE_Y, 18.8), "concrete", true)
+	# Central Projecting Hall: X[-16.0..+16.6], Z[-59.0..-54.4]
+	_add_static_box(Vector3(0.3, BASE_Y * 0.5, -56.7), Vector3(32.6, BASE_Y, 4.6), "concrete", true)
+	# West Wing & South Pavilion Head
+	_add_static_box(Vector3(-54.55, BASE_Y * 0.5, -47.5), Vector3(13.7, BASE_Y, 23.0), "concrete", true)
+	_add_static_box(Vector3(-51.1, BASE_Y * 0.5, -29.8), Vector3(20.6, BASE_Y, 12.4), "concrete", true)
+	# East Wing & South Pavilion Head
+	_add_static_box(Vector3(55.65, BASE_Y * 0.5, -46.9), Vector3(13.3, BASE_Y, 24.2), "concrete", true)
+	_add_static_box(Vector3(52.25, BASE_Y * 0.5, -28.65), Vector3(19.9, BASE_Y, 12.3), "concrete", true)
+
+	# Terrazzo 1F floor topping across entire interior
+	_add_static_box(Vector3(0.5, BASE_Y + 0.02, -68.4), Vector3(123.0, 0.05, 18.0), "terrazzo", false)
+	_add_static_box(Vector3(0.3, BASE_Y + 0.02, -56.7), Vector3(31.8, 0.05, 4.4), "terrazzo", false)
+	_add_static_box(Vector3(-54.55, BASE_Y + 0.02, -47.5), Vector3(12.9, 0.05, 22.8), "terrazzo", false)
+	_add_static_box(Vector3(-51.1, BASE_Y + 0.02, -29.8), Vector3(19.8, 0.05, 11.6), "terrazzo", false)
+	_add_static_box(Vector3(55.65, BASE_Y + 0.02, -46.9), Vector3(12.5, 0.05, 24.0), "terrazzo", false)
+	_add_static_box(Vector3(52.25, BASE_Y + 0.02, -28.65), Vector3(19.1, 0.05, 11.5), "terrazzo", false)
+
+
+# ---------------------------------------------------------------------------
+# Multi-Story Floor Slabs (2F, 3F, 4F) & Flat Roof Slab + Raised Central Attic
+# Leaves crisp stairwell openings at West (-25.5, -73.7) & East (+25.5, -73.7) + Wing Stairs!
+# Includes fine-grained destructible floor slab spans in key classrooms!
+# ---------------------------------------------------------------------------
+func _build_floor_and_roof_slabs() -> void:
+	for f in range(1, NUM_FLOORS + 1):
+		var fy: float = BASE_Y + float(f) * FLOOR_H
+		var is_roof: bool = (f == NUM_FLOORS)
+		var slab_mat: String = "concrete" if is_roof else "terrazzo"
+		var slab_t: float = 0.28
+
+		# Horizontal exterior pale-grey concrete trim belt wrapping the building at every floor!
+		_add_static_box(Vector3(0.5, fy, -68.4), Vector3(124.2, 0.30, 19.2), "concrete", false)
+		_add_static_box(Vector3(0.3, fy, -56.7), Vector3(33.0, 0.30, 5.0), "concrete", false)
+		_add_static_box(Vector3(-54.55, fy, -47.5), Vector3(14.1, 0.30, 23.4), "concrete", false)
+		_add_static_box(Vector3(-51.1, fy, -29.8), Vector3(21.0, 0.30, 12.8), "concrete", false)
+		_add_static_box(Vector3(55.65, fy, -46.9), Vector3(13.7, 0.30, 24.6), "concrete", false)
+		_add_static_box(Vector3(52.25, fy, -28.65), Vector3(20.3, 0.30, 12.7), "concrete", false)
+
+		# --- Main Spine Structural Slab Segments (leaving open stair cores at X[-30..-21] & X[+21..+30], Z[-77.4..-70.0]) ---
+		# South corridor + south classrooms (full width Z[-70.0..-59.0])
+		_add_static_box(Vector3(-44.0, fy - slab_t * 0.5, -64.5), Vector3(34.4, slab_t, 11.0), slab_mat, true)
+		_add_static_box(Vector3(44.5, fy - slab_t * 0.5, -64.5), Vector3(35.4, slab_t, 11.0), slab_mat, true)
+		# Central corridor spine (Z[-70.0..-65.8])
+		_add_static_box(Vector3(0.3, fy - slab_t * 0.5, -67.9), Vector3(54.2, slab_t, 4.2), slab_mat, true)
+
+		# Central South classroom bays: on 2F & 3F make center bays FINE-GRAINED DESTRUCTIBLE FLOOR SLABS!
+		if not is_roof and (f == 1 or f == 2):
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(-16.0, fy - slab_t * 0.5, -62.4), 10.0, 6.4, slab_t, "terrazzo", 0.72)
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(16.0, fy - slab_t * 0.5, -62.4), 10.0, 6.4, slab_t, "terrazzo", 0.72)
+			# Solid center atrium landing X[-11..+11]
+			_add_static_box(Vector3(0.0, fy - slab_t * 0.5, -62.4), Vector3(22.0, slab_t, 6.8), slab_mat, true)
+			# Solid strip connecting X[-26.8..-21] and X[+21..+26.8]
+			_add_static_box(Vector3(-23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
+			_add_static_box(Vector3(23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
+		else:
+			_add_static_box(Vector3(0.3, fy - slab_t * 0.5, -62.4), Vector3(54.2, slab_t, 6.8), slab_mat, true)
+
+		# North classroom row (Z[-77.6..-70.0]) split around West & East Stair Cores!
+		_add_static_box(Vector3(-45.7, fy - slab_t * 0.5, -73.8), Vector3(31.4, slab_t, 7.6), slab_mat, true)
+		_add_static_box(Vector3(0.0, fy - slab_t * 0.5, -73.8), Vector3(42.0, slab_t, 7.6), slab_mat, true)
+		_add_static_box(Vector3(46.2, fy - slab_t * 0.5, -73.8), Vector3(32.4, slab_t, 7.6), slab_mat, true)
+
+		# Central Projecting Hall slab: X[-16.0..+16.6], Z[-59.0..-54.4]
+		_add_static_box(Vector3(0.3, fy - slab_t * 0.5, -56.7), Vector3(32.6, slab_t, 4.6), slab_mat, true)
+
+		# West Wing (X[-61.4..-47.7], Z[-59.0..-36.0]) — destructible floor span on 2F/3F in mid wing!
+		if not is_roof and (f == 1 or f == 2):
+			_add_static_box(Vector3(-54.55, fy - slab_t * 0.5, -53.5), Vector3(13.7, slab_t, 11.0), slab_mat, true)
+			_add_static_box(Vector3(-58.5, fy - slab_t * 0.5, -42.0), Vector3(5.8, slab_t, 12.0), slab_mat, true)
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(-51.65, fy - slab_t * 0.5, -42.0), 7.9, 12.0, slab_t, "terrazzo", 0.72)
+		else:
+			_add_static_box(Vector3(-54.55, fy - slab_t * 0.5, -47.5), Vector3(13.7, slab_t, 23.0), slab_mat, true)
+
+		# West South Pavilion Head (X[-61.4..-40.8], Z[-36.0..-23.6])
+		_add_static_box(Vector3(-51.1, fy - slab_t * 0.5, -29.8), Vector3(20.6, slab_t, 12.4), slab_mat, true)
+
+		# East Wing (X[+49.0..+62.3], Z[-59.0..-34.8]) — destructible floor span on 2F/3F in mid wing!
+		if not is_roof and (f == 1 or f == 2):
+			_add_static_box(Vector3(55.65, fy - slab_t * 0.5, -53.5), Vector3(13.3, slab_t, 11.0), slab_mat, true)
+			_add_static_box(Vector3(59.4, fy - slab_t * 0.5, -41.4), Vector3(5.8, slab_t, 13.2), slab_mat, true)
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(52.75, fy - slab_t * 0.5, -41.4), 7.5, 13.2, slab_t, "terrazzo", 0.72)
+		else:
+			_add_static_box(Vector3(55.65, fy - slab_t * 0.5, -46.9), Vector3(13.3, slab_t, 24.2), slab_mat, true)
+
+		# East South Pavilion Head (X[+42.3..+62.2], Z[-34.8..-22.5])
+		_add_static_box(Vector3(52.25, fy - slab_t * 0.5, -28.65), Vector3(19.9, slab_t, 12.3), slab_mat, true)
+
+	# --- FLAT Roof Parapet Cornice (Y = 16.45..17.70, H=17.7m exact!) & Raised Central Attic (+1.4m) ---
+	var ph: float = PARAPET_TOP_Y - ROOF_Y # 1.25m
+	var py: float = ROOF_Y + ph * 0.5
+	# Destructible front parapet bays overlooking Guo Moruo Plaza (so roof sniper cover can be blasted!)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(-32.0, py, -59.1), Vector3(31.0, ph, 0.36), "concrete", 0.0, 0.65, 0.45, true, true)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(32.8, py, -59.1), Vector3(31.6, ph, 0.36), "concrete", 0.0, 0.65, 0.45, true, true)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(-51.1, py, -23.75), Vector3(20.2, ph, 0.36), "concrete", 0.0, 0.65, 0.45, true, true)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(52.25, py, -22.65), Vector3(19.5, ph, 0.36), "concrete", 0.0, 0.65, 0.45, true, true)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(0.3, py + 0.7, -54.55), Vector3(32.2, ph + 1.4, 0.38), "concrete", 0.0, 0.70, 0.48, true, true)
+
+	# Outer perimeter concrete parapets (North, far East/West, Wing outer edges)
+	_add_static_box(Vector3(0.5, py, -77.65), Vector3(123.8, ph, 0.36), "concrete", true)
+	_add_static_box(Vector3(-61.25, py, -50.7), Vector3(0.36, ph, 54.2), "concrete", true)
+	_add_static_box(Vector3(62.2, py, -50.15), Vector3(0.36, ph, 55.3), "concrete", true)
+	_add_static_box(Vector3(-47.85, py, -47.5), Vector3(0.36, ph, 23.0), "concrete", true)
+	_add_static_box(Vector3(-40.95, py, -29.8), Vector3(0.36, ph, 12.4), "concrete", true)
+	_add_static_box(Vector3(49.15, py, -46.9), Vector3(0.36, ph, 24.2), "concrete", true)
+	_add_static_box(Vector3(42.45, py, -28.65), Vector3(0.36, ph, 12.3), "concrete", true)
+
+	# Subtle raised central attic penthouse crown (+1.4m to Y=19.1m) + Stairwell roof access penthouses!
+	_add_static_box(Vector3(0.3, PARAPET_TOP_Y + 0.7, -77.65), Vector3(32.6, 1.4, 0.4), "concrete", true)
+	_add_static_box(Vector3(-15.9, PARAPET_TOP_Y + 0.7, -66.1), Vector3(0.4, 1.4, 23.2), "concrete", true)
+	_add_static_box(Vector3(16.5, PARAPET_TOP_Y + 0.7, -66.1), Vector3(0.4, 1.4, 23.2), "concrete", true)
+
+	# Roof stairwell shelters over West (-25.5, -73.8) and East (+25.5, -73.8) stairs with open South exits onto roof!
+	for sx in [-25.5, 25.5]:
+		_add_static_box(Vector3(sx, ROOF_Y + 3.25, -73.8), Vector3(9.4, 0.25, 7.8), "concrete", true)
+		_add_static_box(Vector3(sx, ROOF_Y + 1.6, -77.55), Vector3(9.4, 3.2, 0.3), "red_brick", true)
+		_add_static_box(Vector3(sx - 4.55, ROOF_Y + 1.6, -73.8), Vector3(0.3, 3.2, 7.6), "red_brick", true)
+		_add_static_box(Vector3(sx + 4.55, ROOF_Y + 1.6, -73.8), Vector3(0.3, 3.2, 7.6), "red_brick", true)
+
+
+# ---------------------------------------------------------------------------
+# Exterior Terracotta Red-Brick Facades (Fine 0.55m x 0.45m Destructible Bays!)
+# With Rhythmic Paired Windows (1.6m x 2.1m every 3.4m) + Crisp Off-White Mullions
+# ---------------------------------------------------------------------------
+func _build_structural_frame_and_facades() -> void:
+	# Corner & bay reinforced concrete pilasters (permanent structural frame)
+	var pilaster_positions: Array[Vector2] = [
+		Vector2(-61.4, -77.8), Vector2(-47.7, -77.8), Vector2(-16.0, -77.8), Vector2(16.6, -77.8), Vector2(49.0, -77.8), Vector2(62.4, -77.8),
+		Vector2(-61.4, -59.0), Vector2(-47.7, -59.0), Vector2(-16.0, -59.0), Vector2(16.6, -59.0), Vector2(49.0, -59.0), Vector2(62.3, -59.0),
+		Vector2(-16.0, -54.4), Vector2(-6.5, -54.4), Vector2(6.5, -54.4), Vector2(16.6, -54.4),
+		Vector2(-61.4, -36.0), Vector2(-47.7, -36.0), Vector2(-40.8, -36.0), Vector2(-61.4, -23.6), Vector2(-40.8, -23.6),
+		Vector2(49.0, -34.8), Vector2(62.3, -34.8), Vector2(42.3, -34.8), Vector2(42.3, -22.5), Vector2(62.2, -22.5),
+	]
+	for p in pilaster_positions:
+		_add_static_box(Vector3(p.x, BASE_Y + (ROOF_Y - BASE_Y) * 0.5, p.y), Vector3(0.65, ROOF_Y - BASE_Y, 0.65), "concrete", true)
+
+	for f in range(NUM_FLOORS):
+		var fy: float = BASE_Y + float(f) * FLOOR_H
+		var wall_h: float = FLOOR_H - 0.28
+		var wall_cy: float = fy + wall_h * 0.5
+
+		# 1. Central Projecting Hall South Facade (Z = -54.4): FINE-GRAINED DESTRUCTIBLE!
+		if f == 0:
+			# 1F flanks around South central portico doorway (X[-6.5..+6.5] open portico!)
+			_build_destructible_windowed_wall(Vector3(-11.25, wall_cy, -54.4), 9.5, wall_h, 0.36, 0.0, 2)
+			_build_destructible_windowed_wall(Vector3(11.55, wall_cy, -54.4), 10.1, wall_h, 0.36, 0.0, 2)
+			# Recessed entry side glass flanking wide central doors (X[-6.5..-3.2] & [+3.2..+6.5])
+			_destruction.register_wall_box(BUILDING_ID, Vector3(-4.85, wall_cy, -54.4), Vector3(3.3, wall_h, 0.16), "glass_window", 0.0, 0.55, 0.45)
+			_destruction.register_wall_box(BUILDING_ID, Vector3(4.85, wall_cy, -54.4), Vector3(3.3, wall_h, 0.16), "glass_window", 0.0, 0.55, 0.45)
+		else:
+			_build_destructible_windowed_wall(Vector3(-11.25, wall_cy, -54.4), 9.5, wall_h, 0.36, 0.0, 2)
+			_build_destructible_windowed_wall(Vector3(0.3, wall_cy, -54.4), 13.0, wall_h, 0.36, 0.0, 3)
+			_build_destructible_windowed_wall(Vector3(11.55, wall_cy, -54.4), 10.1, wall_h, 0.36, 0.0, 2)
+
+		# Central Hall East & West return walls (Z[-59.0..-54.4])
+		_add_static_box(Vector3(-16.0, wall_cy, -56.7), Vector3(0.38, wall_h, 4.6), "red_brick", true)
+		_add_static_box(Vector3(16.6, wall_cy, -56.7), Vector3(0.38, wall_h, 4.6), "red_brick", true)
+
+		# 2. Main Spine South Courtyard Facade (Z = -59.0, X[-47.7..-16.0] & [+16.6..+49.0]) — FINE DESTRUCTIBLE!
+		_build_destructible_windowed_wall(Vector3(-39.75, wall_cy, -59.0), 15.8, wall_h, 0.36, 0.0, 4)
+		_build_destructible_windowed_wall(Vector3(-23.9, wall_cy, -59.0), 15.8, wall_h, 0.36, 0.0, 4)
+		_build_destructible_windowed_wall(Vector3(24.7, wall_cy, -59.0), 16.2, wall_h, 0.36, 0.0, 4)
+		_build_destructible_windowed_wall(Vector3(40.9, wall_cy, -59.0), 16.2, wall_h, 0.36, 0.0, 4)
+
+		# 3. West Wing Inner Courtyard Wall (X = -47.7, Z[-59.0..-36.0]) — FINE DESTRUCTIBLE!
+		if f == 0:
+			# Leave open wing doorway at Z[-46.2..-42.2]
+			_build_destructible_windowed_wall(Vector3(-47.7, wall_cy, -52.6), 12.8, wall_h, 0.36, PI * 0.5, 3)
+			_build_destructible_windowed_wall(Vector3(-47.7, wall_cy, -39.1), 6.2, wall_h, 0.36, PI * 0.5, 1)
+		else:
+			_build_destructible_windowed_wall(Vector3(-47.7, wall_cy, -47.5), 23.0, wall_h, 0.36, PI * 0.5, 5)
+
+		# West South Pavilion Head Facades (Z = -23.6 facing Plaza, X = -40.8 facing Forecourt!) — FINE DESTRUCTIBLE!
+		if f == 0:
+			# South doorway into West pavilion at X[-52.8..-49.4]
+			_build_destructible_windowed_wall(Vector3(-57.1, wall_cy, -23.6), 8.6, wall_h, 0.36, 0.0, 2)
+			_build_destructible_windowed_wall(Vector3(-45.1, wall_cy, -23.6), 8.6, wall_h, 0.36, 0.0, 2)
+		else:
+			_build_destructible_windowed_wall(Vector3(-51.1, wall_cy, -23.6), 20.6, wall_h, 0.36, 0.0, 5)
+		_build_destructible_windowed_wall(Vector3(-40.8, wall_cy, -29.8), 12.4, wall_h, 0.36, PI * 0.5, 3)
+		_add_static_box(Vector3(-44.25, wall_cy, -36.0), Vector3(6.9, wall_h, 0.38), "red_brick", true)
+
+		# 4. East Wing Inner Courtyard Wall (X = +49.0, Z[-59.0..-34.8]) — FINE DESTRUCTIBLE!
+		if f == 0:
+			_build_destructible_windowed_wall(Vector3(49.0, wall_cy, -52.6), 12.8, wall_h, 0.36, -PI * 0.5, 3)
+			_build_destructible_windowed_wall(Vector3(49.0, wall_cy, -38.5), 7.4, wall_h, 0.36, -PI * 0.5, 2)
+		else:
+			_build_destructible_windowed_wall(Vector3(49.0, wall_cy, -46.9), 24.2, wall_h, 0.36, -PI * 0.5, 5)
+
+		# East South Pavilion Head Facades (Z = -22.5 facing Plaza, X = +42.3 facing Forecourt!) — FINE DESTRUCTIBLE!
+		if f == 0:
+			_build_destructible_windowed_wall(Vector3(46.2, wall_cy, -22.5), 7.8, wall_h, 0.36, 0.0, 2)
+			_build_destructible_windowed_wall(Vector3(58.0, wall_cy, -22.5), 8.4, wall_h, 0.36, 0.0, 2)
+		else:
+			_build_destructible_windowed_wall(Vector3(52.25, wall_cy, -22.5), 19.9, wall_h, 0.36, 0.0, 5)
+		_build_destructible_windowed_wall(Vector3(42.3, wall_cy, -28.65), 12.3, wall_h, 0.36, -PI * 0.5, 3)
+		_add_static_box(Vector3(45.65, wall_cy, -34.8), Vector3(6.7, wall_h, 0.38), "red_brick", true)
+
+		# 5. Outer Perimeter Walls (North Z=-77.8, West X=-61.4, East X=+62.3) — crisp red brick + recessed windows
+		# North Wall leaves central 3-bay entrance open on 1F (X[-5.5..+5.5]) facing 樱花大道!
+		if f == 0:
+			_build_static_windowed_wall(Vector3(-33.45, wall_cy, -77.8), 55.9, wall_h, 0.42, 0.0, 12)
+			_build_static_windowed_wall(Vector3(33.95, wall_cy, -77.8), 56.9, wall_h, 0.42, 0.0, 12)
+		else:
+			_build_static_windowed_wall(Vector3(0.5, wall_cy, -77.8), 123.8, wall_h, 0.42, 0.0, 28)
+
+		_build_static_windowed_wall(Vector3(-61.4, wall_cy, -50.7), 54.2, wall_h, 0.42, PI * 0.5, 11)
+		_build_static_windowed_wall(Vector3(62.3, wall_cy, -50.15), 55.3, wall_h, 0.42, -PI * 0.5, 11)
+
+
+## Builds a fine-grained 0.55m x 0.45m destructible terracotta red-brick wall with crisp white-mullion window openings & shatterable glass!
+func _build_destructible_windowed_wall(
+	center: Vector3,
+	width: float,
+	height: float,
+	thickness: float,
+	yaw_rad: float,
+	window_count: int
+) -> void:
+	var win_w: float = 1.60
+	var win_h: float = 2.05
+	var sill_y: float = 0.95
+	var openings: Array = []
+	var b := Basis(Vector3.UP, yaw_rad)
+	var origin := center - b * Vector3(width * 0.5, height * 0.5, 0.0)
+
+	if window_count > 0:
+		var step: float = width / float(window_count)
+		for i in range(window_count):
+			var cx: float = (float(i) + 0.5) * step
+			var rect := Rect2(cx - win_w * 0.5, sill_y, win_w, win_h)
+			openings.append(rect)
+
+			# Crisp off-white window frame & paired center mullion (static visual trim, non-blocking after glass breaks)
+			var win_center := origin + b * Vector3(cx, sill_y + win_h * 0.5, 0.0)
+			_add_window_mullion_frame(win_center, win_w, win_h, thickness + 0.04, yaw_rad)
+
+		# Batch all shatterable glass panes along this wall bay into ONE GPU MultiMesh + ONE Jolt collider!
+		_destruction.register_window_glass_batch(BUILDING_ID, origin, b, width, height, openings, "glass_window", 0.55, 0.52)
+
+	_destruction.register_wall_panel(
+		BUILDING_ID,
+		origin,
+		b,
+		width,
+		height,
+		thickness,
+		"red_brick",
+		0.55,
+		0.45,
+		false,
+		true,
+		true,
+		openings
+	)
+
+
+func _build_static_windowed_wall(
+	center: Vector3,
+	width: float,
+	height: float,
+	thickness: float,
+	yaw_rad: float,
+	window_count: int
+) -> void:
+	var b := Basis(Vector3.UP, yaw_rad)
+	var wall := _add_static_box_rotated(center, Vector3(width, height, thickness), yaw_rad, "red_brick", true)
+	var _unused := wall
+	if window_count <= 0:
+		return
+	var step: float = width / float(window_count)
+	var origin := center - b * Vector3(width * 0.5, height * 0.5, 0.0)
+	for i in range(window_count):
+		var cx: float = (float(i) + 0.5) * step
+		var win_pos := origin + b * Vector3(cx, 1.98, 0.0)
+		# Dark recessed window pane visual on both faces
+		_add_decor_box_rotated(win_pos, Vector3(1.55, 2.05, thickness + 0.04), yaw_rad, "glass_window")
+		_add_window_mullion_frame(win_pos, 1.60, 2.08, thickness + 0.08, yaw_rad)
+
+
+func _add_window_mullion_frame(center: Vector3, w: float, h: float, d: float, yaw_rad: float) -> void:
+	var b := Basis(Vector3.UP, yaw_rad)
+	var bar: float = 0.09
+	# Top & bottom white stone sill/lintel
+	_add_decor_box_rotated(center + b * Vector3(0.0, h * 0.5, 0.0), Vector3(w + 0.16, bar * 1.4, d + 0.04), yaw_rad, "mullion_white")
+	_add_decor_box_rotated(center + b * Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.20, bar * 1.6, d + 0.08), yaw_rad, "concrete")
+	# Left, center, right vertical off-white mullions (paired rhythmic USTC windows!)
+	_add_decor_box_rotated(center + b * Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), yaw_rad, "mullion_white")
+	_add_decor_box_rotated(center + b * Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.75, h, d * 0.85), yaw_rad, "mullion_white")
+	_add_decor_box_rotated(center + b * Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), yaw_rad, "mullion_white")
+	# Horizontal transom bar at upper third
+	_add_decor_box_rotated(center + b * Vector3(0.0, h * 0.22, 0.0), Vector3(w, bar * 0.75, d * 0.85), yaw_rad, "mullion_white")
+
+
+# ---------------------------------------------------------------------------
+# South Central Portico (4 Stout Pale Stone Columns + 5 Steps + 第一教学楼 201#)
+# & North Central Recessed 3-Bay Glass Entrance (facing 樱花大道)
+# ---------------------------------------------------------------------------
+func _build_south_portico_and_north_entrance() -> void:
+	# Portico stone terrace & 5 smooth granite steps (Z = -54.4 .. -48.6)
+	_add_static_box(Vector3(0.0, BASE_Y * 0.5, -52.5), Vector3(13.4, BASE_Y, 4.0), "granite_plaza", true)
+	for s in range(5):
+		var sh: float = BASE_Y * (1.0 - float(s) / 5.0)
+		var sz: float = -50.3 + float(s) * 0.42
+		_add_decor_box_rotated(Vector3(0.0, sh * 0.5, sz), Vector3(11.6, sh, 0.44), 0.0, "granite_plaza")
+	# Smooth invisible walk ramp over the 5 portico steps so Player/Bots glide up seamlessly!
+	_add_stair_ramp(Vector3(0.0, 0.0, -48.4), Vector3(0.0, BASE_Y, -50.5), 11.6)
+
+	# 4 Stout Pale Stone Columns (H = 4.2m) supporting portico canopy balcony!
+	var col_xs: Array[float] = [-5.4, -1.8, 1.8, 5.4]
+	for cx in col_xs:
+		_add_static_cylinder(Vector3(cx, BASE_Y + 2.05, -51.1), 0.36, 4.1, "marble_white")
+		_add_static_box(Vector3(cx, BASE_Y + 0.18, -51.1), Vector3(0.92, 0.36, 0.92), "concrete", false)
+		_add_static_box(Vector3(cx, BASE_Y + 3.95, -51.1), Vector3(0.96, 0.30, 0.96), "concrete", false)
+
+	# Portico upper canopy slab & balcony parapet (Y = 4.45..5.65)
+	_add_static_box(Vector3(0.0, BASE_Y + 4.25, -52.5), Vector3(13.8, 0.52, 4.4), "concrete", true)
+	_add_static_box(Vector3(0.0, BASE_Y + 4.95, -50.45), Vector3(13.8, 0.95, 0.30), "concrete", true)
+
+	# Prominent Authentic Chinese Building Plaque: 第一教学楼 201#
+	var sign_node: Node3D = _al.call("create_sign_node",
+		"第一教学楼 201#",
+		"FIRST TEACHING BUILDING · EST. 1958",
+		Vector2(6.2, 1.25),
+		Color(0.16, 0.14, 0.13, 1.0),
+		Color(0.95, 0.84, 0.48, 1.0),
+		Color(0.82, 0.72, 0.44, 1.0)
+	)
+	sign_node.position = Vector3(0.0, BASE_Y + 5.02, -50.24)
+	_decor_root.add_child(sign_node)
+
+	# Courtyard wing doorway ramps so ground entry into wings is effortless
+	_add_stair_ramp(Vector3(-46.0, 0.0, -44.2), Vector3(-47.7, BASE_Y, -44.2), 4.0)
+	_add_stair_ramp(Vector3(47.3, 0.0, -44.2), Vector3(49.0, BASE_Y, -44.2), 4.0)
+	_add_stair_ramp(Vector3(-51.1, 0.0, -21.8), Vector3(-51.1, BASE_Y, -23.6), 3.4)
+	_add_stair_ramp(Vector3(52.0, 0.0, -20.7), Vector3(52.0, BASE_Y, -22.5), 3.4)
+
+	# North Entrance (X=0, Z=-77.8) facing 樱花大道 (recessed 3-bay glass transom + ramp)
+	_add_stair_ramp(Vector3(0.0, 0.0, -79.6), Vector3(0.0, BASE_Y, -77.8), 6.2)
+	_add_static_box(Vector3(0.0, BASE_Y + 3.7, -78.6), Vector3(11.4, 0.35, 2.2), "concrete", true)
+	var north_sign: Node3D = _al.call("create_sign_node", "第一教学楼 · 北门", "向北：樱花大道", Vector2(4.4, 0.9), Color(0.15, 0.16, 0.18), Color(0.95, 0.85, 0.50))
+	north_sign.position = Vector3(0.0, BASE_Y + 3.85, -79.75)
+	north_sign.rotation.y = PI
+	_decor_root.add_child(north_sign)
+
+
+# ---------------------------------------------------------------------------
+# Smooth Double-Return Terrazzo Staircases (1F -> 2F -> 3F -> 4F -> Roof!)
+# Uses gentle collision ramps (<= 23 deg) + authentic terrazzo treads & dark-green steel handrails!
+# ---------------------------------------------------------------------------
+func _build_staircases() -> void:
+	# West Stair Core (X[-30..-21], Z[-77.4..-70.0]) & East Stair Core (X[+21..+30], Z[-77.4..-70.0])
+	for core_x in [-25.5, 25.5]:
+		for f in range(NUM_FLOORS):
+			var y0: float = BASE_Y + float(f) * FLOOR_H
+			var y_mid: float = y0 + FLOOR_H * 0.5
+			var y1: float = y0 + FLOOR_H
+
+			# Mid-landing on West side of stairwell (X = core_x - 3.3, Z = -73.7)
+			_add_static_box(Vector3(core_x - 3.3, y_mid - 0.12, -73.7), Vector3(2.4, 0.24, 7.2), "terrazzo", true)
+
+			# Lower flight (South side Z=-71.8): ascends East->West from (core_x + 2.8, y0) to (core_x - 2.1, y_mid)
+			_build_visual_and_physics_stair_flight(
+				Vector3(core_x + 2.8, y0, -71.8),
+				Vector3(core_x - 2.1, y_mid, -71.8),
+				2.8
+			)
+
+			# Upper flight (North side Z=-75.5): ascends West->East from (core_x - 2.1, y_mid) to (core_x + 2.8, y1)
+			_build_visual_and_physics_stair_flight(
+				Vector3(core_x - 2.1, y_mid, -75.5),
+				Vector3(core_x + 2.8, y1, -75.5),
+				2.8
+			)
+
+			# Upper landing strip connecting back into corridor (X = core_x + 3.6, Z = -73.7)
+			_add_static_box(Vector3(core_x + 3.65, y1 - 0.12, -73.7), Vector3(1.7, 0.24, 7.2), "terrazzo", true)
+
+
+func _build_visual_and_physics_stair_flight(p_start: Vector3, p_end: Vector3, width: float) -> void:
+	# 1. Smooth physics ramp (zero step snagging!)
+	_add_stair_ramp(p_start, p_end, width)
+
+	# 2. Visual terrazzo steps & varnished wood + dark-green steel side handrails
+	var steps: int = 10
+	var horiz_vec := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
+	var horiz_len: float = horiz_vec.length()
+	var rise: float = p_end.y - p_start.y
+	var yaw: float = atan2(horiz_vec.x, horiz_vec.z)
+	var tread_d: float = horiz_len / float(steps)
+	var riser_h: float = rise / float(steps)
+
+	for i in range(steps):
+		var frac: float = (float(i) + 0.5) / float(steps)
+		var pos := p_start.lerp(p_end, frac)
+		pos.y = p_start.y + (float(i) + 0.5) * riser_h
+		_add_decor_box_rotated(pos, Vector3(width, riser_h * 1.15, tread_d * 1.06), yaw, "terrazzo")
+
+	# Side handrails
+	var mid := (p_start + p_end) * 0.5 + Vector3(0.0, 0.92, 0.0)
+	var total_len: float = p_start.distance_to(p_end)
+	var slope_pitch: float = atan2(rise, horiz_len)
+	var fwd := horiz_vec.normalized()
+	var right := fwd.cross(Vector3.UP).normalized()
+	for side in [-1.0, 1.0]:
+		var rail := MeshInstance3D.new()
+		var rbox := BoxMesh.new()
+		rbox.size = Vector3(0.08, 0.08, total_len)
+		rail.mesh = rbox
+		rail.material_override = _al.call("get_material", "wood")
+		rail.position = mid + right * (side * (width * 0.48))
+		rail.rotation = Vector3(-slope_pitch, yaw, 0.0)
+		_decor_root.add_child(rail)
+
+
+# ---------------------------------------------------------------------------
+# Authentic Classrooms, Fine Destructible Interior Partitions & Photoscanned Furniture
+# ---------------------------------------------------------------------------
+func _build_interiors_and_classrooms() -> void:
+	# Fine-grained destructible interior corridor/classroom walls on 1F-3F!
+	for f in range(3):
+		var fy: float = BASE_Y + float(f) * FLOOR_H
+		var wall_h: float = FLOOR_H - 0.28
+		var wall_cy: float = fy + wall_h * 0.5
+
+		# Corridor South partition walls with classroom doorway openings (Z = -66.0)
+		var partition_xs: Array[float] = [-40.0, -14.0, 14.0, 40.0]
+		for px in partition_xs:
+			var door_op: Array = [Rect2(4.2, 0.0, 1.8, 2.5)]
+			_destruction.register_wall_box(BUILDING_ID, Vector3(px, wall_cy, -66.0), Vector3(10.5, wall_h, 0.24), "plaster_cream", 0.0, 0.60, 0.48, true, true, door_op)
+
+		# Cross-partitions separating classrooms (X = -35, -18, +18, +35, Z[-65.8..-59.4])
+		for cx in [-35.0, -18.0, 18.0, 35.0]:
+			_destruction.register_wall_box(BUILDING_ID, Vector3(cx, wall_cy, -62.6), Vector3(6.2, wall_h, 0.22), "plaster_sage", PI * 0.5, 0.60, 0.48, true, true)
+
+		# Wing interior classroom divider walls
+		_destruction.register_wall_box(BUILDING_ID, Vector3(-54.5, wall_cy, -36.0), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.60, 0.48, true, true, [Rect2(3.2, 0.0, 2.0, 2.5)])
+		_destruction.register_wall_box(BUILDING_ID, Vector3(55.5, wall_cy, -34.8), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.60, 0.48, true, true, [Rect2(3.2, 0.0, 2.0, 2.5)])
+
+		# Glowing warm-white fluorescent corridor ceiling light strips (pure emissive, zero light spam!)
+		for lx in [-45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0]:
+			_add_emissive_light_strip(Vector3(lx, fy + wall_h - 0.06, -68.0), Vector3(3.2, 0.08, 0.24))
+
+	# Furnish iconic classrooms on 1F & 2F with real Poly Haven SchoolDesk_01, SchoolChair_01, standing_chalkboard_01!
+	var classroom_spots: Array[Dictionary] = [
+		{"pos": Vector3(-40.0, BASE_Y, -62.8), "room": "2101", "eq": "iℏ ∂ψ/∂t = Ĥψ\nE = mc²"},
+		{"pos": Vector3(-12.0, BASE_Y, -62.8), "room": "2102", "eq": "∇ × E = -∂B/∂t\n∇ · B = 0"},
+		{"pos": Vector3(12.0, BASE_Y, -62.8), "room": "2103", "eq": "∫_{-∞}^{∞} e^{-x²} dx = √π"},
+		{"pos": Vector3(40.0, BASE_Y, -62.8), "room": "2104", "eq": "F = dp/dt · USTC 物理"},
+		{"pos": Vector3(-51.0, BASE_Y, -29.8), "room": "2111", "eq": "大学物理实验中心"},
+		{"pos": Vector3(52.0, BASE_Y, -28.6), "room": "2112", "eq": "量子力学导论"},
+		{"pos": Vector3(-12.0, BASE_Y + FLOOR_H, -62.8), "room": "2202", "eq": "S = k_B ln Ω"},
+		{"pos": Vector3(12.0, BASE_Y + FLOOR_H, -62.8), "room": "2203", "eq": "det(A - λI) = 0"},
+	]
+	for cr in classroom_spots:
+		_furnish_classroom(cr["pos"] as Vector3, str(cr["room"]), str(cr["eq"]))
+
+
+func _furnish_classroom(center: Vector3, room_code: String, equation_text: String) -> void:
+	# Authentic 4-panel wall-mounted matte dark-green chalkboard with equations!
+	var cb := _add_decor_box_rotated(Vector3(center.x, center.y + 1.65, center.z - 2.65), Vector3(4.6, 1.35, 0.08), 0.0, "chalkboard_green")
+	var _unused_cb := cb
+	var eq_lbl := Label3D.new()
+	eq_lbl.font = _al.call("get_cjk_font")
+	eq_lbl.text = equation_text
+	eq_lbl.modulate = Color(0.92, 0.96, 0.92, 0.95)
+	eq_lbl.font_size = 42
+	eq_lbl.pixel_size = 0.0045
+	eq_lbl.position = Vector3(center.x, center.y + 1.72, center.z - 2.58)
+	_decor_root.add_child(eq_lbl)
+
+	# Timber lecturer podium
+	_add_static_box(Vector3(center.x - 1.5, center.y + 0.52, center.z - 1.9), Vector3(1.1, 1.04, 0.7), "wood", true)
+
+	# Standing Poly Haven chalkboard in select rooms
+	if room_code == "2101" or room_code == "2111":
+		var stand_cb: Node3D = _al.call("instantiate_scene", "chalkboard")
+		if stand_cb != null:
+			stand_cb.position = Vector3(center.x + 2.4, center.y, center.z - 1.8)
+			stand_cb.rotation.y = -0.35
+			_decor_root.add_child(stand_cb)
+
+	# Rows of real Poly Haven SchoolDesk_01 + SchoolChair_01!
+	for row in range(2):
+		for col in range(3):
+			var dx: float = (float(col) - 1.0) * 1.95
+			var dz: float = 0.25 + float(row) * 1.65
+			var desk: Node3D = _al.call("instantiate_scene", "school_desk")
+			if desk != null:
+				desk.position = Vector3(center.x + dx, center.y, center.z + dz)
+				desk.rotation.y = PI
+				_decor_root.add_child(desk)
+			var chair: Node3D = _al.call("instantiate_scene", "school_chair")
+			if chair != null:
+				chair.position = Vector3(center.x + dx, center.y, center.z + dz + 0.42)
+				chair.rotation.y = PI
+				_decor_root.add_child(chair)
+
+	# Hanging Chinese room number plaque outside in the corridor
+	var plaque: Node3D = _al.call("create_sign_node", room_code, "", Vector2(0.78, 0.30), Color(0.12, 0.34, 0.62), Color.WHITE, Color(0.85, 0.85, 0.85), true)
+	plaque.position = Vector3(center.x, center.y + 2.85, center.z - 3.35)
+	_decor_root.add_child(plaque)
+
+
+# ---------------------------------------------------------------------------
+# Geometry Helpers
+# ---------------------------------------------------------------------------
+func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
+	return _add_static_box_rotated(center, size, 0.0, mat_key, with_collider)
+
+
+func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_key: String, with_collider: bool) -> Node3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = center
+	mi.rotation.y = yaw_rad
+	_static_root.add_child(mi)
+
+	if with_collider:
+		var sb := StaticBody3D.new()
+		sb.collision_layer = GameConfigScript.LAYER_WORLD
+		sb.collision_mask = 0
+		sb.position = center
+		sb.rotation.y = yaw_rad
+		var cs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = size
+		cs.shape = bsh
+		sb.add_child(cs)
+		_static_root.add_child(sb)
+	return mi
+
+
+func _add_decor_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_key: String) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = center
+	mi.rotation.y = yaw_rad
+	_decor_root.add_child(mi)
+	return mi
+
+
+func _add_static_cylinder(center: Vector3, radius: float, height: float, mat_key: String) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius * 1.05
+	cm.height = height
+	cm.radial_segments = 16
+	mi.mesh = cm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = center
+	_static_root.add_child(mi)
+
+	var sb := StaticBody3D.new()
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	sb.position = center
+	var cs := CollisionShape3D.new()
+	var csh := CylinderShape3D.new()
+	csh.radius = radius * 1.04
+	csh.height = height
+	cs.shape = csh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+
+
+func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float) -> void:
+	var diff := p_end - p_start
+	var horiz_len: float = Vector2(diff.x, diff.z).length()
+	if horiz_len < 0.05:
+		return
+	var ramp_len: float = diff.length()
+	var yaw: float = atan2(diff.x, diff.z)
+	var pitch: float = atan2(diff.y, horiz_len)
+
+	var sb := StaticBody3D.new()
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	sb.position = (p_start + p_end) * 0.5 - Vector3(0.0, 0.10, 0.0)
+	sb.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch)
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = Vector3(width, 0.20, ramp_len + 0.18)
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+
+
+func _add_emissive_light_strip(center: Vector3, size: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.98, 0.96, 0.90)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.96, 0.86)
+	mat.emission_energy_multiplier = 1.65
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = center
+	_decor_root.add_child(mi)
