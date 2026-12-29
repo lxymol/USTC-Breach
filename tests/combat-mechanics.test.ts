@@ -1,6 +1,7 @@
 import { describe, expect, it, afterEach } from 'vitest';
 import * as THREE from 'three';
 import {
+  BOMB_CONFIG,
   FLOOR_HEIGHT,
   HEADSHOT_MULTIPLIER,
   WEAPONS,
@@ -315,66 +316,123 @@ describe('USTC Campus Combat Mechanics: Stairs, Grapple, Bombs, Weapons & Bot AI
     expect(h.player.getPosition().y).toBeGreaterThanOrEqual(11.0);
   });
 
-  it('launches Demolition Bomb on parabolic arc, breaches USTC building walls & damages nearby enemies', async () => {
+  it('launches Demolition Bomb strictly in a straight line (zero drop, exact crosshair convergence), breaches walls & damages enemies', async () => {
     const h = await createCombatHarness(1);
     activeCleanup = h.cleanup;
 
-    const bombAudio: string[] = [];
-    let explosionCount = 0;
-    h.events.on('audio:bomb', (e) => bombAudio.push(e.phase));
-    h.events.on('vfx:explosion', () => explosionCount++);
+    // 1. Verify straight-line config constants (zero arc, zero gravity drop)
+    expect(BOMB_CONFIG.THROW_SPEED).toBe(36.0);
+    expect(BOMB_CONFIG.UPWARD_ARC).toBe(0.0);
+    expect(BOMB_CONFIG.GRAVITY).toBe(0.0);
+    expect(BOMB_CONFIG.FUSE_TIME).toBe(3.0);
 
-    // Position player facing 第一教学楼 South facade, and place enemy bot near the blast wall
-    h.player.teleport({ x: -10.5, y: 0.05, z: -8.0 }, 0);
+    const bombAudio: string[] = [];
+    const explosions: Vec3[] = [];
+    const bombTracers: Array<{ from: Vec3; to: Vec3 }> = [];
+    h.events.on('audio:bomb', (e) => bombAudio.push(e.phase));
+    h.events.on('vfx:explosion', (e) => explosions.push(e.position));
+    h.events.on('vfx:tracer', (e) => {
+      if (e.isBomb) bombTracers.push({ from: e.from, to: e.to });
+    });
+
     const bot = h.botManager.getBotAgents()[0];
     expect(bot).toBeDefined();
-
-    // Advance past bot's 1.0s spawn protection
+    // Advance past bot's 1.0s spawn protection; protect stationary test player from bot counterfire
+    h.player.setSpawnProtection(15);
     h.step(70);
 
-    // Aim at wall directly in front of player (x = -10.5, y = 2.0, z = -18.0)
-    // Also spawn a direct AI/player bomb right next to bot to test both wall breach and entity blast damage reliably
+    // 2. Verify zero vertical drop over >20m horizontal open-air flight
+    bombTracers.length = 0;
+    const openAirStartY = 16.0;
+    h.skills.spawnBomb(
+      { x: -12.0, y: openAirStartY, z: 10.0 },
+      { x: 0, y: 0, z: -BOMB_CONFIG.THROW_SPEED },
+      h.player.id,
+      h.player.name,
+      h.player.team,
+      h.player.getSelfColliderHandles()
+    );
+    h.step(40); // ~0.67s -> ~24m horizontal travel
+    expect(bombTracers.length).toBeGreaterThanOrEqual(8);
+    for (const seg of bombTracers) {
+      expect(Math.abs(seg.from.y - openAirStartY)).toBeLessThan(1e-4);
+      expect(Math.abs(seg.to.y - openAirStartY)).toBeLessThan(1e-4);
+    }
+    const horizontalTravel = Math.abs(
+      bombTracers[bombTracers.length - 1].to.z - bombTracers[0].from.z
+    );
+    expect(horizontalTravel).toBeGreaterThan(18.0);
+    // Remote-clear the open-air bomb cleanly
+    h.skills.detonateOwnerInFlightBomb(h.player.id, 0);
+
+    // 3. Long-range horizontal crosshair-convergence shot from 22m across Guo Moruo Plaza into 第一教学楼 facade!
+    h.player.teleport({ x: -10.5, y: 0.05, z: 4.0 }, 0);
+    h.player.setLookAngles(0, 0); // Strictly horizontal straight at z = -18.0, y = eyeY
+    h.step(5);
+    const eyeY = h.player.getEyePosition().y;
+
+    const explosionsBeforeHorizontal = explosions.length;
     const destroyedBefore = h.world.destructionSystem.getDestroyedPieceCount?.() ?? 0;
-    aimPlayerAt(h.player, { x: -10.5, y: 1.8, z: -18.0 });
 
     const launched = h.skills.activateSkill('bomb');
     expect(launched).toBe(true);
     expect(h.skills.getHUDState().charges).toBe(1);
     expect(h.skills.getActiveBombCount()).toBe(1);
 
-    // Step simulation until bomb impacts 第一教学楼 facade and explodes
-    h.step(90);
+    // Step ~0.85s (22m / 36 m/s ≈ 0.61s) until bomb hits 第一教学楼 facade dead-on!
+    h.step(55);
 
     expect(bombAudio).toContain('launch');
     expect(bombAudio).toContain('explode');
-    expect(explosionCount).toBeGreaterThanOrEqual(1);
+    expect(explosions.length).toBe(explosionsBeforeHorizontal + 1);
+
+    const horizontalImpact = explosions[explosions.length - 1];
+    // Must converge dead-on to crosshair aim point (x = -10.5, y = eyeY, z ≈ -18.0) with ZERO drop!
+    expect(Math.abs(horizontalImpact.x - -10.5)).toBeLessThan(0.28);
+    expect(Math.abs(horizontalImpact.y - eyeY)).toBeLessThan(0.28);
+    expect(Math.abs(horizontalImpact.z - -18.0)).toBeLessThan(0.6);
+
     expect(h.world.destructionSystem.getDestroyedPieceCount?.() ?? 0).toBeGreaterThan(
       destroyedBefore + 2
     );
     expect(h.world.destructionSystem.getActiveDebrisCount()).toBeGreaterThan(0);
 
-    // Verify bomb damages enemy entities via reusable spawnBomb
+    // 4. Verify angled straight-line shot targeting 3F facade (x = +10.5, y = 9.0, z = -18.0) hits dead-on
+    h.player.teleport({ x: 10.5, y: 0.05, z: -2.0 }, 0);
+    h.step(3);
+    const target3F: Vec3 = { x: 10.5, y: 9.0, z: -18.0 };
+    aimPlayerAt(h.player, target3F);
+    const explosionsBefore3F = explosions.length;
+    expect(h.skills.activateSkill('bomb')).toBe(true);
+    h.step(50);
+    expect(explosions.length).toBe(explosionsBefore3F + 1);
+    const impact3F = explosions[explosions.length - 1];
+    expect(Math.abs(impact3F.x - target3F.x)).toBeLessThan(0.35);
+    expect(Math.abs(impact3F.y - target3F.y)).toBeLessThan(0.35);
+
+    // 5. Verify straight-line bomb damages enemy entities via reusable spawnBomb
     const botHpBefore = bot.hp;
     const bPos = bot.getPosition();
     h.skills.spawnBomb(
-      { x: bPos.x, y: bPos.y + 1.8, z: bPos.z - 1.5 },
-      { x: 0, y: -3, z: 4 },
+      { x: bPos.x, y: bPos.y + 1.0, z: bPos.z - 2.5 },
+      { x: 0, y: 0, z: BOMB_CONFIG.THROW_SPEED },
       h.player.id,
       h.player.name,
       h.player.team,
       h.player.getSelfColliderHandles()
     );
-    h.step(60);
+    h.step(30);
     expect(bot.hp).toBeLessThan(botHpBefore);
 
-    // Verify remote mid-air airburst on second Q press
-    const airburstExplosionsBefore = explosionCount;
-    aimPlayerAt(h.player, { x: 0, y: 18, z: 0 }); // Aim upward into open sky
+    // 6. Verify remote mid-air airburst on second Q press (after recharge)
+    h.skills.reset();
+    const airburstExplosionsBefore = explosions.length;
+    aimPlayerAt(h.player, { x: 0, y: 22, z: 0 }); // Aim upward into open sky
     expect(h.skills.activateSkill('bomb')).toBe(true);
     h.step(15); // 0.25s (> AIRBURST_MIN_AGE 0.14s)
     expect(h.skills.hasActivePlayerBomb()).toBe(true);
     expect(h.skills.activateSkill('bomb')).toBe(true); // Remote detonate!
-    expect(explosionCount).toBe(airburstExplosionsBefore + 1);
+    expect(explosions.length).toBe(airburstExplosionsBefore + 1);
   });
 
   it('handles rifle shooting, 1.85x headshots, shotgun switching, structural breaching & reloading', async () => {
@@ -384,7 +442,8 @@ describe('USTC Campus Combat Mechanics: Stairs, Grapple, Bombs, Weapons & Bot AI
     const bot = h.botManager.getBotAgents()[0];
     expect(bot).toBeDefined();
 
-    // Advance past bot's 1.0s spawn protection
+    // Advance past bot's 1.0s spawn protection; protect stationary test player from bot counterfire
+    h.player.setSpawnProtection(15);
     h.step(70);
 
     // Place player 6m away from bot with clear unobstructed sightline

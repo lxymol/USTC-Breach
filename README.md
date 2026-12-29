@@ -18,9 +18,9 @@ A realistic 1:1 human-scale 3D campus combat FPS/TPS web game set in a compact, 
 - **双武器、立体抓钩与爆破炸弹（Combat, Grapple & Demolition Bomb）**
   - **QBZ-191 战术步枪** & **M870 破门霰弹枪**：3D 第一人称武器模型（含全息红点/机瞄 FOV 缩放、后坐力、换弹动画），支持 **1.85× 爆头判定**与随时切换 **FPS / TPS 视角**（`V`）。
   - **立体抓钩（`E` / `F`）**：42m 建筑锁定、3D 金属抓爪与发光钢缆，支持空中摆荡与 `Space` 跃顶弹射，一步飞上第一教学楼 / 物理实验楼天台。
-  - **爆破炸弹（`Q` / `G`）**：2 发充能，支持直接撞击起爆或**空中二次按 `Q` 遥控空爆**，瞬间炸穿楼体墙面与楼板。
+  - **爆破炸弹（`Q` / `G`）**：2 发充能，沿准星**直线发射**（无重力下坠），支持直接撞击起爆或**空中二次按 `Q` 遥控空爆**，瞬间炸穿楼体墙面与楼板。
 - **多层立体战术 AI 小队（Multi-Story Tactical AI Bots）**
-  - 基于 108 个全连通多层导航节点的 A* 寻路，AI 支持上下楼梯、抓钩登顶天台、投掷爆破炸弹炸毁掩体、按难度（Normal / Tactical / Elite）调整瞄准与战术行为。
+  - 基于 108 个全连通多层导航节点的 A* 寻路，AI 支持上下楼梯、抓钩登顶天台、直线发射爆破炸弹炸毁掩体、按难度（Normal / Tactical / Elite）调整瞄准与战术行为。
 - **全程序化 PBR 材质、粒子特效与 3D 空间音效**
   - 零外部资源依赖：Canvas2D 程序化漫反射/凹凸贴图、对象池化 InstancedMesh 爆炸火球/浓烟/冲击波/碎玻璃/樱花花瓣粒子、纯 Web Audio API 空间音频合成与战术雷达 HUD。
 
@@ -46,7 +46,7 @@ A realistic 1:1 human-scale 3D campus combat FPS/TPS web game set in a compact, 
 | `1` / `2` / 滚轮 | 切换步枪与霰弹枪 / Switch Rifle & Shotgun |
 | `R` | 换弹 / Reload |
 | `E` / `F` | 发射/断开抓钩 / Fire or Release Grappling Hook |
-| `Q` / `G` | 投掷爆破炸弹（飞行中再按一次遥控空爆） / Throw Demolition Bomb (press again mid-air to air-burst) |
+| `Q` / `G` | 直线发射爆破炸弹（飞行中再按一次遥控空爆） / Straight-line Launch Demolition Bomb (press again mid-air to air-burst) |
 | `V` | 切换第一人称 / 第三人称视角 / Toggle FPS / TPS Camera |
 | `Tab` | 按住查看实时战绩榜 / Hold for Scoreboard |
 | `Esc` | 暂停菜单（灵敏度、音量、重开）/ Pause Menu |

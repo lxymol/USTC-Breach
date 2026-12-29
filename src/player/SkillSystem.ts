@@ -58,7 +58,10 @@ interface ActiveBombProjectile {
   trailTimer: number;
   excludeHandles: Set<number>;
   mesh: THREE.Group;
+  bodySpinGroup: THREE.Group;
   ledMat: THREE.MeshBasicMaterial;
+  exhaustMat: THREE.MeshBasicMaterial;
+  exhaustMesh: THREE.Mesh;
   light: THREE.PointLight;
 }
 
@@ -177,28 +180,34 @@ export class SkillSystem {
   private bombCounter = 0;
   private inputEnabled = true;
 
-  // Shared immutable bomb geometries/materials for lean GPU footprint
-  private readonly bodyGeo = new THREE.CylinderGeometry(0.105, 0.115, 0.28, 10);
-  private readonly capGeo = new THREE.CylinderGeometry(0.125, 0.125, 0.045, 10);
-  private readonly coreRingGeo = new THREE.TorusGeometry(0.118, 0.022, 8, 16);
-  private readonly finGeo = new THREE.BoxGeometry(0.02, 0.12, 0.09);
+  // Shared immutable straight-line demolition rocket/charge geometries & materials
+  private readonly bodyGeo = new THREE.CylinderGeometry(0.088, 0.098, 0.28, 10);
+  private readonly noseGeo = new THREE.ConeGeometry(0.088, 0.14, 10);
+  private readonly capGeo = new THREE.CylinderGeometry(0.104, 0.104, 0.042, 10);
+  private readonly coreRingGeo = new THREE.TorusGeometry(0.098, 0.018, 8, 16);
+  private readonly finGeo = new THREE.BoxGeometry(0.018, 0.12, 0.085);
+  private readonly exhaustGeo = new THREE.ConeGeometry(0.062, 0.18, 8);
   private readonly steelMat = new THREE.MeshStandardMaterial({
     color: 0x222730,
-    roughness: 0.38,
-    metalness: 0.82,
+    roughness: 0.36,
+    metalness: 0.84,
   });
   private readonly hazardCapMat = new THREE.MeshStandardMaterial({
-    color: 0x8a2c1c,
-    roughness: 0.45,
-    metalness: 0.4,
+    color: 0x9b261b,
+    roughness: 0.42,
+    metalness: 0.45,
   });
 
-  // Scratch vectors
+  // Scratch vectors & orientation math
   private readonly tmpCamPos = new THREE.Vector3();
   private readonly tmpCamDir = new THREE.Vector3();
+  private readonly tmpAimPoint = new THREE.Vector3();
+  private readonly tmpLaunchDir = new THREE.Vector3();
   private readonly tmpHandPos = new THREE.Vector3();
   private readonly tmpNextPos = new THREE.Vector3();
   private readonly tmpStepDir = new THREE.Vector3();
+  private readonly tmpUp = new THREE.Vector3(0, 1, 0);
+  private readonly tmpQuat = new THREE.Quaternion();
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private disposed = false;
@@ -256,7 +265,8 @@ export class SkillSystem {
   // ==========================================================================
 
   /**
-   * Launches a Demolition Bomb from the player's viewpoint along a crisp parabolic arc.
+   * Launches a Demolition Bomb strictly in a straight line toward the exact crosshair aim point
+   * (zero upward arc, zero gravity drop — pure constant-velocity linear flight).
    */
   launchPlayerBomb(): boolean {
     if (!this.player.alive) return false;
@@ -265,20 +275,65 @@ export class SkillSystem {
     this.camera.getWorldPosition(this.tmpCamPos);
     this.camera.getWorldDirection(this.tmpCamDir).normalize();
 
+    const exclude = this.player.getSelfColliderHandles();
     const eye = this.player.getEyePosition();
-    this.player.getLeftHandWorldPosition(this.tmpHandPos);
-    // Start slightly in front of eye/left-hand so it never clips player or nearby wall
-    const origin: Vec3 = {
-      x: eye.x * 0.65 + this.tmpHandPos.x * 0.35 + this.tmpCamDir.x * 0.55,
-      y: eye.y * 0.72 + this.tmpHandPos.y * 0.28 + this.tmpCamDir.y * 0.45,
-      z: eye.z * 0.65 + this.tmpHandPos.z * 0.35 + this.tmpCamDir.z * 0.55,
-    };
 
-    const pVel = this.player.getVelocity();
+    // Raycast from camera center to lock the exact world point under the crosshair
+    const aimHit = this.physics.isInitialized
+      ? this.physics.castRay(
+          { x: this.tmpCamPos.x, y: this.tmpCamPos.y, z: this.tmpCamPos.z },
+          { x: this.tmpCamDir.x, y: this.tmpCamDir.y, z: this.tmpCamDir.z },
+          140,
+          exclude,
+          BOMB_SWEPT_FILTER_GROUPS,
+          true
+        )
+      : null;
+
+    if (aimHit) {
+      this.tmpAimPoint.set(aimHit.point.x, aimHit.point.y, aimHit.point.z);
+    } else {
+      this.tmpAimPoint.copy(this.tmpCamPos).addScaledVector(this.tmpCamDir, 120);
+    }
+
+    let origin: Vec3;
+    if (aimHit && aimHit.distance < 1.35) {
+      // Point-blank surface: spawn cleanly along eye line so projectile never clips behind wall
+      const lead = Math.min(0.28, aimHit.distance * 0.4);
+      origin = {
+        x: eye.x + this.tmpCamDir.x * lead,
+        y: eye.y + this.tmpCamDir.y * lead,
+        z: eye.z + this.tmpCamDir.z * lead,
+      };
+      this.tmpLaunchDir.copy(this.tmpCamDir);
+    } else {
+      this.player.getLeftHandWorldPosition(this.tmpHandPos);
+      origin = {
+        x: eye.x * 0.78 + this.tmpHandPos.x * 0.22 + this.tmpCamDir.x * 0.52,
+        y: eye.y * 0.8 + this.tmpHandPos.y * 0.2 + this.tmpCamDir.y * 0.45,
+        z: eye.z * 0.78 + this.tmpHandPos.z * 0.22 + this.tmpCamDir.z * 0.52,
+      };
+      // Aim straight from offset launch origin directly onto the exact crosshair aim point
+      this.tmpLaunchDir.set(
+        this.tmpAimPoint.x - origin.x,
+        this.tmpAimPoint.y - origin.y,
+        this.tmpAimPoint.z - origin.z
+      );
+      if (this.tmpLaunchDir.lengthSq() < 1e-4) {
+        this.tmpLaunchDir.copy(this.tmpCamDir);
+      } else {
+        this.tmpLaunchDir.normalize();
+        if (this.tmpLaunchDir.dot(this.tmpCamDir) < 0.75) {
+          this.tmpLaunchDir.copy(this.tmpCamDir);
+        }
+      }
+    }
+
+    const speed = BOMB_CONFIG.THROW_SPEED;
     const velocity: Vec3 = {
-      x: this.tmpCamDir.x * BOMB_CONFIG.THROW_SPEED + pVel.x * 0.3,
-      y: this.tmpCamDir.y * BOMB_CONFIG.THROW_SPEED + BOMB_CONFIG.UPWARD_ARC + pVel.y * 0.2,
-      z: this.tmpCamDir.z * BOMB_CONFIG.THROW_SPEED + pVel.z * 0.3,
+      x: this.tmpLaunchDir.x * speed,
+      y: this.tmpLaunchDir.y * speed,
+      z: this.tmpLaunchDir.z * speed,
     };
 
     this.spawnBomb(
@@ -287,15 +342,15 @@ export class SkillSystem {
       this.player.id,
       this.player.name,
       this.player.team,
-      this.player.getSelfColliderHandles()
+      exclude
     );
     return true;
   }
 
   /**
    * Reusable projectile spawner for both the player and AI bots!
-   * Simulates the full 3D stylized Demolition Bomb, swept collision, structural blast,
-   * debris radial throw, entity damage + knockback, and VFX/audio events.
+   * Simulates the full 3D nose-first straight-line Demolition Bomb, swept collision,
+   * structural blast, debris radial throw, entity damage + knockback, and VFX/audio events.
    */
   spawnBomb(
     origin: Vec3,
@@ -311,35 +366,60 @@ export class SkillSystem {
     mesh.name = `DemolitionBomb_${id}`;
     mesh.position.set(origin.x, origin.y, origin.z);
 
-    // Stylized tactical demolition canister
+    // Orient nose (+Y) strictly along flight direction
+    this.tmpLaunchDir.set(velocity.x, velocity.y, velocity.z);
+    if (this.tmpLaunchDir.lengthSq() > 1e-6) {
+      this.tmpLaunchDir.normalize();
+      this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpLaunchDir);
+      mesh.quaternion.copy(this.tmpQuat);
+    }
+
+    // Inner rifled-spin assembly (rotates cleanly around flight axis +Y without tumbling)
+    const bodySpinGroup = new THREE.Group();
+    mesh.add(bodySpinGroup);
+
+    // Aerodynamic nosecone (+Y) & sleek steel warhead casing
+    const nose = new THREE.Mesh(this.noseGeo, this.hazardCapMat);
+    nose.position.y = 0.21;
+    bodySpinGroup.add(nose);
+
     const body = new THREE.Mesh(this.bodyGeo, this.steelMat);
     body.castShadow = true;
-    mesh.add(body);
+    bodySpinGroup.add(body);
 
-    const topCap = new THREE.Mesh(this.capGeo, this.hazardCapMat);
-    topCap.position.y = 0.135;
-    mesh.add(topCap);
+    const rearCollar = new THREE.Mesh(this.capGeo, this.hazardCapMat);
+    rearCollar.position.y = -0.135;
+    bodySpinGroup.add(rearCollar);
 
-    const botCap = new THREE.Mesh(this.capGeo, this.hazardCapMat);
-    botCap.position.y = -0.135;
-    mesh.add(botCap);
-
-    // Glowing crimson/amber pulsing LED core ring
+    // Glowing crimson/amber pulsing LED warhead core ring
     const ledMat = new THREE.MeshBasicMaterial({ color: 0xff3b1f });
     const coreRing = new THREE.Mesh(this.coreRingGeo, ledMat);
     coreRing.rotation.x = Math.PI * 0.5;
-    mesh.add(coreRing);
+    coreRing.position.y = 0.04;
+    bodySpinGroup.add(coreRing);
 
-    // 4 stabilizer fins
+    // 4 swept rear stabilizer fins
     for (let i = 0; i < 4; i++) {
       const fin = new THREE.Mesh(this.finGeo, this.steelMat);
       const a = (i * Math.PI) / 2;
-      fin.position.set(Math.cos(a) * 0.11, -0.06, Math.sin(a) * 0.11);
+      fin.position.set(Math.cos(a) * 0.095, -0.09, Math.sin(a) * 0.095);
       fin.rotation.y = -a;
-      mesh.add(fin);
+      bodySpinGroup.add(fin);
     }
 
-    const light = new THREE.PointLight(0xff4a1c, 2.2, 7.5, 2);
+    // Glowing thruster exhaust plume pointing backward (-Y)
+    const exhaustMat = new THREE.MeshBasicMaterial({
+      color: 0xffaa33,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const exhaustMesh = new THREE.Mesh(this.exhaustGeo, exhaustMat);
+    exhaustMesh.rotation.x = Math.PI;
+    exhaustMesh.position.y = -0.23;
+    mesh.add(exhaustMesh);
+
+    const light = new THREE.PointLight(0xff551c, 2.4, 8.0, 2);
+    light.position.y = -0.16;
     mesh.add(light);
     this.scene.add(mesh);
 
@@ -373,7 +453,10 @@ export class SkillSystem {
       trailTimer: 0,
       excludeHandles: excludeSet,
       mesh,
+      bodySpinGroup,
       ledMat,
+      exhaustMat,
+      exhaustMesh,
       light,
     });
 
@@ -418,8 +501,7 @@ export class SkillSystem {
       bomb.trailTimer += dt;
       bomb.prevPos.copy(bomb.pos);
 
-      // Integrate parabolic trajectory
-      bomb.vel.y += BOMB_CONFIG.GRAVITY * dt;
+      // Pure constant-velocity straight-line flight (zero gravity drop)
       this.tmpNextPos.copy(bomb.pos).addScaledVector(bomb.vel, dt);
 
       // Swept raycast from prevPos -> nextPos prevents tunneling through thin walls/glass!
@@ -429,11 +511,11 @@ export class SkillSystem {
 
       if (stepDist > 1e-4 && this.physics.isInitialized) {
         this.tmpStepDir.divideScalar(stepDist);
-        const exclude = bomb.age < 0.2 ? bomb.excludeHandles : undefined;
+        const exclude = bomb.age < 0.18 ? bomb.excludeHandles : undefined;
         const hit = this.physics.castRay(
           { x: bomb.prevPos.x, y: bomb.prevPos.y, z: bomb.prevPos.z },
           { x: this.tmpStepDir.x, y: this.tmpStepDir.y, z: this.tmpStepDir.z },
-          stepDist + 0.14,
+          stepDist + 0.18,
           exclude,
           BOMB_SWEPT_FILTER_GROUPS,
           true
@@ -454,8 +536,15 @@ export class SkillSystem {
 
       bomb.pos.copy(this.tmpNextPos);
 
-      // Check fallback fuse timer or out-of-bounds
-      if (bomb.age >= BOMB_CONFIG.FUSE_TIME || bomb.pos.y < CAMPUS_BOUNDS.minY) {
+      // Check fallback fuse timer or arena bounds exit
+      const outOfBounds =
+        bomb.pos.y < CAMPUS_BOUNDS.minY ||
+        bomb.pos.y > CAMPUS_BOUNDS.maxY + 25 ||
+        bomb.pos.x < CAMPUS_BOUNDS.minX - 15 ||
+        bomb.pos.x > CAMPUS_BOUNDS.maxX + 15 ||
+        bomb.pos.z < CAMPUS_BOUNDS.minZ - 15 ||
+        bomb.pos.z > CAMPUS_BOUNDS.maxZ + 15;
+      if (bomb.age >= BOMB_CONFIG.FUSE_TIME || outOfBounds) {
         this.detonateBombAtIndex(i, {
           x: bomb.pos.x,
           y: bomb.pos.y,
@@ -464,22 +553,28 @@ export class SkillSystem {
         continue;
       }
 
-      // Visual update: spin, pulsing LED core, glowing spark trail
+      // Visual update: locked nose-first orientation along velocity + rifled axial spin + exhaust flicker
       bomb.mesh.position.copy(bomb.pos);
-      bomb.mesh.rotation.x += dt * 11.5;
-      bomb.mesh.rotation.z += dt * 7.2;
+      if (stepDist > 1e-4) {
+        this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpStepDir);
+        bomb.mesh.quaternion.copy(this.tmpQuat);
+      }
+      bomb.bodySpinGroup.rotation.y += dt * 10.5;
 
-      const pulseFreq = 10 + (bomb.age / BOMB_CONFIG.FUSE_TIME) * 26;
+      const pulseFreq = 12 + (bomb.age / Math.max(0.5, BOMB_CONFIG.FUSE_TIME)) * 24;
       const pulse = 0.5 + 0.5 * Math.sin(bomb.age * pulseFreq);
-      bomb.ledMat.color.setHex(pulse > 0.5 ? 0xff3b1f : 0xffaa22);
-      bomb.light.intensity = 1.4 + pulse * 2.4;
+      bomb.ledMat.color.setHex(pulse > 0.5 ? 0xff3b1f : 0xffbb22);
+      bomb.exhaustMat.color.setHex(pulse > 0.5 ? 0xffcc44 : 0xff6b22);
+      const exhaustScale = 0.85 + pulse * 0.4;
+      bomb.exhaustMesh.scale.set(0.9 + pulse * 0.18, exhaustScale, 0.9 + pulse * 0.18);
+      bomb.light.intensity = 1.6 + pulse * 2.4;
 
-      if (bomb.trailTimer >= 0.045) {
+      if (bomb.trailTimer >= 0.028) {
         bomb.trailTimer = 0;
         this.events.emit('vfx:tracer', {
           from: { x: bomb.prevPos.x, y: bomb.prevPos.y, z: bomb.prevPos.z },
           to: { x: bomb.pos.x, y: bomb.pos.y, z: bomb.pos.z },
-          color: 0xff6b2b,
+          color: 0xff7b2e,
           isBomb: true,
         });
       }
@@ -608,6 +703,7 @@ export class SkillSystem {
 
   private removeBombVisual(bomb: ActiveBombProjectile): void {
     bomb.ledMat.dispose();
+    bomb.exhaustMat.dispose();
     this.scene.remove(bomb.mesh);
   }
 
@@ -659,9 +755,11 @@ export class SkillSystem {
 
     this.reset();
     this.bodyGeo.dispose();
+    this.noseGeo.dispose();
     this.capGeo.dispose();
     this.coreRingGeo.dispose();
     this.finGeo.dispose();
+    this.exhaustGeo.dispose();
     this.steelMat.dispose();
     this.hazardCapMat.dispose();
   }

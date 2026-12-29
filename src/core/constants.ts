@@ -352,10 +352,10 @@ export const BOMB_CONFIG = {
   NAME: '爆破炸弹',
   COOLDOWN: 7.5,          // Seconds per charge
   MAX_CHARGES: 2,
-  THROW_SPEED: 25.0,      // m/s
-  UPWARD_ARC: 4.6,        // m/s extra vertical lift
-  GRAVITY: -16.5,         // m/s^2
-  FUSE_TIME: 1.8,         // Fallback fuse seconds
+  THROW_SPEED: 36.0,      // m/s snappy straight-line rocket/charge speed
+  UPWARD_ARC: 0.0,        // Zero upward lob (straight-line launch)
+  GRAVITY: 0.0,           // Zero gravity drop (linear flight)
+  FUSE_TIME: 3.0,         // Fallback fuse seconds (~108m max travel)
   DETONATE_ON_IMPACT: true,
   BLAST_RADIUS: 7.5,      // Meters
   STRUCTURAL_DAMAGE: 980, // Demolishes load-bearing walls/slabs in blast core

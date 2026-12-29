@@ -865,8 +865,12 @@ export class BotAgent implements DamageableEntity {
     if (!target || !target.alive) {
       this.currentTarget = null;
       if (this.lastKnownTargetPos && this.targetMemoryTimer > 0.5) {
-        // Possibly toss a demolition bomb at cover before advancing
-        this.tryThrowDemolitionBomb(this.spottedCoverPoint ?? this.lastKnownTargetPos);
+        // Possibly launch a straight-line demolition bomb at cover before advancing
+        if (this.spottedCoverPoint) {
+          this.tryThrowDemolitionBomb(this.spottedCoverPoint, true);
+        } else {
+          this.tryThrowDemolitionBomb(this.lastKnownTargetPos, false);
+        }
         this.planPathToPosition(this.lastKnownTargetPos);
         this.setState('advance');
       } else {
@@ -964,11 +968,11 @@ export class BotAgent implements DamageableEntity {
   }
 
   private updateAdvance(dt: number): void {
-    // If enemy is spotted hiding behind destructible cover, lob a bomb to breach it!
+    // If enemy is spotted hiding behind destructible cover, fire a straight-line bomb to breach it!
     if (this.spottedCoverPoint && this.bombCooldown <= 0) {
       const dCover = dist3D(this.pos, this.spottedCoverPoint);
       if (dCover >= BOT_MIN_BOMB_RANGE && dCover <= BOT_MAX_BOMB_RANGE) {
-        this.tryThrowDemolitionBomb(this.spottedCoverPoint);
+        this.tryThrowDemolitionBomb(this.spottedCoverPoint, true);
       }
     }
 
@@ -1391,44 +1395,50 @@ export class BotAgent implements DamageableEntity {
     });
   }
 
-  private tryThrowDemolitionBomb(targetPos: Vec3): boolean {
+  private tryThrowDemolitionBomb(targetPos: Vec3, isExactAimPoint = false): boolean {
     if (this.bombCooldown > 0) return false;
 
     const eye = this.getEyePosition();
-    const dx = targetPos.x - eye.x;
-    const dz = targetPos.z - eye.z;
-    const horizDist = Math.hypot(dx, dz);
-    if (horizDist < BOT_MIN_BOMB_RANGE * 0.85 || horizDist > BOT_MAX_BOMB_RANGE + 2) {
+    const aimPoint: Vec3 = {
+      x: targetPos.x,
+      y: isExactAimPoint ? targetPos.y : targetPos.y + 0.9,
+      z: targetPos.z,
+    };
+
+    const rawDx = aimPoint.x - eye.x;
+    const rawDy = aimPoint.y - eye.y;
+    const rawDz = aimPoint.z - eye.z;
+    const rawDist = Math.hypot(rawDx, rawDy, rawDz);
+    if (rawDist < BOT_MIN_BOMB_RANGE * 0.85 || rawDist > BOT_MAX_BOMB_RANGE + 4) {
       return false;
     }
 
-    const fwdX = dx / (horizDist || 1);
-    const fwdZ = dz / (horizDist || 1);
+    const rawDirX = rawDx / rawDist;
+    const rawDirY = rawDy / rawDist;
+    const rawDirZ = rawDz / rawDist;
 
-    // Spawn slightly ahead of bot's eye so it clears own collider cleanly
+    // Spawn slightly ahead of bot's eye along aim line so it clears own collider cleanly
     const origin: Vec3 = {
-      x: eye.x + fwdX * 0.65,
-      y: eye.y + 0.08,
-      z: eye.z + fwdZ * 0.65,
+      x: eye.x + rawDirX * 0.65,
+      y: eye.y + rawDirY * 0.65,
+      z: eye.z + rawDirZ * 0.65,
     };
 
-    // Aim slightly toward lower wall/cover base so blast blows walls & triggers rubble
-    const aimY = targetPos.y + 0.9;
-    const dy = aimY - origin.y;
+    // Straight-line unit vector directly from launch origin to target/cover point (zero gravity/arc)
+    const toX = aimPoint.x - origin.x;
+    const toY = aimPoint.y - origin.y;
+    const toZ = aimPoint.z - origin.z;
+    const toLen = Math.hypot(toX, toY, toZ);
+    if (toLen < 1.5) return false;
 
-    const flightTime = clamp(horizDist / 22.5, 0.45, 1.45);
-    const g = BOMB_CONFIG.GRAVITY; // -16.5 m/s^2
-    const vx = (targetPos.x - origin.x) / flightTime;
-    const vz = (targetPos.z - origin.z) / flightTime;
-    const vy = (dy - 0.5 * g * flightTime * flightTime) / flightTime;
-
-    const speed = Math.hypot(vx, vy, vz);
-    if (speed < 5 || speed > 38) return false;
+    const dirX = toX / toLen;
+    const dirY = toY / toLen;
+    const dirZ = toZ / toLen;
 
     // Verify immediate 2.2m launch clearance so the bot doesn't bomb its own doorway
     const clearanceHit = this.physics.castRay(
       origin,
-      { x: vx / speed, y: vy / speed, z: vz / speed },
+      { x: dirX, y: dirY, z: dirZ },
       2.2,
       this.selfColliderHandles,
       OBSTACLE_RAY_GROUPS,
@@ -1436,7 +1446,14 @@ export class BotAgent implements DamageableEntity {
     );
     if (clearanceHit) return false;
 
-    this.launchBomb(origin, { x: vx, y: vy, z: vz }, this.id, this.name, this.team);
+    const speed = BOMB_CONFIG.THROW_SPEED;
+    this.launchBomb(
+      origin,
+      { x: dirX * speed, y: dirY * speed, z: dirZ * speed },
+      this.id,
+      this.name,
+      this.team
+    );
     this.bombCooldown = randomRange(
       this.profile.bombCooldownMin,
       this.profile.bombCooldownMax
