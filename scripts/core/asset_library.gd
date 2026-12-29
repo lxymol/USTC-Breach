@@ -12,7 +12,11 @@ const SCENE_PATHS: Dictionary = {
 	"soldier": "res://assets/characters/soldier/Soldier.glb",
 	# Weapons & FPS Arms
 	"weapon_rifle": "res://assets/weapons/classic-assault-rifle.lite.glb",
+	"weapon_tactical_carbine": "res://assets/weapons/tactical-carbine.lite.glb",
+	"weapon_marksman_rifle": "res://assets/weapons/marksman-rifle.lite.glb",
+	"weapon_compact_rifle": "res://assets/weapons/compact-rifle.lite.glb",
 	"weapon_shotgun": "res://assets/weapons/bullpup-shotgun.lite.glb",
+	"weapon_semi_shotgun": "res://assets/weapons/semi-auto-shotgun.lite.glb",
 	"weapon_launcher": "res://assets/weapons/bazooka.lite.glb",
 	"weapon_bomb": "res://assets/weapons/demolition-charge.lite.glb",
 	"fps_arms": "res://assets/weapons/arms.glb",
@@ -35,7 +39,7 @@ const SCENE_PATHS: Dictionary = {
 	"school_chair": "res://assets/models/SchoolChair_01/SchoolChair_01_1k.gltf",
 	"chalkboard": "res://assets/models/standing_chalkboard_01/standing_chalkboard_01_1k.gltf",
 	"bookshelf": "res://assets/models/wooden_bookshelf_worn/wooden_bookshelf_worn_1k.gltf",
-	# Authentic Photo-Audited USTC East Campus 3D Landmarks (extracted from williamjoe-hub/USTC v6.0.0)
+	# Authentic Photo-Audited USTC East Campus 3D Landmarks (36 buildings extracted from williamjoe-hub/USTC v6.0.0)
 	"ustc_guo_statue": "res://assets/models/ustc_ext/ustc_guo_statue.scn",
 	"ustc_first_teaching": "res://assets/models/ustc_ext/ustc_first_teaching.scn",
 	"ustc_old_library": "res://assets/models/ustc_ext/ustc_old_library.scn",
@@ -48,7 +52,49 @@ const SCENE_PATHS: Dictionary = {
 	"ustc_old_north_gate": "res://assets/models/ustc_ext/ustc_old_north_gate.scn",
 	"ustc_west_gate": "res://assets/models/ustc_ext/ustc_west_gate.scn",
 	"ustc_yijian_pavilion": "res://assets/models/ustc_ext/ustc_yijian_pavilion.scn",
+	# Dense Surrounding Campus Ring (West / North-NE / East-SE / South Flanks)
+	"ustc_west_annex_s": "res://assets/models/ustc_ext/ustc_west_annex_s.scn",
+	"ustc_west_annex_m": "res://assets/models/ustc_ext/ustc_west_annex_m.scn",
+	"ustc_motor_pool": "res://assets/models/ustc_ext/ustc_motor_pool.scn",
+	"ustc_west_annex_n": "res://assets/models/ustc_ext/ustc_west_annex_n.scn",
+	"ustc_hitech_n1": "res://assets/models/ustc_ext/ustc_hitech_n1.scn",
+	"ustc_hitech_n2": "res://assets/models/ustc_ext/ustc_hitech_n2.scn",
+	"ustc_zhou_works": "res://assets/models/ustc_ext/ustc_zhou_works.scn",
+	"ustc_dorm_320": "res://assets/models/ustc_ext/ustc_dorm_320.scn",
+	"ustc_dorm_321": "res://assets/models/ustc_ext/ustc_dorm_321.scn",
+	"ustc_athletic_field": "res://assets/models/ustc_ext/ustc_athletic_field.scn",
+	"ustc_expert_bldg": "res://assets/models/ustc_ext/ustc_expert_bldg.scn",
+	"ustc_expert_apt1": "res://assets/models/ustc_ext/ustc_expert_apt1.scn",
+	"ustc_expert_apt2": "res://assets/models/ustc_ext/ustc_expert_apt2.scn",
+	"ustc_glasses_lake": "res://assets/models/ustc_ext/ustc_glasses_lake.scn",
+	"ustc_teaching_admin": "res://assets/models/ustc_ext/ustc_teaching_admin.scn",
+	"ustc_east_canteen": "res://assets/models/ustc_ext/ustc_east_canteen.scn",
+	"ustc_retiree_center": "res://assets/models/ustc_ext/ustc_retiree_center.scn",
+	"ustc_faculty_12": "res://assets/models/ustc_ext/ustc_faculty_12.scn",
+	"ustc_faculty_13": "res://assets/models/ustc_ext/ustc_faculty_13.scn",
+	"ustc_faculty_14": "res://assets/models/ustc_ext/ustc_faculty_14.scn",
+	"ustc_faculty_42": "res://assets/models/ustc_ext/ustc_faculty_42.scn",
+	"ustc_faculty_43": "res://assets/models/ustc_ext/ustc_faculty_43.scn",
+	"ustc_admin_bldg": "res://assets/models/ustc_ext/ustc_admin_bldg.scn",
+	"ustc_history_museum": "res://assets/models/ustc_ext/ustc_history_museum.scn",
+	# Authentic USTC East Campus Nature Pack (11 species tree prototypes + aligned understory & hedges)
+	"ustc_tree_00": "res://assets/models/ustc_ext/nature/ustc_tree_00.scn",
+	"ustc_tree_01": "res://assets/models/ustc_ext/nature/ustc_tree_01.scn",
+	"ustc_tree_02": "res://assets/models/ustc_ext/nature/ustc_tree_02.scn",
+	"ustc_tree_03": "res://assets/models/ustc_ext/nature/ustc_tree_03.scn",
+	"ustc_tree_04": "res://assets/models/ustc_ext/nature/ustc_tree_04.scn",
+	"ustc_tree_05": "res://assets/models/ustc_ext/nature/ustc_tree_05.scn",
+	"ustc_tree_06": "res://assets/models/ustc_ext/nature/ustc_tree_06.scn",
+	"ustc_tree_07": "res://assets/models/ustc_ext/nature/ustc_tree_07.scn",
+	"ustc_tree_08": "res://assets/models/ustc_ext/nature/ustc_tree_08.scn",
+	"ustc_tree_09": "res://assets/models/ustc_ext/nature/ustc_tree_09.scn",
+	"ustc_tree_10": "res://assets/models/ustc_ext/nature/ustc_tree_10.scn",
+	"ustc_understory_inner": "res://assets/models/ustc_ext/nature/ustc_understory_inner.scn",
+	"ustc_understory_outer": "res://assets/models/ustc_ext/nature/ustc_understory_outer.scn",
+	"ustc_hedges_campus": "res://assets/models/ustc_ext/nature/ustc_hedges_campus.scn",
 }
+
+const USTC_NATURE_MANIFEST_PATH: String = "res://assets/models/ustc_ext/ustc_nature_manifest.json"
 
 # AmbientCG Photographic PBR Texture Sets
 const PBR_SPECS: Dictionary = {
@@ -210,8 +256,30 @@ const PBR_SPECS: Dictionary = {
 var _material_cache: Dictionary = {}
 var _scene_cache: Dictionary = {}
 var _texture_cache: Dictionary = {}
+var _nature_manifest_cache: Dictionary = {}
 var _cjk_font: SystemFont = null
 var _hdri_tex: Texture2D = null
+
+
+func load_ustc_nature_manifest() -> Dictionary:
+	if not _nature_manifest_cache.is_empty():
+		return _nature_manifest_cache
+	if not FileAccess.file_exists(USTC_NATURE_MANIFEST_PATH):
+		push_warning("AssetLibrary: USTC nature manifest missing at %s" % USTC_NATURE_MANIFEST_PATH)
+		return {}
+	var txt := FileAccess.get_file_as_string(USTC_NATURE_MANIFEST_PATH)
+	var parsed: Variant = JSON.parse_string(txt)
+	if parsed is Dictionary:
+		_nature_manifest_cache = parsed as Dictionary
+	return _nature_manifest_cache
+
+
+func load_ustc_tree_mesh(proto_idx: int) -> Mesh:
+	var clamped := clampi(proto_idx, 0, 10)
+	var path := "res://assets/models/ustc_ext/nature/ustc_tree_%02d.res" % clamped
+	if not ResourceLoader.exists(path):
+		return null
+	return load(path) as Mesh
 
 
 func _ready() -> void:

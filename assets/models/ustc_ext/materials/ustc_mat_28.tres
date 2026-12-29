@@ -1,0 +1,16 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_ext/textures/ustc_tex_19.jpg" id="1_id338"]
+[ext_resource type="Texture2D" path="res://assets/models/ustc_ext/textures/ustc_tex_32.jpg" id="2_qbjun"]
+
+[resource]
+resource_name = "ceramic"
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_id338")
+metallic = 0.03
+roughness = 0.52
+normal_enabled = true
+normal_scale = 0.64
+normal_texture = ExtResource("2_qbjun")
+metadata/_gltf_primary_texture_coord = 0

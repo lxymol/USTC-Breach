@@ -1,0 +1,15 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_ext/nature/textures/ustc_bush.png" id="1_mxyi7"]
+
+[resource]
+resource_name = "ustc_bush"
+transparency = 2
+alpha_scissor_threshold = 0.36
+alpha_antialiasing_mode = 0
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_mxyi7")
+roughness = 0.85
+backlight_enabled = true
+backlight = Color(0.24, 0.28, 0.15, 1)

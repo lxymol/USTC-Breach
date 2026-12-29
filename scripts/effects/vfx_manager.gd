@@ -141,12 +141,14 @@ var _glass_shard_mesh: PrismMesh = null
 var _splinter_mesh: BoxMesh = null
 var _petal_mesh: QuadMesh = null
 var _ring_torus_mesh: TorusMesh = null
+var _rune_quad_mesh: QuadMesh = null
 var _tracer_mesh: CylinderMesh = null
 var _muzzle_quad_mesh: QuadMesh = null
 
 var _soft_smoke_tex: ImageTexture = null
 var _soft_fire_tex: ImageTexture = null
 var _soft_flash_tex: ImageTexture = null
+var _arcane_ring_tex: ImageTexture = null
 var _scorch_decal_tex: ImageTexture = null
 var _bullet_hole_tex: ImageTexture = null
 
@@ -172,6 +174,7 @@ var _mat_dust_dirt: StandardMaterial3D = null
 var _mat_dust_asphalt: StandardMaterial3D = null
 var _mat_co2_puff: StandardMaterial3D = null
 var _mat_piton_sparks: StandardMaterial3D = null
+var _mat_arcane_motes: StandardMaterial3D = null
 var _mat_water: StandardMaterial3D = null
 var _mat_sakura_petal: StandardMaterial3D = null
 var _mat_green_leaf: StandardMaterial3D = null
@@ -179,6 +182,7 @@ var _mat_green_leaf: StandardMaterial3D = null
 var _pm_fireball: ParticleProcessMaterial = null
 var _pm_explosion_smoke: ParticleProcessMaterial = null
 var _pm_explosion_sparks: ParticleProcessMaterial = null
+var _pm_arcane_motes: ParticleProcessMaterial = null
 var _pm_radial_dust: ParticleProcessMaterial = null
 var _pm_impact_dust: ParticleProcessMaterial = null
 var _pm_impact_chips: ParticleProcessMaterial = null
@@ -191,6 +195,7 @@ var _pm_breach_dust: ParticleProcessMaterial = null
 var _pm_breach_chips: ParticleProcessMaterial = null
 var _pm_collapse_storm: ParticleProcessMaterial = null
 var _pm_collapse_surge: ParticleProcessMaterial = null
+var _pm_collapse_sweep: ParticleProcessMaterial = null
 var _pm_collapse_rubble: ParticleProcessMaterial = null
 var _pm_crater_clods: ParticleProcessMaterial = null
 var _pm_crater_dust: ParticleProcessMaterial = null
@@ -248,6 +253,7 @@ var _bullet_cursor: int = 0
 
 # Spatial-temporal deduplication & rate-limit token timestamps
 var _recent_explosions: Array[Dictionary] = []
+var _recent_collapses: Array[Dictionary] = []
 var _recent_impacts: Array[Dictionary] = []
 var _impact_timestamps: Array[float] = []
 var _breach_timestamps: Array[float] = []
@@ -301,6 +307,7 @@ func _connect_events() -> void:
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
 		["building_collapsed", _on_building_collapsed],
+		["building_collapsed_directional", _on_building_collapsed_directional],
 		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["weapon_fired", _on_weapon_fired],
@@ -328,6 +335,7 @@ func _disconnect_events() -> void:
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
 		["building_collapsed", _on_building_collapsed],
+		["building_collapsed_directional", _on_building_collapsed_directional],
 		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["weapon_fired", _on_weapon_fired],
@@ -364,6 +372,7 @@ func _apply_quality_to_pools() -> void:
 		(slot["fireball"] as GPUParticles3D).amount_ratio = ratio
 		(slot["smoke"] as GPUParticles3D).amount_ratio = ratio
 		(slot["sparks"] as GPUParticles3D).amount_ratio = ratio
+		(slot["arcane_motes"] as GPUParticles3D).amount_ratio = ratio
 		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
 	for slot in _breach_pool:
 		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
@@ -371,6 +380,7 @@ func _apply_quality_to_pools() -> void:
 	for slot in _collapse_pool:
 		(slot["storm"] as GPUParticles3D).amount_ratio = ratio
 		(slot["surge"] as GPUParticles3D).amount_ratio = ratio
+		(slot["sweep"] as GPUParticles3D).amount_ratio = ratio
 		(slot["rubble"] as GPUParticles3D).amount_ratio = ratio
 	for slot in _crater_pool:
 		(slot["clods"] as GPUParticles3D).amount_ratio = ratio
@@ -456,6 +466,9 @@ func _init_shared_meshes_and_textures() -> void:
 	_ring_torus_mesh.rings = 24
 	_ring_torus_mesh.ring_segments = 8
 
+	_rune_quad_mesh = QuadMesh.new()
+	_rune_quad_mesh.size = Vector2(2.0, 2.0)
+
 	_tracer_mesh = CylinderMesh.new()
 	_tracer_mesh.top_radius = 0.016
 	_tracer_mesh.bottom_radius = 0.022
@@ -468,6 +481,7 @@ func _init_shared_meshes_and_textures() -> void:
 	_soft_smoke_tex = _build_soft_cloud_texture(96, false)
 	_soft_fire_tex = _build_soft_cloud_texture(96, true)
 	_soft_flash_tex = _build_soft_flash_texture(96)
+	_arcane_ring_tex = _build_arcane_ring_texture(128)
 	_scorch_decal_tex = _build_scorch_texture(128)
 	_bullet_hole_tex = _build_bullet_hole_texture(64)
 
@@ -503,6 +517,9 @@ func _init_shared_materials() -> void:
 	_mat_piton_sparks.emission_enabled = true
 	_mat_piton_sparks.emission = Color(1.0, 0.78, 0.34)
 	_mat_piton_sparks.emission_energy_multiplier = 6.2
+
+	_mat_arcane_motes = _make_soft_billboard_material(_soft_flash_tex, true, true)
+	_mat_arcane_motes.albedo_color = Color(2.4, 2.2, 2.8, 1.0)
 
 	_mat_water = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_water.albedo_color = Color(0.76, 0.92, 0.96, 0.85)
@@ -609,74 +626,74 @@ func _init_shared_materials() -> void:
 
 
 func _init_shared_process_materials() -> void:
-	# 1. Explosion fireball core
+	# 1. Surgical 3.8m Arcane-Kinetic Fireball Core
 	_pm_fireball = ParticleProcessMaterial.new()
 	_pm_fireball.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	_pm_fireball.emission_sphere_radius = 0.55
+	_pm_fireball.emission_sphere_radius = 0.38
 	_pm_fireball.direction = Vector3.UP
 	_pm_fireball.spread = 115.0
-	_pm_fireball.initial_velocity_min = 3.2
-	_pm_fireball.initial_velocity_max = 9.0
-	_pm_fireball.gravity = Vector3(0.0, 5.5, 0.0)
-	_pm_fireball.damping_min = 4.8
-	_pm_fireball.damping_max = 8.0
+	_pm_fireball.initial_velocity_min = 2.4
+	_pm_fireball.initial_velocity_max = 6.4
+	_pm_fireball.gravity = Vector3(0.0, 4.2, 0.0)
+	_pm_fireball.damping_min = 5.2
+	_pm_fireball.damping_max = 8.4
 	_pm_fireball.angle_min = -180.0
 	_pm_fireball.angle_max = 180.0
-	_pm_fireball.angular_velocity_min = -40.0
-	_pm_fireball.angular_velocity_max = 40.0
-	_pm_fireball.scale_min = 0.95
-	_pm_fireball.scale_max = 2.2
-	_pm_fireball.scale_curve = _make_curve([Vector2(0.0, 0.42), Vector2(0.28, 1.18), Vector2(1.0, 0.35)])
+	_pm_fireball.angular_velocity_min = -45.0
+	_pm_fireball.angular_velocity_max = 45.0
+	_pm_fireball.scale_min = 0.60
+	_pm_fireball.scale_max = 1.42
+	_pm_fireball.scale_curve = _make_curve([Vector2(0.0, 0.40), Vector2(0.26, 1.15), Vector2(1.0, 0.25)])
 	_pm_fireball.color_ramp = _make_gradient([
-		[0.0, Color(1.0, 0.92, 0.68, 0.85)],
-		[0.26, Color(1.0, 0.52, 0.10, 0.72)],
-		[0.62, Color(0.80, 0.18, 0.03, 0.40)],
-		[1.0, Color(0.18, 0.06, 0.02, 0.0)],
+		[0.0, Color(0.88, 0.98, 1.0, 0.88)],
+		[0.24, Color(1.0, 0.72, 0.24, 0.78)],
+		[0.58, Color(0.82, 0.32, 0.75, 0.44)],
+		[1.0, Color(0.18, 0.12, 0.32, 0.0)],
 	])
 
-	# 2. Explosion dark charcoal smoke plume (rises 12m+)
+	# 2. Surgical dark charcoal/masonry smoke plume (cleanly scaled to 3.8m breach)
 	_pm_explosion_smoke = ParticleProcessMaterial.new()
 	_pm_explosion_smoke.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	_pm_explosion_smoke.emission_sphere_radius = 1.15
+	_pm_explosion_smoke.emission_sphere_radius = 0.75
 	_pm_explosion_smoke.direction = Vector3.UP
-	_pm_explosion_smoke.spread = 62.0
-	_pm_explosion_smoke.initial_velocity_min = 3.8
-	_pm_explosion_smoke.initial_velocity_max = 8.6
-	_pm_explosion_smoke.gravity = Vector3(0.7, 3.3, 0.35)
-	_pm_explosion_smoke.damping_min = 1.5
-	_pm_explosion_smoke.damping_max = 2.8
+	_pm_explosion_smoke.spread = 60.0
+	_pm_explosion_smoke.initial_velocity_min = 2.8
+	_pm_explosion_smoke.initial_velocity_max = 6.2
+	_pm_explosion_smoke.gravity = Vector3(0.55, 2.6, 0.25)
+	_pm_explosion_smoke.damping_min = 1.8
+	_pm_explosion_smoke.damping_max = 3.2
 	_pm_explosion_smoke.turbulence_enabled = true
-	_pm_explosion_smoke.turbulence_noise_strength = 1.50
+	_pm_explosion_smoke.turbulence_noise_strength = 1.30
 	_pm_explosion_smoke.turbulence_noise_scale = 2.2
 	_pm_explosion_smoke.turbulence_noise_speed_random = 0.35
 	_pm_explosion_smoke.angle_min = -180.0
 	_pm_explosion_smoke.angle_max = 180.0
 	_pm_explosion_smoke.angular_velocity_min = -28.0
 	_pm_explosion_smoke.angular_velocity_max = 28.0
-	_pm_explosion_smoke.scale_min = 1.45
-	_pm_explosion_smoke.scale_max = 3.2
-	_pm_explosion_smoke.scale_curve = _make_curve([Vector2(0.0, 0.42), Vector2(0.35, 1.10), Vector2(1.0, 1.80)])
+	_pm_explosion_smoke.scale_min = 0.95
+	_pm_explosion_smoke.scale_max = 2.05
+	_pm_explosion_smoke.scale_curve = _make_curve([Vector2(0.0, 0.42), Vector2(0.35, 1.05), Vector2(1.0, 1.65)])
 	_pm_explosion_smoke.color_ramp = _make_gradient([
-		[0.0, Color(0.26, 0.21, 0.18, 0.62)],
-		[0.28, Color(0.14, 0.14, 0.15, 0.56)],
-		[0.68, Color(0.19, 0.19, 0.20, 0.30)],
+		[0.0, Color(0.28, 0.23, 0.20, 0.56)],
+		[0.30, Color(0.16, 0.16, 0.17, 0.48)],
+		[0.70, Color(0.21, 0.21, 0.22, 0.24)],
 		[1.0, Color(0.24, 0.24, 0.25, 0.0)],
 	])
 
 	# 3. Explosion glowing SparkParticle.glb embers
 	_pm_explosion_sparks = ParticleProcessMaterial.new()
 	_pm_explosion_sparks.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	_pm_explosion_sparks.emission_sphere_radius = 0.45
+	_pm_explosion_sparks.emission_sphere_radius = 0.35
 	_pm_explosion_sparks.direction = Vector3.UP
 	_pm_explosion_sparks.spread = 88.0
-	_pm_explosion_sparks.initial_velocity_min = 10.0
-	_pm_explosion_sparks.initial_velocity_max = 23.0
-	_pm_explosion_sparks.gravity = Vector3(0.0, -15.5, 0.0)
-	_pm_explosion_sparks.damping_min = 0.4
-	_pm_explosion_sparks.damping_max = 1.2
+	_pm_explosion_sparks.initial_velocity_min = 7.5
+	_pm_explosion_sparks.initial_velocity_max = 17.5
+	_pm_explosion_sparks.gravity = Vector3(0.0, -15.0, 0.0)
+	_pm_explosion_sparks.damping_min = 0.5
+	_pm_explosion_sparks.damping_max = 1.4
 	_pm_explosion_sparks.particle_flag_align_y = true
-	_pm_explosion_sparks.scale_min = 0.038
-	_pm_explosion_sparks.scale_max = 0.086
+	_pm_explosion_sparks.scale_min = 0.032
+	_pm_explosion_sparks.scale_max = 0.072
 	_pm_explosion_sparks.scale_curve = _make_curve([Vector2(0.0, 1.0), Vector2(0.7, 0.72), Vector2(1.0, 0.12)])
 	_pm_explosion_sparks.color_ramp = _make_gradient([
 		[0.0, Color(1.0, 0.98, 0.80, 1.0)],
@@ -685,32 +702,56 @@ func _init_shared_process_materials() -> void:
 		[1.0, Color(0.40, 0.08, 0.02, 0.0)],
 	])
 
-	# 4. Explosion radial dust shockwave
+	# 3b. Floating Arcane Cyan/Gold/Violet Energy Motes drifting after magic blast
+	_pm_arcane_motes = ParticleProcessMaterial.new()
+	_pm_arcane_motes.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	_pm_arcane_motes.emission_sphere_radius = 1.35
+	_pm_arcane_motes.direction = Vector3.UP
+	_pm_arcane_motes.spread = 110.0
+	_pm_arcane_motes.initial_velocity_min = 1.8
+	_pm_arcane_motes.initial_velocity_max = 5.8
+	_pm_arcane_motes.gravity = Vector3(0.0, 1.6, 0.0)
+	_pm_arcane_motes.damping_min = 2.6
+	_pm_arcane_motes.damping_max = 4.5
+	_pm_arcane_motes.turbulence_enabled = true
+	_pm_arcane_motes.turbulence_noise_strength = 1.65
+	_pm_arcane_motes.turbulence_noise_scale = 2.4
+	_pm_arcane_motes.scale_min = 0.14
+	_pm_arcane_motes.scale_max = 0.34
+	_pm_arcane_motes.scale_curve = _make_curve([Vector2(0.0, 0.4), Vector2(0.3, 1.1), Vector2(1.0, 0.0)])
+	_pm_arcane_motes.color_ramp = _make_gradient([
+		[0.0, Color(0.38, 0.94, 1.0, 0.95)],
+		[0.45, Color(1.0, 0.76, 0.26, 0.85)],
+		[0.80, Color(0.66, 0.46, 1.0, 0.50)],
+		[1.0, Color(0.45, 0.30, 0.95, 0.0)],
+	])
+
+	# 4. Compact radial dust shockwave
 	_pm_radial_dust = ParticleProcessMaterial.new()
 	_pm_radial_dust.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
-	_pm_radial_dust.emission_ring_radius = 1.35
-	_pm_radial_dust.emission_ring_inner_radius = 0.4
-	_pm_radial_dust.emission_ring_height = 0.35
+	_pm_radial_dust.emission_ring_radius = 0.85
+	_pm_radial_dust.emission_ring_inner_radius = 0.25
+	_pm_radial_dust.emission_ring_height = 0.28
 	_pm_radial_dust.emission_ring_axis = Vector3.UP
-	_pm_radial_dust.radial_velocity_min = 6.2
-	_pm_radial_dust.radial_velocity_max = 12.8
+	_pm_radial_dust.radial_velocity_min = 4.6
+	_pm_radial_dust.radial_velocity_max = 9.4
 	_pm_radial_dust.direction = Vector3.UP
-	_pm_radial_dust.spread = 72.0
-	_pm_radial_dust.initial_velocity_min = 1.2
-	_pm_radial_dust.initial_velocity_max = 3.0
+	_pm_radial_dust.spread = 70.0
+	_pm_radial_dust.initial_velocity_min = 0.9
+	_pm_radial_dust.initial_velocity_max = 2.4
 	_pm_radial_dust.gravity = Vector3(0.0, 0.55, 0.0)
-	_pm_radial_dust.damping_min = 4.2
-	_pm_radial_dust.damping_max = 6.5
+	_pm_radial_dust.damping_min = 4.5
+	_pm_radial_dust.damping_max = 6.8
 	_pm_radial_dust.angle_min = -180.0
 	_pm_radial_dust.angle_max = 180.0
 	_pm_radial_dust.angular_velocity_min = -24.0
 	_pm_radial_dust.angular_velocity_max = 24.0
-	_pm_radial_dust.scale_min = 1.15
-	_pm_radial_dust.scale_max = 2.30
-	_pm_radial_dust.scale_curve = _make_curve([Vector2(0.0, 0.45), Vector2(0.45, 1.25), Vector2(1.0, 1.75)])
+	_pm_radial_dust.scale_min = 0.75
+	_pm_radial_dust.scale_max = 1.55
+	_pm_radial_dust.scale_curve = _make_curve([Vector2(0.0, 0.45), Vector2(0.45, 1.20), Vector2(1.0, 1.65)])
 	_pm_radial_dust.color_ramp = _make_gradient([
-		[0.0, Color(0.56, 0.38, 0.30, 0.54)],
-		[0.55, Color(0.50, 0.44, 0.38, 0.32)],
+		[0.0, Color(0.56, 0.38, 0.30, 0.50)],
+		[0.55, Color(0.50, 0.44, 0.38, 0.28)],
 		[1.0, Color(0.48, 0.44, 0.40, 0.0)],
 	])
 
@@ -962,6 +1003,33 @@ func _init_shared_process_materials() -> void:
 		[1.0, Color(0.46, 0.44, 0.42, 0.0)],
 	])
 
+	# Directional sweeping dust wave (local +Y oriented along collapse_dir!)
+	_pm_collapse_sweep = ParticleProcessMaterial.new()
+	_pm_collapse_sweep.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	_pm_collapse_sweep.emission_box_extents = Vector3(3.8, 1.2, 3.8)
+	_pm_collapse_sweep.direction = Vector3.UP
+	_pm_collapse_sweep.spread = 32.0
+	_pm_collapse_sweep.initial_velocity_min = 10.0
+	_pm_collapse_sweep.initial_velocity_max = 21.5
+	_pm_collapse_sweep.gravity = Vector3(0.0, 1.2, 0.0)
+	_pm_collapse_sweep.damping_min = 2.2
+	_pm_collapse_sweep.damping_max = 3.8
+	_pm_collapse_sweep.turbulence_enabled = true
+	_pm_collapse_sweep.turbulence_noise_strength = 1.65
+	_pm_collapse_sweep.turbulence_noise_scale = 2.4
+	_pm_collapse_sweep.angle_min = -180.0
+	_pm_collapse_sweep.angle_max = 180.0
+	_pm_collapse_sweep.angular_velocity_min = -30.0
+	_pm_collapse_sweep.angular_velocity_max = 30.0
+	_pm_collapse_sweep.scale_min = 2.2
+	_pm_collapse_sweep.scale_max = 4.6
+	_pm_collapse_sweep.scale_curve = _make_curve([Vector2(0.0, 0.42), Vector2(0.35, 1.25), Vector2(1.0, 2.05)])
+	_pm_collapse_sweep.color_ramp = _make_gradient([
+		[0.0, Color(0.60, 0.45, 0.36, 0.62)],
+		[0.50, Color(0.50, 0.46, 0.42, 0.40)],
+		[1.0, Color(0.45, 0.43, 0.41, 0.0)],
+	])
+
 	_pm_collapse_rubble = ParticleProcessMaterial.new()
 	_pm_collapse_rubble.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	_pm_collapse_rubble.emission_box_extents = Vector3(4.5, 2.5, 4.5)
@@ -1123,36 +1191,60 @@ func _init_all_pools() -> void:
 		ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		ring_mat.albedo_color = Color(1.0, 0.78, 0.45, 0.24)
+		ring_mat.albedo_color = Color(0.42, 0.90, 1.0, 0.28)
 		ring_mat.emission_enabled = true
-		ring_mat.emission = Color(1.0, 0.68, 0.30)
-		ring_mat.emission_energy_multiplier = 1.35
+		ring_mat.emission = Color(0.48, 0.86, 1.0)
+		ring_mat.emission_energy_multiplier = 1.85
 		ring.material_override = ring_mat
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ring.visible = false
 		add_child(ring)
 
-		var p_fire := _create_pooled_particles("PoolExpFire_%d" % i, 26, 0.55, 0.92, _pm_fireball, _fire_quad_mesh, _mat_fireball)
-		var p_smoke := _create_pooled_particles("PoolExpSmoke_%d" % i, 44, 3.2, 0.84, _pm_explosion_smoke, _smoke_quad_mesh, _mat_smoke)
-		var p_sparks := _create_pooled_particles("PoolExpSparks_%d" % i, 68, 1.50, 0.95, _pm_explosion_sparks, _spark_particle_mesh, _mat_sparks)
-		var p_dust := _create_pooled_particles("PoolExpDust_%d" % i, 32, 2.0, 0.92, _pm_radial_dust, _smoke_quad_mesh, _mat_smoke)
+		var rune := MeshInstance3D.new()
+		rune.name = "PoolExpRune_%d" % i
+		rune.mesh = _rune_quad_mesh
+		var rune_mat := StandardMaterial3D.new()
+		rune_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rune_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		rune_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		rune_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rune_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		rune_mat.albedo_texture = _arcane_ring_tex
+		rune_mat.albedo_color = Color(0.95, 0.88, 1.0, 0.65)
+		rune_mat.emission_enabled = true
+		rune_mat.emission = Color(0.55, 0.88, 1.0)
+		rune_mat.emission_energy_multiplier = 2.6
+		rune.material_override = rune_mat
+		rune.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rune.visible = false
+		add_child(rune)
+
+		var p_fire := _create_pooled_particles("PoolExpFire_%d" % i, 22, 0.44, 0.92, _pm_fireball, _fire_quad_mesh, _mat_fireball)
+		var p_smoke := _create_pooled_particles("PoolExpSmoke_%d" % i, 36, 2.4, 0.84, _pm_explosion_smoke, _smoke_quad_mesh, _mat_smoke)
+		var p_sparks := _create_pooled_particles("PoolExpSparks_%d" % i, 56, 1.35, 0.95, _pm_explosion_sparks, _spark_particle_mesh, _mat_sparks)
+		var p_motes := _create_pooled_particles("PoolExpArcaneMotes_%d" % i, 26, 1.35, 0.86, _pm_arcane_motes, _fire_quad_mesh, _mat_arcane_motes)
+		var p_dust := _create_pooled_particles("PoolExpDust_%d" % i, 26, 1.75, 0.92, _pm_radial_dust, _smoke_quad_mesh, _mat_smoke)
 
 		_explosion_pool.append({
 			"dome": dome,
 			"dome_mat": dome_mat,
 			"ring": ring,
 			"ring_mat": ring_mat,
+			"rune": rune,
+			"rune_mat": rune_mat,
 			"fireball": p_fire,
 			"smoke": p_smoke,
 			"sparks": p_sparks,
+			"arcane_motes": p_motes,
 			"dust": p_dust,
 			"active": false,
 			"elapsed": 0.0,
-			"duration": 0.16,
-			"dome_start_scale": 0.26,
-			"dome_end_scale": 4.0,
-			"ring_start_scale": 0.32,
-			"ring_end_scale": 4.4,
+			"duration": 0.28,
+			"dome_start_scale": 0.24,
+			"dome_end_scale": 2.4,
+			"ring_start_scale": 0.30,
+			"ring_end_scale": 3.0,
+			"rune_end_scale": 4.2,
 		})
 
 	# 2. Impact Pools (strictly bounded, zero allocation)
@@ -1179,11 +1271,12 @@ func _init_all_pools() -> void:
 			"chips": _create_pooled_particles("PoolBreachChips_%d" % i, 16, 0.95, 0.94, _pm_breach_chips, _chip_box_mesh, _mat_chip_brick),
 		})
 
-	# 3b. Massive Building Collapse Storm Pool (max 2)
+	# 3b. Massive Building Collapse Storm + Directional Sweep Pool (max 2)
 	for i in range(MAX_COLLAPSE_SLOTS):
 		_collapse_pool.append({
 			"storm": _create_pooled_particles("PoolCollapseStorm_%d" % i, 52, 4.6, 0.72, _pm_collapse_storm, _smoke_quad_mesh, _mat_smoke),
 			"surge": _create_pooled_particles("PoolCollapseSurge_%d" % i, 36, 3.2, 0.90, _pm_collapse_surge, _smoke_quad_mesh, _mat_smoke),
+			"sweep": _create_pooled_particles("PoolCollapseSweep_%d" % i, 44, 3.8, 0.86, _pm_collapse_sweep, _smoke_quad_mesh, _mat_smoke),
 			"rubble": _create_pooled_particles("PoolCollapseRubble_%d" % i, 40, 1.9, 0.85, _pm_collapse_rubble, _chip_box_mesh, _mat_chip_brick),
 		})
 
@@ -1369,13 +1462,16 @@ func _stop_all_pooled_effects() -> void:
 		slot["active"] = false
 		(slot["dome"] as Node3D).visible = false
 		(slot["ring"] as Node3D).visible = false
+		(slot["rune"] as Node3D).visible = false
 		(slot["fireball"] as GPUParticles3D).emitting = false
 		(slot["smoke"] as GPUParticles3D).emitting = false
 		(slot["sparks"] as GPUParticles3D).emitting = false
+		(slot["arcane_motes"] as GPUParticles3D).emitting = false
 		(slot["dust"] as GPUParticles3D).emitting = false
 	for slot in _collapse_pool:
 		(slot["storm"] as GPUParticles3D).emitting = false
 		(slot["surge"] as GPUParticles3D).emitting = false
+		(slot["sweep"] as GPUParticles3D).emitting = false
 		(slot["rubble"] as GPUParticles3D).emitting = false
 	for slot in _crater_pool:
 		(slot["clods"] as GPUParticles3D).emitting = false
@@ -1434,6 +1530,16 @@ func _on_building_collapsed(_building_id: String, _wing_id: String, center: Vect
 	spawn_building_collapse_vfx(center, intensity)
 
 
+func _on_building_collapsed_directional(
+	_building_id: String,
+	_wing_id: String,
+	center: Vector3,
+	collapse_dir: Vector3,
+	intensity: float
+) -> void:
+	spawn_directional_building_collapse_vfx(center, collapse_dir, intensity)
+
+
 func _on_ground_crater_requested(center: Vector3, radius: float, depth: float, surface_type: String) -> void:
 	spawn_ground_crater_vfx(center, radius, depth, surface_type)
 
@@ -1459,8 +1565,7 @@ func _on_weapon_fired(
 
 func _on_bomb_launched(origin: Vector3, direction: Vector3, _shooter: Variant) -> void:
 	var dir := direction.normalized() if direction.length_squared() > 0.001 else Vector3.FORWARD
-	spawn_muzzle_flash(origin, dir, 1.45, Color(1.0, 0.72, 0.25), true)
-	spawn_breach_dust(origin - dir * 0.45, 3, "concrete")
+	spawn_muzzle_flash(origin, dir, 1.15, Color(0.42, 0.90, 1.0), true)
 
 
 func _on_grapple_fired(origin: Vector3, target: Vector3, attached: bool) -> void:
@@ -1494,72 +1599,84 @@ func _on_camera_shake_requested(intensity: float, duration: float, origin: Vecto
 
 
 # ---------------------------------------------------------------------------
-# 1. Pooled Realistic High-Impact Explosion VFX (MAX 4 Concurrent Slots)
+# 1. Pooled Surgical 3.8m Arcane-Kinetic Explosion VFX (MAX 4 Concurrent Slots)
 # ---------------------------------------------------------------------------
-func spawn_explosion(pos: Vector3, normal: Vector3 = Vector3.UP, radius: float = 7.2) -> void:
+func spawn_explosion(pos: Vector3, normal: Vector3 = Vector3.UP, radius: float = 3.8) -> void:
 	if _explosion_pool.is_empty():
 		return
 	if _is_duplicate_event(_recent_explosions, pos, 1.0, 0.12):
 		return
 
-	var r := clampf(radius, 2.0, 18.0)
-	var scale_ratio := clampf(r / 7.2, 0.55, 1.8)
+	var r := clampf(radius, 1.8, 16.0)
+	var scale_ratio := clampf(r / 4.2, 0.55, 1.65)
 	var n := normal.normalized() if normal.length_squared() > 0.001 else Vector3.UP
 	var y_basis := _basis_y_aligned(n)
+	var z_basis := _basis_z_aligned(n)
 
 	var slot: Dictionary = _explosion_pool[_explosion_cursor]
 	_explosion_cursor = (_explosion_cursor + 1) % _explosion_pool.size()
 
-	# A. Pooled OmniLight3D flash (high priority = 2 so muzzle flashes never steal it)
+	# A. Pooled OmniLight3D flash (arcane cyan-gold flash decaying quickly over 0.24s)
 	_trigger_pooled_light(
-		pos + n * 0.6,
-		16.0 * scale_ratio,
-		r * 3.0,
-		0.30,
-		Color(1.0, 0.92, 0.72),
-		Color(1.0, 0.34, 0.06),
+		pos + n * 0.5,
+		14.0 * scale_ratio,
+		r * 3.4,
+		0.24,
+		Color(0.84, 0.96, 1.0),
+		Color(1.0, 0.52, 0.18),
 		2
 	)
 
-	# B. Subtle compact shockwave dome & heat ring (duration=0.16s, alpha<=0.28, end_scale<=0.62*r)
+	# B. Compact surgical plasma dome + arcane cyan shock ring + expanding geometric rune sigil
 	var dome := slot["dome"] as MeshInstance3D
 	var dome_mat := slot["dome_mat"] as StandardMaterial3D
 	dome.global_position = pos + n * 0.08
-	dome.basis = _basis_z_aligned(n)
-	dome.scale = Vector3.ONE * 0.26
-	dome_mat.albedo_color.a = 0.28
+	dome.basis = z_basis
+	dome.scale = Vector3.ONE * 0.22
+	dome_mat.albedo_color = Color(1.0, 0.72, 0.28, 0.26)
 	dome_mat.emission_energy_multiplier = 1.65
 	dome.visible = true
 
 	var ring := slot["ring"] as MeshInstance3D
 	var ring_mat := slot["ring_mat"] as StandardMaterial3D
-	ring.global_position = pos + n * 0.22
+	ring.global_position = pos + n * 0.18
 	ring.basis = y_basis
-	ring.scale = Vector3(0.32, 0.18, 0.32)
-	ring_mat.albedo_color.a = 0.24
-	ring_mat.emission_energy_multiplier = 1.35
+	ring.scale = Vector3(0.28, 0.16, 0.28)
+	ring_mat.albedo_color = Color(0.42, 0.90, 1.0, 0.28)
+	ring_mat.emission_energy_multiplier = 1.85
 	ring.visible = true
+
+	var rune := slot["rune"] as MeshInstance3D
+	var rune_mat := slot["rune_mat"] as StandardMaterial3D
+	rune.global_position = pos + n * 0.14
+	rune.basis = z_basis
+	rune.scale = Vector3.ONE * 0.35
+	rune_mat.albedo_color = Color(0.95, 0.88, 1.0, 0.68)
+	rune_mat.emission_energy_multiplier = 2.6
+	rune.visible = true
 
 	slot["active"] = true
 	slot["elapsed"] = 0.0
-	slot["duration"] = 0.16
-	slot["dome_start_scale"] = 0.26
-	slot["dome_end_scale"] = r * 0.56
-	slot["ring_start_scale"] = 0.32
-	slot["ring_end_scale"] = r * 0.62
+	slot["duration"] = 0.28
+	slot["dome_start_scale"] = 0.22
+	slot["dome_end_scale"] = r * 0.60
+	slot["ring_start_scale"] = 0.28
+	slot["ring_end_scale"] = r * 0.82
+	slot["rune_end_scale"] = r * 1.08
 
-	# C. 4 Reusable GPUParticles3D layers (ZERO allocations!)
+	# C. 5 Reusable GPUParticles3D layers (fireball, charcoal smoke, embers, arcane motes, radial dust)
 	var sv := Vector3.ONE * scale_ratio
-	_fire_gpu_particles(slot["fireball"] as GPUParticles3D, pos + n * 0.35, Basis.IDENTITY, sv)
-	_fire_gpu_particles(slot["smoke"] as GPUParticles3D, pos + n * 0.40, Basis.IDENTITY, sv)
-	_fire_gpu_particles(slot["sparks"] as GPUParticles3D, pos + n * 0.35, y_basis, sv)
-	_fire_gpu_particles(slot["dust"] as GPUParticles3D, pos + n * 0.18, y_basis, sv)
+	_fire_gpu_particles(slot["fireball"] as GPUParticles3D, pos + n * 0.28, Basis.IDENTITY, sv)
+	_fire_gpu_particles(slot["smoke"] as GPUParticles3D, pos + n * 0.32, Basis.IDENTITY, sv)
+	_fire_gpu_particles(slot["sparks"] as GPUParticles3D, pos + n * 0.28, y_basis, sv)
+	_fire_gpu_particles(slot["arcane_motes"] as GPUParticles3D, pos + n * 0.30, Basis.IDENTITY, sv)
+	_fire_gpu_particles(slot["dust"] as GPUParticles3D, pos + n * 0.16, y_basis, sv)
 
-	# D. Ring-buffered scorch decal
-	_place_scorch_decal(pos, n, r * 1.15)
+	# D. Ring-buffered scorch decal matched cleanly to surgical 3.8m breach
+	_place_scorch_decal(pos, n, r * 1.05)
 
-	# E. Seismic rotational camera shake
-	_trigger_distance_shake(pos, clampf(0.55 * scale_ratio, 0.35, 1.0), 0.72, maxf(r * 6.5, 42.0))
+	# E. Crisp tactical camera shake scaled for 3.8m radius
+	_trigger_distance_shake(pos, clampf(0.42 * scale_ratio, 0.26, 0.82), 0.52, maxf(r * 7.5, 34.0))
 
 
 # ---------------------------------------------------------------------------
@@ -1680,6 +1797,8 @@ func spawn_collapse_plume(center: Vector3, collapsed_count: int) -> void:
 func spawn_building_collapse_vfx(center: Vector3, intensity: float = 1.0) -> void:
 	if _collapse_pool.is_empty():
 		return
+	if _is_duplicate_event(_recent_collapses, center, 3.0, 0.18):
+		return
 	var s := clampf(intensity, 0.65, 2.0)
 	var sv := Vector3.ONE * s
 	var slot: Dictionary = _collapse_pool[_collapse_cursor]
@@ -1690,6 +1809,33 @@ func spawn_building_collapse_vfx(center: Vector3, intensity: float = 1.0) -> voi
 	_fire_gpu_particles(slot["rubble"] as GPUParticles3D, center + Vector3(0.0, 1.5, 0.0), Basis.IDENTITY, sv, _mat_chip_brick)
 	_place_scorch_decal(Vector3(center.x, 0.05, center.z), Vector3.UP, clampf(9.5 * s, 7.0, 18.0))
 	_trigger_distance_shake(center, clampf(0.68 * s, 0.45, 1.0), 1.45, 90.0)
+
+
+## Directional building collapse: sweeps massive rolling dust curtain & rubble ALONG collapse_dir!
+func spawn_directional_building_collapse_vfx(
+	center: Vector3,
+	collapse_dir: Vector3,
+	intensity: float = 1.0
+) -> void:
+	if _collapse_pool.is_empty():
+		return
+	if _is_duplicate_event(_recent_collapses, center, 3.0, 0.18):
+		return
+	var flat_dir := Vector3(collapse_dir.x, 0.0, collapse_dir.z)
+	var dir := flat_dir.normalized() if flat_dir.length_squared() > 0.001 else Vector3.FORWARD
+	var sweep_dir := (dir + Vector3(0.0, 0.18, 0.0)).normalized()
+	var s := clampf(intensity, 0.65, 2.0)
+	var sv := Vector3.ONE * s
+	var slot: Dictionary = _collapse_pool[_collapse_cursor]
+	_collapse_cursor = (_collapse_cursor + 1) % _collapse_pool.size()
+	var shifted := center + dir * (2.6 * s)
+	var ground_center := Vector3(shifted.x, maxf(0.45, center.y * 0.28), shifted.z)
+	_fire_gpu_particles(slot["storm"] as GPUParticles3D, shifted, Basis.IDENTITY, sv)
+	_fire_gpu_particles(slot["surge"] as GPUParticles3D, ground_center, Basis.IDENTITY, sv)
+	_fire_gpu_particles(slot["sweep"] as GPUParticles3D, ground_center, _basis_y_aligned(sweep_dir), sv)
+	_fire_gpu_particles(slot["rubble"] as GPUParticles3D, shifted + Vector3(0.0, 1.8, 0.0), _basis_y_aligned((dir + Vector3.UP * 0.5).normalized()), sv, _mat_chip_brick)
+	_place_scorch_decal(Vector3(center.x + dir.x * 3.5, 0.05, center.z + dir.z * 3.5), Vector3.UP, clampf(10.5 * s, 7.5, 19.0))
+	_trigger_distance_shake(center, clampf(0.72 * s, 0.48, 1.0), 1.55, 95.0)
 
 
 ## Ground crater upward asphalt/granite/dirt clod fountain + ejecta dust + crater scorch decal (ZERO allocations!)
@@ -1929,7 +2075,7 @@ func _place_bullet_decal(pos: Vector3, normal: Vector3, diameter: float = 0.24) 
 
 
 func _update_pooled_animations(delta: float) -> void:
-	# 1. Explosion domes & rings
+	# 1. Explosion domes, arcane shock rings & expanding rune sigils
 	for slot in _explosion_pool:
 		if not bool(slot["active"]):
 			continue
@@ -1939,22 +2085,35 @@ func _update_pooled_animations(delta: float) -> void:
 		var dome_mat := slot["dome_mat"] as StandardMaterial3D
 		var ring := slot["ring"] as Node3D
 		var ring_mat := slot["ring_mat"] as StandardMaterial3D
+		var rune := slot["rune"] as Node3D
+		var rune_mat := slot["rune_mat"] as StandardMaterial3D
 		if t >= 1.0:
 			slot["active"] = false
 			dome.visible = false
 			ring.visible = false
+			rune.visible = false
 		else:
-			var s_ease := 1.0 - pow(1.0 - t, 3.0)
-			var sc := lerpf(float(slot["dome_start_scale"]), float(slot["dome_end_scale"]), s_ease)
-			dome.scale = Vector3(sc, sc, sc * 0.85)
-			dome_mat.albedo_color.a = clampf(pow(1.0 - t, 1.8) * 0.28, 0.0, 0.30)
-			dome_mat.emission_energy_multiplier = 1.65 * pow(1.0 - t, 2.0)
+			var t_fast := clampf(t / 0.62, 0.0, 1.0)
+			if t_fast >= 1.0:
+				dome.visible = false
+			else:
+				var s_ease := 1.0 - pow(1.0 - t_fast, 3.0)
+				var sc := lerpf(float(slot["dome_start_scale"]), float(slot["dome_end_scale"]), s_ease)
+				dome.scale = Vector3(sc, sc, sc * 0.85)
+				dome_mat.albedo_color.a = clampf(pow(1.0 - t_fast, 1.8) * 0.26, 0.0, 0.28)
+				dome_mat.emission_energy_multiplier = 1.65 * pow(1.0 - t_fast, 2.0)
 
 			var r_ease := 1.0 - pow(1.0 - t, 2.6)
 			var r_sc := lerpf(float(slot["ring_start_scale"]), float(slot["ring_end_scale"]), r_ease)
-			ring.scale = Vector3(r_sc, 0.16 * (1.0 - t * 0.6), r_sc)
-			ring_mat.albedo_color.a = clampf(pow(1.0 - t, 1.8) * 0.24, 0.0, 0.30)
-			ring_mat.emission_energy_multiplier = 1.35 * pow(1.0 - t, 2.0)
+			ring.scale = Vector3(r_sc, 0.14 * (1.0 - t * 0.6), r_sc)
+			ring_mat.albedo_color.a = clampf(pow(1.0 - t, 1.7) * 0.28, 0.0, 0.30)
+			ring_mat.emission_energy_multiplier = 1.85 * pow(1.0 - t, 1.8)
+
+			var rune_sc := lerpf(0.35, float(slot.get("rune_end_scale", 4.0)), 1.0 - pow(1.0 - t, 2.4))
+			rune.scale = Vector3.ONE * rune_sc
+			rune.rotate_object_local(Vector3.BACK, delta * 2.8)
+			rune_mat.albedo_color.a = clampf(pow(1.0 - t, 1.4) * 0.68, 0.0, 0.72)
+			rune_mat.emission_energy_multiplier = 2.6 * pow(1.0 - t, 1.6)
 
 	# 2. Dynamic OmniLight3Ds
 	for slot in _light_pool:
@@ -2101,6 +2260,40 @@ func _make_soft_billboard_material(tex: Texture2D, additive: bool = false, unsha
 	return mat
 
 
+func _build_arcane_ring_texture(size: int) -> ImageTexture:
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var half := float(size) * 0.5
+	for y in range(size):
+		for x in range(size):
+			var dx := (float(x) - half + 0.5) / half
+			var dy := (float(y) - half + 0.5) / half
+			var r := sqrt(dx * dx + dy * dy)
+			if r >= 0.96:
+				img.set_pixel(x, y, Color(0.0, 0.0, 0.0, 0.0))
+				continue
+			var ang := atan2(dy, dx)
+			var ring_outer := exp(-pow((r - 0.82) / 0.036, 2.0))
+			var ring_inner := exp(-pow((r - 0.58) / 0.028, 2.0))
+			# Inscribed geometric octagram (two rotated diamonds)
+			var d1 := absf(dx) + absf(dy)
+			var rx := (dx - dy) * 0.70710678
+			var ry := (dx + dy) * 0.70710678
+			var d2 := absf(rx) + absf(ry)
+			var geom := maxf(exp(-pow((d1 - 0.80) / 0.032, 2.0)), exp(-pow((d2 - 0.80) / 0.032, 2.0)))
+			# Subtle radial rune ticks between rings
+			var ticks := 0.0
+			if r > 0.60 and r < 0.80:
+				ticks = pow(maxf(0.0, cos(ang * 12.0)), 14.0) * 0.75
+			var intensity := clampf(ring_outer * 1.0 + ring_inner * 0.78 + geom * 0.68 + ticks, 0.0, 1.0)
+			var guard := clampf(1.0 - smoothstep(0.86, 0.96, r), 0.0, 1.0)
+			var a := clampf(intensity * guard, 0.0, 1.0)
+			# Golden inner core -> arcane cyan outer ring -> violet geometric highlights
+			var c_col := Color(0.32, 0.90, 1.0).lerp(Color(1.0, 0.78, 0.28), clampf(ring_inner + geom * 0.5, 0.0, 1.0))
+			c_col = c_col.lerp(Color(0.72, 0.50, 1.0), ticks * 0.6)
+			img.set_pixel(x, y, Color(c_col.r, c_col.g, c_col.b, a))
+	return ImageTexture.create_from_image(img)
+
+
 func _build_scorch_texture(size: int) -> ImageTexture:
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var half := float(size) * 0.5
@@ -2181,6 +2374,8 @@ func _prune_dedup_caches() -> void:
 	var now := Time.get_ticks_msec() * 0.001
 	while not _recent_explosions.is_empty() and now - float(_recent_explosions[0]["t"]) > 0.35:
 		_recent_explosions.pop_front()
+	while not _recent_collapses.is_empty() and now - float(_recent_collapses[0]["t"]) > 0.45:
+		_recent_collapses.pop_front()
 	while not _recent_impacts.is_empty() and now - float(_recent_impacts[0]["t"]) > 0.25:
 		_recent_impacts.pop_front()
 

@@ -1,0 +1,16 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg" id="1_837ku"]
+[ext_resource type="Texture2D" path="res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg" id="2_ecyxg"]
+
+[resource]
+resource_name = "ustc_grass_ground"
+albedo_color = Color(0.56, 0.7, 0.42, 1)
+albedo_texture = ExtResource("1_837ku")
+roughness = 0.93
+normal_enabled = true
+normal_scale = 0.95
+normal_texture = ExtResource("2_ecyxg")
+uv1_scale = Vector3(0.18, 0.18, 0.18)
+uv1_triplanar = true
+uv1_world_triplanar = true

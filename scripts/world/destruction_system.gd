@@ -39,6 +39,7 @@ var _body_to_panel: Dictionary = {}        # int(instance_id) -> int(panel_idx)
 var _props: Dictionary = {}               # int(body_instance_id) -> Dictionary
 var _wings: Dictionary = {}               # String(wing_id) -> Dictionary
 var _panel_to_wing: Dictionary = {}       # int(panel_idx) -> Dictionary {wing_id, is_ground_support, floor_index}
+var _panel_to_column: Dictionary = {}     # int(panel_idx) -> Dictionary {wing_id, col_id, world_pos, floor, is_ground, severed}
 var _prop_to_wing: Dictionary = {}        # int(body_iid) -> Dictionary {wing_id, is_ground_support, support_weight, floor_index}
 var _pending_wing_cascades: Array[Dictionary] = []
 var _collapsed_wing_count: int = 0
@@ -525,6 +526,7 @@ func register_wall_panel(
 		"surface_tag": _get_material_surface_tag(material_key),
 		"max_hp": max_hp,
 		"is_glass": is_glass,
+		"is_column": false,
 		"is_horizontal_slab": is_horizontal_slab,
 		"is_solid_intact": (active_count == cols * rows),
 		"anchored_bottom": anchored_bottom,
@@ -889,33 +891,126 @@ func register_destructible_prop(
 
 
 # ---------------------------------------------------------------------------
-# Multi-Story Structural Wing / Bay Collapse Registry
-# Tracks ground-floor load-bearing support per wing; losing >= 45% triggers a
-# dramatic top-to-bottom floor cascade + massive slab rubble + walkable ruins!
+# Multi-Story Structural Wing / Bay Directional Physics Collapse Registry
+# Tracks exact (x, z) ground-floor structural columns & load-bearing walls per wing.
+# Severing >= 55% of ground columns (or crossing support threshold) computes the true
+# physical topple direction (intact centroid -> destroyed centroid), launches heavy
+# rolling/tipping upper-story slabs along collapse_dir, shifts the walkable rubble
+# ruins toward collapse_dir, and emits building_collapsed + building_collapsed_directional!
 # ---------------------------------------------------------------------------
 func register_structural_wing(
 	wing_id: String,
 	building_id: String,
 	center: Vector3,
 	footprint: Vector3,
-	collapse_threshold: float = 0.45
+	collapse_threshold: float = 0.52,
+	outward_dir: Vector3 = Vector3.ZERO
 ) -> void:
 	if wing_id == "":
 		return
+	var out_xz := Vector3(outward_dir.x, 0.0, outward_dir.z)
+	if out_xz.length_squared() > 0.001:
+		out_xz = out_xz.normalized()
 	_wings[wing_id] = {
 		"id": wing_id,
 		"building_id": building_id,
 		"center": center,
 		"footprint": footprint,
 		"threshold": clampf(collapse_threshold, 0.25, 0.85),
+		"outward_dir": out_xz,
+		"collapse_dir": Vector3.ZERO,
 		"collapsed": false,
 		"total_support": 0,
 		"destroyed_support": 0,
+		"destroyed_support_pos_sum": Vector3.ZERO,
+		"destroyed_support_pos_cnt": 0,
+		"last_hit_pos": center,
+		"ground_columns_total": 0,
+		"ground_columns_severed": 0,
+		"columns": [] as Array[Dictionary],     # {col_id, panel_id, world_pos, floor, is_ground, severed}
 		"panels": [] as Array[Dictionary],      # {panel_id, floor, is_ground}
 		"props": [] as Array[Dictionary],       # {body_iid, floor, is_ground, weight}
 		"static_nodes": [] as Array[Dictionary],# {visual, collider, orig_layer, floor}
 		"rubble_mound": null,
 	}
+
+
+## Registers a fine-grained destructible structural concrete/marble column (0.42m vertical blocks).
+## Cutting horizontally across the column severs it, drops the upper overhang, and feeds exact (x, z)
+## load-bearing coordinates into directional wing collapse toppling!
+func register_structural_column(
+	wing_id: String,
+	building_id: String,
+	col_id: String,
+	base_pos: Vector3,
+	width: float,
+	height: float,
+	depth: float,
+	material_key: String = "concrete",
+	floor_index: int = 0,
+	is_ground_support: bool = false,
+	yaw_rad: float = 0.0
+) -> int:
+	var w_clamped: float = maxf(width, 0.34)
+	var d_clamped: float = maxf(depth, 0.34)
+	var h_clamped: float = maxf(height, 0.42)
+	var col_center := base_pos + Vector3(0.0, h_clamped * 0.5, 0.0)
+	var blk_w: float = clampf(w_clamped * 0.52, 0.32, 0.44)
+	var pid: int = register_wall_box(
+		building_id,
+		col_center,
+		Vector3(w_clamped, h_clamped, d_clamped),
+		material_key,
+		yaw_rad,
+		blk_w,
+		0.42,
+		true,
+		false
+	)
+	if pid < 0:
+		return -1
+
+	var panel: Dictionary = _panels[pid]
+	panel["is_column"] = true
+	# Tuned concrete column block HP (58 HP): resists stray pistol taps, severs cleanly on a direct 3.8m Magic Blast!
+	var col_hp: float = 58.0
+	panel["max_hp"] = col_hp
+	var cell_hp: PackedFloat32Array = panel["cell_hp"]
+	for i in range(cell_hp.size()):
+		cell_hp[i] = col_hp
+
+	var col_info: Dictionary = {
+		"col_id": col_id,
+		"wing_id": wing_id,
+		"panel_id": pid,
+		"world_pos": Vector3(base_pos.x, base_pos.y + h_clamped * 0.5, base_pos.z),
+		"floor": floor_index,
+		"is_ground": is_ground_support,
+		"severed": false,
+	}
+	_panel_to_column[pid] = col_info
+
+	if wing_id != "" and _wings.has(wing_id):
+		var wing: Dictionary = _wings[wing_id]
+		(wing["columns"] as Array).append(col_info)
+		# Register on wing panels (is_ground=false so column counts via sever logic, not per-brick noise)
+		register_wing_panel(wing_id, pid, false, floor_index)
+		if is_ground_support:
+			wing["ground_columns_total"] = int(wing["ground_columns_total"]) + 1
+			wing["total_support"] = int(wing["total_support"]) + 120
+	return pid
+
+
+## Helper to set a panel's custom cell HP (e.g. horizontal floor trim belts = 50 HP so blasts breach cleanly!)
+func set_panel_block_hp(panel_id: int, hp: float) -> void:
+	if panel_id < 0 or panel_id >= _panels.size():
+		return
+	var panel: Dictionary = _panels[panel_id]
+	var clamped_hp: float = maxf(8.0, hp)
+	panel["max_hp"] = clamped_hp
+	var cell_hp: PackedFloat32Array = panel["cell_hp"]
+	for i in range(cell_hp.size()):
+		cell_hp[i] = clamped_hp
 
 
 func register_wing_panel(
@@ -993,7 +1088,14 @@ func register_wing_static_node(
 	})
 
 
-func _record_wing_support_loss(wing_id: String, lost_weight: int, attacker_id: String, attacker_name: String, attacker_node: Variant) -> void:
+func _record_wing_support_loss(
+	wing_id: String,
+	lost_weight: int,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Variant,
+	hit_world_pos: Vector3 = Vector3.ZERO
+) -> void:
 	if wing_id == "" or lost_weight <= 0 or not _wings.has(wing_id):
 		return
 	var wing: Dictionary = _wings[wing_id]
@@ -1004,12 +1106,125 @@ func _record_wing_support_loss(wing_id: String, lost_weight: int, attacker_id: S
 		return
 	var destroyed_sup: int = int(wing["destroyed_support"]) + lost_weight
 	wing["destroyed_support"] = destroyed_sup
+	if hit_world_pos != Vector3.ZERO:
+		wing["destroyed_support_pos_sum"] = (wing["destroyed_support_pos_sum"] as Vector3) + hit_world_pos * float(lost_weight)
+		wing["destroyed_support_pos_cnt"] = int(wing["destroyed_support_pos_cnt"]) + lost_weight
+		wing["last_hit_pos"] = hit_world_pos
 	var lost_ratio: float = float(destroyed_sup) / float(total_sup)
-	if lost_ratio >= float(wing["threshold"]):
+	var col_tot: int = int(wing["ground_columns_total"])
+	var col_sev: int = int(wing["ground_columns_severed"])
+	var col_ratio: float = (float(col_sev) / float(col_tot)) if col_tot > 0 else 0.0
+	if (col_tot > 0 and col_sev >= 2 and col_ratio >= 0.495) or lost_ratio >= float(wing["threshold"]):
 		_collapse_structural_wing(wing_id, attacker_id, attacker_name, _obj_id(attacker_node))
 
 
-func _collapse_structural_wing(wing_id: String, attacker_id: String, attacker_name: String, attacker_obj_id: int) -> void:
+func _check_column_severed(
+	panel: Dictionary,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Variant
+) -> void:
+	var pid: int = int(panel["id"])
+	if not _panel_to_column.has(pid):
+		return
+	var col_info: Dictionary = _panel_to_column[pid]
+	if bool(col_info["severed"]):
+		return
+
+	var cols: int = int(panel["cols"])
+	var rows: int = int(panel["rows"])
+	var grid_to_cell: PackedInt32Array = panel["grid_to_cell"]
+	var cell_alive: PackedByteArray = panel["cell_alive"]
+	var alive_cnt: int = int(panel["alive_count"])
+	var tot_cnt: int = maxi(1, int(panel["total_count"]))
+
+	# Column is severed if ANY horizontal slice (row) is completely cut through, OR >= 55% of column mass is gone!
+	var severed: bool = (float(alive_cnt) / float(tot_cnt)) <= 0.45
+	if not severed:
+		for r in range(rows):
+			var row_has_alive: bool = false
+			for c in range(cols):
+				var ci: int = grid_to_cell[r * cols + c]
+				if ci >= 0 and cell_alive[ci] == 1:
+					row_has_alive = true
+					break
+			if not row_has_alive:
+				severed = true
+				break
+
+	if not severed:
+		return
+
+	col_info["severed"] = true
+	var wid: String = str(col_info["wing_id"])
+	if wid == "" or not _wings.has(wid):
+		return
+	var wing: Dictionary = _wings[wid]
+	if bool(wing["collapsed"]):
+		return
+	if bool(col_info["is_ground"]):
+		wing["ground_columns_severed"] = int(wing["ground_columns_severed"]) + 1
+		var col_pos: Vector3 = col_info["world_pos"] as Vector3
+		_record_wing_support_loss(wid, 120, attacker_id, attacker_name, attacker_node, col_pos)
+
+
+func _compute_wing_collapse_dir(wing: Dictionary) -> Vector3:
+	var center: Vector3 = wing["center"]
+	var center_xz := Vector3(center.x, 0.0, center.z)
+	var destroyed_sum := Vector3.ZERO
+	var destroyed_cnt: int = 0
+	var intact_sum := Vector3.ZERO
+	var intact_cnt: int = 0
+
+	for col_info in (wing["columns"] as Array):
+		if not bool(col_info["is_ground"]):
+			continue
+		var cp: Vector3 = col_info["world_pos"] as Vector3
+		var cp_xz := Vector3(cp.x, 0.0, cp.z)
+		if bool(col_info["severed"]):
+			destroyed_sum += cp_xz
+			destroyed_cnt += 1
+		else:
+			intact_sum += cp_xz
+			intact_cnt += 1
+
+	# 1. Exact column physics fulcrum: vector from intact-column centroid -> destroyed-column centroid!
+	if destroyed_cnt > 0 and intact_cnt > 0:
+		var c_intact: Vector3 = intact_sum / float(intact_cnt)
+		var c_destroyed: Vector3 = destroyed_sum / float(destroyed_cnt)
+		var diff: Vector3 = c_destroyed - c_intact
+		diff.y = 0.0
+		if diff.length() > 0.25:
+			return diff.normalized()
+
+	# 2. If all columns gone symmetrically, check destroyed-support centroid vs wing center!
+	var sup_cnt: int = int(wing.get("destroyed_support_pos_cnt", 0))
+	if sup_cnt > 0:
+		var sup_avg: Vector3 = (wing["destroyed_support_pos_sum"] as Vector3) / float(sup_cnt)
+		var diff2 := Vector3(sup_avg.x - center_xz.x, 0.0, sup_avg.z - center_xz.z)
+		if diff2.length() > 0.35:
+			return diff2.normalized()
+
+	# 3. Last hit offset from wing center
+	var last_p: Vector3 = wing.get("last_hit_pos", center) as Vector3
+	var diff3 := Vector3(last_p.x - center_xz.x, 0.0, last_p.z - center_xz.z)
+	if diff3.length() > 0.35:
+		return diff3.normalized()
+
+	# 4. Wing natural outward facing normal (away from building core toward open plaza)
+	var out_d: Vector3 = wing.get("outward_dir", Vector3.ZERO) as Vector3
+	if out_d.length_squared() > 0.01:
+		return Vector3(out_d.x, 0.0, out_d.z).normalized()
+	return Vector3(0.0, 0.0, 1.0)
+
+
+func _collapse_structural_wing(
+	wing_id: String,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_obj_id: int,
+	override_dir: Vector3 = Vector3.ZERO
+) -> void:
 	if not _wings.has(wing_id):
 		return
 	var wing: Dictionary = _wings[wing_id]
@@ -1018,26 +1233,33 @@ func _collapse_structural_wing(wing_id: String, attacker_id: String, attacker_na
 	wing["collapsed"] = true
 	_collapsed_wing_count += 1
 
+	var collapse_dir := Vector3(override_dir.x, 0.0, override_dir.z)
+	if collapse_dir.length_squared() > 0.01:
+		collapse_dir = collapse_dir.normalized()
+	else:
+		collapse_dir = _compute_wing_collapse_dir(wing)
+	wing["collapse_dir"] = collapse_dir
+
 	var building_id: String = str(wing["building_id"])
 	var center: Vector3 = wing["center"]
 	var fp: Vector3 = wing["footprint"]
 	var intensity: float = clampf((fp.x * fp.z * fp.y) / 3600.0, 0.75, 1.85)
 
-	# Determine highest floor index present in this wing for top-to-bottom demolition cascade!
+	# Determine highest floor index present in this wing for staggered directional collapse cascade!
 	var max_floor: int = 0
 	for pinfo in (wing["panels"] as Array):
 		max_floor = maxi(max_floor, int(pinfo["floor"]))
 	for sinfo in (wing["static_nodes"] as Array):
 		max_floor = maxi(max_floor, int(sinfo["floor"]))
 
-	# Queue staggered top-to-bottom floor cascade (0.09-0.12s per floor) + walkable rubble mound reveal!
+	# Queue directional cascade (lower floors buckle -> upper stories lean, tip, and roll toward collapse_dir!)
 	var step_idx: int = 0
-	for fl in range(max_floor, -1, -1):
+	for fl in range(0, max_floor + 1):
 		_pending_wing_cascades.append({
 			"kind": "floor",
 			"wing_id": wing_id,
 			"floor": fl,
-			"delay": float(step_idx) * 0.105,
+			"delay": float(step_idx) * 0.095,
 			"attacker_id": attacker_id,
 			"attacker_name": attacker_name,
 			"attacker_obj_id": attacker_obj_id,
@@ -1048,7 +1270,7 @@ func _collapse_structural_wing(wing_id: String, attacker_id: String, attacker_na
 		"kind": "rubble_mound",
 		"wing_id": wing_id,
 		"floor": 0,
-		"delay": 0.26,
+		"delay": 0.28,
 		"attacker_id": attacker_id,
 		"attacker_name": attacker_name,
 		"attacker_obj_id": attacker_obj_id,
@@ -1056,9 +1278,11 @@ func _collapse_structural_wing(wing_id: String, attacker_id: String, attacker_na
 
 	var ge := _events()
 	if ge != null:
+		if ge.has_signal("building_collapsed_directional"):
+			ge.building_collapsed_directional.emit(building_id, wing_id, center, collapse_dir, intensity)
 		if ge.has_signal("building_collapsed"):
 			ge.building_collapsed.emit(building_id, wing_id, center, intensity)
-		ge.structural_collapse_triggered.emit(building_id, maxi(40, int(wing["total_support"])), center)
+		ge.structural_collapse_triggered.emit(building_id, maxi(40, int(wing["total_support"])), center + collapse_dir * 3.0)
 		ge.sfx_requested.emit("building_collapse", center, 3.0, _rng.randf_range(0.92, 1.04))
 
 
@@ -1088,8 +1312,18 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 	var center: Vector3 = wing["center"]
 	var fp: Vector3 = wing["footprint"]
 	var floor_y: float = 0.8 + float(floor_idx) * 3.9
+	var collapse_dir: Vector3 = wing.get("collapse_dir", Vector3(0.0, 0.0, 1.0)) as Vector3
+	if collapse_dir.length_squared() < 0.01:
+		collapse_dir = Vector3(0.0, 0.0, 1.0)
+	else:
+		collapse_dir = Vector3(collapse_dir.x, 0.0, collapse_dir.z).normalized()
+	# Exact right-hand-rule forward tipping axis: UP x collapse_dir pitches top (+Y) directly toward +collapse_dir!
+	var roll_axis: Vector3 = Vector3.UP.cross(collapse_dir)
+	roll_axis = roll_axis.normalized() if roll_axis.length_squared() > 0.001 else Vector3.RIGHT
+	var floor_ratio: float = clampf(float(floor_idx + 1) / 4.0, 0.25, 1.25)
+	var tip_speed: float = lerpf(4.2, 8.6, floor_ratio)
 
-	# 1. Shatter all remaining fine blocks in panels on this floor of the wing (bounded debris burst!)
+	# 1. Shatter all remaining fine blocks in panels on this floor, sweeping bricks toward collapse_dir!
 	var fine_budget: int = 4
 	for pinfo in (wing["panels"] as Array):
 		if int(pinfo["floor"]) != floor_idx:
@@ -1109,8 +1343,12 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 				var do_chunk: bool = (fine_budget > 0) and (seen % stride == 0)
 				if do_chunk:
 					fine_budget -= 1
-				var v := Vector3(_rng.randf_range(-4.5, 4.5), _rng.randf_range(-3.5, 1.5), _rng.randf_range(-4.5, 4.5))
-				_destroy_panel_cell(panel, ci, v, attacker_id, attacker_name, att_node, do_chunk, _rng.randf_range(0.75, 1.35), false)
+				var v := collapse_dir * (tip_speed * _rng.randf_range(0.65, 1.15)) + Vector3(
+					_rng.randf_range(-1.8, 1.8),
+					_rng.randf_range(-2.6, 0.8),
+					_rng.randf_range(-1.8, 1.8)
+				)
+				_destroy_panel_cell(panel, ci, v, attacker_id, attacker_name, att_node, do_chunk, _rng.randf_range(0.85, 1.45), false)
 				seen += 1
 		_check_attached_props_support(panel, attacker_id, attacker_name, att_node)
 
@@ -1124,7 +1362,7 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 			if bool(prop["alive"]):
 				var b := _safe_staticbody(prop.get("body", null))
 				var bp: Vector3 = b.global_position if b != null else Vector3(center.x, floor_y, center.z)
-				_damage_prop(prop, float(prop["hp"]) + 10.0, bp, Vector3(0.0, -1.0, 0.0), attacker_id, attacker_name, att_node, 0, false)
+				_damage_prop(prop, float(prop["hp"]) + 10.0, bp, (collapse_dir + Vector3(0.0, -0.5, 0.0)).normalized(), attacker_id, attacker_name, att_node, 0, false)
 
 	# 3. Collapse all static floor slabs, ceilings, pilasters, and parapets registered on this floor!
 	for sinfo in (wing["static_nodes"] as Array):
@@ -1137,16 +1375,26 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 		if col != null:
 			col.collision_layer = 0
 
-	# 4. Spawn 2-3 MASSIVE falling fractured roof/floor concrete slab chunks (350-550 kg crush-capable!)
-	var slab_chunks: int = 3 if floor_idx >= 2 else 2
+	# 4. Launch 3-4 MASSIVE directional toppling concrete/brick upper-story slab assemblies (380-650 kg)!
+	#    Higher floors carry greater forward lateral velocity + rolling topple torque around roll_axis!
+	var slab_chunks: int = 4 if floor_idx >= 2 else 3
 	for k in range(slab_chunks):
-		var ox: float = _rng.randf_range(-fp.x * 0.36, fp.x * 0.36)
-		var oz: float = _rng.randf_range(-fp.z * 0.36, fp.z * 0.36)
-		var spos := Vector3(center.x + ox, clampf(floor_y + _rng.randf_range(0.4, 1.8), 2.2, fp.y + 1.5), center.z + oz)
-		var ssz := Vector3(_rng.randf_range(1.05, 1.55), _rng.randf_range(0.36, 0.58), _rng.randf_range(0.95, 1.45))
-		var mass_kg: float = _rng.randf_range(350.0, 550.0)
-		var vel := Vector3(ox * 0.25 + _rng.randf_range(-2.0, 2.0), _rng.randf_range(-4.5, -1.2), oz * 0.25 + _rng.randf_range(-2.0, 2.0))
-		var ang := Vector3(_rng.randf_range(-2.5, 2.5), _rng.randf_range(-2.5, 2.5), _rng.randf_range(-2.5, 2.5))
+		var ox: float = _rng.randf_range(-fp.x * 0.34, fp.x * 0.34)
+		var oz: float = _rng.randf_range(-fp.z * 0.34, fp.z * 0.34)
+		var forward_bias: float = floor_ratio * _rng.randf_range(0.6, 2.2)
+		var spos := Vector3(center.x + ox, clampf(floor_y + _rng.randf_range(0.4, 1.8), 2.2, fp.y + 1.5), center.z + oz) + collapse_dir * forward_bias
+		var ssz := Vector3(_rng.randf_range(1.35, 2.15), _rng.randf_range(0.38, 0.65), _rng.randf_range(1.15, 1.85))
+		var mass_kg: float = _rng.randf_range(380.0, 650.0)
+		var vel := collapse_dir * (tip_speed * _rng.randf_range(0.85, 1.25)) + Vector3(
+			_rng.randf_range(-1.4, 1.4),
+			_rng.randf_range(-3.6, -0.8) - floor_ratio * 1.4,
+			_rng.randf_range(-1.4, 1.4)
+		)
+		var ang := roll_axis * _rng.randf_range(1.4, 2.8) + Vector3(
+			_rng.randf_range(-0.6, 0.6),
+			_rng.randf_range(-0.5, 0.5),
+			_rng.randf_range(-0.6, 0.6)
+		)
 		var mat_k: String = "concrete" if (k % 2 == 0) else "red_brick"
 		spawn_debris_chunk(spos, ssz, mat_k, mass_kg, vel, ang, attacker_id, attacker_name, att_node)
 
@@ -1158,6 +1406,16 @@ func _reveal_wing_rubble_mound(wing: Dictionary) -> void:
 		mound = _build_wing_rubble_mound(wing)
 		wing["rubble_mound"] = mound
 	if mound != null:
+		var center: Vector3 = wing["center"]
+		var collapse_dir: Vector3 = wing.get("collapse_dir", Vector3.ZERO) as Vector3
+		var shift := Vector3(collapse_dir.x, 0.0, collapse_dir.z)
+		if shift.length_squared() > 0.01:
+			shift = shift.normalized()
+			mound.position = Vector3(center.x, 0.0, center.z) + shift * 3.5
+			mound.rotation.y = atan2(shift.x, shift.z)
+		else:
+			mound.position = Vector3(center.x, 0.0, center.z)
+			mound.rotation.y = 0.0
 		mound.visible = true
 		var raw_body: Variant = mound.get_meta("rubble_collider", null)
 		var sb := _safe_staticbody(raw_body)
@@ -1257,12 +1515,33 @@ func get_wing_integrity(wing_id: String) -> float:
 	return clampf(1.0 - float(int(wing["destroyed_support"])) / float(tot), 0.0, 1.0)
 
 
-func force_collapse_wing_for_qa(wing_id: String, attacker_id: String = "qa", attacker_name: String = "QA") -> bool:
+func get_wing_collapse_dir(wing_id: String) -> Vector3:
+	if not _wings.has(wing_id):
+		return Vector3.ZERO
+	return _wings[wing_id].get("collapse_dir", Vector3.ZERO) as Vector3
+
+
+func get_wing_column_stats(wing_id: String) -> Dictionary:
+	if not _wings.has(wing_id):
+		return {"total": 0, "severed": 0}
+	var wing: Dictionary = _wings[wing_id]
+	return {
+		"total": int(wing.get("ground_columns_total", 0)),
+		"severed": int(wing.get("ground_columns_severed", 0)),
+	}
+
+
+func force_collapse_wing_for_qa(
+	wing_id: String,
+	attacker_id: String = "qa",
+	attacker_name: String = "QA",
+	override_dir: Vector3 = Vector3.ZERO
+) -> bool:
 	if not _wings.has(wing_id):
 		return false
 	if bool(_wings[wing_id]["collapsed"]):
 		return true
-	_collapse_structural_wing(wing_id, attacker_id, attacker_name, 0)
+	_collapse_structural_wing(wing_id, attacker_id, attacker_name, 0, override_dir)
 	return true
 
 
@@ -1394,18 +1673,19 @@ func apply_explosion(
 			if dist_sq > blast_radius_sq:
 				continue
 			var dist: float = sqrt(dist_sq)
-			# Organic jagged crater boundary (slight deterministic noise per cell!)
-			var jagged_mult: float = 0.84 + 0.32 * absf(sin(cpos.x * 3.7 + cpos.y * 5.3 + cpos.z * 4.1))
+			# Surgical organic jagged crater boundary (tuned so a 3.8m / 135 dmg Magic Blast breaks ~45-95 bricks
+			# and severs 1-2 columns cleanly while leaving darkened cracked rim bricks instead of wiping 3 floors!)
+			var jagged_mult: float = 0.82 + 0.26 * absf(sin(cpos.x * 3.7 + cpos.y * 5.3 + cpos.z * 4.1))
 			var eff_radius: float = radius * jagged_mult
 			if dist > eff_radius:
 				continue
 
 			var falloff: float = clampf(1.0 - (dist / eff_radius), 0.0, 1.0)
-			var cell_dmg: float = max_damage * (0.25 + 0.75 * falloff * falloff)
+			var cell_dmg: float = max_damage * pow(falloff, 1.75)
 			cell_hp[i] -= cell_dmg
 			if cell_hp[i] <= 0.0:
 				panel_destroyed_cells.append(i)
-			else:
+			elif cell_dmg >= 4.0:
 				_mark_cell_cracked_visual(panel, i)
 
 		if not panel_destroyed_cells.is_empty():
@@ -1806,13 +2086,16 @@ func _destroy_panel_cell(
 		var ang := Vector3(_rng.randf_range(-6.5, 6.5), _rng.randf_range(-6.5, 6.5), _rng.randf_range(-6.5, 6.5))
 		spawn_debris_chunk(wpos, size, mat_key, mass, launch_vel, ang, attacker_id, attacker_name, attacker_node)
 
-	# Track ground-floor structural wing support loss -> triggers catastrophic multi-story wing collapse!
+	# Track structural column severing & ground-floor wing support loss -> directional building collapse!
 	if track_wing_support and not bool(panel["is_glass"]):
 		var pid: int = int(panel["id"])
-		if _panel_to_wing.has(pid):
+		var cell_wpos: Vector3 = (panel["cell_world_pos"] as Array[Vector3])[cell_idx]
+		if bool(panel.get("is_column", false)):
+			_check_column_severed(panel, attacker_id, attacker_name, attacker_node)
+		elif _panel_to_wing.has(pid):
 			var winfo: Dictionary = _panel_to_wing[pid]
 			if bool(winfo["is_ground"]):
-				_record_wing_support_loss(str(winfo["wing_id"]), 1, attacker_id, attacker_name, attacker_node)
+				_record_wing_support_loss(str(winfo["wing_id"]), 1, attacker_id, attacker_name, attacker_node, cell_wpos)
 
 
 ## Weighted Structural Support BFS: detects unsupported overhanging arches, upper columns, or floor spans!
@@ -2049,7 +2332,7 @@ func _damage_prop(
 		if track_wing_support and body_iid > 0 and _prop_to_wing.has(body_iid):
 			var pw: Dictionary = _prop_to_wing[body_iid]
 			if bool(pw["is_ground"]):
-				_record_wing_support_loss(str(pw["wing_id"]), int(pw["weight"]), attacker_id, attacker_name, safe_att)
+				_record_wing_support_loss(str(pw["wing_id"]), int(pw["weight"]), attacker_id, attacker_name, safe_att, base_pos)
 		return {"hit": true, "destroyed": 1, "surface": surface_tag}
 
 	return {"hit": true, "destroyed": 0, "surface": surface_tag}
@@ -2078,7 +2361,7 @@ func spawn_debris_chunk(
 	rb.name = "DebrisChunk"
 	rb.collision_layer = GameConfigScript.LAYER_DEBRIS
 	rb.collision_mask = GameConfigScript.LAYER_WORLD | GameConfigScript.LAYER_DESTRUCTIBLE | GameConfigScript.LAYER_DEBRIS | GameConfigScript.LAYER_PLAYER | GameConfigScript.LAYER_BOT
-	rb.mass = clampf(mass, 4.0, 550.0)
+	rb.mass = clampf(mass, 4.0, 650.0)
 	rb.gravity_scale = 1.0
 	rb.linear_damp = 0.10
 	rb.angular_damp = 0.18
@@ -2087,9 +2370,9 @@ func spawn_debris_chunk(
 	rb.can_sleep = true
 
 	var scale_vec := Vector3(
-		clampf(size.x, 0.18, 1.85),
+		clampf(size.x, 0.18, 2.25),
 		clampf(size.y, 0.16, 1.55),
-		clampf(size.z, 0.14, 1.65)
+		clampf(size.z, 0.14, 1.95)
 	)
 
 	var mi := MeshInstance3D.new()
@@ -2322,11 +2605,18 @@ func reset() -> void:
 	_collider_flush_queued = false
 	_victim_crush_times.clear()
 
-	# Restore all collapsed structural wings, static slabs/pilasters, and hide rubble mounds
+	# Restore all collapsed structural wings, columns, static slabs/pilasters, and hide rubble mounds
 	for wid in _wings.keys():
 		var wing: Dictionary = _wings[wid]
 		wing["collapsed"] = false
+		wing["collapse_dir"] = Vector3.ZERO
 		wing["destroyed_support"] = 0
+		wing["destroyed_support_pos_sum"] = Vector3.ZERO
+		wing["destroyed_support_pos_cnt"] = 0
+		wing["last_hit_pos"] = wing["center"]
+		wing["ground_columns_severed"] = 0
+		for col_info in (wing["columns"] as Array):
+			col_info["severed"] = false
 		for sinfo in (wing["static_nodes"] as Array):
 			var vis := _safe_node3d(sinfo.get("visual", null))
 			if vis != null:

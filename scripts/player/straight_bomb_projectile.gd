@@ -1,30 +1,35 @@
 class_name StraightBombProjectile
 extends Node3D
-## Zero-drop straight-line Demolition Bomb warhead shared by Player (Q Skill) and AI Bots.
-## Uses swept PhysicsRayQueryParameters3D every physics tick so it never tunnels through thin masonry.
-## Hardened for 60s+ intense combat stability: shared cached GPU materials/meshes, strict concurrent
-## cap (MAX_CONCURRENT_BOMBS = 10), zero SceneTreeTimer closures, and full is_instance_valid guards.
+## Zero-drop straight-line Arcane Energy Orb shared by Player (Q Magic Skill) and AI Bots.
+## Pure straight-line flight (40 m/s, gravity = 0.0) with swept anti-tunneling raycast collision.
+## Visuals: Glowing quantum-cyan / golden-amber swirling plasma core, dual counter-rotating
+## translucent arcane rune rings, and shimmering magic spark trail — ZERO metal bomb or bazooka!
+## Hardened for 60s+ Release stability: shared cached GPU materials/meshes, MAX_CONCURRENT_BOMBS = 10,
+## zero SceneTreeTimer closures, and full Release-safe is_instance_valid-before-is guards.
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const MAX_CONCURRENT_BOMBS: int = 10
 
-# Shared cached visual resources (eliminates Vulkan shader/material/mesh churn during 7-bot combat!)
+# Shared cached arcane visual resources (zero per-cast shader/material/mesh churn!)
 static var _active_bombs: Array = []
-static var _shared_cone_mesh: CylinderMesh = null
-static var _shared_cone_mat: StandardMaterial3D = null
-static var _shared_fallback_mesh: CylinderMesh = null
-static var _shared_fallback_mat: StandardMaterial3D = null
+static var _shared_core_mesh: SphereMesh = null
+static var _shared_core_mat: ShaderMaterial = null
+static var _shared_halo_mesh: SphereMesh = null
+static var _shared_halo_mat: StandardMaterial3D = null
+static var _shared_rune_quad: QuadMesh = null
+static var _shared_rune_mat_outer: ShaderMaterial = null
+static var _shared_rune_mat_inner: ShaderMaterial = null
 static var _shared_trail_pmat: ParticleProcessMaterial = null
 static var _shared_spark_mesh: SphereMesh = null
 
-var speed: float = float(_GameConfig.BOMB_SKILL.get("speed", 38.0))
-var gravity: float = float(_GameConfig.BOMB_SKILL.get("gravity", 0.0)) # Strictly 0.0 = straight line!
+var speed: float = 40.0
+var gravity: float = 0.0 # Strictly 0.0 = straight-line arcane energy orb!
 var max_lifetime: float = 3.0
-var blast_radius: float = float(_GameConfig.BOMB_SKILL.get("blast_radius", 7.2))
-var structural_damage: float = float(_GameConfig.BOMB_SKILL.get("structural_damage", 260.0))
-var player_damage_max: float = float(_GameConfig.BOMB_SKILL.get("player_damage_max", 135.0))
-var impulse_strength: float = float(_GameConfig.BOMB_SKILL.get("impulse_strength", 24.0))
-var self_damage_mult: float = float(_GameConfig.BOMB_SKILL.get("self_damage_mult", 0.45))
+var blast_radius: float = 3.8 # Toned-down surgical breach radius (read dynamically from GameConfig!)
+var structural_damage: float = 135.0
+var player_damage_max: float = 85.0
+var impulse_strength: float = 16.0
+var self_damage_mult: float = 0.45
 
 var direction: Vector3 = Vector3.FORWARD
 var velocity: Vector3 = Vector3.ZERO
@@ -37,9 +42,10 @@ var exclude_rids: Array[RID] = []
 var _elapsed: float = 0.0
 var _detonated: bool = false
 var _post_detonate_timer: float = -1.0
-var _warhead_pivot: Node3D = null
-var _thruster_cone: MeshInstance3D = null
-var _thruster_light: OmniLight3D = null
+var _orb_pivot: Node3D = null
+var _ring_outer: MeshInstance3D = null
+var _ring_inner: MeshInstance3D = null
+var _orb_light: OmniLight3D = null
 var _trail_particles: GPUParticles3D = null
 
 
@@ -52,41 +58,103 @@ static func _prune_active_bombs() -> void:
 
 
 static func _ensure_shared_visuals() -> void:
-	if _shared_cone_mesh == null:
-		_shared_cone_mesh = CylinderMesh.new()
-		_shared_cone_mesh.top_radius = 0.075
-		_shared_cone_mesh.bottom_radius = 0.012
-		_shared_cone_mesh.height = 0.42
-		_shared_cone_mesh.radial_segments = 10
-	if _shared_cone_mat == null:
-		_shared_cone_mat = StandardMaterial3D.new()
-		_shared_cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_shared_cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_shared_cone_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		_shared_cone_mat.albedo_color = Color(1.0, 0.58, 0.18, 0.92)
-		_shared_cone_mat.emission_enabled = true
-		_shared_cone_mat.emission = Color(1.0, 0.42, 0.10)
-		_shared_cone_mat.emission_energy_multiplier = 4.2
-	if _shared_fallback_mesh == null:
-		_shared_fallback_mesh = CylinderMesh.new()
-		_shared_fallback_mesh.top_radius = 0.045
-		_shared_fallback_mesh.bottom_radius = 0.085
-		_shared_fallback_mesh.height = 0.34
-	if _shared_fallback_mat == null:
-		_shared_fallback_mat = StandardMaterial3D.new()
-		_shared_fallback_mat.albedo_color = Color(0.24, 0.26, 0.29)
-		_shared_fallback_mat.metallic = 0.7
-		_shared_fallback_mat.roughness = 0.35
+	if _shared_core_mesh == null:
+		_shared_core_mesh = SphereMesh.new()
+		_shared_core_mesh.radius = 0.145
+		_shared_core_mesh.height = 0.29
+		_shared_core_mesh.radial_segments = 16
+		_shared_core_mesh.rings = 10
+
+	if _shared_core_mat == null:
+		var core_shader := Shader.new()
+		core_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+
+uniform vec3 color_core : source_color = vec3(1.0, 0.92, 0.65);
+uniform vec3 color_plasma : source_color = vec3(0.24, 0.88, 1.0);
+uniform vec3 color_violet : source_color = vec3(0.56, 0.36, 1.0);
+
+void fragment() {
+	vec3 n = normalize(NORMAL);
+	vec3 v = normalize(VIEW);
+	float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.0);
+	float swirl = sin(UV.x * 18.8495 + TIME * 7.5 + sin(UV.y * 12.566 - TIME * 5.0) * 1.4) * 0.5 + 0.5;
+	vec3 col = mix(color_core, color_plasma, smoothstep(0.18, 0.72, fres + swirl * 0.35));
+	col = mix(col, color_violet, fres * 0.55);
+	ALBEDO = col * 2.8;
+}
+"""
+		_shared_core_mat = ShaderMaterial.new()
+		_shared_core_mat.shader = core_shader
+
+	if _shared_halo_mesh == null:
+		_shared_halo_mesh = SphereMesh.new()
+		_shared_halo_mesh.radius = 0.22
+		_shared_halo_mesh.height = 0.44
+		_shared_halo_mesh.radial_segments = 12
+		_shared_halo_mesh.rings = 8
+
+	if _shared_halo_mat == null:
+		_shared_halo_mat = StandardMaterial3D.new()
+		_shared_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shared_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_shared_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_shared_halo_mat.albedo_color = Color(0.32, 0.84, 1.0, 0.26)
+		_shared_halo_mat.emission_enabled = true
+		_shared_halo_mat.emission = Color(0.38, 0.82, 1.0)
+		_shared_halo_mat.emission_energy_multiplier = 2.4
+
+	if _shared_rune_quad == null:
+		_shared_rune_quad = QuadMesh.new()
+		_shared_rune_quad.size = Vector2(0.76, 0.76)
+
+	if _shared_rune_mat_outer == null:
+		var rune_shader := Shader.new()
+		rune_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+
+uniform vec3 rune_color : source_color = vec3(0.32, 0.90, 1.0);
+uniform float spin_speed = 3.8;
+uniform float alpha_mult = 0.90;
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x) + TIME * spin_speed;
+	float ring1 = smoothstep(0.038, 0.010, abs(r - 0.84));
+	float ring2 = smoothstep(0.026, 0.008, abs(r - 0.64));
+	float ticks = step(0.55, sin(ang * 12.0)) * smoothstep(0.07, 0.01, abs(r - 0.74));
+	float hex = smoothstep(0.022, 0.006, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.55));
+	float mask = clamp(ring1 + ring2 * 0.8 + ticks * 0.85 + hex * 0.55, 0.0, 1.0);
+	mask *= smoothstep(1.0, 0.92, r);
+	ALBEDO = rune_color * 2.6;
+	ALPHA = mask * alpha_mult;
+}
+"""
+		_shared_rune_mat_outer = ShaderMaterial.new()
+		_shared_rune_mat_outer.shader = rune_shader
+		_shared_rune_mat_outer.set_shader_parameter("rune_color", Vector3(0.28, 0.90, 1.0))
+		_shared_rune_mat_outer.set_shader_parameter("spin_speed", 4.2)
+
+		_shared_rune_mat_inner = ShaderMaterial.new()
+		_shared_rune_mat_inner.shader = rune_shader
+		_shared_rune_mat_inner.set_shader_parameter("rune_color", Vector3(1.0, 0.78, 0.30))
+		_shared_rune_mat_inner.set_shader_parameter("spin_speed", -5.8)
+
 	if _shared_trail_pmat == null:
 		_shared_trail_pmat = ParticleProcessMaterial.new()
 		_shared_trail_pmat.direction = Vector3(0.0, 0.0, 1.0)
-		_shared_trail_pmat.spread = 18.0
-		_shared_trail_pmat.initial_velocity_min = 3.0
-		_shared_trail_pmat.initial_velocity_max = 7.5
-		_shared_trail_pmat.gravity = Vector3(0.0, -3.5, 0.0)
-		_shared_trail_pmat.scale_min = 0.035
-		_shared_trail_pmat.scale_max = 0.090
-		_shared_trail_pmat.color = Color(1.0, 0.62, 0.22, 0.95)
+		_shared_trail_pmat.spread = 22.0
+		_shared_trail_pmat.initial_velocity_min = 2.5
+		_shared_trail_pmat.initial_velocity_max = 6.5
+		_shared_trail_pmat.gravity = Vector3(0.0, 0.4, 0.0)
+		_shared_trail_pmat.scale_min = 0.028
+		_shared_trail_pmat.scale_max = 0.072
+		_shared_trail_pmat.color = Color(0.45, 0.90, 1.0, 0.95)
+
 	if _shared_spark_mesh == null:
 		_shared_spark_mesh = SphereMesh.new()
 		_shared_spark_mesh.radius = 0.5
@@ -96,10 +164,10 @@ static func _ensure_shared_visuals() -> void:
 		var spark_mat := StandardMaterial3D.new()
 		spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		spark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		spark_mat.albedo_color = Color(1.0, 0.7, 0.25)
+		spark_mat.albedo_color = Color(0.60, 0.94, 1.0)
 		spark_mat.emission_enabled = true
-		spark_mat.emission = Color(1.0, 0.5, 0.14)
-		spark_mat.emission_energy_multiplier = 3.5
+		spark_mat.emission = Color(0.35, 0.86, 1.0)
+		spark_mat.emission_energy_multiplier = 3.6
 		_shared_spark_mesh.material = spark_mat
 
 
@@ -156,19 +224,32 @@ func _events() -> Node:
 	return get_node_or_null("/root/GameEvents")
 
 
-func _assets() -> Node:
-	return get_node_or_null("/root/AssetLibrary")
+func _sync_config_tuning() -> void:
+	# Read live surgical blast parameters from GameConfig (clamped cleanly to toned-down defaults!)
+	var skill_cfg: Dictionary = _GameConfig.BOMB_SKILL
+	var cfg_node := get_node_or_null("/root/GameConfig")
+	if is_instance_valid(cfg_node):
+		var live_cfg: Variant = cfg_node.get("BOMB_SKILL")
+		if live_cfg is Dictionary:
+			skill_cfg = live_cfg as Dictionary
+	speed = maxf(38.0, float(skill_cfg.get("speed", 40.0)))
+	gravity = float(skill_cfg.get("gravity", 0.0))
+	blast_radius = minf(float(skill_cfg.get("blast_radius", 3.8)), 4.2)
+	structural_damage = minf(float(skill_cfg.get("structural_damage", 135.0)), 150.0)
+	player_damage_max = minf(float(skill_cfg.get("player_damage_max", skill_cfg.get("entity_damage", 85.0))), 95.0)
+	impulse_strength = minf(float(skill_cfg.get("impulse_strength", 16.0)), 18.0)
+	self_damage_mult = float(skill_cfg.get("self_damage_mult", 0.45))
 
 
 func _ready() -> void:
+	_sync_config_tuning()
 	if (not is_instance_valid(owner_node)) and get_tree() != null:
 		owner_node = null
 		for actor in get_tree().get_nodes_in_group("combatants"):
 			if is_instance_valid(actor) and actor is Node3D and str(actor.get("actor_id")) == owner_id:
 				owner_node = actor as Node3D
 				break
-	if velocity.length_squared() < 0.001:
-		velocity = direction.normalized() * speed
+	velocity = direction.normalized() * speed
 	_build_visuals()
 
 
@@ -179,52 +260,58 @@ func _exit_tree() -> void:
 func _build_visuals() -> void:
 	_ensure_shared_visuals()
 
-	_warhead_pivot = Node3D.new()
-	_warhead_pivot.name = "WarheadPivot"
-	add_child(_warhead_pivot)
+	_orb_pivot = Node3D.new()
+	_orb_pivot.name = "ArcaneOrbPivot"
+	add_child(_orb_pivot)
 
-	var assets := _assets()
-	var warhead: Node3D = null
-	if assets != null and assets.has_method("instantiate_scene"):
-		warhead = assets.call(
-			"instantiate_scene",
-			str(_GameConfig.BOMB_SKILL.get("projectile_scene_key", "weapon_bomb"))
-		) as Node3D
-	if warhead != null:
-		warhead.scale = Vector3.ONE * 0.28
-		warhead.rotation.y = PI
-		warhead.position = Vector3(0.0, -0.09, 0.0)
-		_warhead_pivot.add_child(warhead)
-	else:
-		var fallback := MeshInstance3D.new()
-		fallback.mesh = _shared_fallback_mesh
-		fallback.rotation.x = PI * 0.5
-		fallback.material_override = _shared_fallback_mat
-		_warhead_pivot.add_child(fallback)
+	# Swirling quantum-cyan / gold plasma sphere core (NO metal bomb!)
+	var core := MeshInstance3D.new()
+	core.name = "ArcanePlasmaCore"
+	core.mesh = _shared_core_mesh
+	core.material_override = _shared_core_mat
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_orb_pivot.add_child(core)
 
-	_thruster_cone = MeshInstance3D.new()
-	_thruster_cone.mesh = _shared_cone_mesh
-	_thruster_cone.rotation.x = -PI * 0.5
-	_thruster_cone.position = Vector3(0.0, 0.0, 0.34)
-	_thruster_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_thruster_cone.material_override = _shared_cone_mat
-	add_child(_thruster_cone)
+	# Soft translucent energy aura halo
+	var halo := MeshInstance3D.new()
+	halo.name = "ArcaneHalo"
+	halo.mesh = _shared_halo_mesh
+	halo.material_override = _shared_halo_mat
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_orb_pivot.add_child(halo)
 
-	# Keep dynamic lights bounded: only player rockets or first 3 concurrent rockets spawn an OmniLight3D!
+	# Dual counter-rotating translucent arcane rune rings spiraling around flight axis
+	_ring_outer = MeshInstance3D.new()
+	_ring_outer.name = "ArcaneRingOuter"
+	_ring_outer.mesh = _shared_rune_quad
+	_ring_outer.material_override = _shared_rune_mat_outer
+	_ring_outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_orb_pivot.add_child(_ring_outer)
+
+	_ring_inner = MeshInstance3D.new()
+	_ring_inner.name = "ArcaneRingInner"
+	_ring_inner.mesh = _shared_rune_quad
+	_ring_inner.scale = Vector3.ONE * 0.72
+	_ring_inner.rotation = Vector3(deg_to_rad(58.0), deg_to_rad(32.0), 0.0)
+	_ring_inner.material_override = _shared_rune_mat_inner
+	_ring_inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_orb_pivot.add_child(_ring_inner)
+
+	# Bounded dynamic arcane glow light
 	if owner_id == "player" or _active_bombs.size() <= 3:
-		_thruster_light = OmniLight3D.new()
-		_thruster_light.light_color = Color(1.0, 0.55, 0.18)
-		_thruster_light.light_energy = 4.0
-		_thruster_light.omni_range = 8.0
-		_thruster_light.shadow_enabled = false
-		_thruster_light.position = Vector3(0.0, 0.0, 0.24)
-		add_child(_thruster_light)
+		_orb_light = OmniLight3D.new()
+		_orb_light.light_color = Color(0.36, 0.86, 1.0)
+		_orb_light.light_energy = 3.6
+		_orb_light.omni_range = 7.5
+		_orb_light.shadow_enabled = false
+		add_child(_orb_light)
 
+	# Shimmering arcane spark trail
 	_trail_particles = GPUParticles3D.new()
 	_trail_particles.amount = 24
-	_trail_particles.lifetime = 0.26
+	_trail_particles.lifetime = 0.28
 	_trail_particles.local_coords = false
-	_trail_particles.position = Vector3(0.0, 0.0, 0.26)
+	_trail_particles.position = Vector3(0.0, 0.0, 0.14)
 	_trail_particles.process_material = _shared_trail_pmat
 	_trail_particles.draw_pass_1 = _shared_spark_mesh
 	add_child(_trail_particles)
@@ -243,7 +330,6 @@ func _physics_process(delta: float) -> void:
 	if not is_inside_tree():
 		return
 
-	# Clean post-detonation trail fade without SceneTreeTimer closure leaks!
 	if _detonated:
 		if _post_detonate_timer > 0.0:
 			_post_detonate_timer -= delta
@@ -252,10 +338,14 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_elapsed += delta
-	if _warhead_pivot != null and is_instance_valid(_warhead_pivot):
-		_warhead_pivot.rotation.z += delta * 10.5
-	if _thruster_light != null and is_instance_valid(_thruster_light):
-		_thruster_light.light_energy = 3.6 + sin(_elapsed * 48.0) * 0.65
+	if _ring_outer != null and is_instance_valid(_ring_outer):
+		_ring_outer.rotation.z += delta * 6.5
+		_ring_outer.rotation.x = sin(_elapsed * 4.5) * 0.32
+	if _ring_inner != null and is_instance_valid(_ring_inner):
+		_ring_inner.rotation.z -= delta * 8.2
+		_ring_inner.rotation.y += delta * 4.6
+	if _orb_light != null and is_instance_valid(_orb_light):
+		_orb_light.light_energy = 3.4 + sin(_elapsed * 32.0) * 0.55
 
 	# Pure straight-line flight: gravity stays 0.0!
 	if absf(gravity) > 0.0001:
@@ -321,8 +411,8 @@ func detonate(det_pos: Vector3, det_normal: Vector3 = Vector3.UP) -> void:
 			safe_owner,
 			"demolition_bomb"
 		)
-		ev.emit_signal("camera_shake_requested", 1.0, 0.52, det_pos)
-		ev.emit_signal("sfx_requested", "explosion", det_pos, 4.0, randf_range(0.92, 1.06))
+		ev.emit_signal("camera_shake_requested", 0.68, 0.36, det_pos)
+		ev.emit_signal("sfx_requested", "explosion", det_pos, 2.5, randf_range(0.95, 1.08))
 		ev.emit_signal("qa_event_logged", "bomb_detonated", {
 			"pos": det_pos,
 			"owner_id": owner_id,
@@ -331,16 +421,12 @@ func detonate(det_pos: Vector3, det_normal: Vector3 = Vector3.UP) -> void:
 
 	_apply_entity_blast_damage(det_pos)
 
-	# Immediately free heavy warhead mesh & OmniLight3D so lights never linger!
-	if _warhead_pivot != null and is_instance_valid(_warhead_pivot):
-		_warhead_pivot.queue_free()
-		_warhead_pivot = null
-	if _thruster_cone != null and is_instance_valid(_thruster_cone):
-		_thruster_cone.queue_free()
-		_thruster_cone = null
-	if _thruster_light != null and is_instance_valid(_thruster_light):
-		_thruster_light.queue_free()
-		_thruster_light = null
+	if _orb_pivot != null and is_instance_valid(_orb_pivot):
+		_orb_pivot.queue_free()
+		_orb_pivot = null
+	if _orb_light != null and is_instance_valid(_orb_light):
+		_orb_light.queue_free()
+		_orb_light = null
 
 	if _trail_particles != null and is_instance_valid(_trail_particles):
 		_trail_particles.emitting = false
@@ -392,11 +478,11 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 
 		var final_dmg: float = player_damage_max * falloff
 		if is_self:
-			final_dmg = minf(final_dmg * self_damage_mult, 48.0)
+			final_dmg = minf(final_dmg * self_damage_mult, 36.0)
 
 		var knock_dir: Vector3 = (to_target.normalized() if dist > 0.05 else Vector3.UP)
 		knock_dir = (knock_dir + Vector3(0.0, 0.42, 0.0)).normalized()
-		var knock_impulse: Vector3 = knock_dir * (11.5 * falloff)
+		var knock_impulse: Vector3 = knock_dir * (8.5 * falloff)
 
 		var was_alive: bool = true
 		if actor.has_method("is_alive"):

@@ -58,13 +58,15 @@ func build_world() -> void:
 	add_child(tree_manager)
 	destruction_system.tree_manager = tree_manager
 
-	# 3. Hero #4 — Guo Moruo Plaza, 1958 Café, Streetscape & True-Coordinate Skyline Vistas
+	# 3. Hero #4 — Guo Moruo Plaza, 1958 Café, Streetscape & Dense 360° Physical USTC Campus
 	plaza_and_campus = PlazaAndCampusScript.new()
+	plaza_and_campus.set_rich_lawn_material(destructible_ground.get_rich_lawn_material())
 	add_child(plaza_and_campus)
 	plaza_and_campus.build(destruction_system)
 
 	# 4. Hero #1 — 第一教学楼 (一教 201#)
 	first_teaching = FirstTeachingScript.new()
+	first_teaching.set_rich_lawn_material(destructible_ground.get_rich_lawn_material())
 	add_child(first_teaching)
 	first_teaching.build(destruction_system)
 
@@ -122,7 +124,25 @@ func get_location_name(pos: Vector3) -> String:
 			return "USTC 1958 咖啡馆 · 屋顶"
 		return "USTC 1958 咖啡馆"
 
-	# 5. Campus Roads
+	# 5. Surrounding Dense USTC East Campus Buildings (with real Jolt physics!)
+	if pos.x >= 82.0 and pos.x <= 116.0 and pos.z >= 52.0 and pos.z <= 96.0:
+		return "少年班学院"
+	if pos.x >= 116.0 and pos.x <= 172.0 and pos.z >= 50.0 and pos.z <= 112.0:
+		return "第二教学楼"
+	if pos.x >= 96.0 and pos.x <= 176.0 and pos.z >= 140.0:
+		return "东区学生食堂"
+	if pos.x <= -82.0 and pos.z >= -115.0 and pos.z <= -20.0:
+		return "西侧配套楼 / 校车队"
+	if pos.x <= -82.0 and pos.z >= 40.0:
+		return "周光召楼 / 学生公寓区"
+	if pos.z <= -90.0:
+		if pos.x >= 95.0:
+			return "专家公寓区"
+		if pos.x >= 24.0:
+			return "一鉴亭"
+		return "樱花大道 / 眼镜湖"
+
+	# 6. Campus Roads
 	if absf(pos.z - (-11.5)) <= 4.6:
 		return "勤奋路"
 	if absf(pos.z - 93.0) <= 4.5:
@@ -269,7 +289,31 @@ func get_minimap_landmarks() -> Array[Dictionary]:
 			"color": Color(0.75, 0.72, 0.64, 0.92),
 			"kind": "monument",
 		},
+		{
+			"id": "ustc_sgy",
+			"name": "少年班学院",
+			"label": "少年班",
+			"rect": Rect2(84.0, 56.0, 24.0, 35.0),
+			"pos": Vector3(96.0, 0.0, 73.4),
+			"color": Color(0.70, 0.44, 0.34, 0.88),
+			"kind": "building",
+		},
+		{
+			"id": "ustc_second_teaching",
+			"name": "第二教学楼",
+			"label": "二教",
+			"rect": Rect2(124.0, 58.0, 35.0, 44.0),
+			"pos": Vector3(141.5, 0.0, 80.1),
+			"color": Color(0.62, 0.56, 0.50, 0.86),
+			"kind": "building",
+		},
 	]
+
+
+func get_physics_building_count() -> int:
+	# 3 enterable hero buildings + 1 New Library 6F crown + all imported physical USTC buildings in PlazaAndCampus!
+	var plaza_cnt: int = plaza_and_campus.get_physics_building_count() if plaza_and_campus != null else 0
+	return 4 + plaza_cnt
 
 
 func get_crater_count() -> int:
@@ -293,6 +337,8 @@ func get_world_stats() -> Dictionary:
 		"structural_wings": destruction_system.get_wing_ids().size() if destruction_system != null else 0,
 		"collapsed_wings": destruction_system.get_collapsed_wing_count() if destruction_system != null else 0,
 		"crater_count": destructible_ground.get_crater_count() if destructible_ground != null else 0,
+		"grass_tufts": destructible_ground.get_grass_tuft_count() if destructible_ground != null else 0,
+		"physics_buildings": get_physics_building_count(),
 		"active_debris": destruction_system.get_active_debris_count() if destruction_system != null else 0,
 		"total_trees": tree_manager.get_total_tree_count() if tree_manager != null else 0,
 		"playable_trees": tree_manager.get_playable_tree_count() if tree_manager != null else 0,

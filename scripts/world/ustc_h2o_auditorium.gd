@@ -170,43 +170,31 @@ void fragment() {
 # Cantilevered Rust-Brown Terracotta/Wood Slats (Y=4.0..11.5m) Over Concrete Colonnade Piers!
 # ---------------------------------------------------------------------------
 func _build_west_cantilevered_auditorium() -> void:
-	# Register collapsible cantilevered auditorium volume (destroy >=45% of its 8 piers -> full collapse!)
-	_destruction.register_structural_wing("h2o_cantilever", BUILDING_ID, Vector3(97.35, 7.6, 21.6), Vector3(18.6, 11.5, 19.2), 0.45)
+	# Register collapsible cantilevered auditorium volume (outward normal West toward water pond & plaza!)
+	_destruction.register_structural_wing("h2o_cantilever", BUILDING_ID, Vector3(97.35, 7.6, 21.6), Vector3(18.6, 11.5, 19.2), 0.52, Vector3(-1.0, 0.0, 0.0))
 
-	# 8 Heavy Destructible Reinforced-Concrete Colonnade Piers supporting the cantilevered auditorium!
+	# 8 Heavy Fine-Grained DESTRUCTIBLE Reinforced-Concrete Colonnade Piers supporting the cantilevered auditorium!
+	# Severing >=55% of these 8 piers topples the auditorium directionally toward the severed side!
 	var pier_coords: Array[Vector2] = [
 		Vector2(89.6, 13.4), Vector2(89.6, 19.2), Vector2(89.6, 25.0), Vector2(89.6, 29.8),
 		Vector2(95.4, 13.4), Vector2(95.4, 29.8),
 		Vector2(101.2, 13.4), Vector2(101.2, 29.8),
 	]
 	var pier_h: float = CANTILEVER_Y - POND_FLOOR_Y
-	var pier_cy: float = (CANTILEVER_Y + POND_FLOOR_Y) * 0.5
-	for p in pier_coords:
-		var p_mi := MeshInstance3D.new()
-		var p_bm := BoxMesh.new()
-		p_bm.size = Vector3(0.88, pier_h, 0.88)
-		p_mi.mesh = p_bm
-		p_mi.material_override = _al.call("get_material", "concrete")
-		p_mi.position = Vector3(p.x, pier_cy, p.y)
-		_static_root.add_child(p_mi)
-
-		var p_sb := StaticBody3D.new()
-		p_sb.collision_mask = 0
-		p_sb.position = Vector3(p.x, pier_cy, p.y)
-		var p_cs := CollisionShape3D.new()
-		var p_sh := BoxShape3D.new()
-		p_sh.size = Vector3(0.88, pier_h, 0.88)
-		p_cs.shape = p_sh
-		p_sb.add_child(p_cs)
-		_static_root.add_child(p_sb)
-
-		_destruction.register_destructible_prop(BUILDING_ID, p_sb, p_mi, 155.0, "concrete", Vector3(0.85, 1.1, 0.85), 140.0)
-		_destruction.register_wing_prop("h2o_cantilever", p_sb, 0, true, 100)
+	for pi in range(pier_coords.size()):
+		var p: Vector2 = pier_coords[pi]
+		_destruction.register_structural_column("h2o_cantilever", BUILDING_ID, "h2o_pier_%d" % pi, Vector3(p.x, POND_FLOOR_Y, p.y), 0.88, pier_h, 0.88, "concrete", 0, true)
 
 	# Recessed ground-level auditorium enclosure plinth (Y = DECK_Y..DECK_Y+1.0)
 	_add_static_box(Vector3(98.5, DECK_Y + 0.5, 21.6), Vector3(14.5, 1.0, 14.0), "concrete", true)
-	# Lower side concrete colonnade fascia beam (collapses with h2o_cantilever!)
-	_add_wing_box("h2o_cantilever", 1, Vector3(97.35, CANTILEVER_Y - 0.22, 21.6), Vector3(18.5, 0.44, 19.0), "concrete", true)
+	# Recessed interior colonnade slab + DESTRUCTIBLE exterior perimeter concrete fascia beams!
+	_add_wing_box("h2o_cantilever", 1, Vector3(97.55, CANTILEVER_Y - 0.22, 21.6), Vector3(17.7, 0.44, 18.1), "concrete", true)
+	var fw: int = _destruction.register_wall_box(BUILDING_ID, Vector3(88.2, CANTILEVER_Y - 0.22, 21.6), Vector3(18.8, 0.44, 0.48), "concrete", -PI * 0.5, 0.48, 0.44, false, true)
+	var fn: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, CANTILEVER_Y - 0.22, 12.2), Vector3(18.4, 0.44, 0.48), "concrete", 0.0, 0.48, 0.44, false, true)
+	var fs: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, CANTILEVER_Y - 0.22, 31.0), Vector3(18.4, 0.44, 0.48), "concrete", 0.0, 0.48, 0.44, false, true)
+	for fpid in [fw, fn, fs]:
+		_destruction.set_panel_block_hp(fpid, 55.0)
+		_destruction.register_wing_panel("h2o_cantilever", fpid, false, 1)
 
 	# Bold Cantilevered Upper Volume (Y = 4.0..11.5m, H = 7.5m):
 	# Fine-grained 0.42m x 0.34m destructible warm rust-brown terracotta/wood slat facades!
@@ -380,9 +368,9 @@ func _build_auditorium_interior_and_roof_stairs() -> void:
 	_add_static_box(Vector3(117.2, 5.3, 9.6), Vector3(6.2, 0.24, 3.2), "concrete", true)
 	_add_stair_ramp(Vector3(115.5, LOBBY_Y, 21.2), Vector3(115.5, 5.4, 11.2), 2.8)
 	_add_visual_steps(Vector3(115.5, LOBBY_Y, 21.2), Vector3(115.5, 5.4, 11.2), 2.8, 16)
-	# Flight 2: Mid-landing (118.6, 5.4, 11.2) -> Lobby Roof (118.6, 9.5, 21.2)
-	_add_stair_ramp(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.2), 2.8)
-	_add_visual_steps(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.2), 2.8, 16)
+	# Flight 2: Mid-landing (118.6, 5.4, 11.2) -> Lobby Roof (118.6, 9.5, 21.7, flush with Lobby Roof Slab!)
+	_add_stair_ramp(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.7), 2.8)
+	_add_visual_steps(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.7), 2.8, 16)
 	# Exterior Roof Bridge Stair: Lobby Roof (109.5, 9.5, 21.6) -> Main Cantilevered Roof (106.0, 11.5, 21.6)!
 	_add_stair_ramp(Vector3(110.2, LOBBY_ROOF_Y, 21.6), Vector3(106.2, MAIN_ROOF_Y, 21.6), 3.4)
 	_add_visual_steps(Vector3(110.2, LOBBY_ROOF_Y, 21.6), Vector3(106.2, MAIN_ROOF_Y, 21.6), 3.4, 8)

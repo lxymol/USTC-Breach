@@ -129,26 +129,30 @@ const GRAPPLE: Dictionary = {
 }
 
 # ---------------------------------------------------------------------------
-# Straight-Line Demolition Bomb Skill Configuration
-# Input Contract: Q toggles Skill Equip State -> LMB launches straight-line bomb, RMB ADS aims
+# Straight-Line Arcane / Demolition Skill Configuration
+# Input Contract: Q toggles Skill Equip State -> LMB casts straight-line orb, RMB focuses/aims
+# Tuned for surgical ~3m structural breaches (1-2 columns or doorway-sized wall breach per cast)
 # ---------------------------------------------------------------------------
 const BOMB_SKILL: Dictionary = {
 	"id": "demolition_bomb",
-	"display_name": "直线爆破弹",
+	"display_name": "量子奥术爆破",
 	"launcher_scene_key": "weapon_launcher",
 	"projectile_scene_key": "weapon_bomb",
-	"speed": 38.0,
+	"speed": 40.0,
 	"gravity": 0.0,
 	"max_lifetime": 4.5,
 	"max_charges": 2,
 	"cooldown": 7.0,
-	"blast_radius": 7.2,
-	"player_damage_max": 135.0,
-	"structural_damage": 260.0,
-	"impulse_strength": 24.0,
-	"self_damage_mult": 0.45,
-	"ads_fov": 56.0,
-	"recoil_pitch": 3.2,
+	"blast_radius": 3.8,
+	"crater_radius": 3.2,
+	"crater_depth": 0.65,
+	"entity_damage": 85.0,
+	"player_damage_max": 85.0,
+	"structural_damage": 135.0,
+	"impulse_strength": 16.0,
+	"self_damage_mult": 0.40,
+	"ads_fov": 52.0,
+	"recoil_pitch": 2.4,
 }
 
 # ---------------------------------------------------------------------------

@@ -23,6 +23,11 @@ var _destruction: DestructionSystemScript
 var _static_root: Node3D
 var _decor_root: Node3D
 var _al: Node = null
+var _rich_lawn_mat: Material = null
+
+
+func set_rich_lawn_material(mat: Material) -> void:
+	_rich_lawn_mat = mat
 
 
 func build(destruction: DestructionSystemScript) -> void:
@@ -38,12 +43,12 @@ func build(destruction: DestructionSystemScript) -> void:
 	_decor_root.name = "InteriorsAndDetails"
 	add_child(_decor_root)
 
-	# Register 5 multi-story collapsible structural wings/bays (lose >=45% ground support -> full 4F collapse!)
-	_destruction.register_structural_wing("yj_west_pavilion", BUILDING_ID, Vector3(-51.1, 8.5, -29.8), Vector3(20.6, 17.7, 12.4), 0.45)
-	_destruction.register_structural_wing("yj_east_pavilion", BUILDING_ID, Vector3(52.25, 8.5, -28.65), Vector3(19.9, 17.7, 12.3), 0.45)
-	_destruction.register_structural_wing("yj_west_wing", BUILDING_ID, Vector3(-54.55, 8.5, -47.5), Vector3(13.7, 17.7, 23.0), 0.45)
-	_destruction.register_structural_wing("yj_east_wing", BUILDING_ID, Vector3(55.65, 8.5, -46.9), Vector3(13.3, 17.7, 24.2), 0.45)
-	_destruction.register_structural_wing("yj_center_portico", BUILDING_ID, Vector3(0.3, 8.5, -56.7), Vector3(32.6, 17.7, 4.6), 0.45)
+	# Register 5 multi-story collapsible structural wings/bays (with outward facing normal for symmetric topple fallback!)
+	_destruction.register_structural_wing("yj_west_pavilion", BUILDING_ID, Vector3(-51.1, 8.5, -29.8), Vector3(20.6, 17.7, 12.4), 0.52, Vector3(-0.25, 0.0, 1.0))
+	_destruction.register_structural_wing("yj_east_pavilion", BUILDING_ID, Vector3(52.25, 8.5, -28.65), Vector3(19.9, 17.7, 12.3), 0.52, Vector3(0.25, 0.0, 1.0))
+	_destruction.register_structural_wing("yj_west_wing", BUILDING_ID, Vector3(-54.55, 8.5, -47.5), Vector3(13.7, 17.7, 23.0), 0.52, Vector3(1.0, 0.0, 0.15))
+	_destruction.register_structural_wing("yj_east_wing", BUILDING_ID, Vector3(55.65, 8.5, -46.9), Vector3(13.3, 17.7, 24.2), 0.52, Vector3(-1.0, 0.0, 0.15))
+	_destruction.register_structural_wing("yj_center_portico", BUILDING_ID, Vector3(0.3, 8.5, -56.7), Vector3(32.6, 17.7, 4.6), 0.52, Vector3(0.0, 0.0, 1.0))
 
 	_build_forecourt()
 	_build_foundation_plinth()
@@ -67,7 +72,9 @@ func _build_forecourt() -> void:
 
 func _add_raised_lawn_bed(pos: Vector3, size: Vector3) -> void:
 	_add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true)
-	_add_static_box(Vector3(pos.x, size.y + 0.02, pos.z), Vector3(size.x - 0.5, 0.06, size.z - 0.5), "grass", false)
+	var top_mi := _add_static_box(Vector3(pos.x, size.y + 0.02, pos.z), Vector3(size.x - 0.5, 0.06, size.z - 0.5), "grass", false)
+	if _rich_lawn_mat != null and top_mi is MeshInstance3D:
+		(top_mi as MeshInstance3D).material_override = _rich_lawn_mat
 
 
 # ---------------------------------------------------------------------------
@@ -106,64 +113,103 @@ func _build_floor_and_roof_slabs() -> void:
 		var slab_mat: String = "concrete" if is_roof else "terrazzo"
 		var slab_t: float = 0.28
 
-		# Horizontal exterior pale-grey concrete trim belt wrapping the building at every floor!
-		_add_static_box(Vector3(0.5, fy, -68.4), Vector3(124.2, 0.30, 19.2), "concrete", false)
-		_add_wing_box("yj_center_portico", f, Vector3(0.3, fy, -56.7), Vector3(33.0, 0.30, 5.0), "concrete", false)
-		_add_wing_box("yj_west_wing", f, Vector3(-54.55, fy, -47.5), Vector3(14.1, 0.30, 23.4), "concrete", false)
-		_add_wing_box("yj_west_pavilion", f, Vector3(-51.1, fy, -29.8), Vector3(21.0, 0.30, 12.8), "concrete", false)
-		_add_wing_box("yj_east_wing", f, Vector3(55.65, fy, -46.9), Vector3(13.7, 0.30, 24.6), "concrete", false)
-		_add_wing_box("yj_east_pavilion", f, Vector3(52.25, fy, -28.65), Vector3(20.3, 0.30, 12.7), "concrete", false)
+		# PERIMETER-ONLY DESTRUCTIBLE horizontal concrete trim belts at every floor!
+		# Zero solid full-footprint slabs cutting across stairwells AND zero floating indestructible stripes across blast holes!
+		_add_destructible_trim_belt("", f, Vector3(-31.85, fy, -59.0), 31.7, 0.0, "concrete")
+		_add_destructible_trim_belt("", f, Vector3(32.8, fy, -59.0), 32.4, 0.0, "concrete")
+		_add_destructible_trim_belt("", f, Vector3(0.5, fy, -77.8), 124.2, 0.0, "concrete")
+		_add_destructible_trim_belt("", f, Vector3(-61.4, fy, -68.4), 18.8, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("", f, Vector3(62.4, fy, -68.4), 18.8, PI * 0.5, "concrete")
 
-		# --- Main Spine Structural Slab Segments (leaving open stair cores at X[-30..-21] & X[+21..+30], Z[-77.4..-70.0]) ---
-		# South corridor + south classrooms (full width Z[-70.0..-59.0]) — with bright plaster_cream ceiling undersides!
-		_add_slab_with_ceiling(Vector3(-44.0, fy - slab_t * 0.5, -64.5), Vector3(34.4, slab_t, 11.0), slab_mat, true)
-		_add_slab_with_ceiling(Vector3(44.5, fy - slab_t * 0.5, -64.5), Vector3(35.4, slab_t, 11.0), slab_mat, true)
+		_add_destructible_trim_belt("yj_center_portico", f, Vector3(0.3, fy, -54.4), 33.0, 0.0, "concrete")
+		_add_destructible_trim_belt("yj_center_portico", f, Vector3(-16.0, fy, -56.7), 4.6, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("yj_center_portico", f, Vector3(16.6, fy, -56.7), 4.6, PI * 0.5, "concrete")
+
+		_add_destructible_trim_belt("yj_west_wing", f, Vector3(-47.7, fy, -47.5), 23.0, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("yj_west_wing", f, Vector3(-61.4, fy, -47.5), 23.0, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("yj_west_pavilion", f, Vector3(-51.1, fy, -23.6), 21.0, 0.0, "concrete")
+		_add_destructible_trim_belt("yj_west_pavilion", f, Vector3(-40.8, fy, -29.8), 12.6, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("yj_west_pavilion", f, Vector3(-61.4, fy, -29.8), 12.6, PI * 0.5, "concrete")
+
+		_add_destructible_trim_belt("yj_east_wing", f, Vector3(49.0, fy, -46.9), 24.2, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("yj_east_wing", f, Vector3(62.3, fy, -46.9), 24.2, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("yj_east_pavilion", f, Vector3(52.25, fy, -22.5), 20.3, 0.0, "concrete")
+		_add_destructible_trim_belt("yj_east_pavilion", f, Vector3(42.3, fy, -28.65), 12.5, PI * 0.5, "concrete")
+		_add_destructible_trim_belt("yj_east_pavilion", f, Vector3(62.2, fy, -28.65), 12.5, PI * 0.5, "concrete")
+
+		# --- Main Spine Structural Slab Segments (100% OPEN stair shafts at X[-30..-21] & X[+21..+30], Z[-77.4..-70.0]!) ---
+		# South corridor + south classrooms recessed 0.34m behind South facade (Z[-70.0..-59.34]) + destructible front edge!
+		_add_slab_with_ceiling(Vector3(-44.0, fy - slab_t * 0.5, -65.7), Vector3(34.4, slab_t, 8.6), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(44.5, fy - slab_t * 0.5, -65.7), Vector3(35.4, slab_t, 8.6), slab_mat, true)
+		if not is_roof:
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(-31.8, fy - slab_t * 0.5, -60.35), 30.8, 2.1, slab_t, "terrazzo", 0.56)
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(32.8, fy - slab_t * 0.5, -60.35), 31.2, 2.1, slab_t, "terrazzo", 0.56)
+			_add_slab_with_ceiling(Vector3(-54.2, fy - slab_t * 0.5, -60.35), Vector3(13.6, slab_t, 2.1), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(55.4, fy - slab_t * 0.5, -60.35), Vector3(13.6, slab_t, 2.1), slab_mat, true)
+		else:
+			_add_slab_with_ceiling(Vector3(-44.0, fy - slab_t * 0.5, -60.35), Vector3(34.4, slab_t, 2.1), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(44.5, fy - slab_t * 0.5, -60.35), Vector3(35.4, slab_t, 2.1), slab_mat, true)
+
 		# Central corridor spine (Z[-70.0..-65.8])
 		_add_slab_with_ceiling(Vector3(0.3, fy - slab_t * 0.5, -67.9), Vector3(54.2, slab_t, 4.2), slab_mat, true)
 
 		# Central South classroom bays: on 2F & 3F make center bays FINE-GRAINED DESTRUCTIBLE FLOOR SLABS!
 		if not is_roof and (f == 1 or f == 2):
-			_destruction.register_floor_slab(BUILDING_ID, Vector3(-16.0, fy - slab_t * 0.5, -62.4), 10.0, 6.4, slab_t, "terrazzo", 0.58)
-			_destruction.register_floor_slab(BUILDING_ID, Vector3(16.0, fy - slab_t * 0.5, -62.4), 10.0, 6.4, slab_t, "terrazzo", 0.58)
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(-16.0, fy - slab_t * 0.5, -62.5), 10.0, 6.2, slab_t, "terrazzo", 0.58)
+			_destruction.register_floor_slab(BUILDING_ID, Vector3(16.0, fy - slab_t * 0.5, -62.5), 10.0, 6.2, slab_t, "terrazzo", 0.58)
 			# Solid center atrium landing X[-11..+11]
-			_add_slab_with_ceiling(Vector3(0.0, fy - slab_t * 0.5, -62.4), Vector3(22.0, slab_t, 6.8), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(0.0, fy - slab_t * 0.5, -62.5), Vector3(22.0, slab_t, 6.6), slab_mat, true)
 			# Solid strip connecting X[-26.8..-21] and X[+21..+26.8]
-			_add_slab_with_ceiling(Vector3(-23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
-			_add_slab_with_ceiling(Vector3(23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(-23.9, fy - slab_t * 0.5, -62.5), Vector3(5.8, slab_t, 6.6), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(23.9, fy - slab_t * 0.5, -62.5), Vector3(5.8, slab_t, 6.6), slab_mat, true)
 		else:
-			_add_slab_with_ceiling(Vector3(0.3, fy - slab_t * 0.5, -62.4), Vector3(54.2, slab_t, 6.8), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(0.3, fy - slab_t * 0.5, -62.5), Vector3(54.2, slab_t, 6.6), slab_mat, true)
 
-		# North classroom row (Z[-77.6..-70.0]) split around West & East Stair Cores!
-		_add_slab_with_ceiling(Vector3(-45.7, fy - slab_t * 0.5, -73.8), Vector3(31.4, slab_t, 7.6), slab_mat, true)
-		_add_slab_with_ceiling(Vector3(0.0, fy - slab_t * 0.5, -73.8), Vector3(42.0, slab_t, 7.6), slab_mat, true)
-		_add_slab_with_ceiling(Vector3(46.2, fy - slab_t * 0.5, -73.8), Vector3(32.4, slab_t, 7.6), slab_mat, true)
+		# North classroom row (Z[-77.5..-70.0]) split cleanly around West & East Stair Cores (X[-30..-21], X[+21..+30])!
+		_add_slab_with_ceiling(Vector3(-45.7, fy - slab_t * 0.5, -73.75), Vector3(31.4, slab_t, 7.5), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(0.0, fy - slab_t * 0.5, -73.75), Vector3(42.0, slab_t, 7.5), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(46.2, fy - slab_t * 0.5, -73.75), Vector3(32.4, slab_t, 7.5), slab_mat, true)
 
-		# Central Projecting Hall slab: X[-16.0..+16.6], Z[-59.0..-54.4] (collapsible wing!)
-		_add_wing_slab_with_ceiling("yj_center_portico", f, Vector3(0.3, fy - slab_t * 0.5, -56.7), Vector3(32.6, slab_t, 4.6), slab_mat, true)
+		# Central Projecting Hall slab: X[-16.0..+16.6], Z[-59.0..-54.7] — destructible perimeter slab on 2F/3F!
+		if not is_roof:
+			var cp_slab: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(0.3, fy - slab_t * 0.5, -56.85), 31.8, 4.3, slab_t, "terrazzo", 0.58)
+			_destruction.register_wing_panel("yj_center_portico", cp_slab, false, f)
+		else:
+			_add_wing_slab_with_ceiling("yj_center_portico", f, Vector3(0.3, fy - slab_t * 0.5, -56.85), Vector3(32.0, slab_t, 4.3), slab_mat, true)
 
-		# West Wing (X[-61.4..-47.7], Z[-59.0..-36.0]) — destructible floor span on 2F/3F + collapsible wing!
+		# West Wing (X[-61.1..-48.0], Z[-59.0..-36.0]) — destructible floor span on 2F/3F + collapsible wing!
 		if not is_roof and (f == 1 or f == 2):
-			_add_wing_slab_with_ceiling("yj_west_wing", f, Vector3(-54.55, fy - slab_t * 0.5, -53.5), Vector3(13.7, slab_t, 11.0), slab_mat, true)
-			_add_wing_slab_with_ceiling("yj_west_wing", f, Vector3(-58.5, fy - slab_t * 0.5, -42.0), Vector3(5.8, slab_t, 12.0), slab_mat, true)
-			var ww_slab_id: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(-51.65, fy - slab_t * 0.5, -42.0), 7.9, 12.0, slab_t, "terrazzo", 0.58)
+			_add_wing_slab_with_ceiling("yj_west_wing", f, Vector3(-54.55, fy - slab_t * 0.5, -53.5), Vector3(13.1, slab_t, 11.0), slab_mat, true)
+			_add_wing_slab_with_ceiling("yj_west_wing", f, Vector3(-58.3, fy - slab_t * 0.5, -42.0), Vector3(5.6, slab_t, 12.0), slab_mat, true)
+			var ww_slab_id: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(-51.75, fy - slab_t * 0.5, -42.0), 7.5, 12.0, slab_t, "terrazzo", 0.58)
 			_destruction.register_wing_panel("yj_west_wing", ww_slab_id, false, f)
 		else:
-			_add_wing_slab_with_ceiling("yj_west_wing", f, Vector3(-54.55, fy - slab_t * 0.5, -47.5), Vector3(13.7, slab_t, 23.0), slab_mat, true)
+			_add_wing_slab_with_ceiling("yj_west_wing", f, Vector3(-54.55, fy - slab_t * 0.5, -47.5), Vector3(13.1, slab_t, 23.0), slab_mat, true)
 
-		# West South Pavilion Head (X[-61.4..-40.8], Z[-36.0..-23.6]) — full 4F collapsible wing!
-		_add_wing_slab_with_ceiling("yj_west_pavilion", f, Vector3(-51.1, fy - slab_t * 0.5, -29.8), Vector3(20.6, slab_t, 12.4), slab_mat, true)
+		# West South Pavilion Head (X[-61.1..-41.1], Z[-36.0..-23.9]) — destructible South perimeter edge on 2F-3F!
+		if not is_roof:
+			_add_wing_slab_with_ceiling("yj_west_pavilion", f, Vector3(-51.1, fy - slab_t * 0.5, -31.1), Vector3(19.8, slab_t, 9.6), slab_mat, true)
+			var wp_edge: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(-51.1, fy - slab_t * 0.5, -25.1), 19.8, 2.4, slab_t, "terrazzo", 0.56)
+			_destruction.register_wing_panel("yj_west_pavilion", wp_edge, false, f)
+		else:
+			_add_wing_slab_with_ceiling("yj_west_pavilion", f, Vector3(-51.1, fy - slab_t * 0.5, -29.95), Vector3(20.0, slab_t, 12.0), slab_mat, true)
 
-		# East Wing (X[+49.0..+62.3], Z[-59.0..-34.8]) — destructible floor span on 2F/3F + collapsible wing!
+		# East Wing (X[+49.3..+62.0], Z[-59.0..-34.8]) — destructible floor span on 2F/3F + collapsible wing!
 		if not is_roof and (f == 1 or f == 2):
-			_add_wing_slab_with_ceiling("yj_east_wing", f, Vector3(55.65, fy - slab_t * 0.5, -53.5), Vector3(13.3, slab_t, 11.0), slab_mat, true)
-			_add_wing_slab_with_ceiling("yj_east_wing", f, Vector3(59.4, fy - slab_t * 0.5, -41.4), Vector3(5.8, slab_t, 13.2), slab_mat, true)
-			var ew_slab_id: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(52.75, fy - slab_t * 0.5, -41.4), 7.5, 13.2, slab_t, "terrazzo", 0.58)
+			_add_wing_slab_with_ceiling("yj_east_wing", f, Vector3(55.65, fy - slab_t * 0.5, -53.5), Vector3(12.7, slab_t, 11.0), slab_mat, true)
+			_add_wing_slab_with_ceiling("yj_east_wing", f, Vector3(59.2, fy - slab_t * 0.5, -41.4), Vector3(5.6, slab_t, 13.2), slab_mat, true)
+			var ew_slab_id: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(52.85, fy - slab_t * 0.5, -41.4), 7.1, 13.2, slab_t, "terrazzo", 0.58)
 			_destruction.register_wing_panel("yj_east_wing", ew_slab_id, false, f)
 		else:
-			_add_wing_slab_with_ceiling("yj_east_wing", f, Vector3(55.65, fy - slab_t * 0.5, -46.9), Vector3(13.3, slab_t, 24.2), slab_mat, true)
+			_add_wing_slab_with_ceiling("yj_east_wing", f, Vector3(55.65, fy - slab_t * 0.5, -46.9), Vector3(12.7, slab_t, 24.2), slab_mat, true)
 
-		# East South Pavilion Head (X[+42.3..+62.2], Z[-34.8..-22.5]) — full 4F collapsible wing!
-		_add_wing_slab_with_ceiling("yj_east_pavilion", f, Vector3(52.25, fy - slab_t * 0.5, -28.65), Vector3(19.9, slab_t, 12.3), slab_mat, true)
+		# East South Pavilion Head (X[+42.6..+61.9], Z[-34.8..-22.8]) — destructible South perimeter edge on 2F-3F!
+		if not is_roof:
+			_add_wing_slab_with_ceiling("yj_east_pavilion", f, Vector3(52.25, fy - slab_t * 0.5, -30.0), Vector3(19.2, slab_t, 9.6), slab_mat, true)
+			var ep_edge: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(52.25, fy - slab_t * 0.5, -24.0), 19.2, 2.4, slab_t, "terrazzo", 0.56)
+			_destruction.register_wing_panel("yj_east_pavilion", ep_edge, false, f)
+		else:
+			_add_wing_slab_with_ceiling("yj_east_pavilion", f, Vector3(52.25, fy - slab_t * 0.5, -28.8), Vector3(19.3, slab_t, 11.9), slab_mat, true)
 
 	# --- FLAT Roof Parapet Cornice (Y = 16.45..17.70, H=17.7m exact!) & Raised Central Attic (+1.4m) ---
 	var ph: float = PARAPET_TOP_Y - ROOF_Y # 1.25m
@@ -217,36 +263,57 @@ func _build_floor_and_roof_slabs() -> void:
 # With Rhythmic Paired Windows (1.6m x 2.1m every 3.4m) + Crisp Off-White Mullions
 # ---------------------------------------------------------------------------
 func _build_structural_frame_and_facades() -> void:
-	# Corner & bay reinforced concrete pilasters (wing pilasters bound to their collapsible wing!)
+	# ALL exterior structural pilasters & columns are FINE-GRAINED DESTRUCTIBLE concrete columns (0.42m segments)!
+	# Zero indestructible static white pillars anywhere on 第一教学楼!
 	var spine_pilasters: Array[Vector2] = [
 		Vector2(-61.4, -77.8), Vector2(-47.7, -77.8), Vector2(-16.0, -77.8), Vector2(16.6, -77.8), Vector2(49.0, -77.8), Vector2(62.4, -77.8),
 		Vector2(-61.4, -59.0), Vector2(-47.7, -59.0), Vector2(-16.0, -59.0), Vector2(16.6, -59.0), Vector2(49.0, -59.0), Vector2(62.3, -59.0),
 	]
-	for p in spine_pilasters:
-		_add_static_box(Vector3(p.x, BASE_Y + (ROOF_Y - BASE_Y) * 0.5, p.y), Vector3(0.65, ROOF_Y - BASE_Y, 0.65), "concrete", true)
+	for sp_i in range(spine_pilasters.size()):
+		var p: Vector2 = spine_pilasters[sp_i]
+		for pf in range(NUM_FLOORS):
+			var base_y: float = BASE_Y + float(pf) * FLOOR_H
+			_destruction.register_structural_column("", BUILDING_ID, "yj_spine_%d_f%d" % [sp_i, pf], Vector3(p.x, base_y, p.y), 0.66, FLOOR_H, 0.66, "concrete", pf, false)
 
+	# Wing load-bearing structural columns (1F columns track exact (x,z) coordinates for TRUE directional toppling!)
 	var wing_pilasters: Array[Dictionary] = [
+		# Central Portico (4 perimeter corners + 4 South portico columns registered below!)
 		{"pos": Vector2(-16.0, -54.4), "wing": "yj_center_portico"},
-		{"pos": Vector2(-6.5, -54.4), "wing": "yj_center_portico"},
-		{"pos": Vector2(6.5, -54.4), "wing": "yj_center_portico"},
-		{"pos": Vector2(16.6, -54.4), "wing": "yj_center_portico"},
-		{"pos": Vector2(-61.4, -36.0), "wing": "yj_west_pavilion"},
+		{"pos": Vector2(-6.5, -54.4),  "wing": "yj_center_portico"},
+		{"pos": Vector2(6.5, -54.4),   "wing": "yj_center_portico"},
+		{"pos": Vector2(16.6, -54.4),  "wing": "yj_center_portico"},
+		# West Wing (4 balanced columns: 2 West + 2 East)
+		{"pos": Vector2(-61.4, -47.5), "wing": "yj_west_wing"},
+		{"pos": Vector2(-47.7, -47.5), "wing": "yj_west_wing"},
+		{"pos": Vector2(-61.4, -36.8), "wing": "yj_west_wing"},
 		{"pos": Vector2(-47.7, -36.0), "wing": "yj_west_wing"},
-		{"pos": Vector2(-40.8, -36.0), "wing": "yj_west_pavilion"},
+		# West South Pavilion (6 balanced columns: 3 West-side + 3 East-side -> crisp directional collapse!)
+		{"pos": Vector2(-61.4, -35.4), "wing": "yj_west_pavilion"},
+		{"pos": Vector2(-61.4, -29.8), "wing": "yj_west_pavilion"},
 		{"pos": Vector2(-61.4, -23.6), "wing": "yj_west_pavilion"},
+		{"pos": Vector2(-40.8, -35.4), "wing": "yj_west_pavilion"},
+		{"pos": Vector2(-40.8, -29.8), "wing": "yj_west_pavilion"},
 		{"pos": Vector2(-40.8, -23.6), "wing": "yj_west_pavilion"},
-		{"pos": Vector2(49.0, -34.8), "wing": "yj_east_wing"},
-		{"pos": Vector2(62.3, -34.8), "wing": "yj_east_pavilion"},
-		{"pos": Vector2(42.3, -34.8), "wing": "yj_east_pavilion"},
-		{"pos": Vector2(42.3, -22.5), "wing": "yj_east_pavilion"},
-		{"pos": Vector2(62.2, -22.5), "wing": "yj_east_pavilion"},
+		# East Wing (4 balanced columns: 2 West + 2 East)
+		{"pos": Vector2(49.0, -46.9),  "wing": "yj_east_wing"},
+		{"pos": Vector2(62.3, -46.9),  "wing": "yj_east_wing"},
+		{"pos": Vector2(49.0, -34.8),  "wing": "yj_east_wing"},
+		{"pos": Vector2(62.3, -35.6),  "wing": "yj_east_wing"},
+		# East South Pavilion (6 balanced columns: 3 West-side + 3 East-side -> crisp directional collapse!)
+		{"pos": Vector2(42.3, -34.2),  "wing": "yj_east_pavilion"},
+		{"pos": Vector2(42.3, -28.6),  "wing": "yj_east_pavilion"},
+		{"pos": Vector2(42.3, -22.5),  "wing": "yj_east_pavilion"},
+		{"pos": Vector2(62.2, -34.2),  "wing": "yj_east_pavilion"},
+		{"pos": Vector2(62.2, -28.6),  "wing": "yj_east_pavilion"},
+		{"pos": Vector2(62.2, -22.5),  "wing": "yj_east_pavilion"},
 	]
-	for wp in wing_pilasters:
+	for wp_i in range(wing_pilasters.size()):
+		var wp: Dictionary = wing_pilasters[wp_i]
 		var pt: Vector2 = wp["pos"] as Vector2
 		var wid: String = str(wp["wing"])
 		for pf in range(NUM_FLOORS):
-			var pfy: float = BASE_Y + float(pf) * FLOOR_H + FLOOR_H * 0.5
-			_add_wing_box(wid, pf, Vector3(pt.x, pfy, pt.y), Vector3(0.65, FLOOR_H, 0.65), "concrete", true)
+			var base_y: float = BASE_Y + float(pf) * FLOOR_H
+			_destruction.register_structural_column(wid, BUILDING_ID, "%s_col%d_f%d" % [wid, wp_i, pf], Vector3(pt.x, base_y, pt.y), 0.66, FLOOR_H, 0.66, "concrete", pf, (pf == 0))
 
 	for f in range(NUM_FLOORS):
 		var fy: float = BASE_Y + float(f) * FLOOR_H
@@ -574,12 +641,13 @@ func _build_south_portico_and_north_entrance() -> void:
 	# Smooth invisible walk ramp over the 5 portico steps so Player/Bots glide up seamlessly!
 	_add_stair_ramp(Vector3(0.0, 0.0, -48.4), Vector3(0.0, BASE_Y, -50.5), 11.6)
 
-	# 4 Stout Pale Stone Columns (H = 4.2m) supporting portico canopy balcony (bound to yj_center_portico!)
+	# 4 Stout Pale Stone Columns (H = 4.1m) — 100% DESTRUCTIBLE structural columns bound to yj_center_portico!
 	var col_xs: Array[float] = [-5.4, -1.8, 1.8, 5.4]
-	for cx in col_xs:
-		_add_wing_cylinder("yj_center_portico", 0, Vector3(cx, BASE_Y + 2.05, -51.1), 0.36, 4.1, "marble_white")
-		_add_wing_box("yj_center_portico", 0, Vector3(cx, BASE_Y + 0.18, -51.1), Vector3(0.92, 0.36, 0.92), "concrete", false)
-		_add_wing_box("yj_center_portico", 0, Vector3(cx, BASE_Y + 3.95, -51.1), Vector3(0.96, 0.30, 0.96), "concrete", false)
+	for ci in range(col_xs.size()):
+		var cx: float = col_xs[ci]
+		_destruction.register_structural_column("yj_center_portico", BUILDING_ID, "yj_portico_col_%d" % ci, Vector3(cx, BASE_Y, -51.1), 0.72, 4.10, 0.72, "marble_white", 0, true)
+		_add_wing_box("yj_center_portico", 0, Vector3(cx, BASE_Y + 0.16, -51.1), Vector3(0.92, 0.32, 0.92), "concrete", false)
+		_add_wing_box("yj_center_portico", 1, Vector3(cx, BASE_Y + 3.96, -51.1), Vector3(0.96, 0.28, 0.96), "concrete", false)
 
 	# Portico upper canopy slab & balcony parapet (Y = 4.45..5.65, bound to yj_center_portico!)
 	_add_wing_box("yj_center_portico", 1, Vector3(0.0, BASE_Y + 4.25, -52.5), Vector3(13.8, 0.52, 4.4), "concrete", true)
@@ -875,8 +943,16 @@ func _build_architectural_micro_details() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Geometry Helpers (with Structural Wing Registration!)
+# Geometry Helpers (with Structural Wing & Destructible Trim Registration!)
 # ---------------------------------------------------------------------------
+func _add_destructible_trim_belt(wing_id: String, floor_idx: int, center: Vector3, width: float, yaw_rad: float, mat_key: String) -> void:
+	var pid: int = _destruction.register_wall_box(BUILDING_ID, center, Vector3(width, 0.34, 0.48), mat_key, yaw_rad, 0.48, 0.34, false, true)
+	if pid >= 0:
+		_destruction.set_panel_block_hp(pid, 50.0)
+		if wing_id != "":
+			_destruction.register_wing_panel(wing_id, pid, false, floor_idx)
+
+
 func _add_wing_box(wing_id: String, floor_idx: int, center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> void:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()

@@ -1,0 +1,15 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_ext/nature/textures/ustc_tuft.png" id="1_epn70"]
+
+[resource]
+resource_name = "ustc_tuft"
+transparency = 2
+alpha_scissor_threshold = 0.35
+alpha_antialiasing_mode = 0
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_epn70")
+roughness = 0.9
+backlight_enabled = true
+backlight = Color(0.24, 0.32, 0.12, 1)

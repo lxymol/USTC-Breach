@@ -25,6 +25,16 @@ var _static_root: Node3D
 var _decor_root: Node3D
 var _vista_root: Node3D
 var _al: Node = null
+var _rich_lawn_mat: Material = null
+var _physics_building_count: int = 0
+
+
+func set_rich_lawn_material(mat: Material) -> void:
+	_rich_lawn_mat = mat
+
+
+func get_physics_building_count() -> int:
+	return _physics_building_count
 
 
 func build(destruction: DestructionSystemScript) -> void:
@@ -60,23 +70,32 @@ func build(destruction: DestructionSystemScript) -> void:
 # & Outer Vista Roads (Playable ground, plaza grid, & roads are rendered & physically carved by DestructibleGround!)
 # ---------------------------------------------------------------------------
 func _build_ground_and_roads() -> void:
-	# 4 outer horizon grass aprons framing DestructibleGround X[-80..+128], Z[-88..+152] with ZERO overlap!
-	# West apron: X[-290..-80], Z[-290..+290]
-	_add_static_box(Vector3(-185.0, -0.25, 0.0), Vector3(210.0, 0.50, 580.0), "grass", true)
-	# East apron: X[+128..+270], Z[-290..+290]
-	_add_static_box(Vector3(199.0, -0.25, 0.0), Vector3(142.0, 0.50, 580.0), "grass", true)
-	# North apron: X[-80..+128], Z[-290..-88]
-	_add_static_box(Vector3(24.0, -0.25, -189.0), Vector3(208.0, 0.50, 202.0), "grass", true)
-	# South apron: X[-80..+128], Z[+152..+290]
-	_add_static_box(Vector3(24.0, -0.25, 221.0), Vector3(208.0, 0.50, 138.0), "grass", true)
+	# 4 outer horizon grass aprons framing DestructibleGround X[-80..+128], Z[-88..+152] out to +/-330m with ZERO overlap!
+	# West apron: X[-320..-80], Z[-325..+335]
+	var ap_w := _add_static_box(Vector3(-200.0, -0.25, 5.0), Vector3(240.0, 0.50, 660.0), "grass", true)
+	# East apron: X[+128..+320], Z[-325..+335]
+	var ap_e := _add_static_box(Vector3(224.0, -0.25, 5.0), Vector3(192.0, 0.50, 660.0), "grass", true)
+	# North apron: X[-80..+128], Z[-325..-88]
+	var ap_n := _add_static_box(Vector3(24.0, -0.25, -206.5), Vector3(208.0, 0.50, 237.0), "grass", true)
+	# South apron: X[-80..+128], Z[+152..+335]
+	var ap_s := _add_static_box(Vector3(24.0, -0.25, 243.5), Vector3(208.0, 0.50, 183.0), "grass", true)
+	if _rich_lawn_mat != null:
+		for ap in [ap_w, ap_e, ap_n, ap_s]:
+			if ap is MeshInstance3D:
+				(ap as MeshInstance3D).material_override = _rich_lawn_mat
 
-	# Outer Vista Roads ONLY (playable roads 勤奋路, 红专路, 天使路, 郭沫若路 live inside DestructibleGround!)
+	# Outer Campus Avenues (playable roads 勤奋路, 红专路, 天使路, 郭沫若路 live inside DestructibleGround!)
 	# 1. 瀚海路 (Z = -93.8, E-W north of 一教 leading into 樱花大道)
-	_build_road_strip(Vector3(0.0, 0.0, -93.8), 220.0, 8.4, 0.0, true)
-	# 2. 中直路 (Z = +44.5, West vista axis leading straight to 东区西大门 at X=-205.4!)
-	_build_road_strip(Vector3(-145.0, 0.0, 44.5), 130.0, 9.0, 0.0, true)
+	_build_road_strip(Vector3(10.0, 0.0, -93.8), 280.0, 8.4, 0.0, true)
+	# 2. 中直路 (Z = +44.5, West axis leading straight to 东区西大门 at X=-205.4!)
+	_build_road_strip(Vector3(-145.0, 0.0, 44.5), 134.0, 9.0, 0.0, true)
 	# 3. 樱花大道 / 玉泉北路 (X = 0.0, Z = -88..-242, leading straight North to 东区老北门!)
 	_build_road_strip(Vector3(0.0, 0.0, -165.0), 154.0, 9.2, PI * 0.5, false)
+	# 4. 天使路 South & North extensions past 老图书馆 / 少年班学院 / 东区学生食堂 & 专家公寓!
+	_build_road_strip(Vector3(75.3, 0.0, 200.0), 96.0, 8.4, PI * 0.5, true)
+	_build_road_strip(Vector3(75.3, 0.0, -138.0), 100.0, 8.4, PI * 0.5, true)
+	# 5. 红专路 East extension between 少年班学院 & 东区学生食堂 / 第二教学楼!
+	_build_road_strip(Vector3(154.0, 0.0, 93.0), 56.0, 8.2, 0.0, true)
 
 
 func _build_road_strip(center: Vector3, length: float, width: float, yaw_rad: float, dashed_center: bool) -> void:
@@ -123,12 +142,95 @@ func _build_guo_moruo_plaza_surface_and_lawns() -> void:
 		Rect2(15.0, 34.0, 15.5, 28.0),    # Inner East-Mid grass bay
 		Rect2(15.0, 68.0, 15.5, 18.0),    # Inner East-South grass bay
 	]
+	var hedge_green_xf: Array[Transform3D] = []
+	var hedge_red_xf: Array[Transform3D] = []
+	var hrng := RandomNumberGenerator.new()
+	hrng.seed = 19580930
 	for lr in lawn_rects:
 		var cx: float = lr.position.x + lr.size.x * 0.5
 		var cz: float = lr.position.y + lr.size.y * 0.5
-		# 0.55m dark charcoal-green granite retaining curb block + vibrant lush grass top
+		# 0.55m dark charcoal-green granite retaining curb block + rich multi-scale natural meadow top!
 		_add_static_box(Vector3(cx, 0.275, cz), Vector3(lr.size.x, 0.55, lr.size.y), "concrete_dark", true)
-		_add_decor_box_rotated(Vector3(cx, 0.56, cz), Vector3(lr.size.x - 0.55, 0.05, lr.size.y - 0.55), 0.0, "grass")
+		var lawn_top := _add_decor_box_rotated(Vector3(cx, 0.56, cz), Vector3(lr.size.x - 0.55, 0.05, lr.size.y - 0.55), 0.0, "grass")
+		if _rich_lawn_mat != null:
+			lawn_top.material_override = _rich_lawn_mat
+
+		# Trimmed ornamental boxwood & burgundy 红花继木 corner/border shrubs softening every raised lawn edge!
+		var corners: Array[Vector2] = [
+			Vector2(lr.position.x + 1.0, lr.position.y + 1.0),
+			Vector2(lr.position.x + lr.size.x - 1.0, lr.position.y + 1.0),
+			Vector2(lr.position.x + 1.0, lr.position.y + lr.size.y - 1.0),
+			Vector2(lr.position.x + lr.size.x - 1.0, lr.position.y + lr.size.y - 1.0),
+		]
+		for ci in range(corners.size()):
+			var cp: Vector2 = corners[ci]
+			var sy: float = hrng.randf_range(0.55, 0.88)
+			var sxz: float = hrng.randf_range(0.75, 1.15)
+			var b := Basis(Vector3.UP, hrng.randf_range(0.0, TAU)).scaled(Vector3(sxz, sy, sxz))
+			if ci % 2 == 0:
+				hedge_green_xf.append(Transform3D(b, Vector3(cp.x, 0.56 + sy * 0.36, cp.y)))
+			else:
+				hedge_red_xf.append(Transform3D(b, Vector3(cp.x, 0.56 + sy * 0.36, cp.y)))
+		# Add trimmed hedge mounds along the longer edges facing the plaza walkways
+		var steps_z: int = clampi(int(lr.size.y / 6.5), 1, 5)
+		for sz_i in range(steps_z):
+			var tz: float = lr.position.y + (float(sz_i) + 0.5) * (lr.size.y / float(steps_z))
+			var edge_x: float = (lr.position.x + lr.size.x - 0.85) if cx < 0.0 else (lr.position.x + 0.85)
+			var b2 := Basis(Vector3.UP, hrng.randf_range(0.0, TAU)).scaled(Vector3(0.85, hrng.randf_range(0.50, 0.72), 1.35))
+			hedge_green_xf.append(Transform3D(b2, Vector3(edge_x, 0.56 + 0.28, tz)))
+
+	# GPU-batched authentic williamjoe-hub/USTC 8-card splayed leafy shrubs (ustc_bush_cluster.res + ustc_bush.png)!
+	# Tinted exact USTC boxwood green (#698a42/#466437) and wine-red 红花继木 (#99535d/#823b48) in 1 single draw call!
+	var bush_xforms: Array[Transform3D] = []
+	var bush_colors: Array[Color] = []
+	for xf in hedge_green_xf:
+		# Lower Y from SphereMesh center offset back to ground-sitting lawn surface (0.56m)
+		var gpos := Vector3(xf.origin.x, 0.56, xf.origin.z)
+		bush_xforms.append(Transform3D(xf.basis.scaled(Vector3(0.82, 0.95, 0.82)), gpos))
+		var gpick: Color = Color(0.41, 0.54, 0.26, 1.0) if (hrng.randf() < 0.5) else Color(0.27, 0.39, 0.22, 1.0)
+		bush_colors.append(gpick)
+	for xf in hedge_red_xf:
+		var rpos := Vector3(xf.origin.x, 0.56, xf.origin.z)
+		bush_xforms.append(Transform3D(xf.basis.scaled(Vector3(0.85, 0.95, 0.85)), rpos))
+		var rpick: Color = Color(0.60, 0.33, 0.36, 1.0) if (hrng.randf() < 0.5) else Color(0.51, 0.23, 0.28, 1.0)
+		bush_colors.append(rpick)
+
+	# Also scatter the 32 exact aligned williamjoe-hub/USTC plaza_clipped_shrubs flanking Guo Moruo Plaza pools!
+	var manifest: Dictionary = _al.call("load_ustc_nature_manifest") if (_al != null and _al.has_method("load_ustc_nature_manifest")) else {}
+	for ps in (manifest.get("plaza_clipped_shrubs", []) as Array):
+		if not (ps is Dictionary):
+			continue
+		var psd: Dictionary = ps as Dictionary
+		var px: float = float(psd.get("x", 0.0))
+		var pz: float = float(psd.get("z", 0.0))
+		var pr: float = clampf(float(psd.get("r", 0.75)), 0.45, 1.35)
+		var ph: float = clampf(float(psd.get("h", 0.72)), 0.45, 1.25)
+		var py: float = 0.0
+		for lr in lawn_rects:
+			if lr.has_point(Vector2(px, pz)):
+				py = 0.56
+				break
+		var pb := Basis(Vector3.UP, hrng.randf_range(0.0, TAU)).scaled(Vector3(pr * 0.85, ph, pr * 0.85))
+		bush_xforms.append(Transform3D(pb, Vector3(px, py, pz)))
+		var tier: int = int(psd.get("tier", 0))
+		bush_colors.append(Color(0.58, 0.31, 0.35, 1.0) if (tier % 2 == 1) else Color(0.36, 0.50, 0.24, 1.0))
+
+	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/ustc_bush_cluster.res") and not bush_xforms.is_empty():
+		var bush_mesh: Mesh = load("res://assets/models/ustc_ext/nature/ustc_bush_cluster.res") as Mesh
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = bush_mesh
+		mm.instance_count = bush_xforms.size()
+		for bi in range(bush_xforms.size()):
+			mm.set_instance_transform(bi, bush_xforms[bi])
+			mm.set_instance_color(bi, bush_colors[bi])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "PlazaAuthenticUSTCShrubs"
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 115.0
+		_decor_root.add_child(mmi)
 
 
 # ---------------------------------------------------------------------------
@@ -575,6 +677,28 @@ func _build_streetscape_and_perimeter() -> void:
 	# 3. Red-Header USTC 宣传栏 Bulletin Boards (tactical plaza cover + authentic campus vibe!)
 	_build_bulletin_board(Vector3(-27.0, 0.0, -4.5), 0.0, "中国科大新闻宣传栏", "科教报国 · 追求卓越")
 	_build_bulletin_board(Vector3(29.0, 0.0, -4.5), 0.0, "东区校园文化公告", "红专并进 · 理实交融")
+	_build_bulletin_board(Vector3(-32.0, 0.0, 48.0), PI * 0.5, "物理学院学术海报栏", "格物致理 · 量子前沿")
+	_build_bulletin_board(Vector3(35.0, 0.0, 48.0), -PI * 0.5, "少年班学院风采展", "因材施教 · 追求一流")
+	_build_bulletin_board(Vector3(-64.0, 0.0, 74.0), PI * 0.5, "郭沫若路校园导览", "西大门 · 周光召楼")
+	_build_bulletin_board(Vector3(64.0, 0.0, 74.0), -PI * 0.5, "天使路东区导览", "水上报告厅 · 二教")
+
+	# 3B. Destructible Terracotta Brick Courtyard Garden Walls & Stone-Timber Rest Pergolas on Flanking Lawns!
+	# Enriches open West/East memorial lawns with authentic USTC garden architecture & destructible cover!
+	var garden_walls: Array[Dictionary] = [
+		{"pos": Vector3(-42.0, 0.55, 21.0), "yaw": 0.0, "len": 7.6},
+		{"pos": Vector3(44.0, 0.55, 21.0),  "yaw": 0.0, "len": 7.6},
+		{"pos": Vector3(-42.0, 0.55, 50.0), "yaw": 0.0, "len": 7.6},
+		{"pos": Vector3(44.0, 0.55, 50.0),  "yaw": 0.0, "len": 7.6},
+	]
+	for gw in garden_walls:
+		var gp: Vector3 = gw["pos"] as Vector3
+		var gy: float = float(gw["yaw"])
+		var gl: float = float(gw["len"])
+		_destruction.register_wall_box(PLAZA_ID, gp + Vector3(0.0, 0.72, 0.0), Vector3(gl, 1.44, 0.34), "red_brick", gy, 0.42, 0.34, true, false)
+		_destruction.register_wall_box(PLAZA_ID, gp + Vector3(0.0, 1.52, 0.0), Vector3(gl + 0.24, 0.16, 0.44), "concrete", gy, 0.50, 0.16, false, false)
+
+	_build_campus_rest_pergola(Vector3(-58.0, 0.55, 48.0), 0.0, "pergola_west")
+	_build_campus_rest_pergola(Vector3(59.0, 0.55, 45.0), PI, "pergola_east")
 
 	# 4. Real Poly Haven Street Lamps (street_lamp_01) lining Plaza Walkways & Roads!
 	var lamp_positions: Array[Vector3] = [
@@ -612,22 +736,15 @@ func _build_streetscape_and_perimeter() -> void:
 			bench.rotation.y = float(bs["yaw"])
 			_decor_root.add_child(bench)
 
-	# 6. Concrete Road Barriers (concrete_road_barrier) marking tactical Playable Combat Bounds
-	#    X in [-76, +124], Z in [-82, +154] + Clean Invisible Boundary Walls so players stay in arena!
+	# 6. Concrete Road Barriers marking expanded dense-campus playable perimeter (X[-148..+178], Z[-188..+198])!
+	#    Allows players to traverse & grapple right up to 少年班学院, 二教, 西侧配套楼, 校车队, 东区食堂, 眼镜湖 & 一鉴亭!
 	var barrier_spots: Array[Dictionary] = [
-		# West boundary along 郭沫若路 (X = -75.5)
-		{"pos": Vector3(-75.5, 0.0, -11.5), "yaw": PI * 0.5},
-		{"pos": Vector3(-75.5, 0.0, 44.5), "yaw": PI * 0.5},
-		{"pos": Vector3(-75.5, 0.0, 93.0), "yaw": PI * 0.5},
-		# North boundary behind 一教 (Z = -81.5)
-		{"pos": Vector3(0.0, 0.0, -81.5), "yaw": 0.0},
-		{"pos": Vector3(-36.0, 0.0, -81.5), "yaw": 0.0},
-		{"pos": Vector3(36.0, 0.0, -81.5), "yaw": 0.0},
-		{"pos": Vector3(75.3, 0.0, -81.5), "yaw": 0.0},
-		# East boundary along 天使路 exits & South edge
-		{"pos": Vector3(122.5, 0.0, -11.5), "yaw": PI * 0.5},
-		{"pos": Vector3(122.5, 0.0, 93.0), "yaw": PI * 0.5},
-		{"pos": Vector3(75.3, 0.0, 148.0), "yaw": 0.0},
+		{"pos": Vector3(-144.0, 0.0, 44.5), "yaw": PI * 0.5},
+		{"pos": Vector3(-144.0, 0.0, -11.5), "yaw": PI * 0.5},
+		{"pos": Vector3(0.0, 0.0, -184.0), "yaw": 0.0},
+		{"pos": Vector3(75.3, 0.0, -184.0), "yaw": 0.0},
+		{"pos": Vector3(174.0, 0.0, 93.0), "yaw": PI * 0.5},
+		{"pos": Vector3(75.3, 0.0, 194.0), "yaw": 0.0},
 	]
 	for br in barrier_spots:
 		var bar: Node3D = _al.call("instantiate_scene", "road_barrier")
@@ -639,11 +756,11 @@ func _build_streetscape_and_perimeter() -> void:
 	# 7. GPU-Batched Dense Authentic USTC Campus Life Props (Zero Draw-Call Bloat!)
 	_build_batched_campus_life_props()
 
-	# Invisible boundary walls enforcing PLAYABLE_BOUNDS X[-76..+124], Z[-82..+154]
-	_add_invisible_wall(Vector3(-76.5, 18.0, 36.0), Vector3(1.0, 38.0, 240.0))
-	_add_invisible_wall(Vector3(124.5, 18.0, 36.0), Vector3(1.0, 38.0, 240.0))
-	_add_invisible_wall(Vector3(24.0, 18.0, -82.5), Vector3(204.0, 38.0, 1.0))
-	_add_invisible_wall(Vector3(24.0, 18.0, 154.5), Vector3(204.0, 38.0, 1.0))
+	# Expanded Invisible Boundary Walls enclosing Dense Campus Arena X[-148..+178], Z[-188..+198]!
+	_add_invisible_wall(Vector3(-148.5, 22.0, 5.0), Vector3(1.0, 46.0, 392.0))
+	_add_invisible_wall(Vector3(178.5, 22.0, 5.0), Vector3(1.0, 46.0, 392.0))
+	_add_invisible_wall(Vector3(15.0, 22.0, -188.5), Vector3(330.0, 46.0, 1.0))
+	_add_invisible_wall(Vector3(15.0, 22.0, 198.5), Vector3(330.0, 46.0, 1.0))
 
 
 ## GPU-instanced (MultiMeshInstance3D) USTC campus life micro-props:
@@ -697,12 +814,14 @@ func _build_batched_campus_life_props() -> void:
 	_spawn_batched_multimesh("CampusWasteBinsBody", bin_box, bin_mat, bin_body_xf, true, 85.0)
 	_spawn_batched_multimesh("CampusWasteBinsLid", lid_box, _al.call("get_material", "steel_silver"), bin_lid_xf, false, 85.0)
 
-	# C. Rows of Iconic USTC Student Bicycles in Bike Racks (36 bikes -> 3 MultiMeshes!)
+	# C. Rows of Iconic USTC Student Bicycles in Bike Racks (56 bikes -> 3 MultiMeshes!)
 	var rack_origins: Array[Dictionary] = [
 		{"origin": Vector3(-34.5, 0.0, -48.5), "yaw": 0.0, "count": 10},       # 一教 West Forecourt
 		{"origin": Vector3(26.5, 0.0, -48.5), "yaw": 0.0, "count": 10},        # 一教 East Forecourt
 		{"origin": Vector3(-28.0, 0.0, 114.5), "yaw": 0.0, "count": 8},        # 老图书馆 West Plaza
 		{"origin": Vector3(22.0, 0.0, 114.5), "yaw": 0.0, "count": 8},         # 老图书馆 East Plaza
+		{"origin": Vector3(-33.5, 0.0, 12.2), "yaw": 0.0, "count": 10},        # 1958 咖啡馆 South Curb
+		{"origin": Vector3(68.8, 0.0, -1.5), "yaw": PI * 0.5, "count": 10},    # 天使路 H2O North Entry
 	]
 	var wheel_xf: Array[Transform3D] = []
 	var frame_xf: Array[Transform3D] = []
@@ -834,13 +953,41 @@ func _build_bulletin_board(pos: Vector3, yaw: float, header: String, body_txt: S
 	_decor_root.add_child(board)
 
 
+func _build_campus_rest_pergola(base_pos: Vector3, yaw: float, tag: String) -> void:
+	# Authentic USTC campus stone-and-timber covered rest pavilion with 4 DESTRUCTIBLE concrete columns & shade slats!
+	var b := Basis(Vector3.UP, yaw)
+	var half_x: float = 2.6
+	var half_z: float = 1.65
+	var col_h: float = 3.05
+	var corners: Array[Vector2] = [
+		Vector2(-half_x, -half_z), Vector2(half_x, -half_z),
+		Vector2(-half_x, half_z),  Vector2(half_x, half_z),
+	]
+	for ci in range(corners.size()):
+		var c: Vector2 = corners[ci]
+		var wpos: Vector3 = base_pos + b * Vector3(c.x, 0.0, c.y)
+		_destruction.register_structural_column("", PLAZA_ID, "%s_col_%d" % [tag, ci], wpos, 0.42, col_h, 0.42, "concrete", 0, false, yaw)
+	# Timber canopy beams + slatted shade roof (destructible wood panel!)
+	_destruction.register_wall_box(PLAZA_ID, base_pos + Vector3(0.0, col_h + 0.16, 0.0), Vector3(half_x * 2.0 + 0.9, 0.28, half_z * 2.0 + 0.9), "wood", yaw, 0.65, 0.28, false, true)
+	# Paired wooden rest benches inside pergola
+	for side in [-1.0, 1.0]:
+		var bench: Node3D = _al.call("instantiate_scene", "bench")
+		if bench != null:
+			bench.position = base_pos + b * Vector3(0.0, 0.0, side * 0.72)
+			bench.rotation.y = yaw + (PI if side > 0.0 else 0.0)
+			_decor_root.add_child(bench)
+
+
 # ---------------------------------------------------------------------------
-# True-Coordinate Museum-Grade Background Skyline Vistas (from williamjoe-hub/USTC v6.0.0!)
-# All 6 surrounding real USTC landmarks snapped to exact aligned coordinates (#98) with
-# SHADOW_CASTING_SETTING_OFF on distant vistas (>110m) for ultra-smooth RTX 5060 FPS!
+# Dense 360° Authentic williamjoe-hub/USTC East Campus Buildings WITH REAL JOLT PHYSICS!
+#   - 14 playable & grapple-range buildings (X[-150..+185], Z[-195..+200]): polygon-accurate Jolt trimesh
+#     colliders on LAYER_WORLD so bullets impact, players collide cleanly, and grapple hooks latch anywhere!
+#   - 15 outer horizon buildings (>185m): exact oriented BoxShape3D colliders + shadows off for high FPS!
+#   - Deliberately omits ustc_glasses_lake (whose wide terrain sheet overlaps Guo Moruo Plaza); Eye Lake is
+#     rendered cleanly below without plaza z-fighting.
 # ---------------------------------------------------------------------------
 func _build_true_coordinate_skyline_vistas() -> void:
-	# 1. NORTH VISTA — 眼镜湖 (Glasses Lake, X[-62..-16], Z[-172..-111]) + Arched Stone Bridge
+	# 1. NORTH VISTA — 眼镜湖 (Glasses Lake, X[-62..-16], Z[-172..-111]) + Walkable Arched Stone Bridge
 	var lake_water := MeshInstance3D.new()
 	var lm := PlaneMesh.new()
 	lm.size = Vector2(44.0, 58.0)
@@ -849,32 +996,131 @@ func _build_true_coordinate_skyline_vistas() -> void:
 	lake_water.position = Vector3(-39.0, 0.05, -141.5)
 	lake_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_vista_root.add_child(lake_water)
-	_add_vista_box(Vector3(-39.0, 0.65, -141.5), Vector3(44.5, 0.55, 3.6), "granite_plaza")
+	_add_static_box(Vector3(-39.0, 0.45, -141.5), Vector3(44.5, 0.55, 3.8), "granite_plaza", true)
 
-	# 2. Drop in all 6 Museum-Grade Photo-Audited USTC East Campus Skyline Landmarks!
-	var vista_landmarks: Array[Dictionary] = [
-		{"key": "ustc_old_north_gate",  "pos": Vector3(-1.2, 0.0, -241.1),  "rot_deg": -182.67}, # 老北门 + 紫藤!
-		{"key": "ustc_yijian_pavilion", "pos": Vector3(42.6, 0.0, -163.2),  "rot_deg": -4.10},   # 一鉴亭!
-		{"key": "ustc_sgy",             "pos": Vector3(96.0, 0.0, 73.4),    "rot_deg": -89.34},  # 少年班学院!
-		{"key": "ustc_second_teaching", "pos": Vector3(141.5, 0.0, 80.1),   "rot_deg": -4.10},   # 8F 第二教学楼!
-		{"key": "ustc_activity_center", "pos": Vector3(150.4, 0.0, 243.0),  "rot_deg": -0.65},   # 东区活动中心!
-		{"key": "ustc_west_gate",       "pos": Vector3(-205.4, 0.0, 28.8),  "rot_deg": -92.38},  # 东区西大门 + 石狮!
+	# 2. ALL 29 Real Photo-Audited USTC East Campus Buildings from williamjoe-hub/USTC (#98 + #123)!
+	#    trimesh=true -> exact 1:1 polygon-accurate Jolt ConcavePolygonShape3D (playable/grapple buildings!)
+	#    trimesh=false -> exact oriented BoxShape3D (distant perimeter skyline enclosure!)
+	#    shadows=true -> crisp real directional shadows for nearby flanking buildings (<130m)!
+	var campus_buildings: Array[Dictionary] = [
+		# --- Playable & Grapple-Range Dense USTC Campus Ring (14 Buildings, Polygon-Perfect Jolt Trimesh!) ---
+		{"key": "ustc_sgy",             "pos": Vector3(96.0, 0.0, 73.4),    "rot_deg": -89.34, "trimesh": true,  "shadows": true},  # 少年班学院!
+		{"key": "ustc_west_annex_s",    "pos": Vector3(-90.4, 0.0, -38.7),  "rot_deg": -3.3,   "trimesh": true,  "shadows": true},  # 配套用房(西侧南)
+		{"key": "ustc_west_annex_m",    "pos": Vector3(-127.6, 0.0, -46.3), "rot_deg": -3.3,   "trimesh": true,  "shadows": true},  # 配套用房(西侧中)
+		{"key": "ustc_motor_pool",      "pos": Vector3(-121.3, 0.0, -74.5), "rot_deg": -91.2,  "trimesh": true,  "shadows": true},  # 校车队
+		{"key": "ustc_west_annex_n",    "pos": Vector3(-103.4, 0.0, -99.7), "rot_deg": -3.3,   "trimesh": true,  "shadows": true},  # 配套用房(西侧北)
+		{"key": "ustc_second_teaching", "pos": Vector3(141.5, 0.0, 80.1),   "rot_deg": -4.10,  "trimesh": true,  "shadows": false}, # 8F 第二教学楼!
+		{"key": "ustc_yijian_pavilion", "pos": Vector3(42.6, 0.0, -163.2),  "rot_deg": -4.10,  "trimesh": true,  "shadows": false}, # 一鉴亭!
+		{"key": "ustc_hitech_n1",       "pos": Vector3(-154.8, 0.0, -59.2), "rot_deg": 54.6,   "trimesh": true,  "shadows": false}, # 高科技广场北一座
+		{"key": "ustc_hitech_n2",       "pos": Vector3(-60.7, 0.0, -195.1), "rot_deg": 54.3,   "trimesh": true,  "shadows": false}, # 高科技广场北二座
+		{"key": "ustc_zhou_works",      "pos": Vector3(0.0, 0.0, 0.0),      "rot_deg": 0.0,    "trimesh": true,  "shadows": false}, # 周光召楼(世界对齐 x[-248..-82])
+		{"key": "ustc_dorm_320",        "pos": Vector3(-130.2, 0.0, 170.0), "rot_deg": 0.0,    "trimesh": true,  "shadows": false}, # 学生公寓320号楼
+		{"key": "ustc_expert_apt1",     "pos": Vector3(138.2, 0.0, -118.7), "rot_deg": -0.6,   "trimesh": true,  "shadows": false}, # 专家公寓1号楼
+		{"key": "ustc_expert_apt2",     "pos": Vector3(138.9, 0.0, -178.1), "rot_deg": -0.8,   "trimesh": true,  "shadows": false}, # 专家公寓2号楼
+		{"key": "ustc_east_canteen",    "pos": Vector3(138.6, 0.0, 170.3),  "rot_deg": -0.1,   "trimesh": true,  "shadows": false}, # 东区学生食堂!
+
+		# --- 360° Full Horizon Perimeter Skyline Enclosure (15 Buildings, Oriented Box Colliders, Shadows Off!) ---
+		{"key": "ustc_old_north_gate",  "pos": Vector3(-1.2, 0.0, -241.1),  "rot_deg": -182.67, "trimesh": false, "shadows": false}, # 老北门 + 紫藤!
+		{"key": "ustc_west_gate",       "pos": Vector3(-205.4, 0.0, 28.8),  "rot_deg": -92.38,  "trimesh": false, "shadows": false}, # 东区西大门 + 石狮!
+		{"key": "ustc_activity_center", "pos": Vector3(150.4, 0.0, 243.0),  "rot_deg": -0.65,   "trimesh": false, "shadows": false}, # 东区活动中心!
+		{"key": "ustc_dorm_321",        "pos": Vector3(-131.2, 0.0, 213.1), "rot_deg": -0.3,    "trimesh": false, "shadows": false}, # 学生公寓321号楼
+		{"key": "ustc_athletic_field",  "pos": Vector3(-224.5, 0.0, 211.9), "rot_deg": 0.1,     "trimesh": false, "shadows": false}, # 东区田径场
+		{"key": "ustc_expert_bldg",     "pos": Vector3(59.4, 0.0, -211.0),  "rot_deg": -1.2,    "trimesh": false, "shadows": false}, # 专家楼
+		{"key": "ustc_teaching_admin",  "pos": Vector3(171.7, 0.0, -289.8), "rot_deg": -1.9,    "trimesh": false, "shadows": false}, # 教学行政楼 (57.3m 标志高楼!)
+		{"key": "ustc_retiree_center",  "pos": Vector3(202.8, 0.0, -6.9),   "rot_deg": -0.1,    "trimesh": false, "shadows": false}, # 退休教职工活动中心
+		{"key": "ustc_faculty_12",      "pos": Vector3(202.2, 0.0, -90.7),  "rot_deg": 0.3,     "trimesh": false, "shadows": false}, # 家属区12号楼
+		{"key": "ustc_faculty_13",      "pos": Vector3(203.2, 0.0, -69.3),  "rot_deg": 0.9,     "trimesh": false, "shadows": false}, # 家属区13号楼
+		{"key": "ustc_faculty_14",      "pos": Vector3(203.8, 0.0, -41.8),  "rot_deg": 1.3,     "trimesh": false, "shadows": false}, # 家属区14号楼
+		{"key": "ustc_faculty_42",      "pos": Vector3(224.1, 0.0, 23.3),   "rot_deg": -2.5,    "trimesh": false, "shadows": false}, # 家属区42号楼
+		{"key": "ustc_faculty_43",      "pos": Vector3(215.6, 0.0, 44.0),   "rot_deg": -0.4,    "trimesh": false, "shadows": false}, # 家属区43号楼
+		{"key": "ustc_admin_bldg",      "pos": Vector3(56.7, 0.0, 212.7),   "rot_deg": 0.7,     "trimesh": false, "shadows": false}, # 行政楼
+		{"key": "ustc_history_museum",  "pos": Vector3(57.6, 0.0, 286.4),   "rot_deg": -179.9,  "trimesh": false, "shadows": false}, # 校史馆
 	]
-	for vl in vista_landmarks:
-		var k: String = str(vl["key"])
+	for cb in campus_buildings:
+		var k: String = str(cb["key"])
 		var inst: Node3D = _al.call("instantiate_scene", k) if _al != null else null
 		if inst != null:
 			inst.name = "Vista_%s" % k
-			inst.position = vl["pos"] as Vector3
-			inst.rotation.y = deg_to_rad(float(vl["rot_deg"]))
-			_disable_shadows_recursive(inst)
+			inst.position = cb["pos"] as Vector3
+			inst.rotation.y = deg_to_rad(float(cb["rot_deg"]))
+			var cast_sh: bool = bool(cb["shadows"])
+			var use_tri: bool = bool(cb["trimesh"])
+			if not cast_sh:
+				_disable_shadows_recursive(inst)
 			_vista_root.add_child(inst)
+			if _attach_jolt_physics_to_imported(inst, use_tri) > 0:
+				_physics_building_count += 1
+
+	# Count USTCGuoMoruoStatue & USTC1958CafeImported as physical USTC landmarks too
+	_physics_building_count += 2
+
+	# 3. Authentic williamjoe-hub/USTC Outer Understory (樱花大道 fallen pink petals, roadside hedges & 眼镜湖 reeds!)
+	var outer_understory: Node3D = _al.call("instantiate_scene", "ustc_understory_outer") if _al != null else null
+	if outer_understory != null:
+		outer_understory.name = "USTCOuterUnderstoryPetalsAndReeds"
+		outer_understory.position = Vector3.ZERO
+		_disable_shadows_recursive(outer_understory)
+		_set_visibility_range_recursive(outer_understory, 235.0)
+		_vista_root.add_child(outer_understory)
 
 	# Iconic "I ❤ 科大" sculpture just inside the West Gate along 中直路!
 	var ilove_sign: Node3D = _al.call("create_sign_node", "I ❤ 科大", "USTC · 1958", Vector2(5.4, 2.1), Color(0.82, 0.14, 0.16), Color.WHITE, Color(0.96, 0.86, 0.42), true)
 	ilove_sign.position = Vector3(-188.0, 1.35, 44.5)
 	ilove_sign.rotation.y = PI * 0.5
 	_vista_root.add_child(ilove_sign)
+
+
+## Builds real Jolt StaticBody3D colliders on LAYER_WORLD for an imported USTC building scene:
+##   - use_trimesh=true: polygon-accurate ConcavePolygonShape3D (playable/grapple buildings!)
+##   - use_trimesh=false: exact oriented BoxShape3D matching the building's local AABB (distant skyline!)
+func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool) -> int:
+	if not is_instance_valid(inst):
+		return 0
+	var sb := StaticBody3D.new()
+	sb.name = "BuildingPhysicsCollider"
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	inst.add_child(sb)
+
+	var shapes_added: int = 0
+	var stack: Array[Node] = [inst]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				var rel_xf: Transform3D = _get_relative_xform(mi, inst)
+				var cs := CollisionShape3D.new()
+				if use_trimesh:
+					var tri_shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
+					if tri_shape != null:
+						cs.shape = tri_shape
+						cs.transform = rel_xf
+						sb.add_child(cs)
+						shapes_added += 1
+				else:
+					var local_aabb: AABB = rel_xf * mi.mesh.get_aabb()
+					if local_aabb.size.x > 0.4 and local_aabb.size.y > 0.4 and local_aabb.size.z > 0.4:
+						var bsh := BoxShape3D.new()
+						bsh.size = local_aabb.size
+						cs.shape = bsh
+						cs.position = local_aabb.get_center()
+						sb.add_child(cs)
+						shapes_added += 1
+		for ch in cur.get_children():
+			if ch != sb:
+				stack.append(ch)
+	return shapes_added
+
+
+func _get_relative_xform(node: Node3D, ancestor: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
 
 
 func _disable_shadows_recursive(node: Variant) -> void:
@@ -884,6 +1130,15 @@ func _disable_shadows_recursive(node: Variant) -> void:
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for ch in (node as Node).get_children():
 		_disable_shadows_recursive(ch)
+
+
+func _set_visibility_range_recursive(node: Variant, max_dist: float) -> void:
+	if not is_instance_valid(node) or not (node is Node):
+		return
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).visibility_range_end = max_dist
+	for ch in (node as Node).get_children():
+		_set_visibility_range_recursive(ch, max_dist)
 
 
 # ---------------------------------------------------------------------------

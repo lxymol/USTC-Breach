@@ -111,7 +111,7 @@ func _mount_subsystems() -> void:
 	audio_manager.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(audio_manager)
 
-	# 5. Player Controller (1P 2-Bone IK Weapons/Bazooka + 3P Rigged Hero + E Grapple + Q Skill)
+	# 5. Player Controller (1P 2-Bone IK Weapons/Arcane Magic + 3P Rigged Hero + E Grapple + Q Skill)
 	player = PlayerScene.instantiate() as PlayerControllerScript
 	player.name = "Player"
 	player.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -486,6 +486,12 @@ func _enter_title_menu_state(reset_world_if_dirty: bool) -> void:
 
 	if game_hud != null:
 		game_hud.show_main_menu()
+	var ev_menu := get_node_or_null("/root/GameEvents")
+	if ev_menu != null:
+		if ev_menu.has_signal("magic_channel_changed"):
+			ev_menu.emit_signal("magic_channel_changed", false, false)
+		if ev_menu.has_signal("skill_equip_toggled"):
+			ev_menu.emit_signal("skill_equip_toggled", false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
@@ -758,6 +764,9 @@ func _check_and_launch_qa_driver() -> void:
 		var a := combined_args[i]
 		if a == "--qa-script" and i + 1 < combined_args.size():
 			qa_path = combined_args[i + 1]
+			break
+		elif a == "--qa-v3":
+			qa_path = "res://scripts/qa/upgrade_v3_qa.gd"
 			break
 		elif a == "--qa-v2":
 			qa_path = "res://scripts/qa/upgrade_v2_qa.gd" if ResourceLoader.exists("res://scripts/qa/upgrade_v2_qa.gd") else "res://scripts/qa/upgrade_qa.gd"

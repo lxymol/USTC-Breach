@@ -16,6 +16,9 @@ var _grapple_winch_player: AudioStreamPlayer = null
 var _grapple_winch_active: bool = false
 var _grapple_winch_speed: float = 0.0
 var _grapple_winch_elapsed: float = 0.0
+var _magic_channel_player: AudioStreamPlayer = null
+var _magic_channel_active: bool = false
+var _magic_channel_aiming: bool = false
 var _cursor_3d: int = 0
 var _cursor_2d: int = 0
 
@@ -47,10 +50,16 @@ const ALIASES: Dictionary = {
 	"grapple_retract": "grapple_detach",
 	"grapple_boost": "grapple_vault",
 	"rooftop_vault": "grapple_vault",
-	"rocket_launch": "bomb_launch",
-	"launcher_fire": "bomb_launch",
-	"skill_fire": "bomb_launch",
-	"demolition_launch": "bomb_launch",
+	"rocket_launch": "magic_cast",
+	"launcher_fire": "magic_cast",
+	"skill_fire": "magic_cast",
+	"demolition_launch": "magic_cast",
+	"bomb_launch": "magic_cast",
+	"arcane_cast": "magic_cast",
+	"spell_cast": "magic_cast",
+	"arcane_equip": "magic_equip",
+	"skill_magic_on": "magic_equip",
+	"magic_hum": "magic_channel_loop",
 	"bomb_explode": "explosion",
 	"blast": "explosion",
 	"detonate": "explosion",
@@ -101,6 +110,7 @@ const FORCE_2D_IDS: Dictionary = {
 	"headshot": true,
 	"kill_confirm": true,
 	"skill_toggle": true,
+	"magic_equip": true,
 	"empty_click": true,
 }
 
@@ -115,8 +125,11 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_disconnect_events()
 	stop_grapple_winch()
+	stop_magic_channel()
 	if is_instance_valid(_grapple_winch_player):
 		_grapple_winch_player.stream = null
+	if is_instance_valid(_magic_channel_player):
+		_magic_channel_player.stream = null
 	for p3 in _pool_3d:
 		if is_instance_valid(p3):
 			p3.stop()
@@ -129,21 +142,27 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if not _grapple_winch_active or not is_instance_valid(_grapple_winch_player):
-		return
-	if _muted or _master_volume_linear <= 0.001:
-		_grapple_winch_player.volume_db = -80.0
-		return
-	_grapple_winch_elapsed += delta
-	# Smooth pitch & volume modulation proportional to reel-in speed (or rising winch torque)
-	var norm_speed := clampf(_grapple_winch_speed / 28.0, 0.0, 1.25) if _grapple_winch_speed > 0.5 else clampf(0.45 + _grapple_winch_elapsed * 0.55, 0.45, 1.15)
-	var target_pitch := clampf(0.86 + norm_speed * 0.58, 0.80, 1.60)
-	var target_db := clampf(-10.0 + norm_speed * 8.5, -12.0, 1.0)
-	_grapple_winch_player.pitch_scale = lerpf(_grapple_winch_player.pitch_scale, target_pitch, clampf(delta * 9.0, 0.0, 1.0))
-	_grapple_winch_player.volume_db = lerpf(_grapple_winch_player.volume_db, target_db, clampf(delta * 10.0, 0.0, 1.0))
-	# Auto-timeout safety in case release signal was missed
-	if _grapple_winch_elapsed > 4.2:
-		stop_grapple_winch()
+	if _grapple_winch_active and is_instance_valid(_grapple_winch_player):
+		if _muted or _master_volume_linear <= 0.001:
+			_grapple_winch_player.volume_db = -80.0
+		else:
+			_grapple_winch_elapsed += delta
+			var norm_speed := clampf(_grapple_winch_speed / 28.0, 0.0, 1.25) if _grapple_winch_speed > 0.5 else clampf(0.45 + _grapple_winch_elapsed * 0.55, 0.45, 1.15)
+			var target_pitch := clampf(0.86 + norm_speed * 0.58, 0.80, 1.60)
+			var target_db := clampf(-10.0 + norm_speed * 8.5, -12.0, 1.0)
+			_grapple_winch_player.pitch_scale = lerpf(_grapple_winch_player.pitch_scale, target_pitch, clampf(delta * 9.0, 0.0, 1.0))
+			_grapple_winch_player.volume_db = lerpf(_grapple_winch_player.volume_db, target_db, clampf(delta * 10.0, 0.0, 1.0))
+			if _grapple_winch_elapsed > 4.2:
+				stop_grapple_winch()
+
+	if _magic_channel_active and is_instance_valid(_magic_channel_player):
+		if _muted or _master_volume_linear <= 0.001:
+			_magic_channel_player.volume_db = -80.0
+		else:
+			var m_pitch := 1.24 if _magic_channel_aiming else 1.0
+			var m_db := -10.5 if _magic_channel_aiming else -16.5
+			_magic_channel_player.pitch_scale = lerpf(_magic_channel_player.pitch_scale, m_pitch, clampf(delta * 8.0, 0.0, 1.0))
+			_magic_channel_player.volume_db = lerpf(_magic_channel_player.volume_db, m_db, clampf(delta * 8.0, 0.0, 1.0))
 
 
 func _get_events() -> Node:
@@ -162,11 +181,15 @@ func _connect_events() -> void:
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
 		["building_collapsed", _on_building_collapsed],
+		["building_collapsed_directional", _on_building_collapsed_directional],
 		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["hit_marker_triggered", _on_hit_marker],
 		["skill_equip_toggled", _on_skill_toggled],
+		["magic_channel_changed", _on_magic_channel_changed],
+		["ads_changed", _on_ads_changed],
+		["player_died", _on_player_died_stop_loops],
 		["grapple_fired", _on_grapple_fired],
 		["grapple_state_changed", _on_grapple_state_changed],
 		["grapple_released", _on_grapple_released],
@@ -191,11 +214,15 @@ func _disconnect_events() -> void:
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
 		["building_collapsed", _on_building_collapsed],
+		["building_collapsed_directional", _on_building_collapsed_directional],
 		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["hit_marker_triggered", _on_hit_marker],
 		["skill_equip_toggled", _on_skill_toggled],
+		["magic_channel_changed", _on_magic_channel_changed],
+		["ads_changed", _on_ads_changed],
+		["player_died", _on_player_died_stop_loops],
 		["grapple_fired", _on_grapple_fired],
 		["grapple_state_changed", _on_grapple_state_changed],
 		["grapple_released", _on_grapple_released],
@@ -269,6 +296,26 @@ func stop_grapple_winch() -> void:
 		_grapple_winch_player.stop()
 
 
+func start_magic_channel(aiming: bool = false) -> void:
+	if _muted or _master_volume_linear <= 0.001:
+		return
+	if not is_instance_valid(_magic_channel_player):
+		return
+	_magic_channel_aiming = aiming
+	if not _magic_channel_active:
+		_magic_channel_active = true
+		_magic_channel_player.pitch_scale = 1.20 if aiming else 1.0
+		_magic_channel_player.volume_db = -11.5 if aiming else -16.5
+		_magic_channel_player.play()
+
+
+func stop_magic_channel() -> void:
+	_magic_channel_active = false
+	_magic_channel_aiming = false
+	if is_instance_valid(_magic_channel_player) and _magic_channel_player.playing:
+		_magic_channel_player.stop()
+
+
 func play_sfx(
 	sfx_id: String,
 	world_pos: Vector3 = Vector3.ZERO,
@@ -281,6 +328,9 @@ func play_sfx(
 	var canonical := _resolve_id(sfx_id)
 	if canonical == "grapple_zip":
 		start_grapple_winch(16.0 * clampf(pitch_scale, 0.7, 1.8))
+		return
+	if canonical == "magic_channel_loop":
+		start_magic_channel(pitch_scale > 1.08)
 		return
 	var stream := _samples.get(canonical) as AudioStreamWAV
 	if stream == null:
@@ -322,7 +372,7 @@ func play_sfx(
 		elif canonical == "explosion" or canonical == "debris_crush" or canonical == "ground_crater":
 			p3d.unit_size = 24.0
 			p3d.max_distance = 190.0
-		elif canonical == "rifle_fire" or canonical == "shotgun_fire" or canonical == "bomb_launch":
+		elif canonical == "rifle_fire" or canonical == "shotgun_fire" or canonical == "magic_cast":
 			p3d.unit_size = 15.0
 			p3d.max_distance = 150.0
 		else:
@@ -356,7 +406,7 @@ func _on_bomb_detonated(pos: Vector3, _normal: Vector3, _radius: float, _shooter
 
 
 func _on_bomb_launched(origin: Vector3, _direction: Vector3, _shooter: Variant) -> void:
-	play_sfx("bomb_launch", origin, 1.5, 1.0)
+	play_sfx("magic_cast", origin, 1.2, 1.0)
 
 
 func _on_blocks_destroyed(_bid: String, count: int, center: Vector3, material_type: String) -> void:
@@ -375,6 +425,11 @@ func _on_structural_collapse(_bid: String, _count: int, center: Vector3) -> void
 
 
 func _on_building_collapsed(_bid: String, _wing_id: String, center: Vector3, intensity: float) -> void:
+	var boost := clampf((intensity - 1.0) * 3.0, -1.5, 4.0)
+	play_sfx("building_collapse", center, 5.5 + boost, randf_range(0.90, 1.02))
+
+
+func _on_building_collapsed_directional(_bid: String, _wing_id: String, center: Vector3, _collapse_dir: Vector3, intensity: float) -> void:
 	var boost := clampf((intensity - 1.0) * 3.0, -1.5, 4.0)
 	play_sfx("building_collapse", center, 5.5 + boost, randf_range(0.90, 1.02))
 
@@ -401,7 +456,29 @@ func _on_hit_marker(is_headshot: bool, is_kill: bool, _damage: float) -> void:
 
 
 func _on_skill_toggled(is_equipped: bool) -> void:
-	play_sfx("skill_toggle", Vector3.ZERO, -3.5, 1.18 if is_equipped else 0.90, true)
+	if is_equipped:
+		play_sfx("magic_equip", Vector3.ZERO, -2.5, 1.0, true)
+		start_magic_channel(false)
+	else:
+		stop_magic_channel()
+		play_sfx("skill_toggle", Vector3.ZERO, -4.5, 0.88, true)
+
+
+func _on_magic_channel_changed(active: bool, aiming: bool) -> void:
+	if active:
+		start_magic_channel(aiming)
+	else:
+		stop_magic_channel()
+
+
+func _on_ads_changed(is_ads: bool, _target_fov: float) -> void:
+	if _magic_channel_active:
+		_magic_channel_aiming = is_ads
+
+
+func _on_player_died_stop_loops(_killer: String, _weapon: String) -> void:
+	stop_grapple_winch()
+	stop_magic_channel()
 
 
 func _on_grapple_fired(origin: Vector3, target: Vector3, attached: bool) -> void:
@@ -467,6 +544,13 @@ func _build_player_pools() -> void:
 	_grapple_winch_player.volume_db = -6.0
 	add_child(_grapple_winch_player)
 
+	# Dedicated controllable looping player for ambient quantum-arcane channeling hum
+	_magic_channel_player = AudioStreamPlayer.new()
+	_magic_channel_player.name = "MagicChannelLoop"
+	_magic_channel_player.stream = _samples.get("magic_channel_loop") as AudioStreamWAV
+	_magic_channel_player.volume_db = -16.5
+	add_child(_magic_channel_player)
+
 
 func _acquire_3d_player() -> AudioStreamPlayer3D:
 	for i in range(POOL_3D_SIZE):
@@ -504,7 +588,9 @@ func _build_all_samples() -> void:
 	_samples["grapple_zip"] = _synth_grapple_winch_loop()
 	_samples["grapple_detach"] = _synth_grapple_detach()
 	_samples["grapple_vault"] = _synth_grapple_vault()
-	_samples["bomb_launch"] = _synth_bomb_launch()
+	_samples["magic_equip"] = _synth_magic_equip()
+	_samples["magic_channel_loop"] = _synth_magic_channel_loop()
+	_samples["magic_cast"] = _synth_magic_cast()
 	_samples["explosion"] = _synth_explosion()
 	_samples["brick_crumble"] = _synth_brick_crumble()
 	_samples["building_collapse"] = _synth_building_collapse()
@@ -777,30 +863,96 @@ func _synth_grapple_vault() -> AudioStreamWAV:
 	return _pack_pcm16(buf)
 
 
-func _synth_bomb_launch() -> AudioStreamWAV:
-	var dur := 0.48
+## Ethereal crystalline harmonic chord chime + warm arcane swell when entering Q Magic State
+func _synth_magic_equip() -> AudioStreamWAV:
+	var dur := 0.46
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var swell := clampf(t / 0.045, 0.0, 1.0) * exp(-t * 5.2)
+		var warm := (sin(TAU * 146.83 * t) * 0.42 + sin(TAU * 293.66 * t) * 0.28) * swell
+		var chime := (
+			sin(TAU * 587.33 * t) * 0.36 * exp(-t * 7.5)
+			+ sin(TAU * 880.0 * t) * 0.32 * exp(-maxf(t - 0.025, 0.0) * 8.2) * (1.0 if t >= 0.025 else 0.0)
+			+ sin(TAU * 1174.66 * t) * 0.26 * exp(-maxf(t - 0.055, 0.0) * 9.0) * (1.0 if t >= 0.055 else 0.0)
+			+ sin(TAU * 1760.0 * t) * 0.16 * exp(-maxf(t - 0.080, 0.0) * 11.0) * (1.0 if t >= 0.080 else 0.0)
+		)
+		buf[i] = tanh((warm + chime) * 1.25) * 0.80
+	return _pack_pcm16(buf)
+
+
+## Subtle click-free seamless ambient quantum-arcane channeling hum (1.20s periodic loop)
+func _synth_magic_channel_loop() -> AudioStreamWAV:
+	var dur := 1.20
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 512
+	var lp := 0.0
+	var lp2 := 0.0
+	# Exact integer cycles across dur=1.20s for click-free loop wrap
+	var f_base := 110.0  # 132 cycles
+	var f_fifth := 165.0 # 198 cycles
+	var f_shimmer := 660.0 # 792 cycles
+	var f_lfo := 2.5     # 3 cycles
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.14)
+		lp2 = lerpf(lp2, lp, 0.06)
+		var pulse := 0.78 + 0.22 * sin(TAU * f_lfo * t)
+		var pad := (
+			sin(TAU * f_base * t) * 0.36
+			+ sin(TAU * f_fifth * t) * 0.24
+			+ sin(TAU * f_base * 2.0 * t) * 0.18
+		) * pulse
+		var crystal := (sin(TAU * f_shimmer * t) * 0.11 + sin(TAU * 990.0 * t) * 0.07) * (0.65 + 0.35 * sin(TAU * 5.0 * t))
+		var air := (lp - lp2) * 0.22 * pulse
+		buf[i] = clampf((pad + crystal + air) * 0.65, -1.0, 1.0)
+	var xf := mini(480, n / 8)
+	for k in range(xf):
+		var w := float(k) / float(xf)
+		buf[k] = lerpf(buf[n - xf + k], buf[k], w)
+	var wav := _pack_pcm16(buf)
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav
+
+
+## Punchy arcane energy pulse + crystalline plasma discharge + airy sonic whip on LMB cast
+func _synth_magic_cast() -> AudioStreamWAV:
+	var dur := 0.44
 	var n := int(dur * MIX_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 505
 	var lp := 0.0
-	var phase := 0.0
+	var phase_sub := 0.0
+	var phase_arc := 0.0
 	for i in range(n):
 		var t := float(i) / float(MIX_RATE)
 		var wn := _rng_noise(rng)
-		lp = lerpf(lp, wn, 0.16)
-		var freq := lerpf(135.0, 42.0, minf(t * 7.5, 1.0))
-		phase += TAU * freq / float(MIX_RATE)
-		var tube_thump := sin(phase) * exp(-t * 14.0) * 0.92
-		var whoosh_env := clampf(t / 0.04, 0.0, 1.0) * exp(-t * 5.2)
-		var whoosh := (lp * 0.85 + (wn - lp) * 0.35) * whoosh_env * 0.85
-		buf[i] = tanh((tube_thump + whoosh) * 1.45) * 0.90
+		lp = lerpf(lp, wn, 0.22)
+		var f_sub := lerpf(210.0, 48.0, minf(t * 9.5, 1.0))
+		phase_sub += TAU * f_sub / float(MIX_RATE)
+		var pulse_kick := sin(phase_sub) * exp(-t * 16.0) * 0.88
+		var f_arc := lerpf(1680.0, 440.0, minf(t * 4.2, 1.0))
+		phase_arc += TAU * f_arc / float(MIX_RATE)
+		var arc_zap := (sin(phase_arc) * 0.45 + sin(phase_arc * 1.5) * 0.25) * exp(-t * 12.5)
+		var whip_env := clampf(t / 0.025, 0.0, 1.0) * exp(-t * 7.2)
+		var whip := ((wn - lp) * 0.65 + lp * 0.55) * whip_env * 0.78
+		buf[i] = tanh((pulse_kick + arc_zap + whip) * 1.42) * 0.90
 	return _pack_pcm16(buf)
 
 
+## Tight, punchy arcane-kinetic demolition crack + bass thump tailored to 3.8m surgical blast
 func _synth_explosion() -> AudioStreamWAV:
-	var dur := 1.45
+	var dur := 1.05
 	var n := int(dur * MIX_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
@@ -812,18 +964,18 @@ func _synth_explosion() -> AudioStreamWAV:
 	for i in range(n):
 		var t := float(i) / float(MIX_RATE)
 		var wn := _rng_noise(rng)
-		lp1 = lerpf(lp1, wn, 0.14)
-		lp2 = lerpf(lp2, lp1, 0.055)
-		var freq := lerpf(98.0, 21.0, minf(t * 3.2, 1.0))
+		lp1 = lerpf(lp1, wn, 0.16)
+		lp2 = lerpf(lp2, lp1, 0.065)
+		var freq := lerpf(112.0, 26.0, minf(t * 4.6, 1.0))
 		phase += TAU * freq / float(MIX_RATE)
-		var sub := sin(phase) * exp(-t * 3.4) * 1.15
-		var shock := wn * exp(-t * 28.0) * 0.95
-		var roar := (lp1 * 0.72 + lp2 * 1.15) * exp(-t * 2.55)
-		# Crackling masonry rubble tail between 0.25s..1.25s
+		var sub := sin(phase) * exp(-t * 5.2) * 1.10
+		var arcane_snap := (sin(TAU * 1840.0 * t) * 0.35 + sin(TAU * 2760.0 * t) * 0.25) * exp(-t * 48.0)
+		var crack := wn * exp(-t * 34.0) * 0.95
+		var body := (lp1 * 0.68 + lp2 * 1.02) * exp(-t * 4.2)
 		var crackle := 0.0
-		if t > 0.22 and rng.randf() > 0.968:
-			crackle = _rng_noise(rng) * exp(-(t - 0.22) * 2.2) * 0.42
-		buf[i] = tanh((sub + shock + roar + crackle) * 1.55) * 0.96
+		if t > 0.16 and rng.randf() > 0.972:
+			crackle = _rng_noise(rng) * exp(-(t - 0.16) * 3.4) * 0.36
+		buf[i] = tanh((sub + arcane_snap + crack + body + crackle) * 1.50) * 0.94
 	return _pack_pcm16(buf)
 
 

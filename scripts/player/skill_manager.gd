@@ -1,17 +1,21 @@
 class_name SkillManager
 extends Node3D
-## Demolition Bomb Skill State Controller (Input: Q toggles Skill Equip State ONLY).
+## Arcane / Quantum Magic Demolition Skill Controller (Input: Q toggles Magic Channeling State ONLY).
 ## CRITICAL USER CONTRACT:
-##   - Pressing Q toggles is_skill_equipped ON/OFF — NEVER launches a bomb immediately!
+##   - Expressed purely through MAGIC (NO bazooka / metal weapon!).
+##   - Pressing Q toggles is_skill_equipped ON/OFF — NEVER casts an orb immediately!
 ##   - When is_skill_equipped == true:
-##       * LMB (fire) launches a STRAIGHT-LINE ZERO-DROP Demolition Bomb (38 m/s, gravity = 0.0)
-##       * RMB (aim) ALSO enters ADS zoom + activates 3D precision laser sight & impact marker!
-##       * Pressing Q again, 1/2, or Mouse Wheel exits Skill Equip State cleanly.
+##       * Both 2-Bone IK FPS gloved hands enter arcane channeling stance with floating magic orb & rune rings!
+##       * LMB (fire) thrusts palms forward casting a STRAIGHT-LINE ZERO-DROP Arcane Energy Orb (40 m/s, gravity = 0)
+##         with surgical 3.8m blast power!
+##       * RMB (aim) enters Magic Focus Zoom (FOV 75° -> 52°) + projects a delicate translucent Arcane Energy
+##         Sightline & Rotating Floating Arcane Targeting Ring at the exact impact point (ZERO obstruction)!
+##       * Pressing Q again, 1/2, or Mouse Wheel exits Magic State smoothly back to weapons.
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const StraightBombScript := preload("res://scripts/player/straight_bomb_projectile.gd")
 
-const LASER_MAX_RANGE: float = 160.0
+const SIGHT_MAX_RANGE: float = 160.0
 const AUTO_UNEQUIP_DELAY: float = 0.28
 const SHOT_INTERVAL: float = 0.42
 
@@ -26,15 +30,17 @@ var _weapon_manager: Node3D = null
 var _fire_cooldown: float = 0.0
 var _auto_unequip_timer: float = -1.0
 var _last_charge_emit_ratio: float = -1.0
+var _last_channel_active: bool = false
+var _last_channel_aiming: bool = false
 
-# 3D Precision Laser Sight & Target Impact Marker (active in Skill State, vivid during Skill ADS!)
-var _laser_root: Node3D = null
-var _laser_beam: MeshInstance3D = null
-var _laser_beam_cyl: CylinderMesh = null
-var _laser_beam_mat: StandardMaterial3D = null
-var _impact_dot: MeshInstance3D = null
-var _impact_ring: MeshInstance3D = null
-var _impact_light: OmniLight3D = null
+# Delicate Shimmering Arcane Sightline + Rotating Translucent Arcane Targeting Sigil Ring
+var _sight_root: Node3D = null
+var _sight_beam: MeshInstance3D = null
+var _sight_beam_cyl: CylinderMesh = null
+var _sight_beam_mat: ShaderMaterial = null
+var _target_sigil: MeshInstance3D = null
+var _target_sigil_mat: ShaderMaterial = null
+var _target_light: OmniLight3D = null
 var _last_aim_point: Vector3 = Vector3.ZERO
 var _last_aim_distance: float = 0.0
 
@@ -46,84 +52,101 @@ func _events() -> Node:
 func setup(player: CharacterBody3D, weapon_manager: Node3D) -> void:
 	_player = player
 	_weapon_manager = weapon_manager
-	_build_laser_sight()
+	_build_arcane_targeting_rig()
 	_emit_charges_update(true)
 
 
 func _exit_tree() -> void:
-	pass
+	_emit_channel_state(false, false)
 
 
-func _build_laser_sight() -> void:
-	if _laser_root != null and is_instance_valid(_laser_root):
+func _build_arcane_targeting_rig() -> void:
+	if _sight_root != null and is_instance_valid(_sight_root):
 		return
 
-	_laser_root = Node3D.new()
-	_laser_root.name = "SkillLaserSightRig"
-	_laser_root.top_level = true
-	_laser_root.visible = false
-	add_child(_laser_root)
+	_sight_root = Node3D.new()
+	_sight_root.name = "ArcaneTargetingRig"
+	_sight_root.top_level = true
+	_sight_root.visible = false
+	add_child(_sight_root)
 
-	_laser_beam = MeshInstance3D.new()
-	_laser_beam.name = "LaserBeam"
-	_laser_beam_cyl = CylinderMesh.new()
-	_laser_beam_cyl.top_radius = 0.008
-	_laser_beam_cyl.bottom_radius = 0.008
-	_laser_beam_cyl.height = 1.0
-	_laser_beam_cyl.radial_segments = 8
-	_laser_beam.mesh = _laser_beam_cyl
-	_laser_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Delicate shimmering translucent cyan-gold arcane energy sightline (non-obstructive!)
+	_sight_beam = MeshInstance3D.new()
+	_sight_beam.name = "ArcaneEnergyLine"
+	_sight_beam_cyl = CylinderMesh.new()
+	_sight_beam_cyl.top_radius = 0.005
+	_sight_beam_cyl.bottom_radius = 0.005
+	_sight_beam_cyl.height = 1.0
+	_sight_beam_cyl.radial_segments = 8
+	_sight_beam.mesh = _sight_beam_cyl
+	_sight_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	_laser_beam_mat = StandardMaterial3D.new()
-	_laser_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_laser_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_laser_beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_laser_beam_mat.albedo_color = Color(1.0, 0.36, 0.12, 0.85)
-	_laser_beam_mat.emission_enabled = true
-	_laser_beam_mat.emission = Color(1.0, 0.32, 0.08)
-	_laser_beam_mat.emission_energy_multiplier = 4.0
-	_laser_beam.material_override = _laser_beam_mat
-	_laser_root.add_child(_laser_beam)
+	var beam_shader := Shader.new()
+	beam_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
 
-	# Impact target dot + glowing ring marker on exact straight-line hit surface
-	_impact_dot = MeshInstance3D.new()
-	var dot_mesh := SphereMesh.new()
-	dot_mesh.radius = 0.09
-	dot_mesh.height = 0.18
-	_impact_dot.mesh = dot_mesh
-	_impact_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var dot_mat := StandardMaterial3D.new()
-	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	dot_mat.albedo_color = Color(1.0, 0.45, 0.15)
-	dot_mat.emission_enabled = true
-	dot_mat.emission = Color(1.0, 0.40, 0.12)
-	dot_mat.emission_energy_multiplier = 5.0
-	_impact_dot.material_override = dot_mat
-	_laser_root.add_child(_impact_dot)
+uniform vec3 color_a : source_color = vec3(0.28, 0.90, 1.0);
+uniform vec3 color_b : source_color = vec3(1.0, 0.80, 0.34);
+uniform float intensity = 0.65;
 
-	_impact_ring = MeshInstance3D.new()
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.22
-	ring_mesh.outer_radius = 0.28
-	_impact_ring.mesh = ring_mesh
-	_impact_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ring_mat := StandardMaterial3D.new()
-	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	ring_mat.albedo_color = Color(1.0, 0.56, 0.18, 0.85)
-	ring_mat.emission_enabled = true
-	ring_mat.emission = Color(1.0, 0.48, 0.14)
-	ring_mat.emission_energy_multiplier = 3.5
-	_impact_ring.material_override = ring_mat
-	_laser_root.add_child(_impact_ring)
+void fragment() {
+	float pulse = sin(UV.y * 55.0 - TIME * 16.0) * 0.5 + 0.5;
+	float edge_fade = smoothstep(0.0, 0.08, UV.y) * smoothstep(1.0, 0.92, UV.y);
+	vec3 col = mix(color_a, color_b, pulse * 0.45);
+	ALBEDO = col * (1.8 + pulse * 1.4);
+	ALPHA = (0.35 + 0.65 * pulse) * intensity * edge_fade;
+}
+"""
+	_sight_beam_mat = ShaderMaterial.new()
+	_sight_beam_mat.shader = beam_shader
+	_sight_beam.material_override = _sight_beam_mat
+	_sight_root.add_child(_sight_beam)
 
-	_impact_light = OmniLight3D.new()
-	_impact_light.light_color = Color(1.0, 0.42, 0.12)
-	_impact_light.light_energy = 1.8
-	_impact_light.omni_range = 3.2
-	_impact_light.shadow_enabled = false
-	_impact_dot.add_child(_impact_light)
+	# Floating rotating translucent Arcane Targeting Sigil Ring at exact impact surface!
+	_target_sigil = MeshInstance3D.new()
+	_target_sigil.name = "ArcaneTargetSigil"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.82, 0.82)
+	_target_sigil.mesh = quad
+	_target_sigil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var sigil_shader := Shader.new()
+	sigil_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+
+uniform vec3 sigil_cyan : source_color = vec3(0.30, 0.92, 1.0);
+uniform vec3 sigil_gold : source_color = vec3(1.0, 0.82, 0.36);
+uniform float focus_alpha = 0.85;
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	float outer = smoothstep(0.032, 0.008, abs(r - 0.86));
+	float inner = smoothstep(0.025, 0.007, abs(r - 0.56));
+	float runes = step(0.45, sin((ang + TIME * 2.4) * 16.0)) * smoothstep(0.055, 0.012, abs(r - 0.71));
+	float diamond = smoothstep(0.022, 0.006, abs((abs(p.x) + abs(p.y)) - 0.56));
+	float center_dot = smoothstep(0.09, 0.03, r);
+	float mask = clamp(outer + inner * 0.85 + runes * 0.75 + diamond * 0.65 + center_dot, 0.0, 1.0);
+	mask *= smoothstep(1.0, 0.92, r);
+	vec3 col = mix(sigil_cyan, sigil_gold, clamp(inner + center_dot + diamond * 0.6, 0.0, 1.0));
+	ALBEDO = col * 2.6;
+	ALPHA = mask * focus_alpha;
+}
+"""
+	_target_sigil_mat = ShaderMaterial.new()
+	_target_sigil_mat.shader = sigil_shader
+	_target_sigil.material_override = _target_sigil_mat
+	_sight_root.add_child(_target_sigil)
+
+	_target_light = OmniLight3D.new()
+	_target_light.light_color = Color(0.36, 0.88, 1.0)
+	_target_light.light_energy = 1.4
+	_target_light.omni_range = 3.0
+	_target_light.shadow_enabled = false
+	_target_sigil.add_child(_target_light)
 
 
 func get_recharge_ratio() -> float:
@@ -142,7 +165,7 @@ func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> 
 	if _fire_cooldown > 0.0:
 		_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
 
-	# Recharge Demolition Bomb charges continuously up to max_charges
+	# Recharge Arcane Blast charges continuously up to max_charges
 	if charges < max_charges:
 		recharge_timer += delta
 		if recharge_timer >= cooldown_duration:
@@ -152,12 +175,12 @@ func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> 
 				recharge_timer = 0.0
 			var ev := _events()
 			if ev != null:
-				ev.emit_signal("sfx_requested", "skill_toggle", _player.global_position if _player else Vector3.ZERO, -5.0, 1.15)
+				ev.emit_signal("sfx_requested", "magic_equip", _player.global_position if is_instance_valid(_player) else Vector3.ZERO, -5.0, 1.18)
 			_emit_charges_update(true)
 		else:
 			_emit_charges_update(false)
 
-	# Smooth auto-return to primary weapon after spending the last charge
+	# Smooth auto-return to firearm after spending the last charge
 	if _auto_unequip_timer > 0.0:
 		_auto_unequip_timer -= delta
 		if _auto_unequip_timer <= 0.0:
@@ -165,10 +188,11 @@ func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> 
 			if is_skill_equipped and charges <= 0:
 				set_skill_equipped(false)
 
-	_update_laser_sight(cam, is_ads, is_alive)
+	_emit_channel_state(is_skill_equipped and is_alive, is_skill_equipped and is_alive and is_ads)
+	_update_arcane_targeting(cam, is_ads, is_alive)
 
 
-## Exact Q key action: toggles Skill Equip State ON/OFF — NEVER fires immediately!
+## Exact Q key action: toggles Magic Channeling State ON/OFF — NEVER casts immediately!
 func toggle_skill_equip() -> bool:
 	return set_skill_equipped(not is_skill_equipped)
 
@@ -179,20 +203,21 @@ func set_skill_equipped(equipped: bool) -> bool:
 	is_skill_equipped = equipped
 	_auto_unequip_timer = -1.0
 
-	if not is_skill_equipped and _laser_root != null:
-		_laser_root.visible = false
+	if not is_skill_equipped and _sight_root != null:
+		_sight_root.visible = false
 
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("skill_equip_toggled", is_skill_equipped)
 	_emit_charges_update(true)
+	_emit_channel_state(is_skill_equipped, false)
 	if ev != null:
 		ev.emit_signal(
 			"sfx_requested",
-			"skill_toggle",
-			_player.global_position if _player else Vector3.ZERO,
-			-3.0,
-			1.05 if is_skill_equipped else 0.88
+			"magic_equip" if is_skill_equipped else "skill_toggle",
+			_player.global_position if is_instance_valid(_player) else Vector3.ZERO,
+			-2.5,
+			1.02 if is_skill_equipped else 0.88
 		)
 		ev.emit_signal("qa_event_logged", "skill_equip_toggled", {
 			"equipped": is_skill_equipped,
@@ -207,9 +232,9 @@ func force_unequip() -> void:
 		set_skill_equipped(false)
 
 
-## Exact LMB action while Skill State is active: fires Straight-Line Zero-Drop Bomb!
-func try_launch_bomb(cam: Camera3D, muzzle_world_pos: Vector3) -> bool:
-	if not is_skill_equipped or _player == null or cam == null:
+## Exact LMB action while Magic State is active: palm-thrust casts Straight-Line Arcane Energy Orb!
+func try_launch_bomb(cam: Camera3D, cast_origin_world_pos: Vector3) -> bool:
+	if not is_skill_equipped or not is_instance_valid(_player) or not is_instance_valid(cam):
 		return false
 	if _fire_cooldown > 0.0:
 		return false
@@ -219,18 +244,18 @@ func try_launch_bomb(cam: Camera3D, muzzle_world_pos: Vector3) -> bool:
 			ev.emit_signal("sfx_requested", "empty_click", _player.global_position, -4.0, 0.85)
 		return false
 
-	# Crosshair convergence raycast so straight-line bomb hits dead-on to reticle!
+	# Crosshair convergence raycast so straight-line arcane orb hits dead-on to reticle!
 	var cam_origin: Vector3 = cam.global_position
 	var cam_fwd: Vector3 = -cam.global_basis.z
 	var hit_info := _raycast_aim_point(cam_origin, cam_fwd)
 	var target_pos: Vector3 = hit_info["position"]
 
-	# Prevent muzzle clipping behind close walls (point-blank wall breach safety!)
-	var spawn_origin: Vector3 = muzzle_world_pos
+	# Point-blank safety so close wall breaches never clip past thin masonry
+	var spawn_origin: Vector3 = cast_origin_world_pos
 	if hit_info["hit"] and cam_origin.distance_to(target_pos) < 1.8:
 		spawn_origin = cam_origin + cam_fwd * 0.42
 	elif spawn_origin.distance_to(cam_origin) > 1.8:
-		spawn_origin = cam_origin + cam_fwd * 0.72 + cam.global_basis.x * 0.14 - cam.global_basis.y * 0.08
+		spawn_origin = cam_origin + cam_fwd * 0.65 - cam.global_basis.y * 0.08
 
 	var straight_dir: Vector3 = (target_pos - spawn_origin).normalized()
 	if straight_dir.dot(cam_fwd) < 0.25:
@@ -245,7 +270,7 @@ func try_launch_bomb(cam: Camera3D, muzzle_world_pos: Vector3) -> bool:
 	var team_str: String = str(_player.get("team"))
 	var exclude_list: Array = [_player.get_rid()]
 
-	var bomb: Node3D = StraightBombScript.spawn_straight_bomb(
+	var orb: Node3D = StraightBombScript.spawn_straight_bomb(
 		world_parent,
 		spawn_origin,
 		straight_dir,
@@ -255,7 +280,7 @@ func try_launch_bomb(cam: Camera3D, muzzle_world_pos: Vector3) -> bool:
 		exclude_list,
 		_player
 	)
-	if bomb == null:
+	if orb == null:
 		return false
 
 	charges = maxi(0, charges - 1)
@@ -265,8 +290,8 @@ func try_launch_bomb(cam: Camera3D, muzzle_world_pos: Vector3) -> bool:
 		ev.emit_signal("bomb_launched", spawn_origin, straight_dir, _player)
 	_emit_charges_update(true)
 	if ev != null:
-		ev.emit_signal("camera_shake_requested", 0.32, 0.20, spawn_origin)
-		ev.emit_signal("sfx_requested", "bomb_launch", spawn_origin, 1.5, randf_range(0.95, 1.05))
+		ev.emit_signal("camera_shake_requested", 0.24, 0.16, spawn_origin)
+		ev.emit_signal("sfx_requested", "magic_cast", spawn_origin, 1.5, randf_range(0.95, 1.06))
 		ev.emit_signal("qa_event_logged", "bomb_launched", {
 			"origin": spawn_origin,
 			"dir": straight_dir,
@@ -274,10 +299,12 @@ func try_launch_bomb(cam: Camera3D, muzzle_world_pos: Vector3) -> bool:
 			"remaining_charges": charges,
 		})
 
-	if _weapon_manager != null and _weapon_manager.has_method("trigger_launcher_recoil"):
+	if _weapon_manager != null and _weapon_manager.has_method("trigger_magic_cast_thrust"):
+		_weapon_manager.call("trigger_magic_cast_thrust")
+	elif _weapon_manager != null and _weapon_manager.has_method("trigger_launcher_recoil"):
 		_weapon_manager.call("trigger_launcher_recoil")
 
-	# Auto-return to primary weapon smoothly if 0 charges remain; stay equipped if 2nd charge ready!
+	# Auto-return smoothly if 0 charges remain; stay channeling if 2nd charge is ready!
 	if charges <= 0:
 		_auto_unequip_timer = AUTO_UNEQUIP_DELAY
 
@@ -317,12 +344,12 @@ func reset_charges() -> void:
 
 
 func _raycast_aim_point(origin: Vector3, dir: Vector3) -> Dictionary:
-	var end_pos: Vector3 = origin + dir * LASER_MAX_RANGE
-	if _player == null or not is_instance_valid(_player) or not _player.is_inside_tree():
-		return {"hit": false, "position": end_pos, "normal": -dir, "distance": LASER_MAX_RANGE}
+	var end_pos: Vector3 = origin + dir * SIGHT_MAX_RANGE
+	if not is_instance_valid(_player) or not _player.is_inside_tree():
+		return {"hit": false, "position": end_pos, "normal": -dir, "distance": SIGHT_MAX_RANGE}
 	var world3d := _player.get_world_3d()
 	if world3d == null or world3d.direct_space_state == null:
-		return {"hit": false, "position": end_pos, "normal": -dir, "distance": LASER_MAX_RANGE}
+		return {"hit": false, "position": end_pos, "normal": -dir, "distance": SIGHT_MAX_RANGE}
 	var query := PhysicsRayQueryParameters3D.create(origin, end_pos, _GameConfig.MASK_BOMB_HIT)
 	query.collide_with_bodies = true
 	query.collide_with_areas = true
@@ -336,15 +363,14 @@ func _raycast_aim_point(origin: Vector3, dir: Vector3) -> Dictionary:
 			"normal": hit.get("normal", -dir),
 			"distance": origin.distance_to(pos),
 		}
-	return {"hit": false, "position": end_pos, "normal": -dir, "distance": LASER_MAX_RANGE}
+	return {"hit": false, "position": end_pos, "normal": -dir, "distance": SIGHT_MAX_RANGE}
 
 
-func _update_laser_sight(cam: Camera3D, is_ads: bool, is_alive: bool) -> void:
-	if _laser_root == null:
+func _update_arcane_targeting(cam: Camera3D, is_ads: bool, is_alive: bool) -> void:
+	if _sight_root == null:
 		return
-	# Show full high-contrast 3D laser beam + impact marker in Skill ADS, and subtle laser in Skill hipfire!
-	if not is_skill_equipped or not is_alive or cam == null:
-		_laser_root.visible = false
+	if not is_skill_equipped or not is_alive or not is_instance_valid(cam):
+		_sight_root.visible = false
 		return
 
 	var cam_origin: Vector3 = cam.global_position
@@ -353,47 +379,59 @@ func _update_laser_sight(cam: Camera3D, is_ads: bool, is_alive: bool) -> void:
 	_last_aim_point = hit_info["position"]
 	_last_aim_distance = float(hit_info["distance"])
 
-	var beam_start: Vector3 = cam_origin + cam_fwd * 0.55 + cam.global_basis.x * 0.14 - cam.global_basis.y * 0.12
+	# Start delicate energy sightline cleanly from the floating hand-orb position
+	var beam_start: Vector3 = cam_origin + cam_fwd * 0.55 - cam.global_basis.y * 0.16
 	if _weapon_manager != null and _weapon_manager.has_method("get_active_muzzle_world_pos"):
 		var muz: Vector3 = _weapon_manager.call("get_active_muzzle_world_pos")
 		if muz.distance_to(cam_origin) < 2.2:
 			beam_start = muz
 
-	_laser_root.visible = true
+	_sight_root.visible = true
 	var to_hit: Vector3 = _last_aim_point - beam_start
 	var beam_len: float = to_hit.length()
 
-	if beam_len > 0.08:
+	# Show delicate shimmering arcane energy sightline (vivid in RMB Magic Aim, very subtle in hip channel)
+	_sight_beam.visible = beam_len > 0.12
+	if _sight_beam.visible:
 		var mid: Vector3 = beam_start + to_hit * 0.5
-		_laser_beam.global_position = mid
+		_sight_beam.global_position = mid
 		var dir: Vector3 = to_hit / beam_len
 		var up_ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
-		_laser_beam.look_at(_last_aim_point, up_ref)
-		_laser_beam.rotate_object_local(Vector3.RIGHT, PI * 0.5)
-		_laser_beam_cyl.height = beam_len
-		var radius: float = 0.011 if is_ads else 0.0055
-		_laser_beam_cyl.top_radius = radius
-		_laser_beam_cyl.bottom_radius = radius
+		_sight_beam.look_at(_last_aim_point, up_ref)
+		_sight_beam.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+		_sight_beam_cyl.height = beam_len
+		var rad: float = 0.0065 if is_ads else 0.0032
+		_sight_beam_cyl.top_radius = rad
+		_sight_beam_cyl.bottom_radius = rad
+	if _sight_beam_mat != null:
+		_sight_beam_mat.set_shader_parameter("intensity", 0.78 if is_ads else 0.24)
 
-	if _laser_beam_mat != null:
-		_laser_beam_mat.albedo_color = Color(1.0, 0.36, 0.12, 0.92 if is_ads else 0.36)
-		_laser_beam_mat.emission_energy_multiplier = 4.6 if is_ads else 1.8
-
-	var show_impact: bool = bool(hit_info["hit"])
-	_impact_dot.visible = show_impact
-	_impact_ring.visible = show_impact and is_ads
-	if show_impact:
+	# Show crisp rotating translucent Arcane Targeting Sigil Ring on the exact impact point!
+	var show_sigil: bool = bool(hit_info["hit"])
+	_target_sigil.visible = show_sigil
+	if show_sigil:
 		var nrm: Vector3 = hit_info["normal"]
-		var impact_pos: Vector3 = _last_aim_point + nrm * 0.04
-		_impact_dot.global_position = impact_pos
-		var pulse: float = 1.0 + sin(Time.get_ticks_msec() * 0.012) * 0.18
-		_impact_dot.scale = Vector3.ONE * (1.15 * pulse if is_ads else 0.65)
-		if is_ads:
-			_impact_ring.global_position = impact_pos
-			var up_r := Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
-			_impact_ring.look_at(impact_pos + nrm, up_r)
-			_impact_ring.rotate_object_local(Vector3.RIGHT, PI * 0.5)
-			_impact_ring.scale = Vector3.ONE * pulse
+		var sigil_pos: Vector3 = _last_aim_point + nrm * 0.05
+		_target_sigil.global_position = sigil_pos
+		var up_r := Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
+		_target_sigil.look_at(sigil_pos + nrm, up_r)
+		var pulse: float = 1.0 + sin(Time.get_ticks_msec() * 0.010) * 0.10
+		var dist_scale: float = clampf(0.65 + _last_aim_distance * 0.025, 0.7, 2.2)
+		_target_sigil.scale = Vector3.ONE * dist_scale * (1.05 * pulse if is_ads else 0.65)
+		if _target_sigil_mat != null:
+			_target_sigil_mat.set_shader_parameter("focus_alpha", 0.92 if is_ads else 0.42)
+		if _target_light != null:
+			_target_light.visible = is_ads
+
+
+func _emit_channel_state(active: bool, aiming: bool) -> void:
+	if active == _last_channel_active and aiming == _last_channel_aiming:
+		return
+	_last_channel_active = active
+	_last_channel_aiming = aiming
+	var ev := _events()
+	if ev != null and ev.has_signal("magic_channel_changed"):
+		ev.emit_signal("magic_channel_changed", active, aiming)
 
 
 func _emit_charges_update(force: bool) -> void:

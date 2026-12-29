@@ -40,6 +40,13 @@ var _crater_count: int = 0
 
 var _protected_rects: Array[Rect2] = []
 var _terrain_material: ShaderMaterial = null
+var _rich_lawn_material: ShaderMaterial = null
+var _grass_mm: MultiMesh = null
+var _grass_mmi: MultiMeshInstance3D = null
+var _grass_positions: Array[Vector3] = []
+var _grass_orig_xforms: Array[Transform3D] = []
+var _grass_buckets: Dictionary = {} # Vector2i -> Array[int]
+var _cleared_grass: Dictionary = {} # int(idx) -> true
 var _rng := RandomNumberGenerator.new()
 
 
@@ -48,13 +55,17 @@ func _ready() -> void:
 	_rng.seed = 19580922
 	_init_protected_rects()
 	_build_terrain_shader_material()
+	_build_rich_lawn_shader_material()
 	_init_shared_grid()
 	_build_all_tiles()
+	_build_3d_instanced_grass_tufts()
 
 	var ge := _events()
 	if ge != null:
 		if not ge.explosion_requested.is_connected(_on_explosion_requested):
 			ge.explosion_requested.connect(_on_explosion_requested)
+		if ge.has_signal("building_collapsed_directional") and not ge.building_collapsed_directional.is_connected(_on_building_collapsed_directional):
+			ge.building_collapsed_directional.connect(_on_building_collapsed_directional)
 		if ge.has_signal("building_collapsed") and not ge.building_collapsed.is_connected(_on_building_collapsed):
 			ge.building_collapsed.connect(_on_building_collapsed)
 
@@ -64,6 +75,8 @@ func _exit_tree() -> void:
 	if ge != null:
 		if ge.explosion_requested.is_connected(_on_explosion_requested):
 			ge.explosion_requested.disconnect(_on_explosion_requested)
+		if ge.has_signal("building_collapsed_directional") and ge.building_collapsed_directional.is_connected(_on_building_collapsed_directional):
+			ge.building_collapsed_directional.disconnect(_on_building_collapsed_directional)
 		if ge.has_signal("building_collapsed") and ge.building_collapsed.is_connected(_on_building_collapsed):
 			ge.building_collapsed.disconnect(_on_building_collapsed)
 
@@ -154,11 +167,29 @@ render_mode cull_back, specular_schlick_ggx;
 uniform sampler2D tex_granite : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_asphalt : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_grass   : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D nor_grass   : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_crater  : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D nor_crater  : hint_normal, filter_linear_mipmap, repeat_enable;
 
 varying vec3 v_world_pos;
 varying vec4 v_surf;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -174,7 +205,17 @@ void fragment() {
 	// Real AmbientCG photographic PBR albedo samples
 	vec3 c_granite = texture(tex_granite, wp * 0.24).rgb * vec3(0.90, 0.88, 0.84);
 	vec3 c_asphalt = texture(tex_asphalt, wp * 0.20).rgb * vec3(0.60, 0.62, 0.65);
-	vec3 c_grass   = texture(tex_grass,   wp * 0.22).rgb * vec3(0.74, 0.84, 0.62);
+
+	// Rich multi-scale rotated grass sampling + macro/micro natural meadow variation (ZERO flat carpet tiling!)
+	vec2 rot_uv = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * wp;
+	vec3 g_fine = texture(tex_grass, wp * 0.28).rgb;
+	vec3 g_broad = texture(tex_grass, rot_uv * 0.085).rgb;
+	float macro_n = vnoise(wp * 0.055) * 0.65 + vnoise(wp * 0.17) * 0.35;
+	float micro_n = vnoise(wp * 0.95);
+	vec3 grass_tint = mix(vec3(0.36, 0.56, 0.25), vec3(0.64, 0.78, 0.36), macro_n);
+	// Subtle mossy edge darkening near road/plaza curbs
+	float curb_moss = smoothstep(0.55, 0.98, w.b);
+	vec3 c_grass = mix(g_fine, g_broad, 0.42) * grass_tint * mix(0.76, 1.02, curb_moss) * mix(0.86, 1.12, micro_n);
 
 	// 1. Authentic Guo Moruo Plaza 4m x 4m Inlaid Terracotta-Maroon Granite Stripes!
 	if (wp.x > -24.2 && wp.x < 28.2 && wp.y > -7.5 && wp.y < 89.2 && w.r > 0.5) {
@@ -238,8 +279,10 @@ void fragment() {
 	ALBEDO = mix(base_albedo, crater_col * bowl_ao, crater_mask);
 	ROUGHNESS = mix(base_rough, 0.96, crater_mask);
 	METALLIC = 0.0;
-	NORMAL_MAP = texture(nor_crater, wp * 0.45).rgb;
-	NORMAL_MAP_DEPTH = mix(0.28, 1.15, crater_mask);
+	vec3 n_crater = texture(nor_crater, wp * 0.45).rgb;
+	vec3 n_grass = texture(nor_grass, wp * 0.30).rgb;
+	NORMAL_MAP = mix(mix(n_crater, n_grass, w.b), n_crater, crater_mask);
+	NORMAL_MAP_DEPTH = mix(mix(0.28, 0.78, w.b), 1.15, crater_mask);
 }
 """
 	_terrain_material = ShaderMaterial.new()
@@ -255,14 +298,396 @@ void fragment() {
 			_terrain_material.set_shader_parameter("tex_granite", (m_granite as StandardMaterial3D).albedo_texture)
 		if m_asphalt is StandardMaterial3D and (m_asphalt as StandardMaterial3D).albedo_texture != null:
 			_terrain_material.set_shader_parameter("tex_asphalt", (m_asphalt as StandardMaterial3D).albedo_texture)
-		if m_grass is StandardMaterial3D and (m_grass as StandardMaterial3D).albedo_texture != null:
-			_terrain_material.set_shader_parameter("tex_grass", (m_grass as StandardMaterial3D).albedo_texture)
+		if m_grass is StandardMaterial3D:
+			var gm := m_grass as StandardMaterial3D
+			if gm.albedo_texture != null:
+				_terrain_material.set_shader_parameter("tex_grass", gm.albedo_texture)
+			if gm.normal_texture != null:
+				_terrain_material.set_shader_parameter("nor_grass", gm.normal_texture)
 		if m_conc is StandardMaterial3D:
 			var sm := m_conc as StandardMaterial3D
 			if sm.albedo_texture != null:
 				_terrain_material.set_shader_parameter("tex_crater", sm.albedo_texture)
 			if sm.normal_texture != null:
 				_terrain_material.set_shader_parameter("nor_crater", sm.normal_texture)
+	# Prefer authentic 1536x1536 williamjoe-hub/USTC botanical lawn turf textures when present!
+	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"):
+		_terrain_material.set_shader_parameter("tex_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"))
+	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"):
+		_terrain_material.set_shader_parameter("nor_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"))
+
+
+## Shared rich multi-scale natural meadow lawn shader for raised plaza lawns & outer campus aprons!
+func _build_rich_lawn_shader_material() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back, specular_schlick_ggx;
+
+uniform sampler2D tex_grass : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D nor_grass : hint_normal, filter_linear_mipmap, repeat_enable;
+
+varying vec3 v_world_pos;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y
+	);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 wp = v_world_pos.xz;
+	vec2 rot_uv = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * wp;
+	vec3 g_fine = texture(tex_grass, wp * 0.28).rgb;
+	vec3 g_broad = texture(tex_grass, rot_uv * 0.085).rgb;
+	float macro_n = vnoise(wp * 0.055) * 0.65 + vnoise(wp * 0.17) * 0.35;
+	float micro_n = vnoise(wp * 0.95);
+	vec3 tint = mix(vec3(0.35, 0.55, 0.24), vec3(0.64, 0.78, 0.36), macro_n);
+	ALBEDO = mix(g_fine, g_broad, 0.42) * tint * mix(0.85, 1.13, micro_n);
+	ROUGHNESS = mix(0.86, 0.95, 1.0 - macro_n);
+	METALLIC = 0.0;
+	NORMAL_MAP = texture(nor_grass, wp * 0.30).rgb;
+	NORMAL_MAP_DEPTH = 0.82;
+}
+"""
+	_rich_lawn_material = ShaderMaterial.new()
+	_rich_lawn_material.shader = sh
+	var al := _assets()
+	if al != null:
+		var m_grass: Variant = al.call("get_material", "grass")
+		if m_grass is StandardMaterial3D:
+			var gm := m_grass as StandardMaterial3D
+			if gm.albedo_texture != null:
+				_rich_lawn_material.set_shader_parameter("tex_grass", gm.albedo_texture)
+			if gm.normal_texture != null:
+				_rich_lawn_material.set_shader_parameter("nor_grass", gm.normal_texture)
+	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"):
+		_rich_lawn_material.set_shader_parameter("tex_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"))
+	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"):
+		_rich_lawn_material.set_shader_parameter("nor_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"))
+
+
+func get_rich_lawn_material() -> ShaderMaterial:
+	return _rich_lawn_material
+
+
+# ---------------------------------------------------------------------------
+# 12,000+ GPU-Instanced Wind-Swaying 3D Grass Blade Tufts & Campus Wildflowers
+# Blankets all raised Guo Moruo Plaza lawns, 一教 forecourt beds, and roadside lawn strips
+# in 1 single GPU MultiMesh draw call (SHADOW_CASTING_SETTING_OFF, visibility_range_end=78m)
+# and automatically clears tufts inside any carved bomb ground crater!
+# ---------------------------------------------------------------------------
+func _build_3d_instanced_grass_tufts() -> void:
+	# Prefer authentic 65-blade alpha-cutout williamjoe-hub/USTC 3D crossed grass tuft mesh + wind shader!
+	var use_ustc_tuft: bool = ResourceLoader.exists("res://assets/models/ustc_ext/nature/ustc_grass_tuft.res") and ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_tuft.png")
+	var tuft_mesh: Mesh = load("res://assets/models/ustc_ext/nature/ustc_grass_tuft.res") as Mesh if use_ustc_tuft else _create_grass_tuft_mesh()
+	var grass_mat: Material = _create_ustc_tuft_wind_material() if use_ustc_tuft else _create_wind_grass_material()
+
+	var grng := RandomNumberGenerator.new()
+	grng.seed = 19580925
+	var xforms: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	_grass_positions.clear()
+	_grass_buckets.clear()
+	_cleared_grass.clear()
+
+	# Exclusion pads inside raised lawns (busts, pergolas, garden walls, motto stele!)
+	var excl_rects: Array[Rect2] = [
+		Rect2(-53.5, 32.5, 7.2, 6.8),   # 华罗庚像
+		Rect2(-52.8, 63.8, 7.2, 6.8),   # 郭永怀像
+		Rect2(50.0, 58.0, 7.2, 6.8),    # 钱临照像
+		Rect2(-61.8, 45.2, 7.6, 5.6),   # West Rest Pergola
+		Rect2(55.2, 42.2, 7.6, 5.6),    # East Rest Pergola
+		Rect2(-46.5, 20.1, 9.0, 1.8),   # Garden walls
+		Rect2(39.5, 20.1, 9.0, 1.8),
+		Rect2(-46.5, 49.1, 9.0, 1.8),
+		Rect2(39.5, 49.1, 9.0, 1.8),
+		Rect2(48.8, 8.8, 6.4, 4.6),     # 校风纪念碑
+	]
+
+	# A. All 13 Raised Guo Moruo Plaza Lawns (Y = 0.56m) — Lush Dense Meadow Carpet!
+	var raised_plaza_lawns: Array[Rect2] = [
+		Rect2(-66.4, 15.6, 34.8, 10.8),
+		Rect2(-66.4, 33.6, 34.8, 27.8),
+		Rect2(-66.4, 68.6, 34.8, 18.8),
+		Rect2(-24.0, 18.5, 9.5, 11.0),
+		Rect2(-24.0, 34.5, 9.5, 27.0),
+		Rect2(-24.0, 68.5, 9.5, 17.0),
+		Rect2(38.1, -4.4, 28.8, 11.8),
+		Rect2(38.1, 17.6, 28.8, 10.8),
+		Rect2(38.1, 33.6, 28.8, 27.8),
+		Rect2(38.1, 68.6, 28.8, 18.8),
+		Rect2(15.5, 18.5, 14.5, 11.0),
+		Rect2(15.5, 34.5, 14.5, 27.0),
+		Rect2(15.5, 68.5, 14.5, 17.0),
+	]
+	for lr in raised_plaza_lawns:
+		var area: float = lr.size.x * lr.size.y
+		var cnt: int = clampi(int(area * 1.95), 90, 1750)
+		for _i in range(cnt):
+			var gx: float = grng.randf_range(lr.position.x, lr.position.x + lr.size.x)
+			var gz: float = grng.randf_range(lr.position.y, lr.position.y + lr.size.y)
+			if _pt_in_rects(gx, gz, excl_rects):
+				continue
+			_append_grass_tuft(Vector3(gx, 0.56, gz), grng, xforms, colors)
+
+	# B. Both 一教 Forecourt Raised Lawn Beds (Y = 0.40m)
+	var yj_lawns: Array[Rect2] = [
+		Rect2(-31.6, -40.3, 25.2, 16.6),
+		Rect2(6.4, -40.3, 26.2, 16.6),
+	]
+	for lr in yj_lawns:
+		var cnt: int = int(lr.size.x * lr.size.y * 1.85)
+		for _i in range(cnt):
+			var gx: float = grng.randf_range(lr.position.x, lr.position.x + lr.size.x)
+			var gz: float = grng.randf_range(lr.position.y, lr.position.y + lr.size.y)
+			_append_grass_tuft(Vector3(gx, 0.40, gz), grng, xforms, colors)
+
+	# C. Ground-Level Campus Roadside & Courtyard Lawn Strips inside DestructibleGround (Y = 0.0m, Crater-Clearable!)
+	var ground_samples: int = 4400
+	for _i in range(ground_samples):
+		var gx: float = grng.randf_range(-74.0, 120.0)
+		var gz: float = grng.randf_range(-82.0, 148.0)
+		if get_surface_type_at(gx, gz) != "grass":
+			continue
+		if _is_protected_point(gx, gz) or POND_CUTOUT.has_point(Vector2(gx, gz)):
+			continue
+		_append_grass_tuft(Vector3(gx, 0.0, gz), grng, xforms, colors)
+
+	if xforms.is_empty():
+		return
+
+	_grass_orig_xforms = xforms
+	_grass_mm = MultiMesh.new()
+	_grass_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_grass_mm.use_colors = true
+	_grass_mm.mesh = tuft_mesh
+	_grass_mm.instance_count = xforms.size()
+	for idx in range(xforms.size()):
+		_grass_mm.set_instance_transform(idx, xforms[idx])
+		_grass_mm.set_instance_color(idx, colors[idx])
+
+	_grass_mmi = MultiMeshInstance3D.new()
+	_grass_mmi.name = "Instanced3DGrassTufts"
+	_grass_mmi.multimesh = _grass_mm
+	_grass_mmi.material_override = grass_mat
+	_grass_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grass_mmi.visibility_range_end = 78.0
+	_grass_mmi.visibility_range_end_margin = 14.0
+	_grass_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(_grass_mmi)
+
+
+func _pt_in_rects(x: float, z: float, rects: Array[Rect2]) -> bool:
+	var p := Vector2(x, z)
+	for r in rects:
+		if r.has_point(p):
+			return true
+	return false
+
+
+func _append_grass_tuft(pos: Vector3, grng: RandomNumberGenerator, xforms: Array[Transform3D], colors: Array[Color]) -> void:
+	var idx: int = xforms.size()
+	var sc_xz: float = grng.randf_range(0.72, 1.38)
+	var sc_y: float = grng.randf_range(0.75, 1.48)
+	var yaw: float = grng.randf_range(0.0, TAU)
+	var tilt_x: float = grng.randf_range(-0.14, 0.14)
+	var tilt_z: float = grng.randf_range(-0.14, 0.14)
+	var basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)).scaled(Vector3(sc_xz, sc_y, sc_xz))
+	xforms.append(Transform3D(basis, pos))
+	_grass_positions.append(pos)
+
+	# Natural emerald/olive/sunlit meadow color palette + ~7% delicate campus clover/daisy flower highlights!
+	var roll: float = grng.randf()
+	var col: Color
+	if roll < 0.045:
+		col = Color(1.18, 1.18, 1.06, 1.0) # Subtle white campus clover blossom tip
+	elif roll < 0.072:
+		col = Color(1.22, 1.14, 0.62, 1.0) # Delicate dandelion/yellow wildflower fleck
+	else:
+		var shade: float = grng.randf_range(0.76, 1.18)
+		col = Color(shade * grng.randf_range(0.84, 1.06), shade * grng.randf_range(0.94, 1.12), shade * grng.randf_range(0.76, 0.96), 1.0)
+	colors.append(col)
+
+	var bkey := Vector2i(int(floor(pos.x / 8.0)), int(floor(pos.z / 8.0)))
+	if not _grass_buckets.has(bkey):
+		_grass_buckets[bkey] = [] as Array[int]
+	(_grass_buckets[bkey] as Array).append(idx)
+
+
+func _create_grass_tuft_mesh() -> ArrayMesh:
+	# 5 crossed curved tapered grass blades per tuft (15 triangles, UV.y = 0 at root -> 1 at tip!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var blade_specs: Array[Dictionary] = [
+		{"ang": 0.0,   "ox": 0.00,  "oz": 0.00,  "h": 0.30, "w": 0.055, "lean": 0.08},
+		{"ang": 1.25,  "ox": 0.06,  "oz": 0.04,  "h": 0.26, "w": 0.050, "lean": 0.09},
+		{"ang": 2.48,  "ox": -0.06, "oz": 0.05,  "h": 0.28, "w": 0.052, "lean": 0.07},
+		{"ang": 3.74,  "ox": -0.04, "oz": -0.06, "h": 0.23, "w": 0.048, "lean": 0.10},
+		{"ang": 5.02,  "ox": 0.05,  "oz": -0.05, "h": 0.25, "w": 0.048, "lean": 0.08},
+	]
+	for bs in blade_specs:
+		var ang: float = float(bs["ang"])
+		var ox: float = float(bs["ox"])
+		var oz: float = float(bs["oz"])
+		var h: float = float(bs["h"])
+		var hw: float = float(bs["w"]) * 0.5
+		var lean: float = float(bs["lean"])
+		var dir_x := Vector3(cos(ang), 0.0, sin(ang))
+		var dir_n := Vector3(-sin(ang), 0.0, cos(ang))
+		var base := Vector3(ox, 0.0, oz)
+		var p0 := base - dir_x * hw
+		var p1 := base + dir_x * hw
+		var m0 := base + Vector3(0.0, h * 0.52, 0.0) + dir_n * (lean * 0.35) - dir_x * (hw * 0.62)
+		var m1 := base + Vector3(0.0, h * 0.52, 0.0) + dir_n * (lean * 0.35) + dir_x * (hw * 0.62)
+		var tip := base + Vector3(0.0, h, 0.0) + dir_n * lean
+		var nrm := (dir_n + Vector3(0.0, 0.55, 0.0)).normalized()
+
+		# Lower quad (2 triangles)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p1)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.52)); st.add_vertex(m1)
+
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+		st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.52)); st.add_vertex(m1)
+		st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.52)); st.add_vertex(m0)
+
+		# Upper tapered tip triangle
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, 0.52)); st.add_vertex(m0)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, 0.52)); st.add_vertex(m1)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.5, 1.0)); st.add_vertex(tip)
+	return st.commit()
+
+
+func _create_ustc_tuft_wind_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+uniform sampler2D tex_tuft : source_color, filter_linear_mipmap, repeat_disable;
+
+varying vec3 v_col;
+varying float v_tip;
+
+void vertex() {
+	v_col = COLOR.rgb;
+	v_tip = clamp(VERTEX.y / 0.34, 0.0, 1.0);
+	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float gust = sin(TIME * 2.0 + wpos.x * 0.32 + wpos.z * 0.28) * 0.65
+		+ sin(TIME * 3.5 + wpos.x * 0.70 - wpos.z * 0.58) * 0.35;
+	float bend = v_tip * v_tip * 0.075;
+	VERTEX.x += gust * bend;
+	VERTEX.z += gust * bend * 0.55;
+	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.78));
+}
+
+void fragment() {
+	vec4 tex = texture(tex_tuft, UV);
+	if (tex.a < 0.35) {
+		discard;
+	}
+	vec3 root_ao = mix(vec3(0.68, 0.72, 0.64), vec3(1.08, 1.10, 1.02), v_tip);
+	vec3 base_c = tex.rgb * v_col * root_ao;
+	// Subtle clover/wildflower blossom fleck on bright-tinted tufts
+	float is_flower = step(1.15, v_col.r) * smoothstep(0.72, 0.95, v_tip);
+	ALBEDO = mix(base_c, v_col * vec3(0.88, 0.88, 0.82), is_flower * 0.75);
+	ROUGHNESS = mix(0.90, 0.74, v_tip);
+	METALLIC = 0.0;
+	BACKLIGHT = vec3(0.24, 0.34, 0.12) * v_tip;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("tex_tuft", load("res://assets/models/ustc_ext/nature/textures/ustc_tuft.png"))
+	return mat
+
+
+func _create_wind_grass_material() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+varying float v_tip;
+varying vec3 v_col;
+
+void vertex() {
+	v_tip = UV.y;
+	v_col = COLOR.rgb;
+	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float gust = sin(TIME * 2.1 + wpos.x * 0.34 + wpos.z * 0.27) * 0.65
+		+ sin(TIME * 3.7 + wpos.x * 0.72 - wpos.z * 0.61) * 0.35;
+	float bend = UV.y * UV.y * 0.085;
+	VERTEX.x += gust * bend;
+	VERTEX.z += gust * bend * 0.55;
+	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.72));
+}
+
+void fragment() {
+	vec3 root_col = vec3(0.10, 0.20, 0.07);
+	vec3 mid_col  = vec3(0.22, 0.43, 0.14);
+	vec3 tip_col  = vec3(0.42, 0.63, 0.22);
+	vec3 grad = mix(root_col, mid_col, smoothstep(0.0, 0.55, v_tip));
+	grad = mix(grad, tip_col, smoothstep(0.45, 1.0, v_tip));
+	// Highlight tiny white/yellow wildflower tips when instance color is bright
+	float is_flower = step(1.15, v_col.r) * smoothstep(0.76, 0.96, v_tip);
+	vec3 final_col = mix(grad * v_col, v_col * vec3(0.88, 0.88, 0.84), is_flower * 0.85);
+	ALBEDO = final_col;
+	ROUGHNESS = mix(0.88, 0.68, v_tip);
+	METALLIC = 0.0;
+	BACKLIGHT = vec3(0.22, 0.36, 0.10) * v_tip;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	return mat
+
+
+func _clear_grass_in_crater(center: Vector3, radius: float) -> void:
+	if _grass_mm == null or _grass_buckets.is_empty():
+		return
+	var r_pad: float = radius + 0.75
+	var r_sq: float = r_pad * r_pad
+	var bx0: int = int(floor((center.x - r_pad) / 8.0))
+	var bx1: int = int(floor((center.x + r_pad) / 8.0))
+	var bz0: int = int(floor((center.z - r_pad) / 8.0))
+	var bz1: int = int(floor((center.z + r_pad) / 8.0))
+	var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
+	for bz in range(bz0, bz1 + 1):
+		for bx in range(bx0, bx1 + 1):
+			var bkey := Vector2i(bx, bz)
+			if not _grass_buckets.has(bkey):
+				continue
+			for idx_v in (_grass_buckets[bkey] as Array):
+				var idx: int = int(idx_v)
+				if _cleared_grass.has(idx):
+					continue
+				var gp: Vector3 = _grass_positions[idx]
+				var dx: float = gp.x - center.x
+				var dz: float = gp.z - center.z
+				if dx * dx + dz * dz <= r_sq:
+					_cleared_grass[idx] = true
+					_grass_mm.set_instance_transform(idx, hidden_xf)
+
+
+func get_grass_tuft_count() -> int:
+	return _grass_orig_xforms.size()
 
 
 # ---------------------------------------------------------------------------
@@ -537,6 +962,7 @@ func carve_crater(
 	if verts_modified == 0:
 		return {"carved": false, "depth": 0.0, "tiles_touched": 0}
 
+	_clear_grass_in_crater(center, eff_radius)
 	_crater_count += 1
 	for tidx in touched_tiles.keys():
 		var idx_i: int = int(tidx)
@@ -610,13 +1036,26 @@ func _on_explosion_requested(
 			att_name = str(safe_src.get("actor_name"))
 		else:
 			att_name = att_id
-	var depth: float = clampf(radius * 0.21, 0.60, 1.25)
-	carve_crater(position, radius, depth, true, true, att_id, att_name, safe_src)
+	var crater_r: float = clampf(radius * 0.84, 1.8, 5.2)
+	var depth: float = clampf(radius * 0.17, 0.45, 1.20)
+	carve_crater(position, crater_r, depth, true, true, att_id, att_name, safe_src)
+
+
+func _on_building_collapsed_directional(_building_id: String, _wing_id: String, center: Vector3, collapse_dir: Vector3, intensity: float) -> void:
+	var shift := Vector3(collapse_dir.x, 0.0, collapse_dir.z)
+	if shift.length_squared() > 0.01:
+		shift = shift.normalized() * 3.5
+	var r: float = clampf(4.6 + intensity * 2.2, 4.6, 7.2)
+	var d: float = clampf(0.80 + intensity * 0.36, 0.80, 1.25)
+	carve_crater(Vector3(center.x + shift.x, 0.1, center.z + shift.z), r, d, true, false)
 
 
 func _on_building_collapsed(_building_id: String, _wing_id: String, center: Vector3, intensity: float) -> void:
-	var r: float = clampf(4.8 + intensity * 2.5, 4.8, 7.5)
-	var d: float = clampf(0.85 + intensity * 0.40, 0.85, 1.35)
+	var ge := _events()
+	if ge != null and ge.has_signal("building_collapsed_directional"):
+		return # Already carved directionally shifted crater above!
+	var r: float = clampf(4.6 + intensity * 2.2, 4.6, 7.2)
+	var d: float = clampf(0.80 + intensity * 0.36, 0.80, 1.25)
 	carve_crater(Vector3(center.x, 0.1, center.z), r, d, true, false)
 
 
@@ -648,6 +1087,12 @@ func get_crater_count() -> int:
 func reset() -> void:
 	_dirty_tiles.clear()
 	_flush_queued = false
+	if not _cleared_grass.is_empty() and _grass_mm != null:
+		for idx_v in _cleared_grass.keys():
+			var idx: int = int(idx_v)
+			if idx >= 0 and idx < _grass_orig_xforms.size():
+				_grass_mm.set_instance_transform(idx, _grass_orig_xforms[idx])
+		_cleared_grass.clear()
 	if _carved_tiles.is_empty():
 		_crater_count = 0
 		return

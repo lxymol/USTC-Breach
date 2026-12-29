@@ -19,11 +19,17 @@ const SWING_ACCEL: float = 15.5
 const SPRING_STIFFNESS: float = 11.5
 const SPRING_DAMPING: float = 1.15
 const COOLDOWN_TIME: float = 1.6
-const DETACH_DISTANCE: float = 2.5
+const DETACH_DISTANCE: float = 2.6
 const MAX_GRAPPLE_DURATION: float = 3.2
 const FALL_PROTECTION_DURATION: float = 2.5
 const EXTEND_SPEED: float = 195.0
 const RETRACT_DURATION: float = 0.14
+const LAUNCH_GROUND_LIFT: float = 4.5
+const OBSTACLE_LIFT_VY: float = 7.2
+const STALL_RATE_THRESHOLD: float = 2.2
+const STALL_TRIGGER_TIME: float = 0.14
+const STUCK_WINDOW_TIME: float = 0.55
+const STUCK_MIN_NET_PROGRESS: float = 0.35
 
 const PHASE_IDLE: int = 0
 const PHASE_EXTENDING: int = 1
@@ -63,6 +69,11 @@ var _retract_start_pos: Vector3 = Vector3.ZERO
 var _last_emitted_state: String = ""
 var _last_emit_time: float = 0.0
 var _rumble_accum: float = 0.0
+# Anti-snag obstacle clearance & hard anti-stuck failsafe telemetry
+var _prev_anchor_dist: float = 0.0
+var _stall_timer: float = 0.0
+var _stuck_window_timer: float = 0.0
+var _stuck_window_start_dist: float = 0.0
 
 # Realistic Gunmetal Steel Cable & Articulated 3-Prong Titanium Piton Rig
 var _visual_root: Node3D = null
@@ -378,10 +389,14 @@ func try_fire_grapple(cam: Camera3D) -> bool:
 	_phase = PHASE_EXTENDING
 	_claw_flare = 0.0
 	_set_prongs_flare(0.0)
+	_prev_anchor_dist = initial_dist
+	_stall_timer = 0.0
+	_stuck_window_timer = 0.0
+	_stuck_window_start_dist = initial_dist
 
-	# Crisp takeoff pop so floor friction never snags launch
+	# (a) Immediate gentle ground-clearance pop so feet lift cleanly off curbs/steps/crater rims!
 	if _player.is_on_floor():
-		_player.velocity.y = maxf(_player.velocity.y, 4.4)
+		_player.velocity.y = maxf(_player.velocity.y, LAUNCH_GROUND_LIFT)
 
 	if _visual_root != null:
 		_visual_root.visible = true
@@ -410,6 +425,16 @@ func _on_anchor_bite() -> void:
 	if _bite_spark_light != null:
 		_bite_spark_light.visible = true
 		_bite_spark_light.light_energy = 5.2
+
+	# Reset anti-snag trackers cleanly at exact start of PULLING + lift feet off floor if grounded!
+	if is_instance_valid(_player):
+		var start_dist: float = (_player.global_position + Vector3(0.0, 0.95, 0.0)).distance_to(anchor_point)
+		_prev_anchor_dist = start_dist
+		_stall_timer = 0.0
+		_stuck_window_timer = 0.0
+		_stuck_window_start_dist = start_dist
+		if _player.is_on_floor():
+			_player.velocity.y = maxf(_player.velocity.y, LAUNCH_GROUND_LIFT)
 
 	var ev := _events()
 	if ev != null:
@@ -459,16 +484,43 @@ func apply_grapple_physics(
 	var to_anchor: Vector3 = anchor_point - player_center
 	var dist: float = to_anchor.length()
 
-	# Arrival auto-mantle hop onto rooftops/ledges
+	# Natural Speed-Proportional Automatic Arrival Vault (glides smoothly onto roofs without huge spike!)
 	if dist <= DETACH_DISTANCE or _grapple_elapsed >= MAX_GRAPPLE_DURATION:
+		var carry_speed: float = maxf(pull_speed, _player.velocity.length())
 		var mantle_dir := Vector3(to_anchor.x, 0.0, to_anchor.z)
 		if mantle_dir.length_squared() > 0.01:
 			mantle_dir = mantle_dir.normalized()
-			_player.velocity.x = lerpf(_player.velocity.x, mantle_dir.x * 6.5, 0.45)
-			_player.velocity.z = lerpf(_player.velocity.z, mantle_dir.z * 6.5, 0.45)
-		_player.velocity.y = maxf(_player.velocity.y, 7.2)
+			var target_horiz_spd: float = clampf(carry_speed * 0.46, 4.8, 10.2)
+			_player.velocity.x = lerpf(_player.velocity.x, mantle_dir.x * target_horiz_spd, 0.55)
+			_player.velocity.z = lerpf(_player.velocity.z, mantle_dir.z * target_horiz_spd, 0.55)
+		# Modest speed-proportional upward arc: clamp(carry_speed * 0.24, 3.0, 6.2), NEVER 15-23 m/s!
+		var arrival_lift: float = clampf(carry_speed * 0.24, 3.0, 6.2)
+		_player.velocity.y = clampf(maxf(minf(_player.velocity.y, 6.4), arrival_lift), 3.0, 6.4)
 		release_grapple(false)
 		return
+
+	# (b) Active Obstacle Step-Over Assist & (c) Hard Anti-Stuck Auto-Release Failsafe
+	var progress_rate: float = (_prev_anchor_dist - dist) / maxf(delta, 0.001)
+	_prev_anchor_dist = dist
+	if progress_rate < STALL_RATE_THRESHOLD:
+		_stall_timer += delta
+	else:
+		_stall_timer = maxf(0.0, _stall_timer - delta * 2.5)
+
+	# Continuous rolling stuck detector: if net progress stays < 0.35m over 0.55s (< 0.64 m/s), auto-release!
+	if progress_rate < (STUCK_MIN_NET_PROGRESS / STUCK_WINDOW_TIME):
+		if _stuck_window_timer <= 0.0001:
+			_stuck_window_start_dist = dist
+		_stuck_window_timer += delta
+		if _stuck_window_timer >= STUCK_WINDOW_TIME:
+			if (_stuck_window_start_dist - dist) < STUCK_MIN_NET_PROGRESS:
+				release_grapple(false)
+				return
+			_stuck_window_timer = 0.0
+			_stuck_window_start_dist = dist
+	elif progress_rate >= 1.6:
+		_stuck_window_timer = 0.0
+		_stuck_window_start_dist = dist
 
 	var pull_dir: Vector3 = to_anchor / dist
 
@@ -483,7 +535,10 @@ func apply_grapple_physics(
 
 	var desired_vel: Vector3 = pull_dir * PULL_SPEED
 	if anchor_point.y > player_center.y + 0.4:
-		desired_vel.y += 2.6
+		desired_vel.y += 1.6
+	elif _player.is_on_floor():
+		# Keep light ground-skimming lift on low-angle pulls over curbs, borders & crater rims
+		desired_vel.y = maxf(desired_vel.y, 2.4)
 
 	_player.velocity = _player.velocity.move_toward(desired_vel, (PULL_ACCEL + spring_pull + damping_term) * delta)
 
@@ -496,6 +551,10 @@ func apply_grapple_physics(
 		_player.velocity += tangent * SWING_ACCEL * delta
 
 	_player.velocity.y -= (_GameConfig.GRAVITY * 0.24) * delta
+
+	# Active vertical obstacle clearance boost when touching a curb/wall or stalled!
+	if _player.is_on_wall() or _stall_timer >= STALL_TRIGGER_TIME:
+		_player.velocity.y = maxf(_player.velocity.y, OBSTACLE_LIFT_VY)
 
 	pull_speed = _player.velocity.length()
 	var speed_ratio: float = clampf(pull_speed / PULL_SPEED, 0.2, 1.0)
@@ -532,22 +591,18 @@ func update_visual_retract(hand_source_world_pos: Vector3, delta: float) -> void
 	_update_visual_cable(hand_source_world_pos, tip_pos, dir, 0.0, 0.0, 1.0 - frac)
 
 
-## Space pressed mid-grapple -> Rooftop Vault Slingshot Boost!
+## Space pressed mid-grapple -> Clean momentum-preserving detach (NO oversized rocket spike!).
+## Preserves horizontal velocity smoothly and gives at most a gentle hop (vy clamped to [4.0, 6.5]).
 func release_with_vault_boost() -> void:
 	if not is_grappling or _player == null or not is_instance_valid(_player):
 		return
-	var horiz := Vector3(_player.velocity.x, 0.0, _player.velocity.z)
-	if horiz.length() > 1.0:
-		horiz += horiz.normalized() * 2.2
-	_player.velocity.x = horiz.x
-	_player.velocity.z = horiz.z
-	# Exact requirement: vy = max(vy + 8.5, 11.5) preserving horizontal momentum!
-	_player.velocity.y = maxf(_player.velocity.y + 8.5, 11.5)
+	# Clean momentum detach: keep horizontal momentum, at most a gentle hop (never 15-23 m/s spike!)
+	_player.velocity.y = clampf(maxf(_player.velocity.y, 4.0), 4.0, 6.5)
 	var ev := _events()
 	if ev != null:
-		ev.emit_signal("sfx_requested", "grapple_vault", _player.global_position, 1.2, 1.06)
-		ev.emit_signal("camera_shake_requested", 0.22, 0.16, _player.global_position)
-		ev.emit_signal("qa_event_logged", "grapple_vault_boost", {
+		ev.emit_signal("sfx_requested", "grapple_detach", _player.global_position, 0.2, 1.06)
+		ev.emit_signal("camera_shake_requested", 0.08, 0.10, _player.global_position)
+		ev.emit_signal("qa_event_logged", "grapple_space_detach", {
 			"velocity": _player.velocity,
 			"pos": _player.global_position,
 		})
@@ -559,12 +614,14 @@ func release_grapple(apply_small_boost: bool = true) -> void:
 		return
 	is_grappling = false
 	pull_speed = 0.0
+	_stall_timer = 0.0
+	_stuck_window_timer = 0.0
 	# Do NOT reset _cooldown_remaining here — cooldown started immediately on fire and already ticked!
 	fall_protection_timer = FALL_PROTECTION_DURATION
 
 	if apply_small_boost and _player != null and is_instance_valid(_player):
-		var release_boost: float = float(_GameConfig.GRAPPLE.get("release_boost", 4.8))
-		_player.velocity.y = maxf(_player.velocity.y, release_boost)
+		# Gentle modest hop if falling; cap cleanly so manual detach never rockets vertically
+		_player.velocity.y = clampf(maxf(_player.velocity.y, 3.2), 3.2, 6.4)
 
 	_anchor_collider_ref = null
 

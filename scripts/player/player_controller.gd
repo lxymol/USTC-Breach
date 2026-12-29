@@ -5,9 +5,10 @@ extends CharacterBody3D
 ##   - move_* (WASD)  : Crisp state-machine walk (5.6 m/s) & crouch (3.0 m/s)
 ##   - sprint (Shift) : Sprint / 疾跑 (9.4 m/s), +6° FOV boost, low-ready pose — NEVER triggers grapple!
 ##   - grapple (E)    : Grappling Hook ONLY (46m lock-on, cooldown starts immediately on fire!)
-##   - skill_toggle (Q): Toggle Demolition Launcher Skill State ON/OFF (NEVER instant fire!)
-##                       * LMB (fire) launches STRAIGHT-LINE ZERO-DROP Demolition Bomb (38 m/s, gravity = 0)
-##                       * RMB (aim) ALSO aims / ADS (FOV 75° -> 50°) + 3D precision laser sight!
+##   - skill_toggle (Q): Toggle Quantum Arcane Magic State ON/OFF (NEVER instant fire!)
+##                       * Holsters firearm & raises BOTH 2-Bone IK hands around floating Magic Orb & Rune Rings!
+##                       * LMB (fire) palm-thrust casts STRAIGHT-LINE ZERO-DROP Arcane Energy Orb (40 m/s, gravity = 0)
+##                       * RMB (aim) enters Magic Focus Zoom (FOV 75° -> 52°) + shimmering Arcane Targeting Sigil!
 ##   - jump (Space)   : Jump (coyote 0.12s, buffer 0.12s), smooth 0.42m stair step-up, mid-grapple vault boost!
 ##   - crouch (C/Ctrl): Smooth crouch (1.75m -> 1.15m) with ceiling clearance check
 ##   - camera_toggle (V): Smooth toggle 1st-Person View <-> 3rd-Person View (real rigged Soldier.glb!)
@@ -28,6 +29,7 @@ const JUMP_VELOCITY: float = 7.2
 const COYOTE_TIME: float = 0.12
 const JUMP_BUFFER_TIME: float = 0.12
 const STAIR_MAX_STEP: float = 0.42
+const GRAPPLE_STEP_MAX: float = 0.85
 
 const STAND_HEIGHT: float = 1.75
 const CROUCH_HEIGHT: float = 1.15
@@ -110,7 +112,9 @@ var _tps_meshes: Array[GeometryInstance3D] = []
 var _tps_weapon_mount: Node3D = null
 var _tps_rifle_prop: Node3D = null
 var _tps_shotgun_prop: Node3D = null
-var _tps_launcher_prop: Node3D = null
+var _tps_magic_aura: Node3D = null
+var _tps_magic_ring_a: MeshInstance3D = null
+var _tps_magic_ring_b: MeshInstance3D = null
 var _tps_current_anim: String = ""
 var _tps_flinch_timer: float = 0.0
 
@@ -294,30 +298,93 @@ func _build_tps_hero_rig() -> void:
 		_tps_weapon_mount.add_child(_tps_rifle_prop)
 		_collect_geometry_nodes(_tps_rifle_prop, _tps_meshes)
 
-	var tps_shotgun: Node3D = assets.call("instantiate_scene", "weapon_shotgun") as Node3D
+	var tps_shotgun: Node3D = assets.call("instantiate_scene", "weapon_semi_shotgun") as Node3D
+	if tps_shotgun == null:
+		tps_shotgun = assets.call("instantiate_scene", "weapon_shotgun") as Node3D
 	if tps_shotgun != null:
 		_tps_shotgun_prop = Node3D.new()
 		_tps_shotgun_prop.name = "TPSShotgunProp"
 		_tps_shotgun_prop.visible = false
-		tps_shotgun.scale = Vector3.ONE * 0.84
+		tps_shotgun.scale = Vector3.ONE * 0.88
 		tps_shotgun.rotation.y = PI
-		tps_shotgun.position = Vector3(0.0, -0.13, -0.18)
+		tps_shotgun.position = Vector3(0.0, -0.09, -0.18)
 		_tps_shotgun_prop.add_child(tps_shotgun)
 		_tps_weapon_mount.add_child(_tps_shotgun_prop)
 		_collect_geometry_nodes(_tps_shotgun_prop, _tps_meshes)
 
-	# Shoulder-mounted Demolition Launcher prop visible in 3rd-person when Q Skill State is active!
-	var tps_bazooka: Node3D = assets.call("instantiate_scene", "weapon_launcher") as Node3D
-	if tps_bazooka != null:
-		_tps_launcher_prop = Node3D.new()
-		_tps_launcher_prop.name = "TPSLauncherProp"
-		_tps_launcher_prop.position = Vector3(0.26, 1.42, -0.16)
-		_tps_launcher_prop.visible = false
-		tps_bazooka.scale = Vector3.ONE * 0.78
-		tps_bazooka.rotation.y = PI
-		_tps_launcher_prop.add_child(tps_bazooka)
-		_tps_rig_root.add_child(_tps_launcher_prop)
-		_collect_geometry_nodes(_tps_launcher_prop, _tps_meshes)
+	# 3rd-Person Arcane Magic Aura (glowing floating orb + dual rune rings around soldier's hands in Q Magic State!)
+	_build_tps_magic_aura()
+
+
+func _build_tps_magic_aura() -> void:
+	_tps_magic_aura = Node3D.new()
+	_tps_magic_aura.name = "TPSMagicAura"
+	_tps_magic_aura.position = Vector3(0.0, 1.30, -0.44)
+	_tps_magic_aura.visible = false
+	_tps_rig_root.add_child(_tps_magic_aura)
+
+	var orb_mi := MeshInstance3D.new()
+	var orb_m := SphereMesh.new()
+	orb_m.radius = 0.085
+	orb_m.height = 0.17
+	orb_m.radial_segments = 12
+	orb_m.rings = 8
+	orb_mi.mesh = orb_m
+	orb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var orb_mat := StandardMaterial3D.new()
+	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	orb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	orb_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	orb_mat.albedo_color = Color(0.42, 0.92, 1.0, 0.88)
+	orb_mat.emission_enabled = true
+	orb_mat.emission = Color(0.32, 0.88, 1.0)
+	orb_mat.emission_energy_multiplier = 3.5
+	orb_mi.material_override = orb_mat
+	_tps_magic_aura.add_child(orb_mi)
+
+	var ring_shader := Shader.new()
+	ring_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+uniform vec3 col : source_color = vec3(0.30, 0.90, 1.0);
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x) + TIME * 3.0;
+	float ring = smoothstep(0.04, 0.01, abs(r - 0.84)) + step(0.5, sin(ang * 12.0)) * smoothstep(0.06, 0.01, abs(r - 0.68));
+	ALBEDO = col * 2.5;
+	ALPHA = clamp(ring, 0.0, 1.0) * 0.88 * smoothstep(1.0, 0.92, r);
+}
+"""
+	var q_mesh := QuadMesh.new()
+	q_mesh.size = Vector2(0.46, 0.46)
+	var mat_a := ShaderMaterial.new()
+	mat_a.shader = ring_shader
+	mat_a.set_shader_parameter("col", Vector3(0.28, 0.92, 1.0))
+	var mat_b := ShaderMaterial.new()
+	mat_b.shader = ring_shader
+	mat_b.set_shader_parameter("col", Vector3(1.0, 0.80, 0.34))
+
+	_tps_magic_ring_a = MeshInstance3D.new()
+	_tps_magic_ring_a.mesh = q_mesh
+	_tps_magic_ring_a.material_override = mat_a
+	_tps_magic_ring_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tps_magic_aura.add_child(_tps_magic_ring_a)
+
+	_tps_magic_ring_b = MeshInstance3D.new()
+	_tps_magic_ring_b.mesh = q_mesh
+	_tps_magic_ring_b.scale = Vector3.ONE * 0.74
+	_tps_magic_ring_b.rotation = Vector3(deg_to_rad(58.0), deg_to_rad(25.0), 0.0)
+	_tps_magic_ring_b.material_override = mat_b
+	_tps_magic_ring_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tps_magic_aura.add_child(_tps_magic_ring_b)
+
+	var aura_light := OmniLight3D.new()
+	aura_light.light_color = Color(0.35, 0.88, 1.0)
+	aura_light.light_energy = 2.2
+	aura_light.omni_range = 3.2
+	aura_light.shadow_enabled = false
+	_tps_magic_aura.add_child(aura_light)
 
 
 func _collect_and_tint_tps_meshes(node: Node) -> void:
@@ -658,40 +725,42 @@ func _set_sprinting(val: bool) -> void:
 			ev.emit_signal("sprint_state_changed", is_sprinting)
 
 
-## Smooth 0.42m stair step-up helper so running up 一教 / 老图书馆 / 水上报告厅 stairs never snags!
+## Smooth stair step-up helper (0.42m walking, 0.85m obstacle step-over while grappling!)
+## so stairs, 0.55m plaza borders, crater rims, and rubble mounds NEVER snag the player!
 func _move_with_stair_step(delta: float) -> void:
 	var horiz := Vector3(velocity.x, 0.0, velocity.z)
 	var pre_y: float = global_position.y
+	var grappling_now: bool = grapple_controller != null and bool(grapple_controller.get("is_grappling"))
+	var max_step: float = GRAPPLE_STEP_MAX if grappling_now else STAIR_MAX_STEP
 	var can_try_step: bool = (
-		is_on_floor()
-		and velocity.y <= 0.6
-		and horiz.length() > 0.35
-		and (grapple_controller == null or not bool(grapple_controller.get("is_grappling")))
+		horiz.length() > 0.35
+		and (grappling_now or (is_on_floor() and velocity.y <= 0.6))
 	)
 
 	if can_try_step:
 		var step_motion: Vector3 = horiz * delta
-		var probe_len: float = maxf(step_motion.length(), 0.14)
+		var probe_len: float = maxf(step_motion.length(), 0.22 if grappling_now else 0.14)
 		var probe_vec: Vector3 = horiz.normalized() * probe_len
 		if test_move(global_transform, probe_vec, _stair_col_hit):
 			var nrm: Vector3 = _stair_col_hit.get_normal()
-			if absf(nrm.y) < 0.35:
-				var lift := Vector3(0.0, STAIR_MAX_STEP + 0.04, 0.0)
+			if absf(nrm.y) < 0.42:
+				var lift := Vector3(0.0, max_step + 0.04, 0.0)
 				if not test_move(global_transform, lift, _stair_col_up):
 					var raised_xform: Transform3D = global_transform.translated(lift)
 					if not test_move(raised_xform, probe_vec):
 						var moved_xform: Transform3D = raised_xform.translated(probe_vec)
 						if test_move(moved_xform, -lift, _stair_col_down):
 							var step_normal: Vector3 = _stair_col_down.get_normal()
-							var step_rise: float = (STAIR_MAX_STEP + 0.04) - _stair_col_down.get_travel().length()
-							if step_normal.y >= 0.72 and step_rise > 0.02 and step_rise <= STAIR_MAX_STEP + 0.02:
-								global_position.y += step_rise + 0.01
-								_step_cam_offset -= step_rise
+							var step_rise: float = (max_step + 0.04) - _stair_col_down.get_travel().length()
+							if step_normal.y >= 0.68 and step_rise > 0.02 and step_rise <= max_step + 0.02:
+								global_position.y += step_rise + 0.02
+								if not grappling_now:
+									_step_cam_offset -= step_rise
 
 	move_and_slide()
 
 	var actual_dy: float = global_position.y - pre_y
-	if actual_dy > 0.05 and actual_dy <= STAIR_MAX_STEP + 0.06 and is_on_floor():
+	if not grappling_now and actual_dy > 0.05 and actual_dy <= STAIR_MAX_STEP + 0.06 and is_on_floor():
 		_step_cam_offset = clampf(_step_cam_offset, -STAIR_MAX_STEP, STAIR_MAX_STEP)
 
 
@@ -839,10 +908,15 @@ func _update_tps_character(delta: float, horiz_speed: float) -> void:
 			)
 		_tps_weapon_mount.rotation.x = clampf(_pitch_rad * 0.72, -0.65, 0.65)
 
-	if _tps_launcher_prop != null:
-		_tps_launcher_prop.visible = is_third_person and skill_on
-		if _tps_launcher_prop.visible:
-			_tps_launcher_prop.rotation.x = clampf(_pitch_rad * 0.65, -0.55, 0.55)
+	if _tps_magic_aura != null:
+		_tps_magic_aura.visible = is_third_person and skill_on
+		if _tps_magic_aura.visible:
+			_tps_magic_aura.position.y = 1.30 + sin(Time.get_ticks_msec() * 0.005) * 0.04
+			if _tps_magic_ring_a != null:
+				_tps_magic_ring_a.rotation.z += delta * 2.8
+			if _tps_magic_ring_b != null:
+				_tps_magic_ring_b.rotation.z -= delta * 3.6
+				_tps_magic_ring_b.rotation.y += delta * 1.8
 
 	# Subtle tactical flinch/crouch torso visual polish on Soldier root
 	if _tps_flinch_timer > 0.0:
@@ -927,10 +1001,10 @@ func _get_grapple_source_pos() -> Vector3:
 func _get_skill_muzzle_pos(active_cam: Camera3D) -> Vector3:
 	if not is_third_person and weapon_manager != null:
 		return weapon_manager.call("get_active_muzzle_world_pos") as Vector3
-	if _tps_launcher_prop != null and _tps_launcher_prop.visible:
-		return _tps_launcher_prop.global_position - global_basis.z * 0.52
+	if _tps_magic_aura != null and _tps_magic_aura.visible:
+		return _tps_magic_aura.global_position
 	if active_cam != null:
-		return active_cam.global_position - active_cam.global_basis.z * 0.8 + active_cam.global_basis.x * 0.22
+		return active_cam.global_position - active_cam.global_basis.z * 0.8 + active_cam.global_basis.x * 0.12
 	return get_eye_position() - global_basis.z * 0.7
 
 

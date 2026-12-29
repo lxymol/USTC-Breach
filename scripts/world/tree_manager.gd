@@ -160,105 +160,155 @@ func _physics_process(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Authentic USTC East Campus Tree Placement (1:1 Coordinates from #41)
+# Authentic williamjoe-hub/USTC v6.0.0 East Campus Forest & Boulevard Canopy!
+#   - Loads res://assets/models/ustc_ext/ustc_nature_manifest.json (971 real trees aligned to (0,0,0)!)
+#   - Tier A (~80-95 inner combat-zone trees): real destructible individual Jolt trees using ustc_tree_00..10.scn!
+#   - Tier B (~500-600 boulevard, 樱花大道, 眼镜湖 & surrounding campus trees <= 265m):
+#     ultra-fast GPU-instanced MultiMeshInstance3D (<= 11 draw calls, SHADOW_CASTING_SETTING_OFF!)
 # ---------------------------------------------------------------------------
 func _populate_authentic_ustc_trees() -> void:
-	# 1. Twin Towering Himalayan Cedars (雪松, H=17m) framing 老图书馆 entrance!
-	_place_tree("cedar_lib_west", "cedar_tree", Vector3(-15.0, 0.0, 114.0), Vector3(1.04, 1.04, 1.04), false, true)
-	_place_tree("cedar_lib_east", "cedar_tree", Vector3(17.0, 0.0, 114.0), Vector3(1.04, 1.04, 1.04), false, true)
+	var al := _assets()
+	var manifest: Dictionary = al.call("load_ustc_nature_manifest") if (al != null and al.has_method("load_ustc_nature_manifest")) else {}
+	var manifest_trees: Array = manifest.get("trees", []) as Array
 
-	# 2. Iconic French Plane Trees (法国梧桐) WITH USTC Whitewashed Lower Trunk (0-1.2m)!
-	# Along 天使路 (X=+75.3): West side X=+69.2 and East side X=+81.0 (clear around H2O pond Z=+4..+40)
-	var tianshi_west_z: Array[float] = [-26.0, -8.0, 6.0, 22.0, 38.0, 54.0, 70.0, 86.0, 104.0]
-	for idx in range(tianshi_west_z.size()):
-		var zpos: float = tianshi_west_z[idx]
-		var s: float = _rng.randf_range(0.92, 1.10)
-		_place_tree("plane_tianshi_w_%d" % idx, "plane_tree", Vector3(69.2, 0.0, zpos), Vector3(s, s, s), true, true)
+	# Always guarantee the iconic twin Old Library front Himalayan Cedars (雪松) at (-15, 114) & (+17, 114)!
+	var cedar_key: String = "ustc_tree_09" if (al != null and al.call("load_ustc_tree_mesh", 9) != null) else "cedar_tree"
+	_place_tree("cedar_lib_west", cedar_key, Vector3(-15.0, 0.0, 114.0), Vector3(1.12, 1.38, 1.12), false, true, false, 0.4)
+	_place_tree("cedar_lib_east", cedar_key, Vector3(17.0, 0.0, 114.0), Vector3(1.12, 1.38, 1.12), false, true, false, 2.1)
 
-	var tianshi_east_z: Array[float] = [-24.0, -6.0, 46.0, 64.0, 82.0, 102.0]
-	for idx in range(tianshi_east_z.size()):
-		var zpos: float = tianshi_east_z[idx]
-		var s: float = _rng.randf_range(0.95, 1.12)
-		_place_tree("plane_tianshi_e_%d" % idx, "plane_tree", Vector3(81.2, 0.0, zpos), Vector3(s, s, s), true, true)
+	if manifest_trees.is_empty():
+		# Graceful fallback if manifest missing
+		_place_tree("fallback_plane_1", "plane_tree", Vector3(69.2, 0.0, 22.0), Vector3.ONE, true, true)
+		_place_tree("fallback_sakura_1", "sakura_tree", Vector3(-32.5, 0.0, -25.0), Vector3.ONE, false, true)
+		return
 
-	# Along 郭沫若路 (X=-77.6): East shoulder X=-70.8
-	var gmr_road_z: Array[float] = [-26.0, -4.0, 16.0, 36.0, 56.0, 76.0, 100.0]
-	for idx in range(gmr_road_z.size()):
-		var zpos: float = gmr_road_z[idx]
-		var s: float = _rng.randf_range(0.92, 1.08)
-		_place_tree("plane_gmr_%d" % idx, "plane_tree", Vector3(-70.8, 0.0, zpos), Vector3(s, s, s), true, true)
-
-	# Along 勤奋路 (Z=-11.5): South curb Z=-7.0 & North curb Z=-16.5 (respecting 一教 3 drives X=-37.7, 0.0, +38.8)
-	var qinfen_x: Array[float] = [-58.0, -45.5, -24.0, 24.0, 46.5, 59.0]
-	for idx in range(qinfen_x.size()):
-		var xpos: float = qinfen_x[idx]
-		var s: float = _rng.randf_range(0.88, 1.05)
-		_place_tree("plane_qinfen_n_%d" % idx, "plane_tree", Vector3(xpos, 0.0, -16.8), Vector3(s, s, s), true, true)
-
-	# Along 红专路 (Z=+93.0) framing South edge of Guo Moruo Plaza
-	var hongzhuan_x: Array[float] = [-56.0, -36.0, -18.0, 18.0, 36.0, 56.0]
-	for idx in range(hongzhuan_x.size()):
-		var xpos: float = hongzhuan_x[idx]
-		var s: float = _rng.randf_range(0.90, 1.06)
-		_place_tree("plane_hongzhuan_%d" % idx, "plane_tree", Vector3(xpos, 0.0, 97.8), Vector3(s, s, s), true, true)
-
-	# 3. Soaring Conical Dawn Redwoods (水杉, 18-20m) framing 水上报告厅!
-	var h2o_redwoods: Array[Vector3] = [
-		Vector3(83.5, 0.0, 3.0),
-		Vector3(83.5, 0.0, 41.5),
-		Vector3(101.0, 0.0, 41.8),
-		Vector3(122.2, 0.0, 6.5),
-		Vector3(122.2, 0.0, 37.5),
-		Vector3(114.0, 0.0, 2.5),
+	# Clean exclusion zones so ZERO trees spawn inside enterable classrooms, hallways, water pools, or roads!
+	var excl_rects: Array[Rect2] = [
+		Rect2(-62.8, -79.2, 126.6, 21.4),  # 一教 Main Spine
+		Rect2(-17.4, -59.5, 35.2, 11.4),   # 一教 South Portico & Steps
+		Rect2(-62.8, -59.5, 22.8, 37.2),   # 一教 West Wing & Pavilion
+		Rect2(41.2, -59.5, 22.6, 38.2),    # 一教 East Wing & Pavilion
+		Rect2(-57.2, 117.8, 120.2, 34.8),  # 老图书馆
+		Rect2(-60.0, 150.0, 126.0, 38.0),  # 新图书馆
+		Rect2(81.8, 3.8, 41.8, 36.4),      # 水上报告厅 + Pond water
+		Rect2(-55.8, -3.2, 22.8, 15.2),    # 1958 咖啡馆 + wooden patio
+		Rect2(-11.0, -8.0, 22.0, 13.5),    # 郭沫若像 terrace
+		Rect2(-3.6, 9.8, 7.2, 21.0),       # 倒影水池
+		Rect2(-9.2, 73.5, 19.2, 19.0),     # 国旗台 terrace
+		Rect2(-18.0, 111.0, 6.0, 6.0),     # Avoid duplicating West Library Cedar
+		Rect2(14.0, 111.0, 6.0, 6.0),      # Avoid duplicating East Library Cedar
+		Rect2(-10.5, -18.5, 21.0, 10.5),   # Central 勤奋路 portico vista
+		Rect2(-63.0, -172.0, 47.0, 61.0),  # 眼镜湖 open water body
+		Rect2(-62.2, 44.8, 8.4, 6.4),      # West Lawn Rest Pergola
+		Rect2(54.8, 41.8, 8.4, 6.4),       # East Lawn Rest Pergola
+		Rect2(48.5, 8.5, 6.8, 5.2),        # 校风纪念碑
 	]
-	for idx in range(h2o_redwoods.size()):
-		var sy: float = _rng.randf_range(1.10, 1.22)
-		var sxz: float = _rng.randf_range(0.72, 0.84)
-		_place_tree("redwood_h2o_%d" % idx, "cedar_tree", h2o_redwoods[idx], Vector3(sxz, sy, sxz), false, true)
-
-	# 4. Playable-Zone Accent Pink 关山樱 Sakura Trees (一教 Forecourt, 1958 Café, 老图书馆 flanks)
-	var accent_sakura: Array[Vector3] = [
-		Vector3(-32.5, 0.0, -25.0),
-		Vector3(33.5, 0.0, -25.0),
-		Vector3(-32.5, 0.0, -44.5),
-		Vector3(33.5, 0.0, -44.5),
-		Vector3(-57.5, 0.0, 4.5),
-		Vector3(-31.2, 0.0, 9.5),
-		Vector3(-32.0, 0.0, -3.2),
-		Vector3(57.5, 0.0, 3.5),
-		Vector3(-44.0, 0.0, 112.5),
-		Vector3(46.0, 0.0, 112.5),
-		Vector3(-24.5, 0.0, 12.0),
-		Vector3(24.5, 0.0, 12.0),
+	var raised_plaza_lawns: Array[Rect2] = [
+		Rect2(-67.0, 15.0, 36.0, 12.0), Rect2(-67.0, 33.0, 36.0, 29.0), Rect2(-67.0, 68.0, 36.0, 20.0),
+		Rect2(-24.5, 18.0, 10.5, 12.0), Rect2(-24.5, 34.0, 10.5, 28.0), Rect2(-24.5, 68.0, 10.5, 18.0),
+		Rect2(37.5, -5.0, 30.0, 13.0),  Rect2(37.5, 17.0, 30.0, 12.0),  Rect2(37.5, 33.0, 30.0, 29.0),
+		Rect2(37.5, 68.0, 30.0, 20.0),  Rect2(15.0, 18.0, 15.5, 12.0),  Rect2(15.0, 34.0, 15.5, 28.0),
+		Rect2(15.0, 68.0, 15.5, 18.0),
 	]
-	for idx in range(accent_sakura.size()):
-		var s: float = _rng.randf_range(0.92, 1.15)
-		_place_tree("sakura_accent_%d" % idx, "sakura_tree", accent_sakura[idx], Vector3(s, s, s), false, true)
-
-	# 5. North Vista — Iconic 樱花大道 (玉泉北路, X=0, Z=-96..-216) + 眼镜湖 Shore!
-	# Lightweight non-destructible vista trees (zero physics overhead while completing the authentic USTC horizon!)
-	for step in range(10):
-		var zpos: float = -98.0 - float(step) * 12.5
-		var sl: float = _rng.randf_range(1.05, 1.25)
-		var sr: float = _rng.randf_range(1.05, 1.25)
-		_place_tree("vista_sakura_l_%d" % step, "sakura_tree", Vector3(-6.8, 0.0, zpos), Vector3(sl, sl, sl), false, false, step == 4)
-		_place_tree("vista_sakura_r_%d" % step, "sakura_tree", Vector3(6.8, 0.0, zpos), Vector3(sr, sr, sr), false, false, false)
-		if step % 2 == 1:
-			_place_tree("vista_redwood_l_%d" % step, "cedar_tree", Vector3(-13.5, 0.0, zpos - 3.0), Vector3(0.80, 1.18, 0.80), false, false)
-			_place_tree("vista_redwood_r_%d" % step, "cedar_tree", Vector3(13.5, 0.0, zpos - 3.0), Vector3(0.80, 1.18, 0.80), false, false)
-
-	# Glasses Lake (眼镜湖) weeping/sakura shoreline accents
-	var lake_trees: Array[Vector3] = [
-		Vector3(-22.0, 0.0, -116.0),
-		Vector3(-42.0, 0.0, -118.0),
-		Vector3(-58.0, 0.0, -142.0),
-		Vector3(-44.0, 0.0, -168.0),
-		Vector3(-20.0, 0.0, -158.0),
+	var yj_forecourt_lawns: Array[Rect2] = [
+		Rect2(-32.0, -40.8, 26.0, 17.5),
+		Rect2(6.0, -40.8, 27.0, 17.5),
 	]
-	for idx in range(lake_trees.size()):
-		var k: String = "sakura_tree" if idx % 2 == 0 else "plane_tree"
-		var s: float = _rng.randf_range(0.95, 1.18)
-		_place_tree("vista_lake_%d" % idx, k, lake_trees[idx], Vector3(s, s, s), false, false)
+
+	# Prototype batches for Tier B ultra-fast GPU-instanced trees (<= 11 draw calls for 500+ trees!)
+	var proto_xforms: Dictionary = {} # int(proto) -> Array[Transform3D]
+	var destructible_cap: int = 86
+	var destructible_placed: int = 0
+
+	for idx in range(manifest_trees.size()):
+		var td: Dictionary = manifest_trees[idx]
+		var dist_m: float = float(td.get("d", 999.0))
+		if dist_m > 265.0:
+			break # Manifest is pre-sorted by distance d!
+		var tx: float = float(td.get("x", 0.0))
+		var tz: float = float(td.get("z", 0.0))
+		if _tree_pt_excluded(tx, tz, excl_rects):
+			continue
+		# Keep asphalt road carriageways clear of tree trunks!
+		if _is_on_road_lane(tx, tz):
+			continue
+
+		var proto: int = clampi(int(td.get("p", 3)), 0, 10)
+		var ry: float = float(td.get("ry", 0.0))
+		var sx: float = clampf(float(td.get("sx", 1.0)), 0.55, 1.85)
+		var sy: float = clampf(float(td.get("sy", 1.0)), 0.55, 1.95)
+		var sz: float = clampf(float(td.get("sz", 1.0)), 0.55, 1.85)
+		var base_y: float = 0.0
+		if _tree_pt_in_rects(tx, tz, raised_plaza_lawns):
+			base_y = 0.55
+		elif _tree_pt_in_rects(tx, tz, yj_forecourt_lawns):
+			base_y = 0.38
+
+		var in_combat_core: bool = (tx >= -78.0 and tx <= 122.0 and tz >= -82.0 and tz <= 146.0)
+		if in_combat_core and destructible_placed < destructible_cap:
+			var skey: String = "ustc_tree_%02d" % proto
+			_place_tree("ustc_m_%03d" % idx, skey, Vector3(tx, base_y, tz), Vector3(sx, sy, sz), false, true, false, ry)
+			destructible_placed += 1
+		else:
+			if not proto_xforms.has(proto):
+				proto_xforms[proto] = [] as Array[Transform3D]
+			var basis := Basis(Vector3.UP, ry).scaled(Vector3(sx, sy, sz))
+			(proto_xforms[proto] as Array).append(Transform3D(basis, Vector3(tx, base_y, tz)))
+
+	# Build <= 11 GPU-instanced MultiMeshInstance3D canopy layers for all boulevard, 樱花大道 & surrounding trees!
+	for proto_k in proto_xforms.keys():
+		var p_idx: int = int(proto_k)
+		var xforms: Array = proto_xforms[p_idx]
+		if xforms.is_empty():
+			continue
+		var tmesh: Mesh = al.call("load_ustc_tree_mesh", p_idx) if al != null else null
+		if tmesh == null:
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = false # Preserve baked per-vertex canopy & whitewashed bark shading on ustc_tree_00..10.res!
+		mm.mesh = tmesh
+		mm.instance_count = xforms.size()
+		for i in range(xforms.size()):
+			mm.set_instance_transform(i, xforms[i] as Transform3D)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "USTCTreeCanopy_P%02d" % p_idx
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 320.0
+		_vista_root.add_child(mmi)
+		_total_tree_count += xforms.size()
+
+
+func _tree_pt_excluded(x: float, z: float, rects: Array[Rect2]) -> bool:
+	return _tree_pt_in_rects(x, z, rects)
+
+
+func _tree_pt_in_rects(x: float, z: float, rects: Array[Rect2]) -> bool:
+	var p := Vector2(x, z)
+	for r in rects:
+		if r.has_point(p):
+			return true
+	return false
+
+
+func _is_on_road_lane(x: float, z: float) -> bool:
+	# Keep main asphalt carriageways clear while permitting shoulder avenue trees!
+	if absf(z - (-11.5)) <= 3.9 and x >= -84.0 and x <= 128.0:
+		return true
+	if absf(z - 93.0) <= 3.6 and x >= -84.0 and x <= 160.0:
+		return true
+	if absf(x - 75.3) <= 3.9 and z >= -160.0 and z <= 220.0:
+		return true
+	if absf(x - (-77.6)) <= 3.9 and z >= -95.0 and z <= 155.0:
+		return true
+	if absf(x) <= 4.3 and z <= -86.0 and z >= -245.0:
+		return true # 樱花大道 central walkway clear (cherries stand at x ≈ ±6.2m!)
+	if absf(z - (-93.8)) <= 3.9 and x >= -130.0 and x <= 150.0:
+		return true # 瀚海路
+	if absf(z - 44.5) <= 4.1 and x >= -210.0 and x <= -76.0:
+		return true # 中直路
+	return false
 
 
 func _place_tree(
@@ -268,12 +318,13 @@ func _place_tree(
 	tree_scale: Vector3,
 	whitewash_band: bool,
 	is_destructible: bool,
-	green_sakura_variant: bool = false
+	green_sakura_variant: bool = false,
+	explicit_yaw: float = -999.0
 ) -> void:
 	var root := Node3D.new()
 	root.name = tree_id
 	root.position = base_pos
-	root.rotation.y = _rng.randf_range(0.0, TAU)
+	root.rotation.y = explicit_yaw if explicit_yaw > -900.0 else _rng.randf_range(0.0, TAU)
 	if is_destructible:
 		_playable_root.add_child(root)
 	else:
@@ -371,12 +422,12 @@ func _place_tree(
 
 func _get_trunk_radius(scene_key: String) -> float:
 	match scene_key:
-		"cedar_tree":
-			return 0.42
-		"plane_tree":
+		"cedar_tree", "ustc_tree_09":
+			return 0.40
+		"plane_tree", "ustc_tree_03", "ustc_tree_04", "ustc_tree_05", "ustc_tree_06", "ustc_tree_07", "ustc_tree_08", "ustc_tree_10":
 			return 0.34
 		_:
-			return 0.26
+			return 0.28
 
 
 func _build_splintered_stump(radius: float, whitewash_band: bool) -> Node3D:
@@ -545,7 +596,7 @@ func _fell_tree(
 		vis.position = Vector3(0.0, -4.2, 0.0)
 		rb.add_child(vis)
 
-	var trunk_h: float = 9.5 if scene_key == "cedar_tree" else (7.6 if scene_key == "plane_tree" else 5.6)
+	var trunk_h: float = 9.2 if (scene_key == "cedar_tree" or scene_key == "ustc_tree_09") else (7.6 if (scene_key == "plane_tree" or scene_key.begins_with("ustc_tree_0") and scene_key > "ustc_tree_02" or scene_key == "ustc_tree_10") else 5.8)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = clampf(float(tree["trunk_radius"]) * 1.4, 0.35, 0.72)
