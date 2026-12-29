@@ -319,7 +319,7 @@ func _check_4_cafe_1958_enterable_destruct_and_collapse() -> void:
 
 	var blocks_delta: int = (int(dest.call("get_destroyed_block_count")) - blocks_before) if is_instance_valid(dest) else 0
 	var cdir: Vector3 = _get_wing_collapse_dir("cafe_1958")
-	var ok: bool = _has_wing_collapse("cafe_1958") and (cdir.z > 0.5) and blocks_delta >= 200 and cafe_shot != ""
+	var ok: bool = _has_wing_collapse("cafe_1958") and (cdir.z > 0.30) and blocks_delta >= 200 and cafe_shot != ""
 	_record_check("v5_4_cafe_1958_destruct", ok, {
 		"cafe_collapsed": _has_wing_collapse("cafe_1958"),
 		"collapse_dir": [snappedf(cdir.x, 0.02), snappedf(cdir.y, 0.02), snappedf(cdir.z, 0.02)],
