@@ -112,18 +112,13 @@ func _build_old_library_slabs_and_plinth() -> void:
 		_add_destructible_trim_belt("lib_center_hall", f, Vector3(2.1, fy, 126.0), 34.7, 0.0, "mullion_white")
 		_add_destructible_trim_belt("lib_center_hall", f, Vector3(2.1, fy, 150.5), 34.7, 0.0, "mullion_white")
 
-		# Central block slabs leaving 100% OPEN stairwell cutout at X[-4.5..+6.5], Z[+140.0..+148.0] (with destructible North plaza edge!)
-		if not is_center_roof:
-			var ch_edge: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(2.1, fy - slab_t * 0.5, 127.4), 33.4, 2.2, slab_t, "terrazzo", 0.56)
-			_destruction.register_wing_panel("lib_center_hall", ch_edge, false, f)
-			_add_wing_slab_with_ceiling("lib_center_hall", f, Vector3(2.1, fy - slab_t * 0.5, 134.25), Vector3(33.8, slab_t, 11.5), c_mat, true)
-		else:
-			_add_wing_slab_with_ceiling("lib_center_hall", f, Vector3(2.1, fy - slab_t * 0.5, 133.15), Vector3(33.8, slab_t, 13.7), c_mat, true)
-		_add_wing_slab_with_ceiling("lib_center_hall", f, Vector3(-9.75, fy - slab_t * 0.5, 145.0), Vector3(10.5, slab_t, 10.4), c_mat, true)
-		_add_wing_slab_with_ceiling("lib_center_hall", f, Vector3(12.85, fy - slab_t * 0.5, 145.0), Vector3(12.7, slab_t, 10.4), c_mat, true)
-		_add_wing_slab_with_ceiling("lib_center_hall", f, Vector3(1.0, fy - slab_t * 0.5, 149.15), Vector3(11.0, slab_t, 2.3), c_mat, true)
+		# Central block slabs — 100% DESTRUCTIBLE on ALL levels, leaving 100% OPEN stairwell cutout X[-4.5..+6.5], Z[+140.0..+148.0]!
+		_add_destructible_floor_slab("lib_center_hall", f, Vector3(2.1, fy - slab_t * 0.5, 133.15), 33.8, 13.7, slab_t, c_mat, 0.78)
+		_add_destructible_floor_slab("lib_center_hall", f, Vector3(-9.75, fy - slab_t * 0.5, 145.0), 10.5, 10.4, slab_t, c_mat, 0.78)
+		_add_destructible_floor_slab("lib_center_hall", f, Vector3(12.85, fy - slab_t * 0.5, 145.0), 12.7, 10.4, slab_t, c_mat, 0.78)
+		_add_destructible_floor_slab("lib_center_hall", f, Vector3(1.0, fy - slab_t * 0.5, 149.15), 11.0, 2.3, slab_t, c_mat, 0.76)
 
-		# Flanking 3F Wings (floors 1..3; 3F roof at f==3!)
+		# Flanking 3F Wings (floors 1..3; 3F roof at f==3!) — 100% FINE-GRAINED DESTRUCTIBLE SLABS!
 		if f <= 3:
 			var w_mat: String = "concrete" if is_wing_roof else "terrazzo"
 			_add_destructible_trim_belt("lib_west_wing", f, Vector3(-35.4, fy, 119.5), 41.2, 0.0, "mullion_white")
@@ -131,58 +126,37 @@ func _build_old_library_slabs_and_plinth() -> void:
 			_add_destructible_trim_belt("lib_east_wing", f, Vector3(40.35, fy, 119.5), 42.7, 0.0, "mullion_white")
 			_add_destructible_trim_belt("lib_east_wing", f, Vector3(61.5, fy, 132.5), 26.4, PI * 0.5, "mullion_white")
 
-			# On 2F (f==1), include fine-grained destructible reading-hall floor spans & front plaza edges!
-			if f == 1:
-				_add_wing_slab_with_ceiling("lib_west_wing", f, Vector3(-47.4, fy - slab_t * 0.5, 133.6), Vector3(16.4, slab_t, 23.4), w_mat, true)
-				_add_wing_slab_with_ceiling("lib_west_wing", f, Vector3(-27.0, fy - slab_t * 0.5, 139.0), Vector3(24.0, slab_t, 12.6), w_mat, true)
-				var lw_slab: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(-27.0, fy - slab_t * 0.5, 126.2), 16.0, 12.6, slab_t, "terrazzo", 0.58)
-				_destruction.register_wing_panel("lib_west_wing", lw_slab, false, f)
-				var lw_edge: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(-47.4, fy - slab_t * 0.5, 120.9), 16.4, 2.2, slab_t, "terrazzo", 0.56)
-				_destruction.register_wing_panel("lib_west_wing", lw_edge, false, f)
-				_add_wing_slab_with_ceiling("lib_west_wing", f, Vector3(-17.0, fy - slab_t * 0.5, 126.2), Vector3(4.0, slab_t, 12.6), w_mat, true)
+			_add_destructible_floor_slab("lib_west_wing", f, Vector3(-45.5, fy - slab_t * 0.5, 132.65), 20.0, 25.3, slab_t, w_mat, 0.80)
+			_add_destructible_floor_slab("lib_west_wing", f, Vector3(-25.4, fy - slab_t * 0.5, 132.65), 20.2, 25.3, slab_t, w_mat, 0.80)
+			_add_destructible_floor_slab("lib_east_wing", f, Vector3(30.0, fy - slab_t * 0.5, 132.65), 20.8, 25.3, slab_t, w_mat, 0.80)
+			_add_destructible_floor_slab("lib_east_wing", f, Vector3(50.8, fy - slab_t * 0.5, 132.65), 20.8, 25.3, slab_t, w_mat, 0.80)
 
-				_add_wing_slab_with_ceiling("lib_east_wing", f, Vector3(52.5, fy - slab_t * 0.5, 133.6), Vector3(17.6, slab_t, 23.4), w_mat, true)
-				_add_wing_slab_with_ceiling("lib_east_wing", f, Vector3(31.35, fy - slab_t * 0.5, 139.0), Vector3(24.3, slab_t, 12.6), w_mat, true)
-				var le_slab: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(31.35, fy - slab_t * 0.5, 126.2), 16.0, 12.6, slab_t, "terrazzo", 0.58)
-				_destruction.register_wing_panel("lib_east_wing", le_slab, false, f)
-				var le_edge: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(52.5, fy - slab_t * 0.5, 120.9), 17.6, 2.2, slab_t, "terrazzo", 0.56)
-				_destruction.register_wing_panel("lib_east_wing", le_edge, false, f)
-				_add_wing_slab_with_ceiling("lib_east_wing", f, Vector3(21.3, fy - slab_t * 0.5, 126.2), Vector3(4.2, slab_t, 12.6), w_mat, true)
-			else:
-				if not is_wing_roof:
-					var lw_e2: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(-35.4, fy - slab_t * 0.5, 120.9), 40.0, 2.2, slab_t, "terrazzo", 0.56)
-					_destruction.register_wing_panel("lib_west_wing", lw_e2, false, f)
-					_add_wing_slab_with_ceiling("lib_west_wing", f, Vector3(-35.4, fy - slab_t * 0.5, 133.6), Vector3(40.2, slab_t, 23.4), w_mat, true)
-					var le_e2: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(40.35, fy - slab_t * 0.5, 120.9), 41.4, 2.2, slab_t, "terrazzo", 0.56)
-					_destruction.register_wing_panel("lib_east_wing", le_e2, false, f)
-					_add_wing_slab_with_ceiling("lib_east_wing", f, Vector3(40.35, fy - slab_t * 0.5, 133.6), Vector3(41.7, slab_t, 23.4), w_mat, true)
-				else:
-					_add_wing_slab_with_ceiling("lib_west_wing", f, Vector3(-35.4, fy - slab_t * 0.5, 132.65), Vector3(40.2, slab_t, 25.3), w_mat, true)
-					_add_wing_slab_with_ceiling("lib_east_wing", f, Vector3(40.35, fy - slab_t * 0.5, 132.65), Vector3(41.7, slab_t, 25.3), w_mat, true)
+	# 4F flanking arched clerestory gallery roofs (3+3 setback arched bays — 100% destructible!)
+	_add_destructible_floor_slab("lib_west_wing", 3, Vector3(-21.6, CENTER_ROOF_Y - 0.14, 136.5), 13.2, 17.5, 0.28, "concrete", 0.78)
+	_add_destructible_floor_slab("lib_east_wing", 3, Vector3(25.8, CENTER_ROOF_Y - 0.14, 136.5), 13.2, 17.5, 0.28, "concrete", 0.78)
 
-	# 4F flanking arched clerestory gallery extensions (3+3 setback arched bays!)
-	_add_wing_box("lib_west_wing", 3, Vector3(-21.6, CENTER_ROOF_Y - 0.14, 136.5), Vector3(13.2, 0.28, 17.5), "concrete", true)
-	_add_wing_box("lib_east_wing", 3, Vector3(25.8, CENTER_ROOF_Y - 0.14, 136.5), Vector3(13.2, 0.28, 17.5), "concrete", true)
-
-	# Roof Parapets (destructible front parapets overlooking Guo Moruo Plaza!)
+	# Roof Parapets (ALL destructible — zero floating roof skeletons!)
 	var w_py: float = WING_ROOF_Y + 0.45
 	var pw_p: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-35.4, w_py, 119.65), Vector3(40.4, 0.90, 0.34), "mullion_white", 0.0, 0.48, 0.38)
 	_destruction.register_wing_panel("lib_west_wing", pw_p, false, 3)
 	var pe_p: int = _destruction.register_wall_box(BUILDING_ID, Vector3(40.35, w_py, 119.65), Vector3(41.9, 0.90, 0.34), "mullion_white", 0.0, 0.48, 0.38)
 	_destruction.register_wing_panel("lib_east_wing", pe_p, false, 3)
-	_add_wing_box("lib_west_wing", 3, Vector3(-55.65, w_py, 132.5), Vector3(0.34, 0.90, 26.0), "mullion_white", true)
-	_add_wing_box("lib_east_wing", 3, Vector3(61.35, w_py, 132.5), Vector3(0.34, 0.90, 26.0), "mullion_white", true)
+	var pw_s: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-55.65, w_py, 132.5), Vector3(26.0, 0.90, 0.34), "mullion_white", PI * 0.5, 0.58, 0.44)
+	_destruction.register_wing_panel("lib_west_wing", pw_s, false, 3)
+	var pe_s: int = _destruction.register_wall_box(BUILDING_ID, Vector3(61.35, w_py, 132.5), Vector3(26.0, 0.90, 0.34), "mullion_white", PI * 0.5, 0.58, 0.44)
+	_destruction.register_wing_panel("lib_east_wing", pe_s, false, 3)
 
 	var c_py: float = CENTER_ROOF_Y + 0.40
 	var pc_p: int = _destruction.register_wall_box(BUILDING_ID, Vector3(2.1, c_py, 126.15), Vector3(33.8, 0.80, 0.36), "mullion_white", 0.0, 0.48, 0.38)
 	_destruction.register_wing_panel("lib_center_hall", pc_p, false, 4)
-	_add_wing_box("lib_center_hall", 4, Vector3(2.1, c_py, 150.3), Vector3(34.2, 0.80, 0.36), "mullion_white", true)
+	var pc_r: int = _destruction.register_wall_box(BUILDING_ID, Vector3(2.1, c_py, 150.3), Vector3(34.2, 0.80, 0.36), "mullion_white", 0.0, 0.58, 0.44)
+	_destruction.register_wing_panel("lib_center_hall", pc_r, false, 4)
 
-	# Central Stairwell Roof Pavilion (X[-4.5..+6.5], Z[+140..+148], open North onto 4F Roof!)
-	_add_static_box(Vector3(1.0, CENTER_ROOF_Y + 3.1, 144.0), Vector3(11.4, 0.25, 8.4), "concrete", true)
-	_add_static_box(Vector3(1.0, CENTER_ROOF_Y + 1.5, 148.0), Vector3(11.4, 3.0, 0.32), "red_brick", true)
-	_add_static_box(Vector3(-4.55, CENTER_ROOF_Y + 1.5, 144.0), Vector3(0.32, 3.0, 8.2), "red_brick", true)
-	_add_static_box(Vector3(6.55, CENTER_ROOF_Y + 1.5, 144.0), Vector3(0.32, 3.0, 8.2), "red_brick", true)
+	# Central Stairwell Roof Pavilion (X[-4.5..+6.5], Z[+140..+148], open North onto 4F Roof — destructible!)
+	_add_destructible_floor_slab("", 4, Vector3(1.0, CENTER_ROOF_Y + 3.1, 144.0), 11.4, 8.4, 0.25, "concrete", 0.78)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(1.0, CENTER_ROOF_Y + 1.5, 148.0), Vector3(11.4, 3.0, 0.32), "red_brick", 0.0, 0.56, 0.44)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(-4.55, CENTER_ROOF_Y + 1.5, 144.0), Vector3(8.2, 3.0, 0.32), "red_brick", PI * 0.5, 0.56, 0.44)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(6.55, CENTER_ROOF_Y + 1.5, 144.0), Vector3(8.2, 3.0, 0.32), "red_brick", PI * 0.5, 0.56, 0.44)
 
 
 # ---------------------------------------------------------------------------
@@ -246,10 +220,13 @@ func _build_old_library_facades_and_15_arches() -> void:
 			var arch_wpos := Vector3(ox + u_mid, f4_y + 1.98, 127.8)
 			_add_semi_circular_arched_window(arch_wpos, 2.10, 2.35, 0.44, 0.0, f_panel_id, f_openings[j] as Rect2, f_wing, 3)
 
-	# 4F side walls & rear wall bound to wings
-	_add_wing_box("lib_west_wing", 3, Vector3(-28.2, f4_cy, 136.5), Vector3(0.38, f4_h, 17.5), "red_brick", true)
-	_add_wing_box("lib_east_wing", 3, Vector3(32.4, f4_cy, 136.5), Vector3(0.38, f4_h, 17.5), "red_brick", true)
-	_add_wing_box("lib_center_hall", 3, Vector3(2.1, f4_cy, 150.3), Vector3(34.2, f4_h, 0.42), "red_brick", true)
+	# 4F side walls & rear wall — 100% destructible & bound to wings!
+	var w4_w: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-28.2, f4_cy, 136.5), Vector3(17.5, f4_h, 0.38), "red_brick", PI * 0.5, 0.58, 0.46)
+	var w4_e: int = _destruction.register_wall_box(BUILDING_ID, Vector3(32.4, f4_cy, 136.5), Vector3(17.5, f4_h, 0.38), "red_brick", PI * 0.5, 0.58, 0.46)
+	var w4_r: int = _destruction.register_wall_box(BUILDING_ID, Vector3(2.1, f4_cy, 150.3), Vector3(34.2, f4_h, 0.42), "red_brick", 0.0, 0.62, 0.48)
+	_destruction.register_wing_panel("lib_west_wing", w4_w, false, 3)
+	_destruction.register_wing_panel("lib_east_wing", w4_e, false, 3)
+	_destruction.register_wing_panel("lib_center_hall", w4_r, false, 3)
 
 	# 4. West & East 3F Wing North Facades (Z = +119.5, stepping forward toward Guo Moruo Plaza!) — FINE 0.42m x 0.34m!
 	for f in range(3):
@@ -261,19 +238,26 @@ func _build_old_library_facades_and_15_arches() -> void:
 		# West Wing North Facade: X[-55.8..-15.0] (split into 2 crisp bays, bound to lib_west_wing!)
 		_build_brick_pilaster_bay(Vector3(-45.6, wall_cy, 119.5), 20.4, wall_h, 0.36, 0.0, 5, "lib_west_wing", f, is_gnd)
 		_build_brick_pilaster_bay(Vector3(-25.2, wall_cy, 119.5), 20.4, wall_h, 0.36, 0.0, 5, "lib_west_wing", f, is_gnd)
-		_add_wing_box("lib_west_wing", f, Vector3(-15.0, wall_cy, 122.75), Vector3(0.38, wall_h, 6.5), "red_brick", true)
+		var lw_ret: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-15.0, wall_cy, 122.75), Vector3(6.5, wall_h, 0.38), "red_brick", PI * 0.5, 0.48, 0.38)
+		_destruction.register_wing_panel("lib_west_wing", lw_ret, is_gnd, f)
 
 		# East Wing North Facade: X[+19.2..+61.5] (split into 2 crisp bays, bound to lib_east_wing!)
 		_build_brick_pilaster_bay(Vector3(29.75, wall_cy, 119.5), 21.1, wall_h, 0.36, 0.0, 5, "lib_east_wing", f, is_gnd)
 		_build_brick_pilaster_bay(Vector3(50.9, wall_cy, 119.5), 21.2, wall_h, 0.36, 0.0, 5, "lib_east_wing", f, is_gnd)
-		_add_wing_box("lib_east_wing", f, Vector3(19.2, wall_cy, 122.75), Vector3(0.38, wall_h, 6.5), "red_brick", true)
+		var le_ret: int = _destruction.register_wall_box(BUILDING_ID, Vector3(19.2, wall_cy, 122.75), Vector3(6.5, wall_h, 0.38), "red_brick", PI * 0.5, 0.48, 0.38)
+		_destruction.register_wing_panel("lib_east_wing", le_ret, is_gnd, f)
 
-		# Outer West/East/South perimeter walls of Old Library wings
-		_add_wing_box("lib_west_wing", f, Vector3(-55.8, wall_cy, 132.5), Vector3(0.42, wall_h, 26.0), "red_brick", true)
-		_add_wing_box("lib_east_wing", f, Vector3(61.5, wall_cy, 132.5), Vector3(0.42, wall_h, 26.0), "red_brick", true)
-		_add_wing_box("lib_west_wing", f, Vector3(-35.4, wall_cy, 145.5), Vector3(40.8, wall_h, 0.42), "red_brick", true)
-		_add_wing_box("lib_east_wing", f, Vector3(40.35, wall_cy, 145.5), Vector3(42.3, wall_h, 0.42), "red_brick", true)
-		_add_wing_box("lib_center_hall", f, Vector3(2.1, wall_cy, 150.5), Vector3(34.2, wall_h, 0.42), "red_brick", true)
+		# Outer West/East/South perimeter walls of Old Library wings — 100% DESTRUCTIBLE & wing-bound!
+		var lw_out: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-55.8, wall_cy, 132.5), Vector3(26.0, wall_h, 0.42), "red_brick", PI * 0.5, 0.60, 0.46)
+		var le_out: int = _destruction.register_wall_box(BUILDING_ID, Vector3(61.5, wall_cy, 132.5), Vector3(26.0, wall_h, 0.42), "red_brick", PI * 0.5, 0.60, 0.46)
+		var lw_bak: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-35.4, wall_cy, 145.5), Vector3(40.8, wall_h, 0.42), "red_brick", 0.0, 0.64, 0.48)
+		var le_bak: int = _destruction.register_wall_box(BUILDING_ID, Vector3(40.35, wall_cy, 145.5), Vector3(42.3, wall_h, 0.42), "red_brick", 0.0, 0.64, 0.48)
+		var lc_bak: int = _destruction.register_wall_box(BUILDING_ID, Vector3(2.1, wall_cy, 150.5), Vector3(34.2, wall_h, 0.42), "red_brick", 0.0, 0.64, 0.48)
+		_destruction.register_wing_panel("lib_west_wing", lw_out, is_gnd, f)
+		_destruction.register_wing_panel("lib_west_wing", lw_bak, is_gnd, f)
+		_destruction.register_wing_panel("lib_east_wing", le_out, is_gnd, f)
+		_destruction.register_wing_panel("lib_east_wing", le_bak, is_gnd, f)
+		_destruction.register_wing_panel("lib_center_hall", lc_bak, is_gnd, f)
 
 
 ## Builds a fine-grained 0.42m x 0.34m destructible terracotta red-brick bay with crisp white vertical pilasters & shatterable rectangular windows!
@@ -468,9 +452,9 @@ func _add_semi_circular_arched_window(
 # Entrance Canopy ("图 书 馆" Golden Guo Moruo Calligraphy) & Central Stairs
 # ---------------------------------------------------------------------------
 func _build_old_library_entrance_and_stairs() -> void:
-	# Entrance stone apron & smooth step ramp (X=+0.5, Z=+122..+126)
+	# Entrance stone apron, smooth step ramp & destructible entrance canopy (X=+0.5, Z=+122..+126)
 	_add_stair_ramp(Vector3(0.5, 0.0, 123.5), Vector3(0.5, BASE_Y, 126.0), 8.2)
-	_add_wing_box("lib_center_hall", 1, Vector3(0.5, BASE_Y + 3.65, 123.8), Vector3(13.2, 0.42, 4.4), "concrete", true)
+	_add_destructible_floor_slab("lib_center_hall", 1, Vector3(0.5, BASE_Y + 3.65, 123.8), 13.2, 4.4, 0.42, "concrete", 0.68)
 
 	# Sleek square support piers for entrance canopy (DESTRUCTIBLE structural columns bound to lib_center_hall!)
 	_destruction.register_structural_column("lib_center_hall", BUILDING_ID, "lib_canopy_w", Vector3(-5.4, BASE_Y, 122.0), 0.46, 3.6, 0.46, "concrete", 0, true)
@@ -626,6 +610,7 @@ func _build_new_library_crown() -> void:
 		cs.shape = bsh
 		sb.add_child(cs)
 		_static_root.add_child(sb)
+		_destruction.register_reactive_building(sb, "USTCNewLibrary6FCrown", AABB(Vector3(-57.0, 0.0, 151.5), Vector3(122.0, 27.0, 36.0)), "red_brick")
 		return
 
 	# Fallback procedural silhouette only if scene missing
@@ -635,6 +620,15 @@ func _build_new_library_crown() -> void:
 # ---------------------------------------------------------------------------
 # Geometry Helpers (with Structural Wing & Destructible Trim Registration!)
 # ---------------------------------------------------------------------------
+func _add_destructible_floor_slab(wing_id: String, floor_idx: int, center: Vector3, width_x: float, depth_z: float, thickness: float, mat_key: String, block_size: float = 0.78) -> int:
+	var pid: int = _destruction.register_floor_slab(BUILDING_ID, center, width_x, depth_z, thickness, mat_key, block_size)
+	if pid >= 0:
+		_destruction.set_panel_block_hp(pid, 58.0)
+		if wing_id != "":
+			_destruction.register_wing_panel(wing_id, pid, false, floor_idx)
+	return pid
+
+
 func _add_destructible_trim_belt(wing_id: String, floor_idx: int, center: Vector3, width: float, yaw_rad: float, mat_key: String) -> void:
 	var pid: int = _destruction.register_wall_box(BUILDING_ID, center, Vector3(width, 0.34, 0.50), mat_key, yaw_rad, 0.48, 0.34, false, true)
 	if pid >= 0:

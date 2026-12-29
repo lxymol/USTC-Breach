@@ -7,6 +7,7 @@
 resource_name = "ustc_full_pavers"
 cull_mode = 2
 vertex_color_use_as_albedo = true
+albedo_color = Color(0.84, 0.86, 0.89, 1)
 albedo_texture = ExtResource("1_g4hsn")
 roughness = 0.84
 normal_enabled = true

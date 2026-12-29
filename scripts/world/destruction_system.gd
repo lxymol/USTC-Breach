@@ -41,6 +41,7 @@ var _wings: Dictionary = {}               # String(wing_id) -> Dictionary
 var _panel_to_wing: Dictionary = {}       # int(panel_idx) -> Dictionary {wing_id, is_ground_support, floor_index}
 var _panel_to_column: Dictionary = {}     # int(panel_idx) -> Dictionary {wing_id, col_id, world_pos, floor, is_ground, severed}
 var _prop_to_wing: Dictionary = {}        # int(body_iid) -> Dictionary {wing_id, is_ground_support, support_weight, floor_index}
+var _reactive_buildings: Array[Dictionary] = [] # Surrounding USTC-East.glb buildings that emit facade rubble spall on blast/hit!
 var _pending_wing_cascades: Array[Dictionary] = []
 var _collapsed_wing_count: int = 0
 var _active_debris: Array[Dictionary] = []
@@ -1001,6 +1002,31 @@ func register_structural_column(
 	return pid
 
 
+## Registers a surrounding static USTC campus building so gunfire & blasts spawn localized concrete/brick
+## spall chunks, dust bursts & impact audio (zero dead non-reactive buildings across the campus!).
+func register_reactive_building(
+	body: Variant,
+	building_name: String,
+	world_aabb: AABB,
+	material_key: String = "concrete"
+) -> void:
+	if not is_instance_valid(body) or not (body is StaticBody3D):
+		return
+	var sb := body as StaticBody3D
+	var surface_tag: String = _get_material_surface_tag(material_key)
+	sb.set_meta("campus_building_surface", surface_tag)
+	sb.set_meta("campus_building_mat", material_key)
+	sb.set_meta("campus_building_name", building_name)
+	_reactive_buildings.append({
+		"name": building_name,
+		"aabb": world_aabb,
+		"center": world_aabb.get_center(),
+		"radius": world_aabb.size.length() * 0.5,
+		"mat_key": material_key,
+		"surface_tag": surface_tag,
+	})
+
+
 ## Helper to set a panel's custom cell HP (e.g. horizontal floor trim belts = 50 HP so blasts breach cleanly!)
 func set_panel_block_hp(panel_id: int, hp: float) -> void:
 	if panel_id < 0 or panel_id >= _panels.size():
@@ -1572,6 +1598,20 @@ func damage_collider(
 			var felled: bool = tree_manager.damage_tree(tid, damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att)
 			return {"hit": true, "destroyed": 1 if felled else 0, "surface": "wood", "tree_felled": felled}
 
+	# 1B. Check reactive surrounding USTC-East.glb campus building facade -> emit localized masonry spall chip!
+	if collider is Node and (collider as Node).has_meta("campus_building_surface"):
+		var s_tag: String = str((collider as Node).get_meta("campus_building_surface"))
+		var m_key: String = str((collider as Node).get_meta("campus_building_mat"))
+		var out_n: Vector3 = -hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector3.UP
+		var spall_vel := (out_n + Vector3(_rng.randf_range(-0.4, 0.4), _rng.randf_range(0.2, 0.6), _rng.randf_range(-0.4, 0.4))).normalized() * _rng.randf_range(2.8, 6.2)
+		var spall_sz := Vector3(_rng.randf_range(0.18, 0.30), _rng.randf_range(0.16, 0.26), _rng.randf_range(0.14, 0.24))
+		spawn_debris_chunk(hit_pos + out_n * 0.14, spall_sz, m_key, 12.0, spall_vel, Vector3(_rng.randf_range(-7, 7), _rng.randf_range(-7, 7), _rng.randf_range(-7, 7)), attacker_id, attacker_name, safe_att)
+		var ge_s := _events()
+		if ge_s != null:
+			ge_s.impact_vfx_requested.emit(hit_pos, out_n, s_tag, 1.1)
+			ge_s.sfx_requested.emit("brick_crumble", hit_pos, -4.0, _rng.randf_range(0.92, 1.16))
+		return {"hit": true, "destroyed": 0, "surface": s_tag, "spall": true}
+
 	# 2. Check standalone destructible prop
 	var cid: int = (collider as Object).get_instance_id()
 	if _props.has(cid):
@@ -1765,6 +1805,37 @@ func apply_explosion(
 	var trees_felled: int = 0
 	if is_instance_valid(tree_manager) and tree_manager.has_method("apply_explosion"):
 		trees_felled = int(tree_manager.apply_explosion(center, radius, max_damage, attacker_id, attacker_name, safe_source))
+
+	# 5. Reactive facade concrete/brick spall bursts on any surrounding USTC-East.glb campus buildings within blast!
+	var spall_budget: int = mini(6, maxi(4, explosion_debris_budget))
+	var ge_r := _events()
+	for rb_info in _reactive_buildings:
+		if spall_budget <= 0:
+			break
+		var r_aabb: AABB = rb_info["aabb"] as AABB
+		var expanded := r_aabb.grow(radius + 1.4)
+		if not expanded.has_point(center):
+			continue
+		var closest := Vector3(
+			clampf(center.x, r_aabb.position.x, r_aabb.end.x),
+			clampf(center.y, r_aabb.position.y, r_aabb.end.y),
+			clampf(center.z, r_aabb.position.z, r_aabb.end.z)
+		)
+		var out_n: Vector3 = center - closest
+		out_n = out_n.normalized() if out_n.length_squared() > 0.001 else Vector3.UP
+		var mat_k: String = str(rb_info["mat_key"])
+		var s_tag: String = str(rb_info["surface_tag"])
+		var chunks_here: int = mini(4, spall_budget)
+		spall_budget -= chunks_here
+		for _sc in range(chunks_here):
+			var jitter := Vector3(_rng.randf_range(-1.1, 1.1), _rng.randf_range(-0.6, 1.1), _rng.randf_range(-1.1, 1.1))
+			var sp_pos := closest + out_n * 0.22 + jitter * 0.5
+			var sp_vel := (out_n + Vector3(_rng.randf_range(-0.5, 0.5), _rng.randf_range(0.25, 0.75), _rng.randf_range(-0.5, 0.5))).normalized() * _rng.randf_range(4.5, 11.5)
+			var sp_sz := Vector3(_rng.randf_range(0.32, 0.62), _rng.randf_range(0.26, 0.48), _rng.randf_range(0.24, 0.45))
+			spawn_debris_chunk(sp_pos, sp_sz, mat_k, _rng.randf_range(22.0, 48.0), sp_vel, Vector3(_rng.randf_range(-6, 6), _rng.randf_range(-6, 6), _rng.randf_range(-6, 6)), attacker_id, attacker_name, safe_source)
+		if ge_r != null:
+			ge_r.impact_vfx_requested.emit(closest + out_n * 0.12, out_n, s_tag, 1.45)
+			ge_r.sfx_requested.emit("brick_crumble", closest, -1.0, _rng.randf_range(0.84, 1.06))
 
 	var ge := _events()
 	if total_destroyed > 0 and ge != null:

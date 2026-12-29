@@ -17,6 +17,7 @@ const TreeManagerScript = preload("res://scripts/world/tree_manager.gd")
 const FirstTeachingScript = preload("res://scripts/world/ustc_first_teaching.gd")
 const LibraryComplexScript = preload("res://scripts/world/ustc_library_complex.gd")
 const H2OAuditoriumScript = preload("res://scripts/world/ustc_h2o_auditorium.gd")
+const SGYBuildingScript = preload("res://scripts/world/ustc_sgy_building.gd")
 const PlazaAndCampusScript = preload("res://scripts/world/ustc_plaza_and_campus.gd")
 const CampusNavScript = preload("res://scripts/world/campus_nav.gd")
 
@@ -26,6 +27,7 @@ var tree_manager: TreeManagerScript
 var first_teaching: FirstTeachingScript
 var library_complex: LibraryComplexScript
 var h2o_auditorium: H2OAuditoriumScript
+var sgy_building: SGYBuildingScript
 var plaza_and_campus: PlazaAndCampusScript
 var campus_nav: CampusNavScript
 var nav_graph: Array[Dictionary] = []
@@ -80,6 +82,11 @@ func build_world() -> void:
 	add_child(h2o_auditorium)
 	h2o_auditorium.build(destruction_system)
 
+	# 6B. Hero #4 — 少年班学院 (204#, 4F Enterable + Fine Destructible + 2 Collapsible Wings!)
+	sgy_building = SGYBuildingScript.new()
+	add_child(sgy_building)
+	sgy_building.build(destruction_system)
+
 	# 7. Multi-Story Connected 3D Campus NavGraph
 	campus_nav = CampusNavScript.new()
 	nav_graph = campus_nav.build_graph()
@@ -124,8 +131,15 @@ func get_location_name(pos: Vector3) -> String:
 			return "USTC 1958 咖啡馆 · 屋顶"
 		return "USTC 1958 咖啡馆"
 
+	# 4B. 少年班学院 204# (X[+88.0..+105.5], Z[+49.5..+99.5]) — Enterable 4F Hero Building!
+	if pos.x >= 88.0 and pos.x <= 105.5 and pos.z >= 49.5 and pos.z <= 99.5:
+		if pos.y >= 15.2:
+			return "少年班学院 · 屋顶"
+		var sgy_fl: int = clampi(int(floor((pos.y - 0.2) / 3.85)) + 1, 1, 4)
+		return "少年班学院 %dF" % sgy_fl
+
 	# 5. Surrounding Dense USTC East Campus Buildings (with real Jolt physics!)
-	if pos.x >= 82.0 and pos.x <= 116.0 and pos.z >= 52.0 and pos.z <= 96.0:
+	if pos.x >= 82.0 and pos.x <= 116.0 and pos.z >= 48.0 and pos.z <= 100.0:
 		return "少年班学院"
 	if pos.x >= 116.0 and pos.x <= 172.0 and pos.z >= 50.0 and pos.z <= 112.0:
 		return "第二教学楼"
@@ -291,11 +305,11 @@ func get_minimap_landmarks() -> Array[Dictionary]:
 		},
 		{
 			"id": "ustc_sgy",
-			"name": "少年班学院",
+			"name": "少年班学院 204#",
 			"label": "少年班",
-			"rect": Rect2(84.0, 56.0, 24.0, 35.0),
-			"pos": Vector3(96.0, 0.0, 73.4),
-			"color": Color(0.70, 0.44, 0.34, 0.88),
+			"rect": Rect2(88.5, 49.9, 16.3, 49.0),
+			"pos": Vector3(96.65, 0.0, 74.4),
+			"color": Color(0.76, 0.36, 0.28, 0.92),
 			"kind": "building",
 		},
 		{
@@ -311,9 +325,9 @@ func get_minimap_landmarks() -> Array[Dictionary]:
 
 
 func get_physics_building_count() -> int:
-	# 3 enterable hero buildings + 1 New Library 6F crown + all imported physical USTC buildings in PlazaAndCampus!
+	# 4 enterable hero buildings (一教 + 老图书馆 + 水上报告厅 + 少年班学院) + 1 New Library 6F crown + all imported physical USTC buildings!
 	var plaza_cnt: int = plaza_and_campus.get_physics_building_count() if plaza_and_campus != null else 0
-	return 4 + plaza_cnt
+	return 5 + plaza_cnt
 
 
 func get_crater_count() -> int:

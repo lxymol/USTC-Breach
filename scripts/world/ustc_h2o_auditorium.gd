@@ -187,8 +187,11 @@ func _build_west_cantilevered_auditorium() -> void:
 
 	# Recessed ground-level auditorium enclosure plinth (Y = DECK_Y..DECK_Y+1.0)
 	_add_static_box(Vector3(98.5, DECK_Y + 0.5, 21.6), Vector3(14.5, 1.0, 14.0), "concrete", true)
-	# Recessed interior colonnade slab + DESTRUCTIBLE exterior perimeter concrete fascia beams!
-	_add_wing_box("h2o_cantilever", 1, Vector3(97.55, CANTILEVER_Y - 0.22, 21.6), Vector3(17.7, 0.44, 18.1), "concrete", true)
+	# Fine-grained DESTRUCTIBLE colonnade soffit floor slab + perimeter fascia beams (ZERO floating static divider!)
+	var h2o_soffit: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(97.55, CANTILEVER_Y - 0.22, 21.6), 17.7, 18.1, 0.44, "concrete", 0.78)
+	if h2o_soffit >= 0:
+		_destruction.set_panel_block_hp(h2o_soffit, 58.0)
+		_destruction.register_wing_panel("h2o_cantilever", h2o_soffit, false, 1)
 	var fw: int = _destruction.register_wall_box(BUILDING_ID, Vector3(88.2, CANTILEVER_Y - 0.22, 21.6), Vector3(18.8, 0.44, 0.48), "concrete", -PI * 0.5, 0.48, 0.44, false, true)
 	var fn: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, CANTILEVER_Y - 0.22, 12.2), Vector3(18.4, 0.44, 0.48), "concrete", 0.0, 0.48, 0.44, false, true)
 	var fs: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, CANTILEVER_Y - 0.22, 31.0), Vector3(18.4, 0.44, 0.48), "concrete", 0.0, 0.48, 0.44, false, true)
@@ -215,8 +218,11 @@ func _build_west_cantilevered_auditorium() -> void:
 	_add_destructible_louver_ribs(Vector3(97.35, CANTILEVER_Y, 11.92), 18.3, upper_h, 0.0, north_pid)
 	_add_destructible_louver_ribs(Vector3(97.35, CANTILEVER_Y, 31.28), 18.3, upper_h, 0.0, south_pid)
 
-	# Main Auditorium Flat Roof Slab (Y = 11.5m) + Destructible Concrete Parapet (Y = 11.5..12.35m)
-	_add_wing_box("h2o_cantilever", 2, Vector3(97.35, MAIN_ROOF_Y - 0.18, 21.6), Vector3(18.6, 0.36, 19.2), "concrete", true)
+	# Main Auditorium Flat Roof Slab (Y = 11.5m) — 100% DESTRUCTIBLE floor slab + Parapet!
+	var main_roof_pid: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y - 0.18, 21.6), 18.6, 19.2, 0.36, "concrete", 0.78)
+	if main_roof_pid >= 0:
+		_destruction.set_panel_block_hp(main_roof_pid, 58.0)
+		_destruction.register_wing_panel("h2o_cantilever", main_roof_pid, false, 2)
 	var rp1: int = _destruction.register_wall_box(BUILDING_ID, Vector3(88.25, MAIN_ROOF_Y + 0.42, 21.6), Vector3(18.6, 0.85, 0.32), "concrete", -PI * 0.5, 0.48, 0.38)
 	var rp2: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 12.25), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.48, 0.38)
 	var rp3: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 30.95), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.48, 0.38)
@@ -262,10 +268,10 @@ func _build_east_lobby_and_curtain_wall() -> void:
 	var lobby_h: float = LOBBY_ROOF_Y - LOBBY_Y # 8.25m
 	var lobby_cy: float = LOBBY_Y + lobby_h * 0.5
 
-	# Smooth grey concrete East, North, South Lobby enclosure walls (with fine-grained 0.46m x 0.38m bays!)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 7.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.46, 0.38)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 36.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.46, 0.38)
-	_add_static_box(Vector3(120.8, lobby_cy, 21.8), Vector3(0.42, lobby_h, 29.0), "concrete", true)
+	# Smooth grey concrete East, North, South Lobby enclosure walls (ALL fine-grained destructible!)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 7.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.48, 0.40)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 36.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.48, 0.40)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(120.8, lobby_cy, 21.8), Vector3(29.0, lobby_h, 0.42), "concrete", PI * 0.5, 0.58, 0.48)
 
 	# Upper Black-Mullion Glass Curtain Transom along West Lobby Face (starts at Y = LOBBY_Y + 3.2m = 4.45m,
 	# leaving wide 3.2m-tall unobstructed entrance portals over BOTH Z=+9.8 North steps and Z=+32.0 South steps!)
@@ -311,13 +317,17 @@ func _build_east_lobby_and_curtain_wall() -> void:
 	lobby_sign.rotation.y = -PI * 0.5
 	_decor_root.add_child(lobby_sign)
 
-	# Lobby Flat Roof Slab (Y = 9.5m) with open stairwell cutout at X[+114..+119.5], Z[+9..+21]
-	_add_static_box(Vector3(110.1, LOBBY_ROOF_Y - 0.16, 21.8), Vector3(7.8, 0.32, 29.0), "concrete", true)
-	_add_static_box(Vector3(117.3, LOBBY_ROOF_Y - 0.16, 29.0), Vector3(7.0, 0.32, 14.6), "concrete", true)
-	# Lobby roof parapet
-	_add_static_box(Vector3(120.65, LOBBY_ROOF_Y + 0.45, 21.8), Vector3(0.30, 0.90, 29.0), "concrete", true)
-	_add_static_box(Vector3(113.5, LOBBY_ROOF_Y + 0.45, 7.45), Vector3(14.6, 0.90, 0.30), "concrete", true)
-	_add_static_box(Vector3(113.5, LOBBY_ROOF_Y + 0.45, 36.15), Vector3(14.6, 0.90, 0.30), "concrete", true)
+	# Lobby Flat Roof Slab (Y = 9.5m) — 100% DESTRUCTIBLE with open stairwell cutout at X[+114..+119.5], Z[+9..+21.7]!
+	var lroof1: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(110.1, LOBBY_ROOF_Y - 0.16, 21.8), 7.8, 29.0, 0.32, "concrete", 0.78)
+	var lroof2: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(117.3, LOBBY_ROOF_Y - 0.16, 29.0), 7.0, 14.6, 0.32, "concrete", 0.78)
+	if lroof1 >= 0:
+		_destruction.set_panel_block_hp(lroof1, 58.0)
+	if lroof2 >= 0:
+		_destruction.set_panel_block_hp(lroof2, 58.0)
+	# Destructible Lobby roof parapets
+	_destruction.register_wall_box(BUILDING_ID, Vector3(120.65, LOBBY_ROOF_Y + 0.45, 21.8), Vector3(29.0, 0.90, 0.30), "concrete", PI * 0.5, 0.56, 0.42)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, LOBBY_ROOF_Y + 0.45, 7.45), Vector3(14.6, 0.90, 0.30), "concrete", 0.0, 0.56, 0.42)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, LOBBY_ROOF_Y + 0.45, 36.15), Vector3(14.6, 0.90, 0.30), "concrete", 0.0, 0.56, 0.42)
 
 
 # ---------------------------------------------------------------------------

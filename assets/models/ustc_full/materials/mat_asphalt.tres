@@ -7,6 +7,7 @@
 resource_name = "ustc_full_asphalt"
 cull_mode = 2
 vertex_color_use_as_albedo = true
+albedo_color = Color(0.46, 0.48, 0.52, 1)
 albedo_texture = ExtResource("1_vo07v")
 roughness = 0.96
 normal_enabled = true

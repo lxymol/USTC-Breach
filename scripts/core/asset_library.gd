@@ -440,6 +440,42 @@ func _load_tex(path: String) -> Texture2D:
 	return tex
 
 
+## Returns verified res:// texture map paths for an AmbientCG 1K PBR set (e.g. "Asphalt031", "PavingStones138",
+## "Bricks059", "Concrete034", "Terrazzo013", "Grass004", "Marble012") or a PBR_SPECS material key ("asphalt", "red_brick", etc.).
+func get_texture_paths(set_name: String) -> Dictionary:
+	var folder: String = set_name
+	if PBR_SPECS.has(set_name):
+		folder = str((PBR_SPECS[set_name] as Dictionary).get("folder", set_name))
+	var base := "res://assets/textures/%s/%s_1K-JPG" % [folder, folder]
+	var candidates := {
+		"color": base + "_Color.jpg",
+		"normal": base + "_NormalGL.jpg",
+		"roughness": base + "_Roughness.jpg",
+		"ao": base + "_AmbientOcclusion.jpg",
+	}
+	var out: Dictionary = {}
+	for k in candidates.keys():
+		var p: String = str(candidates[k])
+		if ResourceLoader.exists(p):
+			out[k] = p
+	return out
+
+
+## Loads and caches a specific PBR texture map ("color"|"albedo", "normal", "roughness", "ao") for any AmbientCG set or PBR_SPECS key.
+func load_pbr_texture(set_name: String, map_type: String = "color") -> Texture2D:
+	var key := map_type.to_lower()
+	if key == "albedo" or key == "diffuse":
+		key = "color"
+	elif key == "normalgl" or key == "normal_gl":
+		key = "normal"
+	elif key == "ambientocclusion" or key == "ambient_occlusion":
+		key = "ao"
+	var paths := get_texture_paths(set_name)
+	if not paths.has(key):
+		return null
+	return _load_tex(str(paths[key]))
+
+
 func get_material(key: String, uv_scale_override: float = -1.0) -> StandardMaterial3D:
 	var cache_key := key if uv_scale_override <= 0.0 else "%s@%.3f" % [key, uv_scale_override]
 	if _material_cache.has(cache_key):

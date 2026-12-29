@@ -19,6 +19,7 @@ func build_graph() -> Array[Dictionary]:
 	_build_first_teaching_nodes()
 	_build_old_library_nodes()
 	_build_h2o_auditorium_nodes()
+	_build_sgy_building_nodes()
 	_connect_cross_zone_links()
 	_ensure_bidirectional()
 	return nodes
@@ -158,15 +159,20 @@ func _build_plaza_and_road_nodes() -> void:
 
 
 # ---------------------------------------------------------------------------
-# 2. USTC 1958 东区咖啡馆 (Outdoor Wooden Patio Deck + Rooftop Grapple Point)
+# 2. USTC 1958 东区咖啡馆 (Enterable Destructible Café + Wooden Bistro Deck + Rooftop Grapple)
 # ---------------------------------------------------------------------------
 func _build_cafe_1958_nodes() -> void:
 	_add("cafe_patio", Vector3(-31.5, 0.12, 3.3), 0, "cafe_1958", "cover")
-	_add("cafe_in_e", Vector3(-37.8, 0.28, 10.2), 0, "cafe_1958", "cover")
-	_add("cafe_in_w", Vector3(-49.2, 0.28, 10.2), 0, "cafe_1958", "cover")
-	_add("cafe_south", Vector3(-44.5, 0.12, 13.0), 0, "cafe_1958", "cover")
-	_add("cafe_roof", Vector3(-44.5, 4.90, 2.8), 1, "cafe_1958", "roof", true)
-	_chain(["walk_w1", "cafe_patio", "cafe_in_e", "cafe_in_w"])
+	_add("cafe_interior_e", Vector3(-39.5, 0.35, 3.8), 0, "cafe_1958", "room")
+	_add("cafe_interior_w", Vector3(-48.5, 0.35, 3.8), 0, "cafe_1958", "room")
+	_add("cafe_in_e", Vector3(-39.0, 0.30, 10.6), 0, "cafe_1958", "cover")
+	_add("cafe_in_w", Vector3(-49.5, 0.30, 10.6), 0, "cafe_1958", "cover")
+	_add("cafe_south", Vector3(-44.45, 0.30, 11.4), 0, "cafe_1958", "cover")
+	_add("cafe_roof", Vector3(-44.45, 4.78, 3.35), 1, "cafe_1958", "roof", true)
+	_chain(["walk_w1", "cafe_patio", "cafe_interior_e", "cafe_interior_w"])
+	_link("cafe_interior_e", "cafe_south")
+	_link("cafe_interior_w", "cafe_south")
+	_link("cafe_patio", "cafe_in_e")
 	_link("cafe_in_e", "cafe_south")
 	_link("cafe_in_w", "cafe_south")
 	_link("cafe_south", "walk_w1")
@@ -312,11 +318,44 @@ func _build_h2o_auditorium_nodes() -> void:
 	_chain(["h2o_foyer", "h2o_stair_mid", "h2o_roof_lobby", "h2o_roof_main"])
 
 
+# ---------------------------------------------------------------------------
+# 6. Hero #4 — 少年班学院 (204#, X[+88.5..+104.8], Z[+49.9..+98.9], 1F-4F + Flat Roof!)
+# ---------------------------------------------------------------------------
+func _build_sgy_building_nodes() -> void:
+	_add("sgy_entry", Vector3(85.8, 0.14, 74.4), 0, "sgy_building", "plaza")
+	_link("ts_3", "sgy_entry")
+	_link("ts_4", "sgy_entry")
+
+	for f in range(4):
+		var fy: float = 0.52 + float(f) * 3.85
+		var pfx: String = "sgy_f%d" % (f + 1)
+		_add("%s_lobby" % pfx, Vector3(92.8, fy, 74.4), f, "sgy_building", "corridor")
+		_add("%s_north" % pfx, Vector3(94.2, fy, 63.8), f, "sgy_building", "room")
+		_add("%s_south" % pfx, Vector3(94.2, fy, 85.0), f, "sgy_building", "room")
+		_add("%s_stair" % pfx, Vector3(97.2, fy, 74.4), f, "sgy_building", "stair")
+		_link("%s_lobby" % pfx, "%s_north" % pfx)
+		_link("%s_lobby" % pfx, "%s_south" % pfx)
+		_link("%s_lobby" % pfx, "%s_stair" % pfx)
+		if f > 0:
+			_link("sgy_f%d_stair" % f, "%s_stair" % pfx)
+
+	_link("sgy_entry", "sgy_f1_lobby")
+
+	# 少年班学院 Flat Roof (Y = 15.95m) — Prime Eastern Grapple Vantage!
+	var ry: float = 15.95
+	_add("sgy_roof_n", Vector3(96.0, ry, 58.0), 4, "sgy_building", "roof", true)
+	_add("sgy_roof_c", Vector3(94.2, ry, 74.4), 4, "sgy_building", "roof", true)
+	_add("sgy_roof_s", Vector3(96.0, ry, 90.0), 4, "sgy_building", "roof", true)
+	_chain(["sgy_roof_n", "sgy_roof_c", "sgy_roof_s"])
+	_link("sgy_f4_stair", "sgy_roof_c")
+
+
 func _connect_cross_zone_links() -> void:
 	# Cross-rooftop grapple sightline links (bots can evaluate rooftop flanking cleanly!)
 	_link("yj_fc_c", "yj_roof_c")
 	_link("lib_plaza_c", "lib_roof_c")
 	_link("ts_1", "h2o_roof_main")
+	_link("ts_3", "sgy_roof_c")
 
 
 func _ensure_bidirectional() -> void:

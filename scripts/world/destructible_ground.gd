@@ -105,6 +105,8 @@ func _init_protected_rects() -> void:
 		Rect2(-56.4, 119.0, 118.5, 32.5),
 		# 水上报告厅 pond & deck envelope
 		Rect2(80.6, 3.2, 43.8, 37.6),
+		# 少年班学院 204# 1F plinth
+		Rect2(88.0, 49.4, 17.3, 50.0),
 		# 郭沫若像 terrace & 倒影水池 & 国旗台 terrace & 1958 咖啡馆 footprint
 		Rect2(-8.0, -5.0, 16.0, 10.0),
 		Rect2(-2.8, 10.2, 5.8, 20.1),
@@ -123,7 +125,7 @@ func _is_protected_point(x: float, z: float) -> bool:
 
 
 func get_surface_type_at(x: float, z: float) -> String:
-	# 1. Campus Asphalt Roads
+	# 1. Campus Asphalt Roads & 一教 Forecourt Vehicular Drives
 	if absf(z - (-11.5)) <= 4.15:
 		return "asphalt"
 	if absf(z - 93.0) <= 3.85:
@@ -132,12 +134,20 @@ func get_surface_type_at(x: float, z: float) -> String:
 		return "asphalt"
 	if absf(x - (-77.6)) <= 4.25:
 		return "asphalt"
-	# 2. Granite Plazas & Forecourts
-	if x >= -68.5 and x <= 71.2 and z >= -7.4 and z <= 89.2:
+	# 一教 Forecourt vehicular drives (X=-37.7, 0.0, +38.8, plus front drop-off loop Z=-49.5..-44.5)
+	if z >= -51.5 and z <= -15.6:
+		if absf(x - (-37.7)) <= 3.4 or absf(x) <= 4.0 or absf(x - 38.8) <= 3.4:
+			return "asphalt"
+		if z <= -45.0 and x >= -41.0 and x <= 42.0:
+			return "asphalt"
+	# 2. Granite Plazas, Sidewalks & Building Forecourts
+	if x >= -71.5 and x <= 71.2 and z >= -7.4 and z <= 89.2:
 		return "granite"
 	if x >= -48.5 and x <= 49.5 and z >= -55.5 and z <= -15.6:
 		return "granite"
 	if x >= -56.5 and x <= 62.5 and z >= 96.8 and z <= 126.5:
+		return "granite"
+	if x >= 80.5 and x <= 89.2 and z >= 67.0 and z <= 82.0:
 		return "granite"
 	return "grass"
 
@@ -165,7 +175,10 @@ shader_type spatial;
 render_mode cull_back, specular_schlick_ggx;
 
 uniform sampler2D tex_granite : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D nor_granite : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_asphalt : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D nor_asphalt : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_brick   : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_grass   : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D nor_grass   : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_crater  : source_color, filter_linear_mipmap, repeat_enable;
@@ -198,92 +211,220 @@ void vertex() {
 
 void fragment() {
 	vec2 wp = v_world_pos.xz;
-	vec3 w = max(v_surf.rgb, vec3(0.0));
-	float wsum = max(w.r + w.g + w.b, 0.001);
-	w /= wsum;
 
-	// Real AmbientCG photographic PBR albedo samples
-	vec3 c_granite = texture(tex_granite, wp * 0.24).rgb * vec3(0.90, 0.88, 0.84);
-	vec3 c_asphalt = texture(tex_asphalt, wp * 0.20).rgb * vec3(0.60, 0.62, 0.65);
+	// =========================================================================
+	// EXACT PIXEL-SHARP 5-SURFACE CAMPUS CLASSIFICATION (ZERO SANDY DIRT CAST!)
+	// 1. Dark Charcoal Asphalt Roads + Crosswalks + Curbs + 一教 Drives
+	// 2. Interlocking Terracotta/Grey Brick Sidewalks + Yellow Tactile 盲道
+	// 3. Cool Multi-Toned Silver/Slate Flamed Granite Plaza + Maroon 4m Grid
+	// 4. Dark Polished Slate Monument Terraces & Aprons
+	// 5. Deep Linear-Space Emerald Meadow Grass
+	// =========================================================================
+	bool in_qf = abs(wp.y + 11.5) <= 4.10;
+	bool in_hz = abs(wp.y - 93.0) <= 3.80;
+	bool in_ts = abs(wp.x - 75.3) <= 4.10;
+	bool in_gm = abs(wp.x + 77.6) <= 4.20;
+	bool in_yj_drive = (wp.y >= -51.5 && wp.y <= -15.6) && (
+		abs(wp.x + 37.7) <= 3.35 || abs(wp.x) <= 3.95 || abs(wp.x - 38.8) <= 3.35 ||
+		(wp.y <= -45.2 && wp.x >= -41.0 && wp.x <= 42.0)
+	);
+	bool is_road = in_qf || in_hz || in_ts || in_gm || in_yj_drive;
 
-	// Rich multi-scale rotated grass sampling + macro/micro natural meadow variation (ZERO flat carpet tiling!)
+	bool is_sidewalk = (!is_road) && (
+		(wp.y >= -7.4 && wp.y <= -5.2 && wp.x >= -73.4 && wp.x <= 71.2) ||
+		(wp.y >= -17.8 && wp.y <= -15.6 && wp.x >= -73.4 && wp.x <= 71.2) ||
+		(wp.x >= 69.0 && wp.x <= 71.2 && wp.y >= -78.0 && wp.y <= 145.0) ||
+		(wp.x >= 79.4 && wp.x <= 81.6 && wp.y >= -78.0 && wp.y <= 145.0) ||
+		(wp.x >= -73.4 && wp.x <= -71.2 && wp.y >= -78.0 && wp.y <= 145.0) ||
+		(wp.y >= 87.0 && wp.y <= 89.2 && wp.x >= -73.4 && wp.x <= 71.2) ||
+		(wp.y >= 96.8 && wp.y <= 99.0 && wp.x >= -73.4 && wp.x <= 71.2)
+	);
+
+	bool is_slate_terrace = (!is_road && !is_sidewalk) && (
+		(wp.x >= -11.8 && wp.x <= 11.8 && wp.y >= -7.2 && wp.y <= 6.2) ||          // 郭沫若像 terrace apron
+		(length(wp - vec2(0.4, 83.0)) <= 10.6) ||                                  // Flagpole terrace ring
+		(wp.x >= -56.0 && wp.x <= -32.8 && wp.y >= -3.2 && wp.y <= 14.8) ||        // 1958 咖啡馆 terrace
+		(wp.x >= -14.0 && wp.x <= 15.0 && wp.y >= 115.0 && wp.y <= 126.2) ||       // 老图书馆 entry apron
+		(wp.x >= 79.4 && wp.x <= 88.5 && wp.y >= 46.0 && wp.y <= 101.0)            // 少年班学院 West entry apron
+	);
+
+	bool is_plaza_granite = (!is_road && !is_sidewalk && !is_slate_terrace) && (
+		(wp.x >= -71.2 && wp.x <= 69.0 && wp.y >= -5.2 && wp.y <= 87.0) ||
+		(wp.x >= -48.5 && wp.x <= 49.5 && wp.y >= -55.5 && wp.y <= -17.8) ||
+		(wp.x >= -56.5 && wp.x <= 62.5 && wp.y >= 99.0 && wp.y <= 126.5)
+	);
+
+	// --- Material 1: Real Dark-Charcoal Weathered Asphalt (Asphalt031) ---
+	vec3 asp_tex = texture(tex_asphalt, wp * 0.22).rgb;
+	float asp_grain = vnoise(wp * 4.5) * 0.14 + 0.93;
+	vec3 c_asphalt = asp_tex * vec3(0.062, 0.065, 0.072) * asp_grain;
+	float r_asphalt = 0.84;
+	if (is_road) {
+		float line_mask = 0.0;
+		float curb_mask = 0.0;
+		float xwalk_mask = 0.0;
+		if (in_qf) {
+			float d = abs(wp.y + 11.5);
+			curb_mask = max(curb_mask, step(3.86, d));
+			line_mask = max(line_mask, step(abs(d - 3.60), 0.07));
+			line_mask = max(line_mask, step(d, 0.07) * step(fract(wp.x * 0.125), 0.44));
+			// Crisp white zebra crosswalks at central axis, forecourt drives & 天使路!
+			if (abs(wp.x) < 2.2 || abs(wp.x + 37.7) < 1.8 || abs(wp.x - 38.8) < 1.8 || abs(wp.x - 67.5) < 1.8) {
+				xwalk_mask = max(xwalk_mask, step(d, 3.25) * step(fract((wp.y + 11.5) * 1.35), 0.52));
+			}
+			float tire = exp(-pow(abs(d - 1.85) * 2.2, 2.0));
+			r_asphalt = mix(r_asphalt, 0.68, tire * 0.6);
+		}
+		if (in_hz) {
+			float d = abs(wp.y - 93.0);
+			curb_mask = max(curb_mask, step(3.56, d));
+			line_mask = max(line_mask, step(abs(d - 3.30), 0.07));
+			if (abs(wp.x - 0.5) < 2.4 || abs(wp.x - 67.5) < 1.8) {
+				xwalk_mask = max(xwalk_mask, step(d, 3.0) * step(fract((wp.y - 93.0) * 1.35), 0.52));
+			}
+		}
+		if (in_ts) {
+			float d = abs(wp.x - 75.3);
+			curb_mask = max(curb_mask, step(3.86, d));
+			line_mask = max(line_mask, step(abs(d - 3.60), 0.07));
+			line_mask = max(line_mask, step(d, 0.07) * step(fract(wp.y * 0.125), 0.44));
+			// Crosswalks to H2O Auditorium bridges & 少年班学院 main entrance!
+			if (abs(wp.y - 9.8) < 1.8 || abs(wp.y - 32.0) < 1.8 || abs(wp.y - 74.4) < 2.2) {
+				xwalk_mask = max(xwalk_mask, step(d, 3.25) * step(fract((wp.x - 75.3) * 1.35), 0.52));
+			}
+			float tire = exp(-pow(abs(d - 1.85) * 2.2, 2.0));
+			r_asphalt = mix(r_asphalt, 0.68, tire * 0.6);
+		}
+		if (in_gm) {
+			float d = abs(wp.x + 77.6);
+			curb_mask = max(curb_mask, step(3.96, d));
+			line_mask = max(line_mask, step(abs(d - 3.68), 0.07));
+			line_mask = max(line_mask, step(d, 0.07) * step(fract(wp.y * 0.125), 0.44));
+			if (abs(wp.y - 44.5) < 2.2) {
+				xwalk_mask = max(xwalk_mask, step(d, 3.35) * step(fract((wp.x + 77.6) * 1.35), 0.52));
+			}
+		}
+		if (in_yj_drive && !in_qf) {
+			float d_c = min(abs(wp.x), min(abs(wp.x + 37.7), abs(wp.x - 38.8)));
+			curb_mask = max(curb_mask, step(3.15, d_c) * step(wp.y, -15.6) * step(-45.2, wp.y));
+		}
+		// Raised cool-grey concrete roadside curb strip
+		c_asphalt = mix(c_asphalt, vec3(0.24, 0.25, 0.27), curb_mask * 0.92);
+		// Crisp high-contrast painted traffic markings & zebra stripes
+		float paint = clamp(max(line_mask * 0.85, xwalk_mask * 0.88), 0.0, 1.0);
+		c_asphalt = mix(c_asphalt, vec3(0.76, 0.77, 0.78), paint);
+		r_asphalt = mix(r_asphalt, 0.62, paint);
+	}
+
+	// --- Material 2: Interlocking Terracotta/Grey Brick Sidewalks + Tactile Yellow 盲道 ---
+	vec2 b_uv = wp * vec2(4.0, 8.0);
+	float row_id = floor(b_uv.y);
+	vec2 b_cell = fract(vec2(b_uv.x + mod(row_id, 2.0) * 0.5, b_uv.y));
+	float b_grout = step(0.06, b_cell.x) * step(0.09, b_cell.y);
+	float b_hash = hash21(vec2(floor(b_uv.x + mod(row_id, 2.0) * 0.5), row_id));
+	vec3 br_tex = texture(tex_brick, wp * 0.45).rgb;
+	float br_lum = dot(br_tex, vec3(0.30, 0.55, 0.15));
+	// Alternating cool grey sidewalk pavers & warm terracotta-rose accent bricks
+	vec3 paver_base = (b_hash > 0.28)
+		? mix(vec3(0.17, 0.18, 0.20), vec3(0.23, 0.24, 0.26), b_hash)
+		: mix(vec3(0.23, 0.12, 0.10), vec3(0.29, 0.15, 0.12), b_hash * 3.0);
+	vec3 c_sidewalk = paver_base * mix(0.75, 1.15, br_lum) * mix(0.36, 1.0, b_grout);
+	if (is_sidewalk) {
+		// Tactile yellow blind-guide strip (盲道) running down the centerline of main sidewalks!
+		bool on_blind_x = (abs(wp.y + 6.3) < 0.19) || (abs(wp.y + 16.7) < 0.19) || (abs(wp.y - 88.1) < 0.19) || (abs(wp.y - 97.9) < 0.19);
+		bool on_blind_z = (abs(wp.x - 70.1) < 0.19) || (abs(wp.x - 80.5) < 0.19) || (abs(wp.x + 72.3) < 0.19);
+		if (on_blind_x || on_blind_z) {
+			float ridge = 0.86 + 0.14 * sin((on_blind_x ? wp.y : wp.x) * 95.0);
+			c_sidewalk = vec3(0.56, 0.40, 0.04) * ridge;
+		}
+	}
+
+	// --- Material 3: Cool Multi-Toned Flamed Silver/Slate-Grey Granite Ashlar Paving (ZERO SANDY YELLOW!) ---
+	vec3 gr_raw = texture(tex_granite, wp * 0.26).rgb;
+	float gr_lum = dot(gr_raw, vec3(0.30, 0.55, 0.15)); // Desaturate warm beige cast completely!
+	vec2 slab_id = floor(wp * 1.0); // Crisp 1.0m x 1.0m ashlar granite paving slabs
+	vec2 slab_uv = fract(wp * 1.0);
+	float slab_hash = hash21(slab_id);
+	float slab_grout = step(0.024, slab_uv.x) * step(0.024, slab_uv.y);
+	// Multi-toned architectural cool silver-grey / blue-grey / slate-grey flamed granite
+	vec3 slab_tint = mix(vec3(0.20, 0.22, 0.25), vec3(0.31, 0.32, 0.34), slab_hash);
+	// Subtle checkerboard contrast on 2m rhythm
+	float checker = mod(floor(wp.x * 0.5) + floor(wp.y * 0.5), 2.0);
+	slab_tint *= mix(0.94, 1.05, checker);
+	vec3 c_granite = slab_tint * mix(0.76, 1.24, gr_lum) * mix(0.35, 1.0, slab_grout);
+	float r_granite = mix(0.78, 0.62, slab_hash);
+
+	// Iconic Guo Moruo Plaza 4m x 4m Inlaid Dark Oxblood-Maroon Polished Granite Grid Bands!
+	if (wp.x > -24.5 && wp.x < 28.5 && wp.y > -5.5 && wp.y < 87.2 && is_plaza_granite) {
+		float gx = abs(fract((wp.x + 0.11) * 0.25) * 4.0 - 0.11);
+		float gz = abs(fract((wp.y + 2.11) * 0.25) * 4.0 - 0.11);
+		float stripe = step(min(gx, gz), 0.13);
+		vec3 maroon_pol = vec3(0.18, 0.048, 0.042) * mix(0.84, 1.16, gr_lum);
+		c_granite = mix(c_granite, maroon_pol, stripe * 0.94);
+		r_granite = mix(r_granite, 0.42, stripe);
+	}
+
+	// --- Material 4: Dark Polished Slate/Granite Terraces & Monument Aprons ---
+	vec2 sl_uv = fract(wp * 0.85);
+	float sl_grout = step(0.02, sl_uv.x) * step(0.02, sl_uv.y);
+	float sl_h = hash21(floor(wp * 0.85));
+	vec3 c_slate = mix(vec3(0.085, 0.095, 0.108), vec3(0.135, 0.145, 0.160), sl_h) * mix(0.82, 1.18, gr_lum) * mix(0.40, 1.0, sl_grout);
+
+	// --- Material 5: Deep Linear-Space Emerald Meadow Grass (ustc_grass.jpg) ---
 	vec2 rot_uv = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * wp;
 	vec3 g_fine = texture(tex_grass, wp * 0.28).rgb;
 	vec3 g_broad = texture(tex_grass, rot_uv * 0.085).rgb;
 	float macro_n = vnoise(wp * 0.055) * 0.65 + vnoise(wp * 0.17) * 0.35;
 	float micro_n = vnoise(wp * 0.95);
-	// Linear-space deep natural USTC meadow greens (avoids sRGB->linear chalky mint washout!)
 	vec3 grass_tint = mix(vec3(0.11, 0.24, 0.06), vec3(0.24, 0.39, 0.10), macro_n);
-	// Subtle mossy edge darkening near road/plaza curbs
-	float curb_moss = smoothstep(0.55, 0.98, w.b);
-	vec3 c_grass = mix(g_fine, g_broad, 0.42) * grass_tint * mix(0.76, 1.02, curb_moss) * mix(0.86, 1.10, micro_n);
+	vec3 c_grass = mix(g_fine, g_broad, 0.42) * grass_tint * mix(0.86, 1.10, micro_n);
 
-	// 1. Authentic Guo Moruo Plaza 4m x 4m Inlaid Terracotta-Maroon Granite Stripes!
-	if (wp.x > -24.2 && wp.x < 28.2 && wp.y > -7.5 && wp.y < 89.2 && w.r > 0.5) {
-		float gx = abs(fract((wp.x + 0.09) * 0.25) * 4.0 - 0.09);
-		float gz = abs(fract((wp.y + 2.09) * 0.25) * 4.0 - 0.09);
-		float stripe = step(min(gx, gz), 0.11);
-		c_granite = mix(c_granite, vec3(0.44, 0.19, 0.17), stripe * 0.82);
+	// Select exact crisp surface!
+	vec3 base_albedo = c_grass;
+	float base_rough = 0.92;
+	vec3 base_norm = texture(nor_grass, wp * 0.30).rgb;
+	float base_norm_depth = 0.78;
+	if (is_road) {
+		base_albedo = c_asphalt;
+		base_rough = r_asphalt;
+		base_norm = texture(nor_asphalt, wp * 0.28).rgb;
+		base_norm_depth = 0.65;
+	} else if (is_sidewalk) {
+		base_albedo = c_sidewalk;
+		base_rough = 0.80;
+		base_norm = texture(nor_granite, wp * 0.45).rgb;
+		base_norm_depth = 0.55;
+	} else if (is_slate_terrace) {
+		base_albedo = c_slate;
+		base_rough = 0.48;
+		base_norm = texture(nor_granite, wp * 0.30).rgb;
+		base_norm_depth = 0.35;
+	} else if (is_plaza_granite) {
+		base_albedo = c_granite;
+		base_rough = r_granite;
+		base_norm = texture(nor_granite, wp * 0.32).rgb;
+		base_norm_depth = 0.42;
 	}
 
-	// 2. Crisp White Road Edge Lines & Dashed Centerlines on 勤奋路, 红专路, 天使路, 郭沫若路!
-	if (w.g > 0.5) {
-		float line_mask = 0.0;
-		// 勤奋路 (Z = -11.5, width 8.2 -> edges ±3.75)
-		float d_qf = abs(wp.y + 11.5);
-		if (d_qf < 4.1) {
-			line_mask = max(line_mask, step(abs(d_qf - 3.72), 0.08));
-			float dash = step(fract(wp.x * 0.125), 0.44);
-			line_mask = max(line_mask, step(d_qf, 0.075) * dash);
-		}
-		// 红专路 (Z = +93.0, width 7.6)
-		float d_hz = abs(wp.y - 93.0);
-		if (d_hz < 3.8) {
-			line_mask = max(line_mask, step(abs(d_hz - 3.42), 0.08));
-		}
-		// 天使路 (X = +75.3, width 8.2)
-		float d_ts = abs(wp.x - 75.3);
-		if (d_ts < 4.1) {
-			line_mask = max(line_mask, step(abs(d_ts - 3.72), 0.08));
-			float dash_ts = step(fract(wp.y * 0.125), 0.44);
-			line_mask = max(line_mask, step(d_ts, 0.075) * dash_ts);
-		}
-		// 郭沫若路 (X = -77.6, width 8.4)
-		float d_gm = abs(wp.x + 77.6);
-		if (d_gm < 4.2) {
-			line_mask = max(line_mask, step(abs(d_gm - 3.80), 0.08));
-			float dash_gm = step(fract(wp.y * 0.125), 0.44);
-			line_mask = max(line_mask, step(d_gm, 0.075) * dash_gm);
-		}
-		c_asphalt = mix(c_asphalt, vec3(0.90, 0.90, 0.88), line_mask * 0.85);
-	}
-
-	vec3 base_albedo = c_granite * w.r + c_asphalt * w.g + c_grass * w.b;
-	float base_rough = 0.74 * w.r + 0.86 * w.g + 0.92 * w.b;
-
-	// 3. Physical 3D Crater Blending: Fractured Concrete Rim -> Scorched Soil & Rubble Core!
-	float depth = clamp(-v_world_pos.y / 0.42, 0.0, 1.0);
+	// --- Physical 3D Blast Crater Blending (ONLY where carved/scorched!) ---
+	float depth = clamp(-v_world_pos.y / 0.38, 0.0, 1.0);
 	float rim = clamp(v_world_pos.y / 0.06, 0.0, 1.0);
 	float scorch = clamp(v_surf.a, 0.0, 1.0);
 	float n_detail = sin(wp.x * 2.9 + wp.y * 2.3) * 0.5 + 0.5;
 
-	vec3 c_broken = texture(tex_crater, wp * 0.48).rgb * vec3(0.56, 0.54, 0.50);
-	vec3 c_soot   = texture(tex_crater, wp * 0.65).rgb * vec3(0.18, 0.15, 0.12);
+	vec3 c_broken = texture(tex_crater, wp * 0.48).rgb * vec3(0.22, 0.21, 0.20);
+	vec3 c_soot   = texture(tex_crater, wp * 0.65).rgb * vec3(0.06, 0.05, 0.04);
 
-	// Raised jagged lip shows cracked broken concrete/granite chunks
 	base_albedo = mix(base_albedo, c_broken * 1.15, rim * 0.72 * clamp(scorch * 1.5, 0.25, 1.0));
-	// Sunken crater walls & floor reveal crushed concrete -> dark scorched crater earth!
 	float crater_mask = clamp(depth * 1.15 + scorch * 0.55, 0.0, 1.0);
 	vec3 crater_col = mix(c_broken, c_soot, clamp(depth * 0.85 + scorch * 0.45 + n_detail * 0.15, 0.0, 1.0));
-	// Ambient occlusion darkening deep inside the crater bowl
-	float bowl_ao = 1.0 - clamp(-v_world_pos.y * 0.35, 0.0, 0.42);
+	float bowl_ao = 1.0 - clamp(-v_world_pos.y * 0.38, 0.0, 0.45);
 	ALBEDO = mix(base_albedo, crater_col * bowl_ao, crater_mask);
 	ROUGHNESS = mix(base_rough, 0.96, crater_mask);
 	METALLIC = 0.0;
 	vec3 n_crater = texture(nor_crater, wp * 0.45).rgb;
-	vec3 n_grass = texture(nor_grass, wp * 0.30).rgb;
-	NORMAL_MAP = mix(mix(n_crater, n_grass, w.b), n_crater, crater_mask);
-	NORMAL_MAP_DEPTH = mix(mix(0.28, 0.78, w.b), 1.15, crater_mask);
+	NORMAL_MAP = mix(base_norm, n_crater, crater_mask);
+	NORMAL_MAP_DEPTH = mix(base_norm_depth, 1.15, crater_mask);
 }
 """
 	_terrain_material = ShaderMaterial.new()
@@ -291,21 +432,60 @@ void fragment() {
 
 	var al := _assets()
 	if al != null:
+		if al.has_method("load_pbr_texture"):
+			var t_gran: Variant = al.call("load_pbr_texture", "PavingStones138", "color")
+			var n_gran: Variant = al.call("load_pbr_texture", "PavingStones138", "normal")
+			var t_asph: Variant = al.call("load_pbr_texture", "Asphalt031", "color")
+			var n_asph: Variant = al.call("load_pbr_texture", "Asphalt031", "normal")
+			var t_brk: Variant = al.call("load_pbr_texture", "Bricks059", "color")
+			var t_grs: Variant = al.call("load_pbr_texture", "Grass004", "color")
+			var n_grs: Variant = al.call("load_pbr_texture", "Grass004", "normal")
+			var t_cnc: Variant = al.call("load_pbr_texture", "Concrete034", "color")
+			var n_cnc: Variant = al.call("load_pbr_texture", "Concrete034", "normal")
+			if t_gran is Texture2D:
+				_terrain_material.set_shader_parameter("tex_granite", t_gran)
+			if n_gran is Texture2D:
+				_terrain_material.set_shader_parameter("nor_granite", n_gran)
+			if t_asph is Texture2D:
+				_terrain_material.set_shader_parameter("tex_asphalt", t_asph)
+			if n_asph is Texture2D:
+				_terrain_material.set_shader_parameter("nor_asphalt", n_asph)
+			if t_brk is Texture2D:
+				_terrain_material.set_shader_parameter("tex_brick", t_brk)
+			if t_grs is Texture2D:
+				_terrain_material.set_shader_parameter("tex_grass", t_grs)
+			if n_grs is Texture2D:
+				_terrain_material.set_shader_parameter("nor_grass", n_grs)
+			if t_cnc is Texture2D:
+				_terrain_material.set_shader_parameter("tex_crater", t_cnc)
+			if n_cnc is Texture2D:
+				_terrain_material.set_shader_parameter("nor_crater", n_cnc)
 		var m_granite: Variant = al.call("get_material", "granite_plaza")
 		var m_asphalt: Variant = al.call("get_material", "asphalt")
+		var m_brick: Variant = al.call("get_material", "red_brick")
 		var m_grass: Variant = al.call("get_material", "grass")
 		var m_conc: Variant = al.call("get_material", "concrete")
-		if m_granite is StandardMaterial3D and (m_granite as StandardMaterial3D).albedo_texture != null:
-			_terrain_material.set_shader_parameter("tex_granite", (m_granite as StandardMaterial3D).albedo_texture)
-		if m_asphalt is StandardMaterial3D and (m_asphalt as StandardMaterial3D).albedo_texture != null:
-			_terrain_material.set_shader_parameter("tex_asphalt", (m_asphalt as StandardMaterial3D).albedo_texture)
-		if m_grass is StandardMaterial3D:
+		if _terrain_material.get_shader_parameter("tex_granite") == null and m_granite is StandardMaterial3D:
+			var grm := m_granite as StandardMaterial3D
+			if grm.albedo_texture != null:
+				_terrain_material.set_shader_parameter("tex_granite", grm.albedo_texture)
+			if grm.normal_texture != null:
+				_terrain_material.set_shader_parameter("nor_granite", grm.normal_texture)
+		if _terrain_material.get_shader_parameter("tex_asphalt") == null and m_asphalt is StandardMaterial3D:
+			var am := m_asphalt as StandardMaterial3D
+			if am.albedo_texture != null:
+				_terrain_material.set_shader_parameter("tex_asphalt", am.albedo_texture)
+			if am.normal_texture != null:
+				_terrain_material.set_shader_parameter("nor_asphalt", am.normal_texture)
+		if _terrain_material.get_shader_parameter("tex_brick") == null and m_brick is StandardMaterial3D and (m_brick as StandardMaterial3D).albedo_texture != null:
+			_terrain_material.set_shader_parameter("tex_brick", (m_brick as StandardMaterial3D).albedo_texture)
+		if _terrain_material.get_shader_parameter("tex_grass") == null and m_grass is StandardMaterial3D:
 			var gm := m_grass as StandardMaterial3D
 			if gm.albedo_texture != null:
 				_terrain_material.set_shader_parameter("tex_grass", gm.albedo_texture)
 			if gm.normal_texture != null:
 				_terrain_material.set_shader_parameter("nor_grass", gm.normal_texture)
-		if m_conc is StandardMaterial3D:
+		if _terrain_material.get_shader_parameter("tex_crater") == null and m_conc is StandardMaterial3D:
 			var sm := m_conc as StandardMaterial3D
 			if sm.albedo_texture != null:
 				_terrain_material.set_shader_parameter("tex_crater", sm.albedo_texture)

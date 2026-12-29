@@ -156,6 +156,70 @@ const BOMB_SKILL: Dictionary = {
 }
 
 # ---------------------------------------------------------------------------
+# Extensible Multi-Skill Loadout Catalog (PvZ:GW-style Ability Bar & Future Self-Selectable Skills)
+# Shared single source of truth for HUD ability dock, Title Screen loadout strip, & future skill picker
+# ---------------------------------------------------------------------------
+const SKILL_LOADOUT_CATALOG: Dictionary = {
+	"grapple": {
+		"id": "grapple",
+		"display_name": "立体抓钩",
+		"short_name": "抓钩",
+		"category": "位移",
+		"icon": "grapple",
+		"action": "grapple",
+		"default_key": "E",
+		"cooldown": 1.6,
+		"max_charges": 1,
+		"hero_slot": false,
+		"accent_color": Color(0.22, 0.78, 0.96, 1.0),
+		"unlocked": true,
+		"coming_soon": false,
+		"description": "46米编织钢索锚钩，自动跃顶并防卡死",
+	},
+	"arcane_blast": {
+		"id": "arcane_blast",
+		"display_name": "量子奥术爆破",
+		"short_name": "奥术爆破",
+		"category": "主技能",
+		"icon": "arcane",
+		"action": "skill_toggle",
+		"default_key": "Q",
+		"cooldown": 7.0,
+		"max_charges": 2,
+		"hero_slot": true,
+		"accent_color": Color(0.98, 0.72, 0.22, 1.0),
+		"unlocked": true,
+		"coming_soon": false,
+		"description": "双手凝聚奥术能量球，精准3.8m外科手术式破墙断柱",
+	},
+	"extensible_slot": {
+		"id": "extensible_slot",
+		"display_name": "自选技能槽",
+		"short_name": "扩展槽",
+		"category": "扩展",
+		"icon": "plus",
+		"action": "",
+		"default_key": "3",
+		"cooldown": 0.0,
+		"max_charges": 0,
+		"hero_slot": false,
+		"accent_color": Color(0.64, 0.72, 0.84, 1.0),
+		"unlocked": false,
+		"coming_soon": true,
+		"subtitle": "敬请期待",
+		"description": "预留第三自选战术技能位，支持后续自由装配技能",
+	},
+}
+
+const DEFAULT_SKILL_LOADOUT: Dictionary = {
+	"slot_1": "grapple",
+	"slot_2": "arcane_blast",
+	"slot_3": "extensible_slot",
+}
+
+const SKILL_LOADOUT_SLOT_ORDER: Array[String] = ["slot_1", "slot_2", "slot_3"]
+
+# ---------------------------------------------------------------------------
 # Fine-Grained Building Destruction & Debris Crush Configuration
 # ---------------------------------------------------------------------------
 const DESTRUCTION: Dictionary = {
@@ -372,10 +436,26 @@ const DEFAULT_MATCH_SETTINGS: Dictionary = {
 }
 
 var match_settings: Dictionary = DEFAULT_MATCH_SETTINGS.duplicate(true)
+var default_skill_loadout: Dictionary = DEFAULT_SKILL_LOADOUT.duplicate(true)
+var active_skill_loadout: Dictionary = DEFAULT_SKILL_LOADOUT.duplicate(true)
 
 
 func reset_match_settings() -> void:
 	match_settings = DEFAULT_MATCH_SETTINGS.duplicate(true)
+
+
+func get_skill_catalog_entry(skill_id: String) -> Dictionary:
+	return SKILL_LOADOUT_CATALOG.get(skill_id, SKILL_LOADOUT_CATALOG["extensible_slot"])
+
+
+func get_active_skill_slots() -> Array[Dictionary]:
+	var slots: Array[Dictionary] = []
+	for slot_key in SKILL_LOADOUT_SLOT_ORDER:
+		var skill_id: String = str(active_skill_loadout.get(slot_key, DEFAULT_SKILL_LOADOUT.get(slot_key, "extensible_slot")))
+		var entry: Dictionary = get_skill_catalog_entry(skill_id).duplicate(true)
+		entry["slot_key"] = slot_key
+		slots.append(entry)
+	return slots
 
 
 func get_difficulty_profile(diff_key: String = "") -> Dictionary:

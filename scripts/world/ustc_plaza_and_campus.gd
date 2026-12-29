@@ -545,50 +545,239 @@ void fragment() {
 
 
 # ---------------------------------------------------------------------------
-# USTC 1958 东区咖啡馆: Museum-Grade Landmark (imported from williamjoe-hub/USTC v6.0.0!)
-# Snapped to exact aligned coordinates pos=(-44.5, 0.02, 3.3), rot_y=-4.67° + clean Jolt colliders & destructible patio cover!
+# USTC 1958 东区咖啡馆: TRUE 3D Enterable, Fine-Destructible & Directionally Collapsible Café!
+# Exact Footprint: X[-54.2..-34.7], Z[-1.9..+8.6] (19.5m W x 10.5m D) + South Wooden Bistro Patio Z[+8.6..+13.8]!
+#   - 6 Balanced Destructible Ground Structural Columns (3 North + 3 South) bound to wing "cafe_1958"!
+#   - Fine 0.42m terracotta red-brick walls, shatterable floor-to-ceiling café display windows + timber mullions!
+#   - Destructible concrete/timber flat roof slab (Y=4.65m walkable grapple roof!) + parapets + South porch overhang!
+#   - Enterable warm café interior: espresso bar, menu sign, bookshelves, bistro seating & pendant lamps (ALL wing-bound!)
+#   - Outdoor wooden bistro deck with 4 destructible cream café parasols + tables + fine brick patio screen walls!
 # ---------------------------------------------------------------------------
 func _build_ustc_1958_cafe() -> void:
-	var cafe_pos := Vector3(-44.5, 0.02, 3.3)
-	var cafe_rot: float = deg_to_rad(-4.67)
-	var cafe_scene: Node3D = _al.call("instantiate_scene", "ustc_cafe_1958") if _al != null else null
-	if cafe_scene != null:
-		cafe_scene.name = "USTC1958CafeImported"
-		cafe_scene.position = cafe_pos
-		cafe_scene.rotation.y = cafe_rot
-		_decor_root.add_child(cafe_scene)
+	const X0: float = -54.2
+	const X1: float = -34.7
+	const XM: float = -44.45
+	const W: float = 19.5
+	const Z0: float = -1.9
+	const Z1: float = 8.6
+	const ZM: float = 3.35
+	const D: float = 10.5
+	const FLOOR_Y: float = 0.28
+	const ROOF_Y: float = 4.65
+	const WALL_H: float = ROOF_Y - FLOOR_Y - 0.26 # 4.11m
+	const WALL_CY: float = FLOOR_Y + WALL_H * 0.5
 
-		# Clean Jolt colliders matching exact AABB pos=(-10.1,0,-4.95)..end=(10.1,4.85,10.5):
-		# Main café building shell (walkable grapple rooftop at Y=4.80m!) + South wooden bistro patio deck!
-		var sb := StaticBody3D.new()
-		sb.name = "Cafe1958Collider"
-		sb.collision_layer = GameConfigScript.LAYER_WORLD
-		sb.collision_mask = 0
-		sb.position = cafe_pos
-		sb.rotation.y = cafe_rot
+	# Register collapsible structural wing "cafe_1958" (6 balanced ground columns: 3 North + 3 South!)
+	_destruction.register_structural_wing("cafe_1958", CAFE_ID, Vector3(XM, 2.5, ZM), Vector3(W, 5.2, D), 0.50, Vector3(0.0, 0.0, 1.0))
 
-		var shell_cs := CollisionShape3D.new()
-		var shell_sh := BoxShape3D.new()
-		shell_sh.size = Vector3(19.6, 4.78, 9.2)
-		shell_cs.shape = shell_sh
-		shell_cs.position = Vector3(0.0, 2.39, -0.35)
-		sb.add_child(shell_cs)
+	# 1. Foundation Plinth & Warm Timber Café Floor + Outdoor Wooden Patio Deck (Z[+8.6..+13.8])
+	_add_static_box(Vector3(XM, FLOOR_Y * 0.5, ZM), Vector3(W, FLOOR_Y, D), "concrete_dark", true)
+	_add_decor_box_rotated(Vector3(XM, FLOOR_Y + 0.015, ZM), Vector3(W - 0.4, 0.04, D - 0.4), 0.0, "wood")
+	_add_static_box(Vector3(XM, 0.12, 11.2), Vector3(W + 0.6, 0.24, 5.2), "wood", true)
+	# Smooth transition ramps onto wooden deck & East doorway
+	_add_cafe_step_ramp(Vector3(XM, 0.0, 14.5), Vector3(XM, 0.24, 13.75), 14.0)
+	_add_cafe_step_ramp(Vector3(-33.4, 0.0, 3.35), Vector3(X1, FLOOR_Y, 3.35), 3.6)
 
-		var deck_cs := CollisionShape3D.new()
-		var deck_sh := BoxShape3D.new()
-		deck_sh.size = Vector3(20.0, 0.24, 6.2)
-		deck_cs.shape = deck_sh
-		deck_cs.position = Vector3(0.0, 0.12, 7.35)
-		sb.add_child(deck_cs)
-		_static_root.add_child(sb)
+	# 2. 6 Balanced Destructible Ground Structural Columns (3 North Z=-1.9 + 3 South Z=+8.6 -> crisp directional topple!)
+	var col_pts: Array[Vector2] = [
+		Vector2(X0 + 0.28, Z0 + 0.28), Vector2(XM, Z0 + 0.28), Vector2(X1 - 0.28, Z0 + 0.28),
+		Vector2(X0 + 0.28, Z1 - 0.28), Vector2(XM, Z1 - 0.28), Vector2(X1 - 0.28, Z1 - 0.28),
+	]
+	for ci in range(col_pts.size()):
+		var cp: Vector2 = col_pts[ci]
+		_destruction.register_structural_column("cafe_1958", CAFE_ID, "cafe_col_%d" % ci, Vector3(cp.x, FLOOR_Y, cp.y), 0.52, WALL_H + 0.26, 0.52, "red_brick", 0, true)
 
-		# Fine 0.42m destructible low brick patio screen walls flanking the 1958 Café deck for tactical CQB!
-		_destruction.register_wall_box(CAFE_ID, Vector3(-33.6, 0.72, 6.8), Vector3(4.6, 1.35, 0.32), "red_brick", PI * 0.5, 0.42, 0.34)
-		_destruction.register_wall_box(CAFE_ID, Vector3(-44.5, 0.72, 13.9), Vector3(6.2, 1.35, 0.32), "red_brick", 0.0, 0.42, 0.34)
+	# 3. Fine-Grained 0.42m Destructible Café Walls & Shatterable Floor-to-Ceiling Display Windows!
+	# South Facade (Z = +8.6) with wide open central café doorway X[-46.2..-42.7] & giant café windows!
+	_build_cafe_wall_with_windows(Vector3(-50.2, WALL_CY, Z1), 8.0, WALL_H, 0.30, 0.0, [Rect2(1.0, 0.55, 2.7, 2.85), Rect2(4.3, 0.55, 2.7, 2.85)], "cafe_1958")
+	_build_cafe_wall_with_windows(Vector3(-38.7, WALL_CY, Z1), 8.0, WALL_H, 0.30, 0.0, [Rect2(1.0, 0.55, 2.7, 2.85), Rect2(4.3, 0.55, 2.7, 2.85)], "cafe_1958")
+	# Transom lintel above South doorway (X[-46.2..-42.7], Y=3.05..4.39)
+	var s_lintel: int = _destruction.register_wall_box(CAFE_ID, Vector3(XM, FLOOR_Y + 3.45, Z1), Vector3(3.5, 1.32, 0.30), "wood", 0.0, 0.44, 0.34)
+	_destruction.register_wing_panel("cafe_1958", s_lintel, false, 0)
+
+	# East Facade facing Guo Moruo Plaza (X = -34.7) with open doorway Z[+2.0..+4.7] & tall glass windows!
+	_build_cafe_wall_with_windows(Vector3(X1, WALL_CY, 0.05), 3.9, WALL_H, 0.30, -PI * 0.5, [Rect2(0.55, 0.55, 2.8, 2.85)], "cafe_1958")
+	_build_cafe_wall_with_windows(Vector3(X1, WALL_CY, 6.65), 3.9, WALL_H, 0.30, -PI * 0.5, [Rect2(0.55, 0.55, 2.8, 2.85)], "cafe_1958")
+	var e_lintel: int = _destruction.register_wall_box(CAFE_ID, Vector3(X1, FLOOR_Y + 3.45, 3.35), Vector3(2.7, 1.32, 0.30), "wood", -PI * 0.5, 0.44, 0.34)
+	_destruction.register_wing_panel("cafe_1958", e_lintel, false, 0)
+
+	# North Facade facing 勤奋路 (Z = -1.9) & West Facade facing 郭沫若路 (X = -54.2)
+	_build_cafe_wall_with_windows(Vector3(XM, WALL_CY, Z0), W - 0.5, WALL_H, 0.32, 0.0, [Rect2(1.8, 1.0, 2.8, 2.1), Rect2(8.1, 1.0, 2.8, 2.1), Rect2(14.4, 1.0, 2.8, 2.1)], "cafe_1958")
+	_build_cafe_wall_with_windows(Vector3(X0, WALL_CY, ZM), D - 0.5, WALL_H, 0.32, PI * 0.5, [Rect2(1.4, 0.85, 2.8, 2.3), Rect2(5.8, 0.85, 2.8, 2.3)], "cafe_1958")
+
+	# 4. Destructible Flat Roof Slab (Y = 4.65m — Walkable Grapple Point!) + Timber Fascia Parapets + South Porch Canopy!
+	var roof_pid: int = _destruction.register_floor_slab(CAFE_ID, Vector3(XM, ROOF_Y - 0.14, ZM), W + 0.2, D + 0.2, 0.28, "concrete", 0.68)
+	if roof_pid >= 0:
+		_destruction.set_panel_block_hp(roof_pid, 54.0)
+		_destruction.register_wing_panel("cafe_1958", roof_pid, false, 1)
+	var p_s: int = _destruction.register_wall_box(CAFE_ID, Vector3(XM, ROOF_Y + 0.28, Z1 - 0.12), Vector3(W + 0.4, 0.56, 0.28), "wood", 0.0, 0.48, 0.34)
+	var p_n: int = _destruction.register_wall_box(CAFE_ID, Vector3(XM, ROOF_Y + 0.28, Z0 + 0.12), Vector3(W + 0.4, 0.56, 0.28), "wood", 0.0, 0.48, 0.34)
+	var p_e: int = _destruction.register_wall_box(CAFE_ID, Vector3(X1 - 0.12, ROOF_Y + 0.28, ZM), Vector3(D + 0.2, 0.56, 0.28), "wood", PI * 0.5, 0.48, 0.34)
+	var p_w: int = _destruction.register_wall_box(CAFE_ID, Vector3(X0 + 0.12, ROOF_Y + 0.28, ZM), Vector3(D + 0.2, 0.56, 0.28), "wood", PI * 0.5, 0.48, 0.34)
+	var porch_pid: int = _destruction.register_floor_slab(CAFE_ID, Vector3(XM, 3.62, Z1 + 1.05), W + 0.2, 2.1, 0.18, "wood", 0.65)
+	for pid in [p_s, p_n, p_e, p_w, porch_pid]:
+		if pid >= 0:
+			_destruction.register_wing_panel("cafe_1958", pid, false, 1)
+
+	# Iconic Illuminated Plaques: USTC 1958 东区咖啡馆 (South & East fascia, bound to wing!)
+	var sign_s: Node3D = _al.call("create_sign_node", "USTC 1958 咖啡馆", "EAST CAMPUS COFFEE & BOOKS", Vector2(5.2, 0.96), Color(0.18, 0.12, 0.09), Color(0.98, 0.86, 0.52), Color(0.86, 0.72, 0.44))
+	sign_s.position = Vector3(XM, ROOF_Y + 0.34, Z1 + 0.10)
+	_decor_root.add_child(sign_s)
+	_destruction.register_wing_static_node("cafe_1958", sign_s, null, 1)
+
+	var sign_e: Node3D = _al.call("create_sign_node", "USTC 1958", "东区咖啡馆", Vector2(3.6, 0.88), Color(0.18, 0.12, 0.09), Color(0.98, 0.86, 0.52), Color(0.86, 0.72, 0.44))
+	sign_e.position = Vector3(X1 + 0.10, ROOF_Y + 0.34, ZM)
+	sign_e.rotation.y = PI * 0.5
+	_decor_root.add_child(sign_e)
+	_destruction.register_wing_static_node("cafe_1958", sign_e, null, 1)
+
+	# 5. Enterable Warm Café Interior (100% Wing-Bound & Destructible — ZERO floating ruins on collapse!)
+	# Espresso Bar Counter along North-West interior wall + espresso machine + hanging café menu board!
+	var bar_root := Node3D.new()
+	bar_root.position = Vector3(-48.5, FLOOR_Y, 0.2)
+	_decor_root.add_child(bar_root)
+	_add_sculpt_box(bar_root, Vector3(0.0, 0.52, 0.0), Vector3(6.8, 1.04, 0.95), Vector3.ZERO, _al.call("get_material", "wood"))
+	_add_sculpt_box(bar_root, Vector3(0.0, 1.06, 0.0), Vector3(7.0, 0.08, 1.08), Vector3.ZERO, _al.call("get_material", "marble_white"))
+	_add_sculpt_box(bar_root, Vector3(-1.4, 1.38, -0.1), Vector3(1.1, 0.56, 0.55), Vector3.ZERO, _al.call("get_material", "steel_silver"))
+	_add_sculpt_box(bar_root, Vector3(1.2, 1.30, 0.0), Vector3(1.5, 0.42, 0.55), Vector3.ZERO, _al.call("get_material", "glass_window"))
+	var bar_body := StaticBody3D.new()
+	bar_body.collision_mask = 0
+	bar_body.position = Vector3(-48.5, FLOOR_Y + 0.55, 0.2)
+	var bar_cs := CollisionShape3D.new()
+	var bar_sh := BoxShape3D.new()
+	bar_sh.size = Vector3(7.0, 1.10, 1.08)
+	bar_cs.shape = bar_sh
+	bar_body.add_child(bar_cs)
+	_static_root.add_child(bar_body)
+	_destruction.register_destructible_prop(CAFE_ID, bar_body, bar_root, 55.0, "wood", Vector3(2.2, 0.7, 0.8), 65.0)
+	_destruction.register_wing_prop("cafe_1958", bar_body, 0, false, 0)
+
+	var menu_board: Node3D = _al.call("create_sign_node", "1958 手冲咖啡 · 拿铁 · 抹茶", "科大人书吧 · 慢享时光", Vector2(4.2, 0.85), Color(0.14, 0.17, 0.14), Color(0.96, 0.94, 0.86), Color(0.74, 0.62, 0.42))
+	menu_board.position = Vector3(-48.5, FLOOR_Y + 2.85, -1.45)
+	_decor_root.add_child(menu_board)
+	_destruction.register_wing_static_node("cafe_1958", menu_board, null, 0)
+
+	# Bookshelves along North-East interior wall (wing-bound!)
+	for bx in [-41.2, -39.4, -37.6]:
+		var bs: Node3D = _al.call("instantiate_scene", "bookshelf")
+		if bs != null:
+			bs.position = Vector3(bx, FLOOR_Y, -1.25)
+			_decor_root.add_child(bs)
+			_destruction.register_wing_static_node("cafe_1958", bs, null, 0)
+
+	# Warm interior café seating clusters & glowing pendant lights (all wing-bound!)
+	for tx in [-50.5, -45.5, -39.5]:
+		for tz in [3.2, 6.2]:
+			var desk: Node3D = _al.call("instantiate_scene", "school_desk")
+			if desk != null:
+				desk.position = Vector3(tx, FLOOR_Y, tz)
+				_decor_root.add_child(desk)
+				_destruction.register_wing_static_node("cafe_1958", desk, null, 0)
+			var ch: Node3D = _al.call("instantiate_scene", "school_chair")
+			if ch != null:
+				ch.position = Vector3(tx, FLOOR_Y, tz + 0.55)
+				ch.rotation.y = PI
+				_decor_root.add_child(ch)
+				_destruction.register_wing_static_node("cafe_1958", ch, null, 0)
+
+	for lx in [-50.0, -44.45, -39.0]:
+		var lamp_root := Node3D.new()
+		lamp_root.position = Vector3(lx, ROOF_Y - 0.85, 3.6)
+		_decor_root.add_child(lamp_root)
+		var glow_mat := StandardMaterial3D.new()
+		glow_mat.albedo_color = Color(1.0, 0.92, 0.72)
+		glow_mat.emission_enabled = true
+		glow_mat.emission = Color(1.0, 0.86, 0.58)
+		glow_mat.emission_energy_multiplier = 2.0
+		_add_sculpt_cyl(lamp_root, Vector3(0.0, 0.30, 0.0), 0.025, 0.025, 0.55, Vector3.ZERO, _al.call("get_material", "mullion_black"))
+		_add_sculpt_cyl(lamp_root, Vector3(0.0, 0.0, 0.0), 0.14, 0.30, 0.22, Vector3.ZERO, glow_mat)
+		_destruction.register_wing_static_node("cafe_1958", lamp_root, null, 1)
+
+	# 6. Outdoor Wooden Bistro Deck: 4 Destructible Cream Café Parasols + Bistro Tables + Fine Brick Screen Walls!
+	var cream_mat := StandardMaterial3D.new()
+	cream_mat.albedo_color = Color(0.92, 0.88, 0.78, 1.0)
+	cream_mat.roughness = 0.82
+	cream_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for px in [-51.0, -47.2, -41.5, -37.5]:
+		var p_root := Node3D.new()
+		p_root.position = Vector3(px, 0.24, 11.4)
+		_decor_root.add_child(p_root)
+		_add_sculpt_cyl(p_root, Vector3(0.0, 0.38, 0.0), 0.06, 0.16, 0.76, Vector3.ZERO, _al.call("get_material", "mullion_black"))
+		_add_sculpt_cyl(p_root, Vector3(0.0, 0.78, 0.0), 0.62, 0.62, 0.06, Vector3.ZERO, _al.call("get_material", "wood"))
+		_add_sculpt_cyl(p_root, Vector3(0.0, 1.45, 0.0), 0.035, 0.035, 2.30, Vector3.ZERO, _al.call("get_material", "steel_silver"))
+		_add_sculpt_cyl(p_root, Vector3(0.0, 2.48, 0.0), 0.12, 1.45, 0.42, Vector3.ZERO, cream_mat)
+		var p_body := StaticBody3D.new()
+		p_body.collision_mask = 0
+		p_body.position = Vector3(px, 1.35, 11.4)
+		var p_cs := CollisionShape3D.new()
+		var p_sh := CylinderShape3D.new()
+		p_sh.radius = 0.68
+		p_sh.height = 2.35
+		p_cs.shape = p_sh
+		p_body.add_child(p_cs)
+		_static_root.add_child(p_body)
+		_destruction.register_destructible_prop(CAFE_ID, p_body, p_root, 26.0, "wood", Vector3(0.8, 0.8, 0.8), 22.0)
+
+	# Fine 0.42m destructible low brick patio screen walls flanking the 1958 Café deck for tactical CQB!
+	_destruction.register_wall_box(CAFE_ID, Vector3(-33.6, 0.72, 6.8), Vector3(4.6, 1.35, 0.32), "red_brick", PI * 0.5, 0.42, 0.34)
+	_destruction.register_wall_box(CAFE_ID, Vector3(-44.5, 0.72, 13.9), Vector3(6.2, 1.35, 0.32), "red_brick", 0.0, 0.42, 0.34)
+
+
+func _build_cafe_wall_with_windows(center: Vector3, width: float, height: float, thickness: float, yaw_rad: float, openings: Array, wing_id: String) -> void:
+	var b := Basis(Vector3.UP, yaw_rad)
+	var origin := center - b * Vector3(width * 0.5, height * 0.5, 0.0)
+	var pid: int = _destruction.register_wall_panel(CAFE_ID, origin, b, width, height, thickness, "red_brick", 0.42, 0.34, false, true, true, openings)
+	if wing_id != "":
+		_destruction.register_wing_panel(wing_id, pid, true, 0)
+	if not openings.is_empty():
+		var g_pid: int = _destruction.register_window_glass_batch(CAFE_ID, origin, b, width, height, openings, "glass_window", 0.44, 0.40)
+		if wing_id != "":
+			_destruction.register_wing_panel(wing_id, g_pid, false, 0)
+		for op_v in openings:
+			var r: Rect2 = op_v as Rect2
+			var wc: Vector3 = origin + b * Vector3(r.position.x + r.size.x * 0.5, r.position.y + r.size.y * 0.5, 0.0)
+			var f_root := Node3D.new()
+			f_root.position = wc
+			f_root.rotation.y = yaw_rad
+			_decor_root.add_child(f_root)
+			var wood_mat: Material = _al.call("get_material", "wood")
+			_add_sculpt_box(f_root, Vector3(0.0, r.size.y * 0.5, 0.0), Vector3(r.size.x + 0.14, 0.11, thickness + 0.06), Vector3.ZERO, wood_mat)
+			_add_sculpt_box(f_root, Vector3(0.0, -r.size.y * 0.5, 0.0), Vector3(r.size.x + 0.18, 0.12, thickness + 0.10), Vector3.ZERO, wood_mat)
+			_add_sculpt_box(f_root, Vector3(-r.size.x * 0.5, 0.0, 0.0), Vector3(0.10, r.size.y, thickness + 0.05), Vector3.ZERO, wood_mat)
+			_add_sculpt_box(f_root, Vector3(r.size.x * 0.5, 0.0, 0.0), Vector3(0.10, r.size.y, thickness + 0.05), Vector3.ZERO, wood_mat)
+			_add_sculpt_box(f_root, Vector3(0.0, 0.0, 0.0), Vector3(0.07, r.size.y, thickness + 0.03), Vector3.ZERO, wood_mat)
+			var f_body := StaticBody3D.new()
+			f_body.collision_mask = 0
+			f_body.position = wc
+			f_body.rotation.y = yaw_rad
+			var cs := CollisionShape3D.new()
+			var sh := BoxShape3D.new()
+			sh.size = Vector3(r.size.x, 0.12, thickness + 0.04)
+			cs.shape = sh
+			cs.position = Vector3(0.0, r.size.y * 0.5, 0.0)
+			f_body.add_child(cs)
+			_static_root.add_child(f_body)
+			_destruction.register_destructible_prop(CAFE_ID, f_body, f_root, 32.0, "wood", Vector3(r.size.x * 0.45, r.size.y * 0.45, thickness), 24.0, pid, r)
+			if wing_id != "":
+				_destruction.register_wing_prop(wing_id, f_body, 0, false, 0)
+
+
+func _add_cafe_step_ramp(p_start: Vector3, p_end: Vector3, width: float) -> void:
+	var diff := p_end - p_start
+	var horiz_len: float = Vector2(diff.x, diff.z).length()
+	if horiz_len < 0.05:
 		return
-
-	# Fallback solid café mass if asset ever absent
-	_add_static_box(Vector3(-44.5, 2.4, 3.3), Vector3(19.5, 4.8, 10.5), "red_brick", true)
+	var sb := StaticBody3D.new()
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	sb.position = (p_start + p_end) * 0.5 - Vector3(0.0, 0.08, 0.0)
+	sb.basis = Basis(Vector3.UP, atan2(diff.x, diff.z)) * Basis(Vector3.RIGHT, -atan2(diff.y, horiz_len))
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = Vector3(width, 0.16, diff.length() + 0.12)
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
 
 
 # ---------------------------------------------------------------------------
@@ -1013,20 +1202,19 @@ func _build_true_coordinate_skyline_vistas() -> void:
 		_vista_root.add_child(einst)
 		# Give Glasses Lake (眼镜湖 arched bridges & banks) real Jolt trimesh collision so players can walk over the bridges!
 		if env_key == "ustc_env_glasses_lake":
-			_attach_jolt_physics_to_imported(einst, true)
+			_attach_jolt_physics_to_imported(einst, true, "concrete", false)
 		_env_layer_count += 1
 
-	# 2. Mount ALL 141 Remaining Extracted USTC East Campus Buildings WITH REAL JOLT PHYSICS!
-	#    Skip only the 3 landmarks already mounted directly with custom colliders/placement:
-	#    bldg_guo_statue (郭沫若像), bldg_268207470 (1958咖啡馆), bldg_284161541 (东区图书馆新馆)!
+	# 2. Mount ALL 140 Remaining Extracted USTC East Campus Buildings WITH REAL JOLT PHYSICS & REACTIVE FACADE SPALL!
+	#    Skip only the 4 landmarks replaced 1:1 by dedicated hero/landmark implementations:
+	#    bldg_guo_statue (郭沫若像), bldg_268207470 (1958咖啡馆), bldg_284161541 (东区图书馆新馆), bldg_1135310337 (少年班学院 204#)!
 	var skip_ids: Dictionary = {
 		"bldg_guo_statue": true,
 		"bldg_268207470": true,
 		"bldg_284161541": true,
+		"bldg_1135310337": true,
 	}
-	var legacy_names: Dictionary = {
-		"bldg_1135310337": "Vista_ustc_sgy", # 少年班学院
-	}
+	var legacy_names: Dictionary = {}
 	var bldgs: Array = manifest.get("buildings", []) as Array
 	for entry_v in bldgs:
 		if not (entry_v is Dictionary):
@@ -1076,13 +1264,14 @@ func _build_true_coordinate_skyline_vistas() -> void:
 		var use_trimesh: bool = (dist_plaza <= 220.0) and (aabb_h >= 0.45) and (tris > 0)
 		var is_flat_court: bool = (cat == "sports" and aabb_h < 0.55)
 		if not is_flat_court:
-			if _attach_jolt_physics_to_imported(inst, use_trimesh) > 0:
+			var reactive_mat: String = "concrete" if (cat == "sports" or cat == "wall" or cat == "utility" or cat == "gate") else "red_brick"
+			if _attach_jolt_physics_to_imported(inst, use_trimesh, reactive_mat, true) > 0:
 				_physics_building_count += 1
 		else:
 			# Flat sports court stays walkable on ground floor without blocking box!
 			_physics_building_count += 1
 
-	# Count USTCGuoMoruoStatue & USTC1958CafeImported as physical USTC landmarks too
+	# Count USTCGuoMoruoStatue & enterable collapsible USTC 1958 Café as physical USTC landmarks too
 	_physics_building_count += 2
 
 	# Iconic "I ❤ 科大" sculpture just inside the West Gate along 中直路!
@@ -1095,7 +1284,8 @@ func _build_true_coordinate_skyline_vistas() -> void:
 ## Builds real Jolt StaticBody3D colliders on LAYER_WORLD for an imported USTC building scene:
 ##   - use_trimesh=true: polygon-accurate ConcavePolygonShape3D (playable/grapple buildings!)
 ##   - use_trimesh=false: exact oriented BoxShape3D matching the building's local AABB (distant skyline!)
-func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool) -> int:
+##   - register_reactive=true: binds collider & world AABB to DestructionSystem for gunfire/blast facade spall!
+func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool, mat_key: String = "red_brick", register_reactive: bool = true) -> int:
 	if not is_instance_valid(inst):
 		return 0
 	var sb := StaticBody3D.new()
@@ -1104,6 +1294,9 @@ func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool) -> int:
 	sb.collision_mask = 0
 	inst.add_child(sb)
 
+	var inst_world_xf := Transform3D(Basis(Vector3.UP, inst.rotation.y), inst.position)
+	var has_aabb: bool = false
+	var world_aabb := AABB()
 	var shapes_added: int = 0
 	var stack: Array[Node] = [inst]
 	while not stack.is_empty():
@@ -1112,9 +1305,16 @@ func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool) -> int:
 			var mi := cur as MeshInstance3D
 			if mi.mesh != null:
 				var rel_xf: Transform3D = _get_relative_xform(mi, inst)
+				var mesh_world_aabb: AABB = (inst_world_xf * rel_xf) * mi.mesh.get_aabb()
+				if not has_aabb:
+					world_aabb = mesh_world_aabb
+					has_aabb = true
+				else:
+					world_aabb = world_aabb.merge(mesh_world_aabb)
 				if use_trimesh:
 					var tri_shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
 					if tri_shape != null:
+						tri_shape.backface_collision = true
 						var cs := CollisionShape3D.new()
 						cs.shape = tri_shape
 						cs.transform = rel_xf
@@ -1133,6 +1333,8 @@ func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool) -> int:
 		for ch in cur.get_children():
 			if ch != sb:
 				stack.append(ch)
+	if register_reactive and shapes_added > 0 and has_aabb and _destruction != null:
+		_destruction.register_reactive_building(sb, inst.name, world_aabb, mat_key)
 	return shapes_added
 
 
