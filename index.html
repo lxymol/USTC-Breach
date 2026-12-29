@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>USTC 校园战境 | USTC Campus Combat</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0b1018;
+        color: #eef3fb;
+        font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      #app {
+        position: relative;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      #game-canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        outline: none;
+      }
+
+      #hud-root {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 10;
+      }
+
+      #loading-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: radial-gradient(circle at 50% 35%, #16243d 0%, #0b1018 72%);
+        color: #eef3fb;
+        transition: opacity 0.35s ease, visibility 0.35s ease;
+      }
+
+      #loading-splash.hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+
+      .splash-badge {
+        font-size: 12px;
+        letter-spacing: 0.28em;
+        text-transform: uppercase;
+        color: #6ea8ff;
+        padding: 5px 14px;
+        border: 1px solid rgba(110, 168, 255, 0.35);
+        border-radius: 999px;
+        background: rgba(15, 35, 68, 0.45);
+      }
+
+      .splash-title {
+        font-size: clamp(28px, 4vw, 44px);
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-align: center;
+        background: linear-gradient(135deg, #ffffff 0%, #bdd7ff 60%, #ffbfa3 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .splash-subtitle {
+        font-size: 14px;
+        color: #93a7c4;
+        letter-spacing: 0.14em;
+      }
+
+      .splash-bar-wrap {
+        width: min(320px, 75vw);
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+        margin-top: 8px;
+      }
+
+      .splash-bar {
+        width: 40%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #2b6be6, #ff8f5c);
+        animation: splash-slide 1.2s ease-in-out infinite;
+      }
+
+      .splash-status {
+        font-size: 12px;
+        color: #7c93b5;
+        letter-spacing: 0.06em;
+      }
+
+      @keyframes splash-slide {
+        0% {
+          transform: translateX(-100%);
+        }
+        100% {
+          transform: translateX(350%);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <div id="hud-root"></div>
+      <div id="loading-splash" role="status" aria-live="polite">
+        <div class="splash-badge">USTC EAST CAMPUS · 1:1 COMBAT ARENA</div>
+        <h1 class="splash-title">USTC 校园战境</h1>
+        <p class="splash-subtitle">中国科学技术大学东区 · 红专并进 理实交融</p>
+        <div class="splash-bar-wrap">
+          <div class="splash-bar"></div>
+        </div>
+        <p id="loading-status" class="splash-status">正在初始化物理引擎与东区场景...</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
