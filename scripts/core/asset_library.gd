@@ -426,6 +426,7 @@ func _build_special_material(key: String) -> StandardMaterial3D:
 
 
 ## Builds a framed 3D USTC plaque / street sign node with crisp CJK Label3D typography.
+## Measures exact font glyph bounds so title & subtitle NEVER overflow the board edges.
 func create_sign_node(
 	title_text: String,
 	subtitle_text: String = "",
@@ -452,7 +453,7 @@ func create_sign_node(
 
 	# Subtle metallic trim frame
 	var frame_mesh := BoxMesh.new()
-	frame_mesh.size = Vector3(size_meters.x + 0.07, size_meters.y + 0.07, thickness * 0.7)
+	frame_mesh.size = Vector3(size_meters.x + 0.07, size_meters.y + 0.07, thickness * 0.72)
 	var frame_mat := StandardMaterial3D.new()
 	frame_mat.albedo_color = border_color
 	frame_mat.metallic = 0.62
@@ -460,30 +461,117 @@ func create_sign_node(
 	var frame := MeshInstance3D.new()
 	frame.mesh = frame_mesh
 	frame.material_override = frame_mat
-	frame.position.z = -0.006
+	frame.position.z = 0.0 if double_sided else -0.006
 	root.add_child(frame)
+
+	var cjk_font: Font = get_cjk_font()
+	var has_sub: bool = subtitle_text.strip_edges() != ""
+	var max_text_w: float = size_meters.x * 0.86
 
 	var sides: Array[float] = [1.0]
 	if double_sided:
 		sides.append(-1.0)
 	for dir in sides:
-		var lbl := Label3D.new()
-		lbl.font = get_cjk_font()
-		lbl.text = title_text if subtitle_text == "" else "%s\n%s" % [title_text, subtitle_text]
-		lbl.modulate = fg_color
-		lbl.outline_modulate = Color(0.05, 0.05, 0.06, 0.85)
-		lbl.outline_size = 6
-		lbl.font_size = 72
-		lbl.pixel_size = clampf((size_meters.y * 0.42) / 72.0, 0.0018, 0.012)
-		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.position = Vector3(0.0, 0.0, dir * (thickness * 0.5 + 0.008))
-		if dir < 0.0:
-			lbl.rotation.y = PI
-		root.add_child(lbl)
+		var z_off: float = dir * (thickness * 0.5 + 0.008)
+		var rot_y: float = PI if dir < 0.0 else 0.0
+
+		var title_max_h: float = size_meters.y * (0.44 if has_sub else 0.62)
+		var title_y: float = size_meters.y * (0.16 if has_sub else 0.0)
+		var title_lbl := _create_fitted_label3d(
+			title_text,
+			cjk_font,
+			96,
+			6,
+			fg_color,
+			max_text_w,
+			title_max_h
+		)
+		title_lbl.position = Vector3(0.0, title_y, z_off)
+		title_lbl.rotation.y = rot_y
+		root.add_child(title_lbl)
+
+		if has_sub:
+			var sub_max_h: float = size_meters.y * 0.24
+			var sub_y: float = -size_meters.y * 0.25
+			var sub_color: Color = fg_color.lerp(Color.WHITE, 0.14)
+			sub_color.a = 0.94
+			var sub_lbl := _create_fitted_label3d(
+				subtitle_text,
+				cjk_font,
+				56,
+				4,
+				sub_color,
+				max_text_w,
+				sub_max_h
+			)
+			sub_lbl.position = Vector3(0.0, sub_y, z_off)
+			sub_lbl.rotation.y = rot_y
+			root.add_child(sub_lbl)
 
 	return root
+
+
+func _create_fitted_label3d(
+	text: String,
+	font: Font,
+	font_size: int,
+	outline_size: int,
+	color: Color,
+	max_width_m: float,
+	max_height_m: float
+) -> Label3D:
+	var lbl := Label3D.new()
+	lbl.font = font
+	lbl.text = text
+	lbl.modulate = color
+	lbl.outline_modulate = Color(0.05, 0.05, 0.06, 0.86)
+	lbl.outline_size = outline_size
+	lbl.font_size = font_size
+	lbl.double_sided = false
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+	var text_px: Vector2 = _measure_sign_text_px(font, text, font_size)
+	var eff_w: float = maxf(text_px.x + float(outline_size) * 2.5, 1.0)
+	var eff_h: float = maxf(text_px.y + float(outline_size) * 2.5, float(font_size))
+	var px_by_w: float = max_width_m / eff_w
+	var px_by_h: float = max_height_m / eff_h
+	lbl.pixel_size = clampf(minf(px_by_w, px_by_h), 0.0004, 0.025)
+
+	# Secondary exact AABB clamp (handles any kerning/font-metric edge cases on Windows CJK fonts)
+	var aabb: AABB = lbl.get_aabb()
+	if aabb.size.x > max_width_m and aabb.size.x > 0.001:
+		lbl.pixel_size *= (max_width_m / aabb.size.x)
+		aabb = lbl.get_aabb()
+	if aabb.size.y > max_height_m and aabb.size.y > 0.001:
+		lbl.pixel_size *= (max_height_m / aabb.size.y)
+	return lbl
+
+
+func _measure_sign_text_px(font: Font, text: String, font_size: int) -> Vector2:
+	var measured := Vector2.ZERO
+	if font != null:
+		measured = font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1.0, font_size)
+
+	# Conservative visual-width floor in case headless font metrics under-report CJK width
+	var lines := text.split("\n")
+	var est_max_w: float = 0.0
+	for line in lines:
+		var lw: float = 0.0
+		for i in range(line.length()):
+			var code: int = line.unicode_at(i)
+			if code > 0x2E80:
+				lw += float(font_size) * 1.04
+			elif code == 32:
+				lw += float(font_size) * 0.34
+			elif code >= 65 and code <= 90:
+				lw += float(font_size) * 0.72
+			else:
+				lw += float(font_size) * 0.58
+		est_max_w = maxf(est_max_w, lw)
+	var est_h: float = float(maxi(lines.size(), 1)) * float(font_size) * 1.24
+	return Vector2(maxf(measured.x, est_max_w), maxf(measured.y, est_h))
 
 
 ## Creates a solid-bordered plaque background ImageTexture for 2D/UI or custom ShaderMaterial usage.

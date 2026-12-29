@@ -62,42 +62,43 @@ var _arms_skel: Skeleton3D = null
 var _ik_bones: Dictionary = {}
 
 # Weapon-specific hip/ADS/sprint local poses relative to FPS Camera
+# Note: grip_r / grip_l target wrist.r / wrist.l (~0.085m behind palm socket) so palms & fingers wrap the grip/forend!
 const WEAPON_POSES: Dictionary = {
 	"rifle": {
-		"hip_pos": Vector3(0.20, -0.245, -0.40),
+		"hip_pos": Vector3(0.20, -0.24, -0.44),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
-		"ads_pos": Vector3(0.0, -0.256, -0.31),
+		"ads_pos": Vector3(0.0, -0.252, -0.34),
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
-		"sprint_pos": Vector3(0.14, -0.33, -0.36),
+		"sprint_pos": Vector3(0.14, -0.32, -0.38),
 		"sprint_rot": Vector3(-0.30, 0.52, -0.24),
 		"scale": 0.85,
 		"muzzle": Vector3(0.0, 0.23, -0.49),
-		"grip_r": Vector3(0.01, 0.07, 0.11),
-		"grip_l": Vector3(-0.02, 0.15, -0.17),
+		"grip_r": Vector3(0.025, 0.055, 0.16),
+		"grip_l": Vector3(-0.035, 0.115, -0.04),
 	},
 	"shotgun": {
-		"hip_pos": Vector3(0.21, -0.235, -0.39),
+		"hip_pos": Vector3(0.21, -0.232, -0.43),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
-		"ads_pos": Vector3(0.0, -0.230, -0.30),
+		"ads_pos": Vector3(0.0, -0.228, -0.33),
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
-		"sprint_pos": Vector3(0.15, -0.32, -0.35),
+		"sprint_pos": Vector3(0.15, -0.31, -0.37),
 		"sprint_rot": Vector3(-0.28, 0.48, -0.22),
 		"scale": 0.84,
 		"muzzle": Vector3(0.0, 0.22, -0.49),
-		"grip_r": Vector3(0.01, 0.07, 0.08),
-		"grip_l": Vector3(-0.02, 0.13, -0.19),
+		"grip_r": Vector3(0.025, 0.055, 0.13),
+		"grip_l": Vector3(-0.035, 0.105, -0.06),
 	},
 	"launcher": {
-		"hip_pos": Vector3(0.25, -0.185, -0.36),
+		"hip_pos": Vector3(0.25, -0.23, -0.47),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
-		"ads_pos": Vector3(0.075, -0.155, -0.27),
-		"ads_rot": Vector3(0.0, 0.03, 0.0),
-		"sprint_pos": Vector3(0.20, -0.26, -0.32),
+		"ads_pos": Vector3(0.20, -0.20, -0.52),
+		"ads_rot": Vector3(0.0, 0.02, 0.0),
+		"sprint_pos": Vector3(0.22, -0.29, -0.44),
 		"sprint_rot": Vector3(-0.24, 0.36, -0.18),
-		"scale": 0.82,
+		"scale": 0.68,
 		"muzzle": Vector3(0.0, 0.12, -0.49),
-		"grip_r": Vector3(0.02, 0.03, 0.04),
-		"grip_l": Vector3(-0.02, 0.05, -0.21),
+		"grip_r": Vector3(0.035, -0.065, 0.08),
+		"grip_l": Vector3(-0.040, -0.065, 0.02),
 	},
 }
 
@@ -226,23 +227,22 @@ func _build_weapon_slot(slot_key: String, scene_key: String) -> void:
 		box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		slot_root.add_child(box)
 
-	# Add sleek glowing tactical readiness ring on the Q Demolition Launcher
+	# Clean bazooka silhouette with compact side readiness LED (zero oversized ring blocking ADS!)
 	if slot_key == "launcher":
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 0.095
-		tm.outer_radius = 0.115
-		ring.mesh = tm
-		ring.rotation.x = PI * 0.5
-		ring.position = Vector3(0.0, 0.12, -0.34)
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var led := MeshInstance3D.new()
+		var lm := SphereMesh.new()
+		lm.radius = 0.016
+		lm.height = 0.032
+		led.mesh = lm
+		led.position = Vector3(-0.095, 0.14, -0.12)
+		led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_launcher_glow_mat = StandardMaterial3D.new()
 		_launcher_glow_mat.albedo_color = Color(1.0, 0.48, 0.14)
 		_launcher_glow_mat.emission_enabled = true
 		_launcher_glow_mat.emission = Color(1.0, 0.42, 0.10)
-		_launcher_glow_mat.emission_energy_multiplier = 3.2
-		ring.material_override = _launcher_glow_mat
-		slot_root.add_child(ring)
+		_launcher_glow_mat.emission_energy_multiplier = 2.8
+		led.material_override = _launcher_glow_mat
+		slot_root.add_child(led)
 
 	var muz := Marker3D.new()
 	muz.name = "MuzzlePoint"
@@ -274,9 +274,9 @@ func _build_fps_arms() -> void:
 		return
 	_arms_root = Node3D.new()
 	_arms_root.name = "FPSArmsPivot"
-	# arms.glb upper+lower arm is 5.20 units -> scale 0.128 gives true 1:1 ~0.66m human arm reach!
-	_arms_root.scale = Vector3.ONE * 0.128
-	_arms_root.position = Vector3(0.05, -0.22, -0.06)
+	# Real shoulders sit ~0.12m behind & ~0.27m below camera eyes; scale 0.144 gives clean natural elbow bends!
+	_arms_root.scale = Vector3.ONE * 0.144
+	_arms_root.position = Vector3(0.02, -0.27, 0.12)
 	_viewmodel_root.add_child(_arms_root)
 	_arms_root.add_child(arms)
 
@@ -355,8 +355,9 @@ func _solve_arms_ik() -> void:
 	var target_r: Vector3 = _arms_skel.to_local(gr.global_position)
 	var target_l: Vector3 = _arms_skel.to_local(gl.global_position)
 
-	_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(3.8, -2.9, 0.2))
-	_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-3.8, -2.9, 0.2))
+	# Consistent thumb-up roll hints prevent 180-deg wrist corkscrew twist!
+	_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(3.6, -3.1, 0.4), Vector3(0.18, 1.0, 0.0))
+	_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-3.6, -3.1, 0.4), Vector3(-0.48, 0.88, 0.0))
 
 
 func _solve_two_bone_arm(
@@ -364,7 +365,8 @@ func _solve_two_bone_arm(
 	forearm_name: String,
 	wrist_name: String,
 	target_skel: Vector3,
-	pole_skel: Vector3
+	pole_skel: Vector3,
+	thumb_up_hint: Vector3
 ) -> void:
 	var i_bicep: int = int(_ik_bones.get(bicep_name, -1))
 	var i_forearm: int = int(_ik_bones.get(forearm_name, -1))
@@ -406,17 +408,23 @@ func _solve_two_bone_arm(
 	var sin_angle: float = sqrt(maxf(0.0, 1.0 - cos_angle * cos_angle))
 	var elbow_pos: Vector3 = shoulder_pos + dir_to_target * (len1 * cos_angle) + bend_dir * (len1 * sin_angle)
 
+	var roll_hint: Vector3 = thumb_up_hint.normalized()
+
+	# Align bicep +Y along upper arm with consistent upward roll hint (zero shoulder/elbow corkscrew!)
 	var upper_dir: Vector3 = (elbow_pos - shoulder_pos).normalized()
-	var bicep_global_basis: Basis = _basis_with_y_and_hint(upper_dir, bend_dir)
+	var bicep_global_basis: Basis = _basis_with_y_and_hint(upper_dir, roll_hint)
 	var bicep_local_basis: Basis = (parent_global.basis.inverse() * bicep_global_basis).orthonormalized()
 	_arms_skel.set_bone_pose_rotation(i_bicep, bicep_local_basis.get_rotation_quaternion())
 
+	# Align forearm +Y along lower arm with the SAME thumb-up roll hint
 	var lower_dir: Vector3 = (target_skel - elbow_pos).normalized()
-	var forearm_global_basis: Basis = _basis_with_y_and_hint(lower_dir, bend_dir)
+	var forearm_global_basis: Basis = _basis_with_y_and_hint(lower_dir, roll_hint)
 	var forearm_local_basis: Basis = (bicep_global_basis.inverse() * forearm_global_basis).orthonormalized()
 	_arms_skel.set_bone_pose_rotation(i_forearm, forearm_local_basis.get_rotation_quaternion())
 
-	var wrist_global_basis: Basis = _basis_with_y_and_hint(Vector3.FORWARD, Vector3.UP)
+	# Align wrist smoothly along forearm axis (gentle 10% blend toward weapon -Z -> zero wrist twist/pinch!)
+	var wrist_dir: Vector3 = lower_dir.lerp(Vector3.FORWARD, 0.10).normalized()
+	var wrist_global_basis: Basis = _basis_with_y_and_hint(wrist_dir, roll_hint)
 	var wrist_local_basis: Basis = (forearm_global_basis.inverse() * wrist_global_basis).orthonormalized()
 	_arms_skel.set_bone_pose_rotation(i_wrist, wrist_local_basis.get_rotation_quaternion())
 

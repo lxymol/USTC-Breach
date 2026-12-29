@@ -95,14 +95,19 @@ var _fps_camera: Camera3D = null
 var _tps_spring_arm: SpringArm3D = null
 var _tps_camera: Camera3D = null
 
-# Real Rigged 3rd-Person Character (tps_hero / player.glb)
+# Real Rigged 3rd-Person Tactical Humanoid Character (soldier / Soldier.glb)
 var _tps_rig_root: Node3D = null
+var _tps_skeleton: Skeleton3D = null
+var _tps_hand_r_idx: int = -1
+var _tps_hand_l_idx: int = -1
 var _tps_anim_player: AnimationPlayer = null
 var _tps_meshes: Array[GeometryInstance3D] = []
+var _tps_weapon_mount: Node3D = null
+var _tps_rifle_prop: Node3D = null
+var _tps_shotgun_prop: Node3D = null
 var _tps_launcher_prop: Node3D = null
 var _tps_current_anim: String = ""
-var _tps_override_anim: String = ""
-var _tps_override_timer: float = 0.0
+var _tps_flinch_timer: float = 0.0
 
 
 func _events() -> Node:
@@ -216,7 +221,7 @@ func _build_player_rig() -> void:
 	add_child(skill_manager)
 	skill_manager.call("setup", self, weapon_manager)
 
-	# 6. Real Rigged 3rd-Person Hero Character (tps_hero / player.glb, 56 animations)
+	# 6. Real Rigged 3rd-Person Tactical Humanoid Character (soldier / Soldier.glb)
 	_build_tps_hero_rig()
 	_apply_camera_mode_visuals()
 
@@ -229,33 +234,74 @@ func _build_tps_hero_rig() -> void:
 	var assets := _assets()
 	if assets == null or not assets.has_method("instantiate_scene"):
 		return
-	var hero: Node3D = assets.call("instantiate_scene", "tps_hero") as Node3D
+	var hero: Node3D = assets.call("instantiate_scene", "soldier") as Node3D
 	if hero == null:
 		return
-	# Verified from geometry dump: tps_hero height is 1.565m and faces +Z -> scale 1.12 & rotate Y = PI!
-	hero.scale = Vector3.ONE * 1.12
-	hero.rotation.y = PI
+	# Verified from Soldier.glb dump: height is 1.83m and visor/toes ALREADY face -Z -> scale 0.96, rotation.y = 0.0!
+	hero.scale = Vector3.ONE * 0.96
+	hero.rotation.y = 0.0
 	_tps_rig_root.add_child(hero)
 
 	_tps_meshes.clear()
 	_collect_and_tint_tps_meshes(hero)
 
+	_tps_skeleton = _find_skeleton(hero)
+	if _tps_skeleton != null:
+		_tps_hand_r_idx = _tps_skeleton.find_bone("mixamorig_RightHand")
+		_tps_hand_l_idx = _tps_skeleton.find_bone("mixamorig_LeftHand")
+
 	_tps_anim_player = _find_animation_player(hero)
 	if _tps_anim_player != null:
-		if _tps_anim_player.has_animation("running_aiming"):
-			var ra := _tps_anim_player.get_animation("running_aiming")
-			if ra != null:
-				ra.loop_mode = Animation.LOOP_LINEAR
-		_play_tps_anim("Idlecombat", 0.0)
+		# Clone default AnimationLibrary and force smooth looping on Idle / Walk / Run!
+		if _tps_anim_player.has_animation_library(""):
+			var cloned_lib := _tps_anim_player.get_animation_library("").duplicate(true) as AnimationLibrary
+			if cloned_lib != null:
+				for clip_name in ["Idle", "Walk", "Run"]:
+					if cloned_lib.has_animation(clip_name):
+						var anim := cloned_lib.get_animation(clip_name)
+						if anim != null:
+							anim.loop_mode = Animation.LOOP_LINEAR
+				_tps_anim_player.remove_animation_library("")
+				_tps_anim_player.add_animation_library("", cloned_lib)
+		_play_tps_anim("Idle", 0.0)
+
+	# Attached PBR Weapons synced cleanly to Soldier's right hand & aiming forward along -Z!
+	_tps_weapon_mount = Node3D.new()
+	_tps_weapon_mount.name = "TPSWeaponMount"
+	_tps_weapon_mount.position = Vector3(0.24, 1.16, -0.26)
+	_tps_rig_root.add_child(_tps_weapon_mount)
+
+	var tps_rifle: Node3D = assets.call("instantiate_scene", "weapon_rifle") as Node3D
+	if tps_rifle != null:
+		_tps_rifle_prop = Node3D.new()
+		_tps_rifle_prop.name = "TPSRifleProp"
+		tps_rifle.scale = Vector3.ONE * 0.85
+		tps_rifle.rotation.y = PI
+		tps_rifle.position = Vector3(0.0, -0.14, -0.18)
+		_tps_rifle_prop.add_child(tps_rifle)
+		_tps_weapon_mount.add_child(_tps_rifle_prop)
+		_collect_geometry_nodes(_tps_rifle_prop, _tps_meshes)
+
+	var tps_shotgun: Node3D = assets.call("instantiate_scene", "weapon_shotgun") as Node3D
+	if tps_shotgun != null:
+		_tps_shotgun_prop = Node3D.new()
+		_tps_shotgun_prop.name = "TPSShotgunProp"
+		_tps_shotgun_prop.visible = false
+		tps_shotgun.scale = Vector3.ONE * 0.84
+		tps_shotgun.rotation.y = PI
+		tps_shotgun.position = Vector3(0.0, -0.13, -0.18)
+		_tps_shotgun_prop.add_child(tps_shotgun)
+		_tps_weapon_mount.add_child(_tps_shotgun_prop)
+		_collect_geometry_nodes(_tps_shotgun_prop, _tps_meshes)
 
 	# Shoulder-mounted Demolition Launcher prop visible in 3rd-person when Q Skill State is active!
 	var tps_bazooka: Node3D = assets.call("instantiate_scene", "weapon_launcher") as Node3D
 	if tps_bazooka != null:
 		_tps_launcher_prop = Node3D.new()
 		_tps_launcher_prop.name = "TPSLauncherProp"
-		_tps_launcher_prop.position = Vector3(0.28, 1.38, -0.10)
+		_tps_launcher_prop.position = Vector3(0.26, 1.42, -0.16)
 		_tps_launcher_prop.visible = false
-		tps_bazooka.scale = Vector3.ONE * 0.82
+		tps_bazooka.scale = Vector3.ONE * 0.78
 		tps_bazooka.rotation.y = PI
 		_tps_launcher_prop.add_child(tps_bazooka)
 		_tps_rig_root.add_child(_tps_launcher_prop)
@@ -266,6 +312,7 @@ func _collect_and_tint_tps_meshes(node: Node) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		_tps_meshes.append(mi)
+		var is_visor_mesh: bool = "visor" in mi.name.to_lower()
 		if mi.mesh != null:
 			var sc: int = mi.mesh.get_surface_count()
 			for s in range(sc):
@@ -273,16 +320,29 @@ func _collect_and_tint_tps_meshes(node: Node) -> void:
 				if base_mat is StandardMaterial3D:
 					var dup := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 					var mname := dup.resource_name.to_lower()
-					if "eye" in mname or "visor" in mname or "light" in mname or "glow" in mname:
-						dup.albedo_color = Color(0.18, 0.85, 1.0)
+					if is_visor_mesh or "visor" in mname or "eye" in mname:
+						dup.albedo_color = Color(0.14, 0.74, 1.0)
+						dup.metallic = 0.85
+						dup.roughness = 0.14
 						dup.emission_enabled = true
-						dup.emission = Color(0.12, 0.82, 1.0)
-						dup.emission_energy_multiplier = 2.6
+						dup.emission = Color(0.10, 0.78, 1.0)
+						dup.emission_energy_multiplier = 2.2
 					else:
-						dup.albedo_color = dup.albedo_color.lerp(Color(0.12, 0.36, 0.68), 0.28)
+						# Tactical USTC Navy Blue accent preserving VanguardBodyMat PBR normal/metallic maps!
+						dup.albedo_color = dup.albedo_color.lerp(Color(0.22, 0.48, 0.86), 0.36)
 					mi.set_surface_override_material(s, dup)
 	for child in node.get_children():
 		_collect_and_tint_tps_meshes(child)
+
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for child in node.get_children():
+		var found := _find_skeleton(child)
+		if found != null:
+			return found
+	return null
 
 
 func _collect_geometry_nodes(node: Node, out: Array[GeometryInstance3D]) -> void:
@@ -741,67 +801,72 @@ func _on_camera_shake_requested(intensity: float, _duration: float, origin: Vect
 
 
 func _update_tps_character(delta: float, horiz_speed: float) -> void:
+	var skill_on: bool = skill_manager != null and bool(skill_manager.get("is_skill_equipped"))
+	var active_wid: String = str(weapon_manager.get("current_weapon_id")) if weapon_manager != null else "rifle"
+
+	# Sync attached PBR rifle / shotgun to Soldier right hand bone and keep muzzle aimed forward!
+	if _tps_weapon_mount != null:
+		_tps_weapon_mount.visible = is_third_person and not skill_on
+		if _tps_rifle_prop != null:
+			_tps_rifle_prop.visible = (active_wid == "rifle")
+		if _tps_shotgun_prop != null:
+			_tps_shotgun_prop.visible = (active_wid == "shotgun")
+		if _tps_skeleton != null and _tps_hand_r_idx >= 0:
+			var hand_world: Vector3 = _tps_skeleton.to_global(_tps_skeleton.get_bone_global_pose(_tps_hand_r_idx).origin)
+			var hand_local: Vector3 = _tps_rig_root.to_local(hand_world)
+			# Blend slightly toward combat chest-carry height so rifle sits cleanly gripped in hand
+			_tps_weapon_mount.position = _tps_weapon_mount.position.lerp(
+				Vector3(clampf(hand_local.x, 0.12, 0.36), clampf(hand_local.y + 0.06, 0.95, 1.38), clampf(hand_local.z - 0.08, -0.38, -0.08)),
+				clampf(18.0 * delta, 0.0, 1.0)
+			)
+		_tps_weapon_mount.rotation.x = clampf(_pitch_rad * 0.72, -0.65, 0.65)
+
 	if _tps_launcher_prop != null:
-		var skill_on: bool = skill_manager != null and bool(skill_manager.get("is_skill_equipped"))
 		_tps_launcher_prop.visible = is_third_person and skill_on
 		if _tps_launcher_prop.visible:
 			_tps_launcher_prop.rotation.x = clampf(_pitch_rad * 0.65, -0.55, 0.55)
 
+	# Subtle tactical flinch/crouch torso visual polish on Soldier root
+	if _tps_flinch_timer > 0.0:
+		_tps_flinch_timer = maxf(0.0, _tps_flinch_timer - delta)
+	if _tps_rig_root != null:
+		var target_scale_y: float = 0.78 if is_crouching else 1.0
+		_tps_rig_root.scale.y = lerpf(_tps_rig_root.scale.y, target_scale_y, clampf(12.0 * delta, 0.0, 1.0))
+		var flinch_pitch: float = sin((_tps_flinch_timer / 0.25) * PI) * 0.16 if _tps_flinch_timer > 0.0 else 0.0
+		_tps_rig_root.rotation.x = lerpf(_tps_rig_root.rotation.x, flinch_pitch, clampf(16.0 * delta, 0.0, 1.0))
+
 	if _tps_anim_player == null:
 		return
 
-	if _tps_override_timer > 0.0:
-		_tps_override_timer -= delta
-		if _tps_override_timer <= 0.0:
-			_tps_override_anim = ""
-		else:
-			_play_tps_anim(_tps_override_anim, 0.08)
-			return
-
-	var desired_anim: String = "Idlecombat"
+	# Drive Soldier.glb's looped Idle / Walk / Run skeletal animations smoothly!
+	var desired_anim: String = "Idle"
+	var speed_scale: float = 1.0
 	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
-		desired_anim = "jump_2_upwards"
+		desired_anim = "Run"
+		speed_scale = 0.55
 	elif not is_on_floor():
-		desired_anim = "jump_2_upwards" if velocity.y > 0.6 else "jump_4_falling"
-	elif horiz_speed > 0.55:
-		var vel_h := Vector3(velocity.x, 0.0, velocity.z).normalized()
-		var fwd: Vector3 = -global_basis.z
-		var right: Vector3 = global_basis.x
-		var dot_fwd: float = vel_h.dot(fwd)
-		var dot_right: float = vel_h.dot(right)
-
-		if is_sprinting:
-			desired_anim = "running_gun"
-		elif is_ads:
-			if dot_fwd < -0.4:
-				desired_anim = "strafe_back"
-			elif absf(dot_right) > absf(dot_fwd) * 1.15:
-				desired_anim = "strafe_right" if dot_right > 0.0 else "strafe_left"
-			else:
-				desired_anim = "running_aiming"
+		desired_anim = "Run"
+		speed_scale = 0.45
+	elif horiz_speed > 0.45:
+		if is_sprinting or horiz_speed >= 6.4:
+			desired_anim = "Run"
+			speed_scale = clampf(horiz_speed / 8.2, 0.85, 1.35)
 		else:
-			if dot_fwd < -0.45:
-				desired_anim = "strafe_back"
-			elif absf(dot_right) > absf(dot_fwd) * 1.15:
-				desired_anim = "strafe_right" if dot_right > 0.0 else "strafe_left"
-			elif horiz_speed > 4.4:
-				desired_anim = "strafe_front"
-			else:
-				desired_anim = "walking_gun"
+			desired_anim = "Walk"
+			speed_scale = clampf(horiz_speed / 4.8, 0.65, 1.30)
 	else:
-		desired_anim = "Idlecombat"
+		desired_anim = "Idle"
+		speed_scale = 1.0
 
-	_play_tps_anim(desired_anim, 0.15)
-
-
-func _trigger_tps_override(anim_name: String, duration: float) -> void:
-	if _tps_anim_player != null and _tps_anim_player.has_animation(anim_name):
-		_tps_override_anim = anim_name
-		_tps_override_timer = duration
-		_play_tps_anim(anim_name, 0.06)
+	_tps_anim_player.speed_scale = speed_scale
+	_play_tps_anim(desired_anim, 0.16)
 
 
-func _play_tps_anim(anim_name: String, blend_sec: float = 0.15) -> void:
+func _trigger_tps_override(_anim_name: String, duration: float) -> void:
+	_tps_flinch_timer = maxf(_tps_flinch_timer, minf(duration, 0.25))
+
+
+func _play_tps_anim(anim_name: String, blend_sec: float = 0.16) -> void:
 	if _tps_anim_player == null or anim_name == _tps_current_anim:
 		return
 	if not _tps_anim_player.has_animation(anim_name):
@@ -828,8 +893,16 @@ func _apply_camera_mode_visuals() -> void:
 
 
 func _get_grapple_source_pos() -> Vector3:
-	if not is_third_person and weapon_manager != null:
-		return weapon_manager.call("get_left_hand_world_pos") as Vector3
+	# Anchor cleanly on the LEFT side of FPS camera so cyan cable never cuts across the right forearm!
+	if not is_third_person and _fps_camera != null:
+		return (
+			_fps_camera.global_position
+			- _fps_camera.global_basis.x * 0.28
+			- _fps_camera.global_basis.y * 0.16
+			- _fps_camera.global_basis.z * 0.42
+		)
+	if _tps_skeleton != null and _tps_hand_l_idx >= 0:
+		return _tps_skeleton.to_global(_tps_skeleton.get_bone_global_pose(_tps_hand_l_idx).origin)
 	return global_position + Vector3(0.0, 1.32, 0.0) - global_basis.x * 0.34 - global_basis.z * 0.25
 
 

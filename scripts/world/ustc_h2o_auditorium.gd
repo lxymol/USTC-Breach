@@ -190,16 +190,15 @@ func _build_west_cantilevered_auditorium() -> void:
 	var upper_cy: float = CANTILEVER_Y + upper_h * 0.5
 
 	# West Facade facing 天使路 & 郭沫若广场 (X = +88.2, Z[+12.2..+31.0]) — Hero Destructible Slat Wall!
-	_destruction.register_wall_box(BUILDING_ID, Vector3(88.2, upper_cy, 21.6), Vector3(18.8, upper_h, 0.42), "h2o_slats", -PI * 0.5, 0.62, 0.50)
+	var west_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(88.2, upper_cy, 21.6), Vector3(18.8, upper_h, 0.42), "h2o_slats", -PI * 0.5, 0.62, 0.50)
 	# North & South Cantilevered Slat Walls (Z = +12.2 & Z = +31.0)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 12.2), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 31.0), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
+	var north_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 12.2), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
+	var south_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 31.0), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
 
-	# Architectural horizontal rust-brown louver accent ribs wrapping the cantilever volume!
-	for ry in [4.5, 5.7, 6.9, 8.1, 9.3, 10.5, 11.4]:
-		_add_decor_box_rotated(Vector3(87.92, ry, 21.6), Vector3(0.16, 0.14, 19.1), 0.0, "h2o_slats")
-		_add_decor_box_rotated(Vector3(97.35, ry, 11.92), Vector3(18.6, 0.14, 0.16), 0.0, "h2o_slats")
-		_add_decor_box_rotated(Vector3(97.35, ry, 31.28), Vector3(18.6, 0.14, 0.16), 0.0, "h2o_slats")
+	# Segmented destructible horizontal rust-brown louver accent ribs bound to each slat wall (zero floating ribs!)
+	_add_destructible_louver_ribs(Vector3(87.92, CANTILEVER_Y, 21.6), 18.8, upper_h, -PI * 0.5, west_pid)
+	_add_destructible_louver_ribs(Vector3(97.35, CANTILEVER_Y, 11.92), 18.3, upper_h, 0.0, north_pid)
+	_add_destructible_louver_ribs(Vector3(97.35, CANTILEVER_Y, 31.28), 18.3, upper_h, 0.0, south_pid)
 
 	# Main Auditorium Flat Roof Slab (Y = 11.5m) + Destructible Concrete Parapet (Y = 11.5..12.35m)
 	_add_static_box(Vector3(97.35, MAIN_ROOF_Y - 0.18, 21.6), Vector3(18.6, 0.36, 19.2), "concrete", true)
@@ -257,12 +256,25 @@ func _build_east_lobby_and_curtain_wall() -> void:
 		var cw: float = float(cs["w"])
 		var cz: float = float(cs["z"])
 		# Upper shatterable glass curtain wall (Y = LOBBY_Y + 2.8 .. LOBBY_ROOF_Y - 0.5)
-		_destruction.register_wall_box(BUILDING_ID, Vector3(106.2, LOBBY_Y + 5.2, cz), Vector3(cw, 4.8, 0.10), "glass_window", -PI * 0.5, 0.62, 0.55)
-		# Crisp black aluminum mullions
+		var g_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(106.2, LOBBY_Y + 5.2, cz), Vector3(cw, 4.8, 0.10), "glass_window", -PI * 0.5, 0.62, 0.55)
+		# Crisp destructible black aluminum mullions (blow away cleanly with explosions!)
+		var m_root := Node3D.new()
+		m_root.position = Vector3(106.18, LOBBY_Y + 5.2, cz)
+		_decor_root.add_child(m_root)
 		for mz in [-cw * 0.48, 0.0, cw * 0.48]:
-			_add_decor_box_rotated(Vector3(106.18, lobby_cy, cz + mz), Vector3(0.14, lobby_h, 0.14), 0.0, "mullion_black")
+			_add_child_box(m_root, Vector3(0.0, (lobby_cy - (LOBBY_Y + 5.2)), mz), Vector3(0.14, lobby_h, 0.14), "mullion_black")
 		for my in [LOBBY_Y + 2.8, LOBBY_Y + 5.2, LOBBY_Y + 7.6]:
-			_add_decor_box_rotated(Vector3(106.18, my, cz), Vector3(0.14, 0.12, cw), 0.0, "mullion_black")
+			_add_child_box(m_root, Vector3(0.0, my - (LOBBY_Y + 5.2), 0.0), Vector3(0.14, 0.12, cw), "mullion_black")
+		var m_body := StaticBody3D.new()
+		m_body.collision_mask = 0
+		m_body.position = Vector3(106.18, LOBBY_Y + 5.2, cz)
+		var m_cs := CollisionShape3D.new()
+		var m_sh := BoxShape3D.new()
+		m_sh.size = Vector3(0.14, 0.16, cw)
+		m_cs.shape = m_sh
+		m_body.add_child(m_cs)
+		_static_root.add_child(m_body)
+		_destruction.register_destructible_prop(BUILDING_ID, m_body, m_root, 38.0, "mullion_black", Vector3(0.25, 1.4, cw * 0.5), 34.0, g_pid, Rect2(0.0, 0.0, cw, 4.8))
 
 	# Illuminated Bilingual Signage above South Entrance Curtain Wall: 水上报告厅 / H2O Auditorium!
 	var lobby_sign: Node3D = _al.call("create_sign_node",
@@ -358,6 +370,64 @@ func _add_visual_steps(p_start: Vector3, p_end: Vector3, width: float, steps: in
 # ---------------------------------------------------------------------------
 # Geometry Helpers
 # ---------------------------------------------------------------------------
+func _add_destructible_louver_ribs(wall_base_center: Vector3, wall_w: float, wall_h: float, yaw_rad: float, support_panel_id: int) -> void:
+	var b := Basis(Vector3.UP, yaw_rad)
+	var origin := wall_base_center - b * Vector3(wall_w * 0.5, 0.0, 0.0)
+	var seg_cols: int = 6
+	var seg_w: float = wall_w / float(seg_cols)
+	var bands: Array[Array] = [
+		[0.5, 1.7, 2.9],       # Lower band (v in [0..3.6])
+		[4.1, 5.3, 6.5, 7.4],  # Upper band (v in [3.6..7.5])
+	]
+	for band_idx in range(2):
+		var ys: Array = bands[band_idx]
+		var v0: float = 0.0 if band_idx == 0 else 3.6
+		var vh: float = 3.6 if band_idx == 0 else (wall_h - 3.6)
+		var v_mid: float = v0 + vh * 0.5
+		for c in range(seg_cols):
+			var u0: float = float(c) * seg_w
+			var u_mid: float = u0 + seg_w * 0.5
+			var pos := origin + b * Vector3(u_mid, v_mid, 0.0)
+			var grp := Node3D.new()
+			grp.position = pos
+			grp.rotation.y = yaw_rad
+			_decor_root.add_child(grp)
+			for ry_off in ys:
+				_add_child_box(grp, Vector3(0.0, float(ry_off) - v_mid, 0.0), Vector3(seg_w + 0.04, 0.14, 0.16), "h2o_slats")
+			var body := StaticBody3D.new()
+			body.collision_mask = 0
+			body.position = pos
+			body.rotation.y = yaw_rad
+			var cs := CollisionShape3D.new()
+			var bsh := BoxShape3D.new()
+			bsh.size = Vector3(seg_w, 0.25, 0.18)
+			cs.shape = bsh
+			body.add_child(cs)
+			_static_root.add_child(body)
+			_destruction.register_destructible_prop(
+				BUILDING_ID,
+				body,
+				grp,
+				38.0,
+				"h2o_slats",
+				Vector3(seg_w * 0.45, 0.5, 0.22),
+				26.0,
+				support_panel_id,
+				Rect2(u0, v0, seg_w, vh)
+			)
+
+
+func _add_child_box(parent: Node3D, local_pos: Vector3, size: Vector3, mat_key: String) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = local_pos
+	parent.add_child(mi)
+	return mi
+
+
 func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()

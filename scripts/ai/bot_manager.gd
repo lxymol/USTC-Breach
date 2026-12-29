@@ -155,8 +155,8 @@ func spawn_bots(config: Dictionary = {}) -> void:
 		if i >= USTC_CALLSIGNS.size():
 			callsign = "%s-%d" % [callsign, (i / USTC_CALLSIGNS.size()) + 1]
 
-		# Primary flagship rig is tps_hero (player.glb, 56 animations); mix Soldier.glb on every 3rd bot for variety
-		var rig_variant := "soldier" if (i % 3 == 2) else "tps_hero"
+		# Use realistic PBR tactical humanoid Soldier.glb for every AI combatant
+		var rig_variant := "soldier"
 
 		var bot := BotAgentClass.new()
 		bot.configure({

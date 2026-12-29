@@ -114,53 +114,53 @@ func _build_floor_and_roof_slabs() -> void:
 		_add_static_box(Vector3(52.25, fy, -28.65), Vector3(20.3, 0.30, 12.7), "concrete", false)
 
 		# --- Main Spine Structural Slab Segments (leaving open stair cores at X[-30..-21] & X[+21..+30], Z[-77.4..-70.0]) ---
-		# South corridor + south classrooms (full width Z[-70.0..-59.0])
-		_add_static_box(Vector3(-44.0, fy - slab_t * 0.5, -64.5), Vector3(34.4, slab_t, 11.0), slab_mat, true)
-		_add_static_box(Vector3(44.5, fy - slab_t * 0.5, -64.5), Vector3(35.4, slab_t, 11.0), slab_mat, true)
+		# South corridor + south classrooms (full width Z[-70.0..-59.0]) — with bright plaster_cream ceiling undersides!
+		_add_slab_with_ceiling(Vector3(-44.0, fy - slab_t * 0.5, -64.5), Vector3(34.4, slab_t, 11.0), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(44.5, fy - slab_t * 0.5, -64.5), Vector3(35.4, slab_t, 11.0), slab_mat, true)
 		# Central corridor spine (Z[-70.0..-65.8])
-		_add_static_box(Vector3(0.3, fy - slab_t * 0.5, -67.9), Vector3(54.2, slab_t, 4.2), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(0.3, fy - slab_t * 0.5, -67.9), Vector3(54.2, slab_t, 4.2), slab_mat, true)
 
 		# Central South classroom bays: on 2F & 3F make center bays FINE-GRAINED DESTRUCTIBLE FLOOR SLABS!
 		if not is_roof and (f == 1 or f == 2):
 			_destruction.register_floor_slab(BUILDING_ID, Vector3(-16.0, fy - slab_t * 0.5, -62.4), 10.0, 6.4, slab_t, "terrazzo", 0.72)
 			_destruction.register_floor_slab(BUILDING_ID, Vector3(16.0, fy - slab_t * 0.5, -62.4), 10.0, 6.4, slab_t, "terrazzo", 0.72)
 			# Solid center atrium landing X[-11..+11]
-			_add_static_box(Vector3(0.0, fy - slab_t * 0.5, -62.4), Vector3(22.0, slab_t, 6.8), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(0.0, fy - slab_t * 0.5, -62.4), Vector3(22.0, slab_t, 6.8), slab_mat, true)
 			# Solid strip connecting X[-26.8..-21] and X[+21..+26.8]
-			_add_static_box(Vector3(-23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
-			_add_static_box(Vector3(23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(-23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(23.9, fy - slab_t * 0.5, -62.4), Vector3(5.8, slab_t, 6.8), slab_mat, true)
 		else:
-			_add_static_box(Vector3(0.3, fy - slab_t * 0.5, -62.4), Vector3(54.2, slab_t, 6.8), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(0.3, fy - slab_t * 0.5, -62.4), Vector3(54.2, slab_t, 6.8), slab_mat, true)
 
 		# North classroom row (Z[-77.6..-70.0]) split around West & East Stair Cores!
-		_add_static_box(Vector3(-45.7, fy - slab_t * 0.5, -73.8), Vector3(31.4, slab_t, 7.6), slab_mat, true)
-		_add_static_box(Vector3(0.0, fy - slab_t * 0.5, -73.8), Vector3(42.0, slab_t, 7.6), slab_mat, true)
-		_add_static_box(Vector3(46.2, fy - slab_t * 0.5, -73.8), Vector3(32.4, slab_t, 7.6), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(-45.7, fy - slab_t * 0.5, -73.8), Vector3(31.4, slab_t, 7.6), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(0.0, fy - slab_t * 0.5, -73.8), Vector3(42.0, slab_t, 7.6), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(46.2, fy - slab_t * 0.5, -73.8), Vector3(32.4, slab_t, 7.6), slab_mat, true)
 
 		# Central Projecting Hall slab: X[-16.0..+16.6], Z[-59.0..-54.4]
-		_add_static_box(Vector3(0.3, fy - slab_t * 0.5, -56.7), Vector3(32.6, slab_t, 4.6), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(0.3, fy - slab_t * 0.5, -56.7), Vector3(32.6, slab_t, 4.6), slab_mat, true)
 
 		# West Wing (X[-61.4..-47.7], Z[-59.0..-36.0]) — destructible floor span on 2F/3F in mid wing!
 		if not is_roof and (f == 1 or f == 2):
-			_add_static_box(Vector3(-54.55, fy - slab_t * 0.5, -53.5), Vector3(13.7, slab_t, 11.0), slab_mat, true)
-			_add_static_box(Vector3(-58.5, fy - slab_t * 0.5, -42.0), Vector3(5.8, slab_t, 12.0), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(-54.55, fy - slab_t * 0.5, -53.5), Vector3(13.7, slab_t, 11.0), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(-58.5, fy - slab_t * 0.5, -42.0), Vector3(5.8, slab_t, 12.0), slab_mat, true)
 			_destruction.register_floor_slab(BUILDING_ID, Vector3(-51.65, fy - slab_t * 0.5, -42.0), 7.9, 12.0, slab_t, "terrazzo", 0.72)
 		else:
-			_add_static_box(Vector3(-54.55, fy - slab_t * 0.5, -47.5), Vector3(13.7, slab_t, 23.0), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(-54.55, fy - slab_t * 0.5, -47.5), Vector3(13.7, slab_t, 23.0), slab_mat, true)
 
 		# West South Pavilion Head (X[-61.4..-40.8], Z[-36.0..-23.6])
-		_add_static_box(Vector3(-51.1, fy - slab_t * 0.5, -29.8), Vector3(20.6, slab_t, 12.4), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(-51.1, fy - slab_t * 0.5, -29.8), Vector3(20.6, slab_t, 12.4), slab_mat, true)
 
 		# East Wing (X[+49.0..+62.3], Z[-59.0..-34.8]) — destructible floor span on 2F/3F in mid wing!
 		if not is_roof and (f == 1 or f == 2):
-			_add_static_box(Vector3(55.65, fy - slab_t * 0.5, -53.5), Vector3(13.3, slab_t, 11.0), slab_mat, true)
-			_add_static_box(Vector3(59.4, fy - slab_t * 0.5, -41.4), Vector3(5.8, slab_t, 13.2), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(55.65, fy - slab_t * 0.5, -53.5), Vector3(13.3, slab_t, 11.0), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(59.4, fy - slab_t * 0.5, -41.4), Vector3(5.8, slab_t, 13.2), slab_mat, true)
 			_destruction.register_floor_slab(BUILDING_ID, Vector3(52.75, fy - slab_t * 0.5, -41.4), 7.5, 13.2, slab_t, "terrazzo", 0.72)
 		else:
-			_add_static_box(Vector3(55.65, fy - slab_t * 0.5, -46.9), Vector3(13.3, slab_t, 24.2), slab_mat, true)
+			_add_slab_with_ceiling(Vector3(55.65, fy - slab_t * 0.5, -46.9), Vector3(13.3, slab_t, 24.2), slab_mat, true)
 
 		# East South Pavilion Head (X[+42.3..+62.2], Z[-34.8..-22.5])
-		_add_static_box(Vector3(52.25, fy - slab_t * 0.5, -28.65), Vector3(19.9, slab_t, 12.3), slab_mat, true)
+		_add_slab_with_ceiling(Vector3(52.25, fy - slab_t * 0.5, -28.65), Vector3(19.9, slab_t, 12.3), slab_mat, true)
 
 	# --- FLAT Roof Parapet Cornice (Y = 16.45..17.70, H=17.7m exact!) & Raised Central Attic (+1.4m) ---
 	var ph: float = PARAPET_TOP_Y - ROOF_Y # 1.25m
@@ -307,14 +307,7 @@ func _build_destructible_windowed_wall(
 			var rect := Rect2(cx - win_w * 0.5, sill_y, win_w, win_h)
 			openings.append(rect)
 
-			# Crisp off-white window frame & paired center mullion (static visual trim, non-blocking after glass breaks)
-			var win_center := origin + b * Vector3(cx, sill_y + win_h * 0.5, 0.0)
-			_add_window_mullion_frame(win_center, win_w, win_h, thickness + 0.04, yaw_rad)
-
-		# Batch all shatterable glass panes along this wall bay into ONE GPU MultiMesh + ONE Jolt collider!
-		_destruction.register_window_glass_batch(BUILDING_ID, origin, b, width, height, openings, "glass_window", 0.55, 0.52)
-
-	_destruction.register_wall_panel(
+	var panel_id: int = _destruction.register_wall_panel(
 		BUILDING_ID,
 		origin,
 		b,
@@ -329,6 +322,18 @@ func _build_destructible_windowed_wall(
 		true,
 		openings
 	)
+
+	if window_count > 0:
+		var step: float = width / float(window_count)
+		for i in range(window_count):
+			var cx: float = (float(i) + 0.5) * step
+			var rect: Rect2 = openings[i]
+			var win_center := origin + b * Vector3(cx, sill_y + win_h * 0.5, 0.0)
+			# Destructible white mullion frame bound to wall panel so craters NEVER leave floating window frames!
+			_add_destructible_window_mullion_frame(win_center, win_w, win_h, thickness + 0.04, yaw_rad, panel_id, rect)
+
+		# Batch all shatterable glass panes along this wall bay into ONE GPU MultiMesh + ONE Jolt collider!
+		_destruction.register_window_glass_batch(BUILDING_ID, origin, b, width, height, openings, "glass_window", 0.55, 0.52)
 
 
 func _build_static_windowed_wall(
@@ -366,6 +371,54 @@ func _add_window_mullion_frame(center: Vector3, w: float, h: float, d: float, ya
 	_add_decor_box_rotated(center + b * Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), yaw_rad, "mullion_white")
 	# Horizontal transom bar at upper third
 	_add_decor_box_rotated(center + b * Vector3(0.0, h * 0.22, 0.0), Vector3(w, bar * 0.75, d * 0.85), yaw_rad, "mullion_white")
+
+
+## Registers a destructible window mullion frame (hp=38) with open-aperture perimeter colliders
+## bound to its parent brick wall panel so explosions/collapses blow frames away cleanly!
+func _add_destructible_window_mullion_frame(
+	center: Vector3,
+	w: float,
+	h: float,
+	d: float,
+	yaw_rad: float,
+	support_panel_id: int,
+	support_rect: Rect2
+) -> void:
+	var frame_root := Node3D.new()
+	frame_root.position = center
+	frame_root.rotation.y = yaw_rad
+	_decor_root.add_child(frame_root)
+
+	var bar: float = 0.09
+	_add_child_box(frame_root, Vector3(0.0, h * 0.5, 0.0), Vector3(w + 0.16, bar * 1.4, d + 0.04), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.20, bar * 1.6, d + 0.08), "concrete")
+	_add_child_box(frame_root, Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.75, h, d * 0.85), "mullion_white")
+	_add_child_box(frame_root, Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, h * 0.22, 0.0), Vector3(w, bar * 0.75, d * 0.85), "mullion_white")
+
+	# Perimeter-only collider on LAYER_DESTRUCTIBLE (leaves center aperture clear for glass & gunfire!)
+	var body := StaticBody3D.new()
+	body.collision_mask = 0
+	body.position = center
+	body.rotation.y = yaw_rad
+	_add_collider_box(body, Vector3(0.0, h * 0.5, 0.0), Vector3(w + 0.14, 0.12, d))
+	_add_collider_box(body, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.14, 0.14, d))
+	_add_collider_box(body, Vector3(-w * 0.5, 0.0, 0.0), Vector3(0.11, h, d))
+	_add_collider_box(body, Vector3(w * 0.5, 0.0, 0.0), Vector3(0.11, h, d))
+	_static_root.add_child(body)
+
+	_destruction.register_destructible_prop(
+		BUILDING_ID,
+		body,
+		frame_root,
+		38.0,
+		"mullion_white",
+		Vector3(w * 0.5, h * 0.45, d),
+		32.0,
+		support_panel_id,
+		support_rect
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -493,66 +546,109 @@ func _build_visual_and_physics_stair_flight(p_start: Vector3, p_end: Vector3, wi
 # Authentic Classrooms, Fine Destructible Interior Partitions & Photoscanned Furniture
 # ---------------------------------------------------------------------------
 func _build_interiors_and_classrooms() -> void:
+	var partition_panels: Dictionary = {} # "f_px" -> panel_id
+
 	# Fine-grained destructible interior corridor/classroom walls on 1F-3F!
 	for f in range(3):
 		var fy: float = BASE_Y + float(f) * FLOOR_H
 		var wall_h: float = FLOOR_H - 0.28
 		var wall_cy: float = fy + wall_h * 0.5
 
-		# Corridor South partition walls with classroom doorway openings (Z = -66.0)
-		var partition_xs: Array[float] = [-40.0, -14.0, 14.0, 40.0]
-		for px in partition_xs:
-			var door_op: Array = [Rect2(4.2, 0.0, 1.8, 2.5)]
-			_destruction.register_wall_box(BUILDING_ID, Vector3(px, wall_cy, -66.0), Vector3(10.5, wall_h, 0.24), "plaster_cream", 0.0, 0.60, 0.48, true, true, door_op)
+		# Corridor South partition walls (Z = -66.0, width 10.5m, thickness 0.24m -> South face Z = -65.88)
+		# Shift doorways to the side edge of each bay so classroom chalkboards mount flush on solid plaster walls!
+		var partition_specs: Array[Dictionary] = [
+			{"px": -40.0, "door_u": 0.8}, # Door X[-44.45..-42.65]; solid wall X[-42.65..-34.75] for 2101 chalkboard!
+			{"px": -14.0, "door_u": 1.4}, # Door X[-17.85..-16.05]; solid wall X[-16.05..-8.75] for 2102/2202!
+			{"px": 14.0,  "door_u": 7.3}, # Door X[+16.05..+17.85]; solid wall X[+8.75..+16.05] for 2103/2203!
+			{"px": 40.0,  "door_u": 7.9}, # Door X[+42.65..+44.45]; solid wall X[+34.75..+42.65] for 2104!
+		]
+		for ps in partition_specs:
+			var px: float = float(ps["px"])
+			var door_u: float = float(ps["door_u"])
+			var door_op: Array = [Rect2(door_u, 0.0, 1.8, 2.5)]
+			var pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(px, wall_cy, -66.0), Vector3(10.5, wall_h, 0.24), "plaster_cream", 0.0, 0.60, 0.48, true, true, door_op)
+			partition_panels["%d_%d" % [f, int(px)]] = pid
 
-		# Cross-partitions separating classrooms (X = -35, -18, +18, +35, Z[-65.8..-59.4])
-		for cx in [-35.0, -18.0, 18.0, 35.0]:
+		# Cross-partitions separating classrooms (aligned cleanly with wall ends, zero doorway overlap!)
+		for cx in [-34.8, -19.2, 19.2, 34.8]:
 			_destruction.register_wall_box(BUILDING_ID, Vector3(cx, wall_cy, -62.6), Vector3(6.2, wall_h, 0.22), "plaster_sage", PI * 0.5, 0.60, 0.48, true, true)
 
-		# Wing interior classroom divider walls
-		_destruction.register_wall_box(BUILDING_ID, Vector3(-54.5, wall_cy, -36.0), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.60, 0.48, true, true, [Rect2(3.2, 0.0, 2.0, 2.5)])
-		_destruction.register_wall_box(BUILDING_ID, Vector3(55.5, wall_cy, -34.8), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.60, 0.48, true, true, [Rect2(3.2, 0.0, 2.0, 2.5)])
+		# Wing interior classroom divider walls (door shifted to edge clear of 2111/2112 chalkboards!)
+		var wp_w: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-54.5, wall_cy, -36.0), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.60, 0.48, true, true, [Rect2(0.8, 0.0, 2.0, 2.5)])
+		var wp_e: int = _destruction.register_wall_box(BUILDING_ID, Vector3(55.5, wall_cy, -34.8), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.60, 0.48, true, true, [Rect2(5.7, 0.0, 2.0, 2.5)])
+		partition_panels["%d_wing_w" % f] = wp_w
+		partition_panels["%d_wing_e" % f] = wp_e
 
-		# Glowing warm-white fluorescent corridor ceiling light strips (pure emissive, zero light spam!)
+		# Glowing warm-white fluorescent corridor & classroom ceiling light strips (pure emissive, zero light spam!)
 		for lx in [-45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0]:
-			_add_emissive_light_strip(Vector3(lx, fy + wall_h - 0.06, -68.0), Vector3(3.2, 0.08, 0.24))
+			_add_emissive_light_strip(Vector3(lx, fy + wall_h - 0.07, -68.0), Vector3(3.2, 0.06, 0.24))
+		for clx in [-39.5, -12.0, 12.0, 39.5]:
+			_add_emissive_light_strip(Vector3(clx, fy + wall_h - 0.07, -62.4), Vector3(3.6, 0.06, 0.26))
 
 	# Furnish iconic classrooms on 1F & 2F with real Poly Haven SchoolDesk_01, SchoolChair_01, standing_chalkboard_01!
 	var classroom_spots: Array[Dictionary] = [
-		{"pos": Vector3(-40.0, BASE_Y, -62.8), "room": "2101", "eq": "iℏ ∂ψ/∂t = Ĥψ\nE = mc²"},
-		{"pos": Vector3(-12.0, BASE_Y, -62.8), "room": "2102", "eq": "∇ × E = -∂B/∂t\n∇ · B = 0"},
-		{"pos": Vector3(12.0, BASE_Y, -62.8), "room": "2103", "eq": "∫_{-∞}^{∞} e^{-x²} dx = √π"},
-		{"pos": Vector3(40.0, BASE_Y, -62.8), "room": "2104", "eq": "F = dp/dt · USTC 物理"},
-		{"pos": Vector3(-51.0, BASE_Y, -29.8), "room": "2111", "eq": "大学物理实验中心"},
-		{"pos": Vector3(52.0, BASE_Y, -28.6), "room": "2112", "eq": "量子力学导论"},
-		{"pos": Vector3(-12.0, BASE_Y + FLOOR_H, -62.8), "room": "2202", "eq": "S = k_B ln Ω"},
-		{"pos": Vector3(12.0, BASE_Y + FLOOR_H, -62.8), "room": "2203", "eq": "det(A - λI) = 0"},
+		{"pos": Vector3(-39.5, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 3.55, "panel_key": "0_-40", "room": "2101", "eq": "iℏ ∂ψ/∂t = Ĥψ\nE = mc²"},
+		{"pos": Vector3(-12.0, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "0_-14", "room": "2102", "eq": "∇ × E = -∂B/∂t\n∇ · B = 0"},
+		{"pos": Vector3(12.0, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "0_14",  "room": "2103", "eq": "∫_{-∞}^{∞} e^{-x²} dx = √π"},
+		{"pos": Vector3(39.5, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 2.55, "panel_key": "0_40",  "room": "2104", "eq": "F = dp/dt · USTC 物理"},
+		{"pos": Vector3(-52.5, BASE_Y, -31.8), "cb_z": -35.84, "cb_u0": 4.05, "panel_key": "0_wing_w", "room": "2111", "eq": "大学物理实验中心"},
+		{"pos": Vector3(53.5, BASE_Y, -30.6),  "cb_z": -34.64, "cb_u0": 0.05, "panel_key": "0_wing_e", "room": "2112", "eq": "量子力学导论"},
+		{"pos": Vector3(-12.0, BASE_Y + FLOOR_H, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "1_-14", "room": "2202", "eq": "S = k_B ln Ω"},
+		{"pos": Vector3(12.0, BASE_Y + FLOOR_H, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "1_14",  "room": "2203", "eq": "det(A - λI) = 0"},
 	]
 	for cr in classroom_spots:
-		_furnish_classroom(cr["pos"] as Vector3, str(cr["room"]), str(cr["eq"]))
+		var pkey: String = str(cr["panel_key"])
+		var spid: int = int(partition_panels.get(pkey, -1))
+		_furnish_classroom(cr["pos"] as Vector3, float(cr["cb_z"]), float(cr["cb_u0"]), spid, str(cr["room"]), str(cr["eq"]))
 
 
-func _furnish_classroom(center: Vector3, room_code: String, equation_text: String) -> void:
-	# Authentic 4-panel wall-mounted matte dark-green chalkboard with equations!
-	var cb := _add_decor_box_rotated(Vector3(center.x, center.y + 1.65, center.z - 2.65), Vector3(4.6, 1.35, 0.08), 0.0, "chalkboard_green")
-	var _unused_cb := cb
+func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_panel_id: int, room_code: String, equation_text: String) -> void:
+	# Authentic 4-panel wall-mounted matte dark-green chalkboard mounted FLUSH on solid partition wall (Z = -65.84)!
+	var cb_pos := Vector3(center.x, center.y + 1.68, cb_z)
+	var cb_root := Node3D.new()
+	cb_root.position = cb_pos
+	_decor_root.add_child(cb_root)
+
+	_add_child_box(cb_root, Vector3.ZERO, Vector3(4.4, 1.35, 0.08), "chalkboard_green")
+	# Subtle timber frame & bottom chalk tray
+	_add_child_box(cb_root, Vector3(0.0, -0.70, 0.06), Vector3(4.50, 0.07, 0.14), "wood")
+	_add_child_box(cb_root, Vector3(0.0, 0.70, 0.01), Vector3(4.50, 0.06, 0.09), "wood")
+
 	var eq_lbl := Label3D.new()
 	eq_lbl.font = _al.call("get_cjk_font")
 	eq_lbl.text = equation_text
 	eq_lbl.modulate = Color(0.92, 0.96, 0.92, 0.95)
 	eq_lbl.font_size = 42
-	eq_lbl.pixel_size = 0.0045
-	eq_lbl.position = Vector3(center.x, center.y + 1.72, center.z - 2.58)
-	_decor_root.add_child(eq_lbl)
+	eq_lbl.pixel_size = 0.0044
+	eq_lbl.position = Vector3(0.0, 0.05, 0.055)
+	cb_root.add_child(eq_lbl)
+
+	# Register chalkboard as destructible prop so blasting its partition wall shatters it cleanly (zero floating boards!)
+	var cb_body := StaticBody3D.new()
+	cb_body.collision_mask = 0
+	cb_body.position = cb_pos
+	_add_collider_box(cb_body, Vector3.ZERO, Vector3(4.4, 1.35, 0.12))
+	_static_root.add_child(cb_body)
+	_destruction.register_destructible_prop(
+		BUILDING_ID,
+		cb_body,
+		cb_root,
+		35.0,
+		"wood",
+		Vector3(1.1, 0.7, 0.18),
+		28.0,
+		support_panel_id,
+		Rect2(cb_u0, 1.0, 4.4, 1.4)
+	)
 
 	# Timber lecturer podium
-	_add_static_box(Vector3(center.x - 1.5, center.y + 0.52, center.z - 1.9), Vector3(1.1, 1.04, 0.7), "wood", true)
+	_add_static_box(Vector3(center.x - 1.5, center.y + 0.52, cb_z + 0.95), Vector3(1.1, 1.04, 0.7), "wood", true)
 
-	# Standing Poly Haven chalkboard in select rooms
+	# Standing Poly Haven chalkboard in select rooms (placed neatly inside classroom clear of doorway & cross-wall)
 	if room_code == "2101" or room_code == "2111":
 		var stand_cb: Node3D = _al.call("instantiate_scene", "chalkboard")
 		if stand_cb != null:
-			stand_cb.position = Vector3(center.x + 2.4, center.y, center.z - 1.8)
+			stand_cb.position = Vector3(center.x + 2.35, center.y, cb_z + 1.15)
 			stand_cb.rotation.y = -0.35
 			_decor_root.add_child(stand_cb)
 
@@ -572,15 +668,42 @@ func _furnish_classroom(center: Vector3, room_code: String, equation_text: Strin
 				chair.rotation.y = PI
 				_decor_root.add_child(chair)
 
-	# Hanging Chinese room number plaque outside in the corridor
+	# Hanging Chinese room number plaque mounted cleanly on the corridor face of the partition wall
 	var plaque: Node3D = _al.call("create_sign_node", room_code, "", Vector2(0.78, 0.30), Color(0.12, 0.34, 0.62), Color.WHITE, Color(0.85, 0.85, 0.85), true)
-	plaque.position = Vector3(center.x, center.y + 2.85, center.z - 3.35)
+	plaque.position = Vector3(center.x, center.y + 2.85, cb_z - 0.32)
+	plaque.rotation.y = PI
 	_decor_root.add_child(plaque)
 
 
 # ---------------------------------------------------------------------------
 # Geometry Helpers
 # ---------------------------------------------------------------------------
+func _add_slab_with_ceiling(center: Vector3, size: Vector3, slab_mat: String, with_collider: bool) -> void:
+	_add_static_box(center, size, slab_mat, with_collider)
+	# Thin cream painted plaster ceiling underside so classroom/corridor ceilings never show dark speckled terrazzo!
+	var ceil_size := Vector3(maxf(0.2, size.x - 0.08), 0.035, maxf(0.2, size.z - 0.08))
+	var ceil_center := Vector3(center.x, center.y - size.y * 0.5 - 0.018, center.z)
+	_add_decor_box_rotated(ceil_center, ceil_size, 0.0, "plaster_cream")
+
+
+func _add_child_box(parent: Node3D, local_pos: Vector3, size: Vector3, mat_key: String) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = local_pos
+	parent.add_child(mi)
+	return mi
+
+
+func _add_collider_box(body: StaticBody3D, local_pos: Vector3, size: Vector3) -> void:
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	cs.position = local_pos
+	body.add_child(cs)
 func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
 	return _add_static_box_rotated(center, size, 0.0, mat_key, with_collider)
 

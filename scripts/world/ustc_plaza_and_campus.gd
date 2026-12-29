@@ -280,33 +280,157 @@ func _build_reflecting_basin_and_planters() -> void:
 
 
 func _build_maroon_planter(pos: Vector3, size: Vector3) -> void:
-	# Dark speckled granite base + destructible maroon coping trim along long edges!
+	# Dark speckled granite base + maroon granite coping trim
 	_add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true)
 	_add_static_box(Vector3(pos.x, size.y + 0.07, pos.z), Vector3(size.x + 0.18, 0.14, size.z + 0.18), "granite_maroon", true)
 
-	# Bright green boxwood outer hedge band
-	var box_mat := StandardMaterial3D.new()
-	box_mat.albedo_color = Color(0.24, 0.50, 0.20, 1.0)
-	box_mat.roughness = 0.88
-	var box_mi := MeshInstance3D.new()
-	var bxm := BoxMesh.new()
-	bxm.size = Vector3(size.x - 0.5, 0.42, size.z - 0.5)
-	box_mi.mesh = bxm
-	box_mi.material_override = box_mat
-	box_mi.position = Vector3(pos.x, size.y + 0.28, pos.z)
-	_decor_root.add_child(box_mi)
+	# Textured AmbientCG grass/hedge base bed recessed cleanly inside the maroon granite coping (zero untextured flat blocks!)
+	var turf_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
+	turf_mat.albedo_color = Color(0.24, 0.42, 0.20, 1.0)
+	turf_mat.roughness = 0.94
+	turf_mat.normal_scale = 1.25
+	var turf_mi := MeshInstance3D.new()
+	var turf_bm := BoxMesh.new()
+	turf_bm.size = Vector3(size.x - 0.34, 0.22, size.z - 0.34)
+	turf_mi.mesh = turf_bm
+	turf_mi.material_override = turf_mat
+	turf_mi.position = Vector3(pos.x, size.y + 0.15, pos.z)
+	_decor_root.add_child(turf_mi)
 
-	# Deep magenta-maroon 红花继木 (Loropetalum) inner ornamental floral band!
-	var mag_mat := StandardMaterial3D.new()
-	mag_mat.albedo_color = Color(0.48, 0.13, 0.27, 1.0)
-	mag_mat.roughness = 0.84
-	var mag_mi := MeshInstance3D.new()
-	var mgm := BoxMesh.new()
-	mgm.size = Vector3(size.x - 1.6, 0.52, size.z - 1.6)
-	mag_mi.mesh = mgm
-	mag_mi.material_override = mag_mat
-	mag_mi.position = Vector3(pos.x, size.y + 0.36, pos.z)
-	_decor_root.add_child(mag_mi)
+	# Low textured burgundy mulch/foliage core under the central 红花继木 shrubs
+	var core_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
+	core_mat.albedo_color = Color(0.42, 0.15, 0.24, 1.0)
+	core_mat.roughness = 0.92
+	core_mat.normal_scale = 1.25
+	var core_mi := MeshInstance3D.new()
+	var core_bm := BoxMesh.new()
+	core_bm.size = Vector3(maxf(0.8, size.x - 1.9), 0.28, maxf(0.8, size.z - 1.9))
+	core_mi.mesh = core_bm
+	core_mi.material_override = core_mat
+	core_mi.position = Vector3(pos.x, size.y + 0.22, pos.z)
+	_decor_root.add_child(core_mi)
+
+	# GPU-instanced clusters of real Poly Haven shrub_01 meshes: dark-green boxwood rim + deep burgundy 红花继木 center!
+	_populate_planter_shrub_clusters(pos, size)
+
+
+func _populate_planter_shrub_clusters(pos: Vector3, size: Vector3) -> void:
+	var template: Node3D = _al.call("instantiate_scene", "shrub")
+	if template == null:
+		return
+	var src_mi: MeshInstance3D = _find_first_mesh_instance(template)
+	if src_mi == null or src_mi.mesh == null:
+		template.free()
+		return
+
+	var shrub_mesh: Mesh = src_mi.mesh
+	var aabb: AABB = shrub_mesh.get_aabb()
+	var local_center_offset := Vector3(
+		-(aabb.position.x + aabb.size.x * 0.5),
+		-aabb.position.y,
+		-(aabb.position.z + aabb.size.z * 0.5)
+	)
+	var base_mat: Material = src_mi.get_active_material(0)
+	if base_mat == null and shrub_mesh.get_surface_count() > 0:
+		base_mat = shrub_mesh.surface_get_material(0)
+
+	var green_mat: StandardMaterial3D = _make_tinted_shrub_material(base_mat, Color(0.58, 0.78, 0.48, 1.0))
+	var burgundy_mat: StandardMaterial3D = _make_tinted_shrub_material(base_mat, Color(0.72, 0.22, 0.34, 1.0))
+	template.free()
+
+	var green_xforms: Array[Transform3D] = []
+	var burgundy_xforms: Array[Transform3D] = []
+	var base_y: float = pos.y + size.y + 0.14
+	var half_x: float = size.x * 0.5 - 0.65
+	var half_z: float = size.z * 0.5 - 0.65
+
+	# Perimeter dark-green boxwood hedge clusters along North/South edges (aligned along X)
+	var nx: int = maxi(1, int(round((size.x - 1.0) / 2.8)))
+	for ix in range(nx):
+		var frac: float = (float(ix) + 0.5) / float(nx)
+		var wx: float = pos.x - (size.x * 0.5 - 0.5) + frac * (size.x - 1.0)
+		var sx: float = clampf(((size.x - 0.8) / float(nx)) / maxf(aabb.size.x, 0.5), 0.75, 1.45)
+		green_xforms.append(_make_shrub_xform(Vector3(wx, base_y, pos.z - half_z), 0.04 * float((ix % 2) * 2 - 1), Vector3(sx, 1.55, 3.9), local_center_offset))
+		green_xforms.append(_make_shrub_xform(Vector3(wx, base_y, pos.z + half_z), -0.04 * float((ix % 2) * 2 - 1), Vector3(sx, 1.55, 3.9), local_center_offset))
+
+	# Perimeter dark-green boxwood hedge clusters along West/East edges (rotated 90 deg along Z)
+	var nz: int = maxi(1, int(round((size.z - 1.4) / 2.9)))
+	for iz in range(nz):
+		var frac: float = (float(iz) + 0.5) / float(nz)
+		var wz: float = pos.z - (size.z * 0.5 - 0.7) + frac * (size.z - 1.4)
+		var sz: float = clampf(((size.z - 1.2) / float(nz)) / maxf(aabb.size.x, 0.5), 0.75, 1.45)
+		green_xforms.append(_make_shrub_xform(Vector3(pos.x - half_x, base_y, wz), PI * 0.5 + 0.03 * float((iz % 2) * 2 - 1), Vector3(sz, 1.55, 3.9), local_center_offset))
+		green_xforms.append(_make_shrub_xform(Vector3(pos.x + half_x, base_y, wz), PI * 0.5 - 0.03 * float((iz % 2) * 2 - 1), Vector3(sz, 1.55, 3.9), local_center_offset))
+
+	# Lush inner deep-burgundy 红花继木 (Loropetalum) ornamental clusters!
+	var inner_w: float = maxf(1.2, size.x - 2.6)
+	var inner_d: float = maxf(1.2, size.z - 2.6)
+	var b_y: float = base_y + 0.12
+	if inner_d >= inner_w:
+		# North-South elongated planter -> single axial burgundy ridge along Z
+		var bn: int = maxi(2, int(round(inner_d / 2.8)))
+		for k in range(bn):
+			var frac: float = (float(k) + 0.5) / float(bn)
+			var wz: float = pos.z - inner_d * 0.5 + frac * inner_d
+			var yaw: float = PI * 0.5 + (0.08 if (k % 2 == 0) else -0.08)
+			burgundy_xforms.append(_make_shrub_xform(Vector3(pos.x, b_y, wz), yaw, Vector3(1.22, 1.95, 5.4), local_center_offset))
+	else:
+		# East-West wide planter -> twin lush burgundy rows along X
+		var bn: int = maxi(2, int(round(inner_w / 2.9)))
+		for r in [-0.95, 0.95]:
+			for k in range(bn):
+				var frac: float = (float(k) + 0.5) / float(bn)
+				var wx: float = pos.x - inner_w * 0.5 + frac * inner_w
+				var yaw: float = 0.08 if ((k + int(r > 0.0)) % 2 == 0) else -0.08
+				burgundy_xforms.append(_make_shrub_xform(Vector3(wx, b_y, pos.z + r), yaw, Vector3(1.18, 1.95, 5.2), local_center_offset))
+
+	_add_shrub_multimesh(shrub_mesh, green_mat, green_xforms)
+	_add_shrub_multimesh(shrub_mesh, burgundy_mat, burgundy_xforms)
+
+
+func _make_shrub_xform(world_pos: Vector3, yaw: float, scale_vec: Vector3, center_offset: Vector3) -> Transform3D:
+	var rot_scale := Basis(Vector3.UP, yaw).scaled(scale_vec)
+	return Transform3D(rot_scale, world_pos + rot_scale * center_offset)
+
+
+func _make_tinted_shrub_material(base_mat: Material, tint: Color) -> StandardMaterial3D:
+	var mat: StandardMaterial3D
+	if base_mat is StandardMaterial3D:
+		mat = (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+	else:
+		mat = (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
+	mat.albedo_color = tint
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.86
+	return mat
+
+
+func _add_shrub_multimesh(mesh: Mesh, mat: Material, xforms: Array[Transform3D]) -> void:
+	if xforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	# Planter base & textured hedge bed cast grounded shadows; skip expensive CSM rasterization on 156k-tri leaf cards
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 145.0
+	_decor_root.add_child(mmi)
+
+
+func _find_first_mesh_instance(node: Node) -> MeshInstance3D:
+	if node is MeshInstance3D:
+		return node as MeshInstance3D
+	for ch in node.get_children():
+		var found := _find_first_mesh_instance(ch)
+		if found != null:
+			return found
+	return null
 
 
 # ---------------------------------------------------------------------------
@@ -430,10 +554,11 @@ func _build_ustc_1958_cafe() -> void:
 	_add_static_box(Vector3(cx, floor_y + h + 0.16, cz), Vector3(w + 1.2, 0.32, d + 1.2), "wood", true)
 	_destruction.register_wall_box(CAFE_ID, Vector3(cx, floor_y + h + 0.65, 8.65), Vector3(w, 0.72, 0.24), "wood", 0.0, 0.60, 0.36)
 
-	# Lush green ivy strips draping along the USTC 1958 Café eaves!
-	var ivy_mat := StandardMaterial3D.new()
-	ivy_mat.albedo_color = Color(0.18, 0.44, 0.17, 1.0)
+	# Lush textured green ivy strips draping along the USTC 1958 Café eaves!
+	var ivy_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
+	ivy_mat.albedo_color = Color(0.24, 0.48, 0.20, 1.0)
 	ivy_mat.roughness = 0.88
+	ivy_mat.normal_scale = 1.25
 	for ix in [-52.0, -47.0, -41.5, -36.5]:
 		var ivy := MeshInstance3D.new()
 		var im := BoxMesh.new()

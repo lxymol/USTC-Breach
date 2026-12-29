@@ -143,6 +143,8 @@ class TacticalReticleLayer extends Control:
 			draw_string(cjk_font, c + Vector2(-72.0, bh + 18.0), range_txt, HORIZONTAL_ALIGNMENT_CENTER, 144.0, 12, primary)
 
 	func _draw_grapple_diamond(c: Vector2) -> void:
+		if is_skill_mode:
+			return
 		if not grapple_locked and not grapple_pulling:
 			return
 		var col := Color(0.20, 0.94, 1.0, 0.95) if grapple_pulling else Color(0.28, 0.86, 1.0, 0.88)
@@ -1099,12 +1101,25 @@ func _build_combat_hud() -> void:
 	_minimap.name = "CampusMinimap"
 	map_box.add_child(_minimap)
 
+	var map_caption_pill := PanelContainer.new()
+	map_caption_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	map_caption_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var cap_sb := _make_glass_style(Color(0.03, 0.06, 0.10, 0.82), Color(0.24, 0.62, 0.84, 0.48), 6, 1)
+	cap_sb.content_margin_left = 10.0
+	cap_sb.content_margin_right = 10.0
+	cap_sb.content_margin_top = 2.0
+	cap_sb.content_margin_bottom = 3.0
+	map_caption_pill.add_theme_stylebox_override("panel", cap_sb)
+	map_box.add_child(map_caption_pill)
+
 	var map_caption := Label.new()
 	map_caption.text = "中科大东区 · 战术雷达"
 	map_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	map_caption.add_theme_font_size_override("font_size", 11)
-	map_caption.add_theme_color_override("font_color", COLOR_TEXT_DIM)
-	map_box.add_child(map_caption)
+	map_caption.add_theme_color_override("font_color", Color(0.88, 0.95, 1.0, 0.96))
+	map_caption.add_theme_color_override("font_outline_color", Color(0.01, 0.02, 0.04, 0.90))
+	map_caption.add_theme_constant_override("outline_size", 2)
+	map_caption_pill.add_child(map_caption)
 
 	# --- TOP-CENTER: Debris Crush Alert Banner & Active Skill-State Banner ---
 	var top_center := VBoxContainer.new()

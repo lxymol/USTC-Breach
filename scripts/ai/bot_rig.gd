@@ -16,7 +16,7 @@ const SOLDIER_SCALE: float = 0.96
 const OVERHEAD_VISIBLE_DIST: float = 35.0
 const OVERHEAD_DAMAGED_DIST: float = 65.0
 
-var variant: String = "tps_hero"
+var variant: String = "soldier"
 var team: String = "red"
 var callsign: String = "AI"
 
@@ -31,11 +31,20 @@ var _muzzle_flash_timer: float = 0.0
 
 var _head_bone_idx: int = -1
 var _hand_bone_idx: int = -1
+var _spine_bone_idx: int = -1
+var _r_arm_idx: int = -1
+var _r_forearm_idx: int = -1
+var _r_hand_idx: int = -1
+var _l_arm_idx: int = -1
+var _l_forearm_idx: int = -1
+var _l_hand_idx: int = -1
 var _head_offset_y: float = 0.0
+var _spine_rest_local: Vector3 = Vector3(0.0, 1.26, 0.0)
 var _current_anim: String = ""
 var _flinch_timer: float = 0.0
 var _landing_timer: float = 0.0
 var _hit_flash_timer: float = 0.0
+var _aim_weight: float = 1.0
 
 var _is_dead: bool = false
 var _death_progress: float = 0.0
@@ -62,7 +71,7 @@ var _bar_width: float = 0.78
 
 
 func setup(p_variant: String, p_team: String, p_callsign: String) -> void:
-	variant = p_variant if p_variant in ["tps_hero", "soldier"] else "tps_hero"
+	variant = p_variant if p_variant in ["soldier", "tps_hero"] else "soldier"
 	team = p_team
 	callsign = p_callsign
 	if is_inside_tree():
@@ -85,6 +94,13 @@ func _build_rig() -> void:
 	_anim_player = null
 	_head_bone_idx = -1
 	_hand_bone_idx = -1
+	_spine_bone_idx = -1
+	_r_arm_idx = -1
+	_r_forearm_idx = -1
+	_r_hand_idx = -1
+	_l_arm_idx = -1
+	_l_forearm_idx = -1
+	_l_hand_idx = -1
 	_current_anim = ""
 	_is_dead = false
 	_death_progress = 0.0
@@ -93,9 +109,12 @@ func _build_rig() -> void:
 	_rig_pivot.name = "RigPivot"
 	add_child(_rig_pivot)
 
-	# Instantiate verified rigged skeletal GLB from AssetLibrary
+	# Instantiate verified rigged skeletal GLB from AssetLibrary (default: tactical Soldier.glb)
 	var inst: Node3D = _instantiate_asset_scene(variant)
-	if inst == null and variant != "tps_hero":
+	if inst == null and variant != "soldier":
+		variant = "soldier"
+		inst = _instantiate_asset_scene("soldier")
+	if inst == null:
 		variant = "tps_hero"
 		inst = _instantiate_asset_scene("tps_hero")
 
@@ -164,28 +183,43 @@ func _ensure_looping_clips() -> void:
 func _cache_bones() -> void:
 	if _skeleton == null:
 		return
-	var head_candidates: Array[String] = ["headcore", "mixamorig_Head", "head.001", "Head", "head"]
+	var head_candidates: Array[String] = ["mixamorig_Head", "headcore", "head.001", "Head", "head"]
 	for bn in head_candidates:
 		var idx := _skeleton.find_bone(bn)
 		if idx >= 0:
 			_head_bone_idx = idx
 			break
-	var hand_candidates: Array[String] = ["hand.R", "mixamorig_RightHand", "RightHand", "hand_r"]
+	var hand_candidates: Array[String] = ["mixamorig_RightHand", "hand.R", "RightHand", "hand_r"]
 	for bn in hand_candidates:
 		var idx := _skeleton.find_bone(bn)
 		if idx >= 0:
 			_hand_bone_idx = idx
 			break
+	var spine_candidates: Array[String] = ["mixamorig_Spine2", "chest", "spine2"]
+	for bn in spine_candidates:
+		var idx := _skeleton.find_bone(bn)
+		if idx >= 0:
+			_spine_bone_idx = idx
+			break
+	_r_arm_idx = _skeleton.find_bone("mixamorig_RightArm")
+	_r_forearm_idx = _skeleton.find_bone("mixamorig_RightForeArm")
+	_r_hand_idx = _skeleton.find_bone("mixamorig_RightHand")
+	_l_arm_idx = _skeleton.find_bone("mixamorig_LeftArm")
+	_l_forearm_idx = _skeleton.find_bone("mixamorig_LeftForeArm")
+	_l_hand_idx = _skeleton.find_bone("mixamorig_LeftHand")
 
 
 func _apply_team_materials(p_team: String) -> void:
 	if _model_root == null:
 		return
 	var is_blue := (p_team == "blue")
-	# USTC Blue (#004C97) + cyan visor for allies; Crimson (#cc2626) + amber visor for red/ffa enemies
-	var trim_color: Color = Color(0.0, 0.298, 0.592, 1.0) if is_blue else Color(0.80, 0.149, 0.149, 1.0)
-	var textured_tint: Color = Color(0.62, 0.78, 1.0, 1.0) if is_blue else Color(1.0, 0.58, 0.56, 1.0)
-	var visor_color: Color = Color(0.06, 0.88, 1.0, 1.0) if is_blue else Color(1.0, 0.62, 0.10, 1.0)
+	# Realistic tactical PBR team palettes (preserving weathered diffuse + normal detail maps):
+	# - "blue" allies: USTC Navy Blue / tactical steel tint + crisp cyan visor
+	# - "red"/"ffa" enemies: dark tactical Crimson/Charcoal combat gear (NO neon flat red!) + amber visor
+	var trim_color: Color = Color(0.0, 0.298, 0.592, 1.0) if is_blue else Color(0.46, 0.12, 0.12, 1.0)
+	var textured_tint: Color = Color(0.36, 0.56, 0.92, 1.0) if is_blue else Color(0.54, 0.24, 0.23, 1.0)
+	var visor_albedo: Color = Color(0.08, 0.62, 0.88, 1.0) if is_blue else Color(0.84, 0.34, 0.10, 1.0)
+	var visor_emissive: Color = Color(0.08, 0.78, 0.98, 1.0) if is_blue else Color(0.95, 0.44, 0.10, 1.0)
 
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(_model_root, meshes)
@@ -211,22 +245,26 @@ func _apply_team_materials(p_team: String) -> void:
 			)
 
 			if is_visor:
-				mat.albedo_color = visor_color
+				# Clear diffuse texture on visor so dark cracked-glass UV patch doesn't dull team visor glow
+				mat.albedo_texture = null
+				mat.albedo_color = visor_albedo
 				mat.emission_enabled = true
-				mat.emission = visor_color
-				mat.emission_energy_multiplier = 2.6
-				mat.roughness = 0.16
-				mat.metallic = 0.25
+				mat.emission = visor_emissive
+				mat.emission_energy_multiplier = 1.48
+				mat.roughness = 0.14
+				mat.metallic = 0.38
 			else:
-				# Preserve existing photographic diffuse/normal/roughness maps cleanly
+				# Preserve existing photographic diffuse & normal maps cleanly!
+				mat.emission_enabled = false
 				if mat.albedo_texture != null:
 					mat.albedo_color = textured_tint
+					mat.roughness = 0.54
+					mat.metallic = 0.30
 				else:
-					# Clean tactical armored PBR finish tinted with team accent
-					var armored_col := trim_color.lerp(Color(0.20, 0.22, 0.26, 1.0), 0.22)
+					var armored_col := trim_color.lerp(Color(0.18, 0.20, 0.24, 1.0), 0.28)
 					mat.albedo_color = armored_col
 					mat.metallic = maxf(mat.metallic, 0.36)
-					mat.roughness = clampf(mat.roughness, 0.34, 0.52)
+					mat.roughness = clampf(mat.roughness, 0.38, 0.56)
 				_team_armor_mats.append(mat)
 				_team_armor_base_colors.append(mat.albedo_color)
 
@@ -236,8 +274,8 @@ func _apply_team_materials(p_team: String) -> void:
 func _build_weapon_mount() -> void:
 	_weapon_mount = Node3D.new()
 	_weapon_mount.name = "WeaponMount"
-	# Default tactical combat shoulder/hand mount facing -Z
-	_weapon_mount.position = Vector3(0.24, 1.24, -0.34)
+	# Tactical shoulder-fired rifle anchor facing -Z (buttstock seated at right shoulder)
+	_weapon_mount.position = Vector3(0.18, 1.24, -0.34)
 	_rig_pivot.add_child(_weapon_mount)
 
 	# Attach real PBR assault rifle model (classic-assault-rifle.lite.glb)
@@ -246,13 +284,13 @@ func _build_weapon_mount() -> void:
 		rifle.name = "TacticalRifle"
 		# Verified via vertex geometry: barrel points +Z (0.98m long), stock at -Z -> rotate PI to aim -Z
 		rifle.rotation.y = PI
-		rifle.scale = Vector3.ONE * 0.84
-		rifle.position = Vector3(0.0, -0.14, -0.08)
+		rifle.scale = Vector3.ONE * 0.85
+		rifle.position = Vector3(0.0, -0.14, -0.10)
 		_weapon_mount.add_child(rifle)
 
 	_muzzle_marker = Marker3D.new()
 	_muzzle_marker.name = "MuzzlePoint"
-	_muzzle_marker.position = Vector3(0.0, 0.06, -0.52)
+	_muzzle_marker.position = Vector3(0.0, 0.07, -0.52)
 	_weapon_mount.add_child(_muzzle_marker)
 
 	# Crisp luminous muzzle flash star (briefly shown when bot fires)
@@ -414,12 +452,9 @@ func _update_overhead_billboard() -> void:
 	if not _overhead_root.visible:
 		return
 
-	# Orient HP bar cleanly toward active camera (Label3D uses built-in billboard)
+	# Align HP bar parallel to active camera plane (matches Label3D BILLBOARD_ENABLED with zero edge skew)
 	if _hp_bg_mesh != null:
-		var to_cam := cam.global_position - _hp_bg_mesh.global_position
-		if to_cam.length_squared() > 0.001 and absf(to_cam.normalized().dot(Vector3.UP)) < 0.985:
-			_hp_bg_mesh.look_at(cam.global_position, Vector3.UP)
-			_hp_bg_mesh.rotate_object_local(Vector3.UP, PI)
+		_hp_bg_mesh.global_transform.basis = cam.global_transform.basis.orthonormalized()
 
 
 func update_health_bar(hp_ratio: float, mark_damaged: bool = false) -> void:
@@ -474,7 +509,9 @@ func update_animation(
 		var speed_scale := _compute_anim_speed_scale(local_vel, is_on_floor, target_anim)
 		_play_anim(target_anim, BLEND_TIME, speed_scale)
 
-	_sync_weapon_mount(aim_pitch, delta)
+	_sync_weapon_mount(aim_pitch, delta, is_aiming)
+	if variant == "soldier":
+		_pose_soldier_arms_for_rifle()
 
 
 func _select_locomotion_clip(
@@ -532,19 +569,118 @@ func _compute_anim_speed_scale(local_vel: Vector3, is_on_floor: bool, anim_name:
 	return clampf(horiz_speed / 2.9, 0.75, 1.45)
 
 
-func _sync_weapon_mount(aim_pitch: float, delta: float) -> void:
+func _sync_weapon_mount(aim_pitch: float, delta: float, is_aiming: bool = true) -> void:
 	if _weapon_mount == null:
 		return
+	var clamped_pitch := clampf(aim_pitch, -0.65, 0.65)
+	if variant == "soldier":
+		# Anchor rifle cleanly to upper chest / right shoulder height tracking animated Spine2 bob
+		var bob := Vector3.ZERO
+		if _skeleton != null and _spine_bone_idx >= 0 and is_inside_tree() and _skeleton.is_inside_tree():
+			var sp_world := (_skeleton.global_transform * _skeleton.get_bone_global_pose(_spine_bone_idx)).origin
+			var sp_local := _rig_pivot.to_local(sp_world)
+			if sp_local.y > 0.8 and sp_local.y < 1.65:
+				bob = (sp_local - _spine_rest_local).clamp(Vector3(-0.08, -0.12, -0.08), Vector3(0.08, 0.12, 0.08))
+		# Aimed stance raises rifle cleanly to eye/shoulder line; patrol keeps ready low-chest stance
+		var base_pos := Vector3(0.18, 1.29, -0.35) if is_aiming else Vector3(0.19, 1.22, -0.32)
+		var base_yaw := 0.04 if is_aiming else 0.22
+		var base_pitch := clamped_pitch if is_aiming else (clamped_pitch * 0.4 - 0.10)
+		_weapon_mount.position = _weapon_mount.position.lerp(base_pos + bob, clampf(delta * 16.0, 0.0, 1.0))
+		_weapon_mount.rotation.x = lerpf(_weapon_mount.rotation.x, base_pitch, clampf(delta * 14.0, 0.0, 1.0))
+		_weapon_mount.rotation.y = lerpf(_weapon_mount.rotation.y, base_yaw, clampf(delta * 10.0, 0.0, 1.0))
+		return
+
 	var target_pos := Vector3(0.24, 1.24, -0.34)
 	if _skeleton != null and _hand_bone_idx >= 0 and is_inside_tree() and _skeleton.is_inside_tree():
 		var hand_world := (_skeleton.global_transform * _skeleton.get_bone_global_pose(_hand_bone_idx)).origin
 		var hand_local := _rig_pivot.to_local(hand_world)
-		# Guard against extreme animation outliers so weapon always stays anchored near right hand
 		if hand_local.y > 0.55 and hand_local.y < 1.65 and hand_local.length() < 2.2:
 			target_pos = hand_local + Vector3(0.03, 0.04, -0.06)
 	_weapon_mount.position = _weapon_mount.position.lerp(target_pos, clampf(delta * 18.0, 0.0, 1.0))
-	var clamped_pitch := clampf(aim_pitch, -0.65, 0.65)
 	_weapon_mount.rotation.x = lerpf(_weapon_mount.rotation.x, clamped_pitch, clampf(delta * 14.0, 0.0, 1.0))
+
+
+func _pose_soldier_arms_for_rifle() -> void:
+	if _skeleton == null or _weapon_mount == null or not is_inside_tree() or not _skeleton.is_inside_tree():
+		return
+	if _r_arm_idx < 0 or _r_forearm_idx < 0 or _r_hand_idx < 0:
+		return
+	if _l_arm_idx < 0 or _l_forearm_idx < 0 or _l_hand_idx < 0:
+		return
+
+	# Clear previous overrides to read clean animated shoulder roots
+	_skeleton.clear_bones_global_pose_override()
+	var sk_xform: Transform3D = _skeleton.global_transform
+	var sk_inv: Transform3D = sk_xform.affine_inverse()
+
+	# Rifle grip targets in world space -> right hand on pistol grip, left hand cradling forward wooden handguard
+	var right_grip_world: Vector3 = _weapon_mount.to_global(Vector3(0.02, -0.075, 0.05))
+	var left_grip_world: Vector3 = _weapon_mount.to_global(Vector3(-0.02, -0.02, -0.29))
+	# Natural tucked-down military shooting elbow poles
+	var right_pole_world: Vector3 = _rig_pivot.to_global(Vector3(0.42, 0.84, 0.10))
+	var left_pole_world: Vector3 = _rig_pivot.to_global(Vector3(-0.34, 0.80, -0.16))
+
+	_solve_soldier_arm_ik(_r_arm_idx, _r_forearm_idx, _r_hand_idx, sk_inv * right_grip_world, sk_inv * right_pole_world)
+	_solve_soldier_arm_ik(_l_arm_idx, _l_forearm_idx, _l_hand_idx, sk_inv * left_grip_world, sk_inv * left_pole_world)
+
+
+func _solve_soldier_arm_ik(
+	upper_idx: int,
+	lower_idx: int,
+	hand_idx: int,
+	target_sk: Vector3,
+	pole_sk: Vector3
+) -> void:
+	var upper_pose: Transform3D = _skeleton.get_bone_global_pose(upper_idx)
+	var lower_pose: Transform3D = _skeleton.get_bone_global_pose(lower_idx)
+	var hand_pose: Transform3D = _skeleton.get_bone_global_pose(hand_idx)
+
+	var p_sh: Vector3 = upper_pose.origin
+	var p_el: Vector3 = lower_pose.origin
+	var p_ha: Vector3 = hand_pose.origin
+
+	var len1: float = p_sh.distance_to(p_el)
+	var len2: float = p_el.distance_to(p_ha)
+	if len1 < 0.001 or len2 < 0.001:
+		return
+
+	var to_target: Vector3 = target_sk - p_sh
+	var dist: float = clampf(to_target.length(), absf(len1 - len2) + 0.002, (len1 + len2) * 0.995)
+	if dist < 0.001:
+		return
+	var dir_t: Vector3 = to_target.normalized()
+
+	var pole_vec: Vector3 = pole_sk - p_sh
+	var bend_dir: Vector3 = pole_vec - dir_t * pole_vec.dot(dir_t)
+	if bend_dir.length_squared() < 0.0001:
+		bend_dir = Vector3(0.0, 0.0, -1.0)
+	else:
+		bend_dir = bend_dir.normalized()
+
+	var cos_a: float = clampf((len1 * len1 + dist * dist - len2 * len2) / (2.0 * len1 * dist), -1.0, 1.0)
+	var sin_a: float = sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
+	var new_el: Vector3 = p_sh + dir_t * (len1 * cos_a) + bend_dir * (len1 * sin_a)
+	var new_ha: Vector3 = p_sh + dir_t * dist
+
+	# Rotate upper bone from original (p_el - p_sh) to (new_el - p_sh) preserving rest twist cleanly
+	var orig_u_dir: Vector3 = (p_el - p_sh).normalized()
+	var new_u_dir: Vector3 = (new_el - p_sh).normalized()
+	var q_upper: Quaternion = Quaternion(orig_u_dir, new_u_dir)
+	var new_upper_basis: Basis = Basis(q_upper) * upper_pose.basis
+
+	# Rotate lower bone from rotated-original forearm vector to (new_ha - new_el)
+	var orig_l_dir: Vector3 = (p_ha - p_el).normalized()
+	var rot_l_dir: Vector3 = (q_upper * orig_l_dir).normalized()
+	var new_l_dir: Vector3 = (new_ha - new_el).normalized()
+	var q_lower: Quaternion = Quaternion(rot_l_dir, new_l_dir)
+	var new_lower_basis: Basis = Basis(q_lower) * Basis(q_upper) * lower_pose.basis
+
+	# Align hand smoothly with lower arm rotation (no wrist twisting!)
+	var new_hand_basis: Basis = Basis(q_lower) * Basis(q_upper) * hand_pose.basis
+
+	_skeleton.set_bone_global_pose_override(upper_idx, Transform3D(new_upper_basis, p_sh), 0.92, true)
+	_skeleton.set_bone_global_pose_override(lower_idx, Transform3D(new_lower_basis, new_el), 0.92, true)
+	_skeleton.set_bone_global_pose_override(hand_idx, Transform3D(new_hand_basis, new_ha), 0.92, true)
 
 
 func play_flinch(heavy: bool = false) -> void:
@@ -581,6 +717,8 @@ func set_dead(dead: bool) -> void:
 		_death_fall_dir = 1.0 if randf() < 0.7 else -1.0
 		_death_fall_side = randf_range(-0.38, 0.38)
 		clear_grapple_line()
+		if _skeleton != null:
+			_skeleton.clear_bones_global_pose_override()
 		if _overhead_root != null:
 			_overhead_root.visible = false
 		if _anim_player != null:

@@ -43,7 +43,7 @@ var max_hp: float = 100.0
 var kills: int = 0
 var deaths: int = 0
 var assists: int = 0
-var rig_variant: String = "tps_hero"
+var rig_variant: String = "soldier"
 var combat_enabled: bool = true
 
 # Injected Dependencies (Zero cross-module hard imports!)
@@ -117,7 +117,7 @@ func configure(params: Dictionary) -> void:
 	actor_name = str(params.get("actor_name", actor_name))
 	team = str(params.get("team", team))
 	team_id = team_to_int(team)
-	rig_variant = str(params.get("rig_variant", "tps_hero"))
+	rig_variant = str(params.get("rig_variant", "soldier"))
 	max_hp = float(params.get("max_hp", _GameConfig.BOT_MAX_HP))
 	hp = max_hp
 	_nav = params.get("nav", _nav) as BotNavClass

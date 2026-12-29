@@ -130,6 +130,13 @@ func _get_fracture_material(material_key: String) -> StandardMaterial3D:
 		"granite_maroon":
 			mat = (al.call("get_material", "granite_maroon") as StandardMaterial3D).duplicate() as StandardMaterial3D
 			mat.roughness = 0.75
+		"mullion_white":
+			mat = (al.call("get_material", "mullion_white") as StandardMaterial3D).duplicate() as StandardMaterial3D
+			mat.albedo_color = Color(0.90, 0.90, 0.88, 1.0)
+			mat.roughness = 0.62
+		"mullion_black":
+			mat = (al.call("get_material", "mullion_black") as StandardMaterial3D).duplicate() as StandardMaterial3D
+			mat.roughness = 0.50
 		_:
 			mat = (al.call("get_material", "concrete") as StandardMaterial3D).duplicate() as StandardMaterial3D
 			mat.albedo_color = Color(0.66, 0.67, 0.68, 1.0)
@@ -320,19 +327,26 @@ func register_wall_panel(
 			cell_cols.append(c)
 			cell_rows.append(r)
 
-			# Subtle running-bond depth micro-relief on masonry courses
+			# Subtle alternating micro-relief prevents coplanar z-fighting on flush 1.002x sub-blocks
 			var z_jitter: float = 0.0
-			if not is_glass and not is_horizontal_slab:
-				z_jitter = _rng.randf_range(-0.008, 0.008)
+			if not is_glass:
+				var parity: float = 1.0 if ((c + r) % 2 == 0) else -1.0
+				if is_horizontal_slab:
+					z_jitter = parity * 0.0008
+				else:
+					z_jitter = parity * 0.0018 + _rng.randf_range(-0.0010, 0.0010)
 			var lp := Vector3(u_center, v_center, z_jitter)
 			cell_local_pos.append(lp)
 			cell_world_pos.append(origin + panel_basis * lp)
 
-			# Subtle authentic brick/stone tonal variation
+			# Subtle authentic brick/stone tonal variation (smooth on interior painted plaster!)
 			var shade: float = 1.0
 			if not is_glass:
-				var checker: float = 0.025 if ((c + r) % 2 == 0) else -0.025
-				shade = clampf(1.0 + checker + _rng.randf_range(-0.045, 0.045), 0.86, 1.10)
+				if material_key == "plaster_cream" or material_key == "plaster_sage":
+					shade = clampf(1.0 + _rng.randf_range(-0.015, 0.015), 0.97, 1.02)
+				else:
+					var checker: float = 0.022 if ((c + r) % 2 == 0) else -0.022
+					shade = clampf(1.0 + checker + _rng.randf_range(-0.04, 0.04), 0.88, 1.09)
 			cell_base_colors.append(Color(shade, shade, shade, 1.0))
 
 	var active_count: int = cell_cols.size()
@@ -349,17 +363,27 @@ func register_wall_panel(
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	var bmesh := BoxMesh.new()
-	var gap_w: float = 0.996 if is_glass else 0.986
-	var gap_h: float = 0.996 if is_glass else 0.982
-	bmesh.size = Vector3(cell_w * gap_w, cell_h * gap_h, thickness)
-	mm.mesh = bmesh
+	# Close hairline light-bleed grid gaps: opaque blocks sized 1.002x flush; glass exact 1.000x
+	var gap_w: float = 1.000 if is_glass else 1.002
+	var gap_h: float = 1.000 if is_glass else 1.002
+	var use_dual_slab_mat: bool = (is_horizontal_slab and material_key == "terrazzo")
+	if use_dual_slab_mat:
+		mm.mesh = _build_dual_surface_slab_mesh(
+			Vector3(cell_w * gap_w, cell_h * gap_h, thickness),
+			_get_instanced_material(material_key),
+			_get_instanced_material("plaster_cream")
+		)
+	else:
+		var bmesh := BoxMesh.new()
+		bmesh.size = Vector3(cell_w * gap_w, cell_h * gap_h, thickness)
+		mm.mesh = bmesh
 	mm.instance_count = active_count
 
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "BlocksMultiMesh"
 	mmi.multimesh = mm
-	mmi.material_override = _get_instanced_material(material_key)
+	if not use_dual_slab_mat:
+		mmi.material_override = _get_instanced_material(material_key)
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_glass else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	panel_node.add_child(mmi)
 
@@ -439,6 +463,7 @@ func register_wall_panel(
 		"cell_alive": cell_alive,
 		"alive_count": active_count,
 		"total_count": active_count,
+		"attached_props": [] as Array[int],
 	}
 
 	_panels.append(panel_data)
@@ -546,7 +571,7 @@ func register_window_glass_batch(
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	var bmesh := BoxMesh.new()
-	bmesh.size = Vector3(cell_w * 0.992, cell_h * 0.992, thickness)
+	bmesh.size = Vector3(cell_w * 1.000, cell_h * 1.000, thickness)
 	mm.mesh = bmesh
 	mm.instance_count = active_count
 
@@ -630,11 +655,75 @@ func register_window_glass_batch(
 		"cell_alive": cell_alive,
 		"alive_count": active_count,
 		"total_count": active_count,
+		"attached_props": [] as Array[int],
 	}
 	_panels.append(panel_data)
 	_body_to_panel[body.get_instance_id()] = panel_idx
 	_total_block_count += active_count
 	return panel_idx
+
+
+## Builds a 2-surface horizontal floor slab block: top+sides use terrazzo, underside (+Z = world -Y) uses bright cream plaster!
+func _build_dual_surface_slab_mesh(size: Vector3, top_mat: Material, ceiling_mat: Material) -> ArrayMesh:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var mesh := ArrayMesh.new()
+
+	# Surface 0: Top face (-Z = world +Y) & 4 side faces
+	var st_top := SurfaceTool.new()
+	st_top.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_oriented_quad(st_top, Vector3(-hx, -hy, -hz), Vector3(hx, -hy, -hz), Vector3(hx, hy, -hz), Vector3(-hx, hy, -hz), Vector3(0, 0, -1))
+	_append_oriented_quad(st_top, Vector3(hx, -hy, -hz), Vector3(hx, -hy, hz), Vector3(hx, hy, hz), Vector3(hx, hy, -hz), Vector3(1, 0, 0))
+	_append_oriented_quad(st_top, Vector3(-hx, -hy, hz), Vector3(-hx, -hy, -hz), Vector3(-hx, hy, -hz), Vector3(-hx, hy, hz), Vector3(-1, 0, 0))
+	_append_oriented_quad(st_top, Vector3(-hx, hy, -hz), Vector3(hx, hy, -hz), Vector3(hx, hy, hz), Vector3(-hx, hy, hz), Vector3(0, 1, 0))
+	_append_oriented_quad(st_top, Vector3(-hx, -hy, hz), Vector3(hx, -hy, hz), Vector3(hx, -hy, -hz), Vector3(-hx, -hy, -hz), Vector3(0, -1, 0))
+	st_top.commit(mesh)
+	mesh.surface_set_material(0, top_mat)
+
+	# Surface 1: Ceiling underside (+Z = world -Y)
+	var st_ceil := SurfaceTool.new()
+	st_ceil.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_oriented_quad(st_ceil, Vector3(-hx, -hy, hz), Vector3(-hx, hy, hz), Vector3(hx, hy, hz), Vector3(hx, -hy, hz), Vector3(0, 0, 1))
+	st_ceil.commit(mesh)
+	mesh.surface_set_material(1, ceiling_mat)
+	return mesh
+
+
+func _append_oriented_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, outward_n: Vector3) -> void:
+	var a := p0
+	var b := p1
+	var c := p2
+	var d := p3
+	if (c - a).cross(b - a).dot(outward_n) < 0.0:
+		var tmp := b
+		b = d
+		d = tmp
+	st.set_normal(outward_n)
+	st.set_color(Color.WHITE)
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(a)
+	st.set_normal(outward_n)
+	st.set_color(Color.WHITE)
+	st.set_uv(Vector2(1.0, 0.0))
+	st.add_vertex(b)
+	st.set_normal(outward_n)
+	st.set_color(Color.WHITE)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(c)
+
+	st.set_normal(outward_n)
+	st.set_color(Color.WHITE)
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(a)
+	st.set_normal(outward_n)
+	st.set_color(Color.WHITE)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(c)
+	st.set_normal(outward_n)
+	st.set_color(Color.WHITE)
+	st.set_uv(Vector2(0.0, 1.0))
+	st.add_vertex(d)
 
 
 ## Convenience helper for horizontal destructible floor/ceiling slabs (size.x = E-W, size.y = thickness, size.z = N-S).
@@ -667,7 +756,9 @@ func register_floor_slab(
 	)
 
 
-## Registers a standalone destructible architectural prop / pillar / parapet / furniture piece.
+## Registers a standalone destructible architectural prop / window frame / pillar / furniture piece.
+## When support_panel_id >= 0, tracks surrounding panel masonry blocks so the prop automatically detaches
+## if its supporting wall/opening collapses (zero floating window frames inside craters!).
 func register_destructible_prop(
 	building_id: String,
 	body: StaticBody3D,
@@ -675,7 +766,9 @@ func register_destructible_prop(
 	hp: float,
 	material_key: String,
 	chunk_size: Vector3 = Vector3(0.7, 0.7, 0.7),
-	mass: float = 55.0
+	mass: float = 55.0,
+	support_panel_id: int = -1,
+	support_rect: Rect2 = Rect2()
 ) -> int:
 	var pid: int = _next_prop_id
 	_next_prop_id += 1
@@ -683,7 +776,23 @@ func register_destructible_prop(
 	body.set_meta("destructible_prop_id", pid)
 	body.set_meta("building_id", building_id)
 	body.set_meta("material_key", material_key)
-	_props[body.get_instance_id()] = {
+
+	var ring_cells := PackedInt32Array()
+	var body_iid: int = body.get_instance_id()
+	if support_panel_id >= 0 and support_panel_id < _panels.size() and support_rect.size.x > 0.01 and support_rect.size.y > 0.01:
+		var spanel: Dictionary = _panels[support_panel_id]
+		var cw: float = float(spanel["cell_w"])
+		var ch: float = float(spanel["cell_h"])
+		var expanded := support_rect.grow_individual(cw * 1.15, ch * 1.15, cw * 1.15, ch * 1.15)
+		var local_pos_arr: Array[Vector3] = spanel["cell_local_pos"]
+		for ci in range(local_pos_arr.size()):
+			var lp: Vector3 = local_pos_arr[ci]
+			if expanded.has_point(Vector2(lp.x, lp.y)):
+				ring_cells.append(ci)
+		var attached: Array[int] = spanel["attached_props"]
+		attached.append(body_iid)
+
+	_props[body_iid] = {
 		"id": pid,
 		"building_id": building_id,
 		"body": body,
@@ -695,6 +804,8 @@ func register_destructible_prop(
 		"surface_tag": _get_material_surface_tag(material_key),
 		"chunk_size": chunk_size,
 		"mass": mass,
+		"support_panel_id": support_panel_id,
+		"ring_cells": ring_cells,
 	}
 	_total_block_count += 1
 	return pid
@@ -852,7 +963,7 @@ func apply_explosion(
 			affected_buildings[b_id] = int(affected_buildings.get(b_id, 0)) + panel_destroyed_cells.size()
 			total_collapsed += _check_panel_structural_support(panel, center, attacker_id, attacker_name, source_node)
 
-	# 2. Damage standalone destructible props inside blast radius
+	# 2. Damage standalone destructible props inside blast radius (accounting for prop extent!)
 	for pid_key in _props.keys():
 		var prop: Dictionary = _props[pid_key]
 		if not bool(prop["alive"]):
@@ -861,11 +972,14 @@ func apply_explosion(
 		if not is_instance_valid(body):
 			continue
 		var ppos: Vector3 = body.global_position
-		var dist: float = ppos.distance_to(center)
-		if dist > radius * 1.15:
+		var csize: Vector3 = prop["chunk_size"]
+		var half_ext: float = maxf(csize.x, maxf(csize.y, csize.z)) * 0.65
+		var eff_dist: float = maxf(0.0, ppos.distance_to(center) - half_ext)
+		if eff_dist > radius * 1.15:
 			continue
-		var falloff: float = clampf(1.0 - dist / (radius * 1.15), 0.1, 1.0)
-		var out_dir: Vector3 = (ppos - center).normalized()
+		var falloff: float = clampf(1.0 - eff_dist / (radius * 1.15), 0.15, 1.0)
+		var out_dir: Vector3 = (ppos - center)
+		out_dir = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3.UP
 		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, source_node)
 		total_destroyed += int(res.get("destroyed", 0))
 
@@ -1084,6 +1198,7 @@ func _check_panel_structural_support(
 ) -> int:
 	var alive_count: int = int(panel["alive_count"])
 	if alive_count <= 0:
+		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node)
 		return 0
 	var is_slab: bool = bool(panel["is_horizontal_slab"])
 	var anchored_bottom: bool = bool(panel["anchored_bottom"])
@@ -1167,6 +1282,7 @@ func _check_panel_structural_support(
 			center_acc += cell_wpos_arr[i]
 
 	if unsupported.is_empty():
+		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node)
 		return 0
 
 	var collapse_center: Vector3 = center_acc / float(unsupported.size())
@@ -1187,6 +1303,7 @@ func _check_panel_structural_support(
 			"attacker_node": attacker_node,
 		})
 
+	_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node)
 	var ge := _events()
 	if ge != null:
 		ge.structural_collapse_triggered.emit(str(panel["building_id"]), unsupported.size(), collapse_center)
@@ -1194,7 +1311,40 @@ func _check_panel_structural_support(
 	return unsupported.size()
 
 
+func _check_attached_props_support(
+	panel: Dictionary,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Node3D
+) -> void:
+	var attached: Array[int] = panel.get("attached_props", [])
+	if attached.is_empty():
+		return
+	var cell_alive: PackedByteArray = panel["cell_alive"]
+	for body_iid in attached:
+		if not _props.has(body_iid):
+			continue
+		var prop: Dictionary = _props[body_iid]
+		if not bool(prop["alive"]):
+			continue
+		var ring_cells: PackedInt32Array = prop.get("ring_cells", PackedInt32Array())
+		if ring_cells.is_empty():
+			continue
+		var alive_ring: int = 0
+		for ci in ring_cells:
+			if ci >= 0 and ci < cell_alive.size() and cell_alive[ci] == 1:
+				alive_ring += 1
+		if float(alive_ring) / float(ring_cells.size()) < 0.45:
+			var body: StaticBody3D = prop["body"]
+			var bpos: Vector3 = body.global_position if is_instance_valid(body) else (panel["center"] as Vector3)
+			_damage_prop(prop, float(prop["hp"]) + 10.0, bpos, Vector3(0.0, -0.4, 0.0), attacker_id, attacker_name, attacker_node)
+
+
 func _process_pending_collapses(delta: float) -> void:
+	var touched_panels: Dictionary = {}
+	var last_att_id: String = ""
+	var last_att_name: String = ""
+	var last_att_node: Node3D = null
 	var i: int = _pending_collapses.size() - 1
 	while i >= 0:
 		var item: Dictionary = _pending_collapses[i]
@@ -1205,18 +1355,24 @@ func _process_pending_collapses(delta: float) -> void:
 			if pid >= 0 and pid < _panels.size():
 				var panel: Dictionary = _panels[pid]
 				var vel := Vector3(_rng.randf_range(-1.6, 1.6), -1.8, _rng.randf_range(-1.6, 1.6))
+				last_att_id = str(item["attacker_id"])
+				last_att_name = str(item["attacker_name"])
+				last_att_node = item["attacker_node"] as Node3D
 				_destroy_panel_cell(
 					panel,
 					cidx,
 					vel,
-					str(item["attacker_id"]),
-					str(item["attacker_name"]),
-					item["attacker_node"] as Node3D,
+					last_att_id,
+					last_att_name,
+					last_att_node,
 					bool(item["spawn_chunk"]),
 					float(item["chunk_scale"])
 				)
+				touched_panels[pid] = true
 			_pending_collapses.remove_at(i)
 		i -= 1
+	for pid in touched_panels.keys():
+		_check_attached_props_support(_panels[int(pid)], last_att_id, last_att_name, last_att_node)
 
 
 func _damage_prop(

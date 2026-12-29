@@ -107,11 +107,11 @@ func _build_old_library_slabs_and_plinth() -> void:
 		# Crisp WHITE horizontal floor trim bands (signature 2023 Old Library look!)
 		_add_static_box(Vector3(2.1, fy, 138.25), Vector3(34.7, 0.34, 25.0), "mullion_white", false)
 
-		# Central block slabs leaving clean stairwell opening at X[-4.5..+6.5], Z[+140.0..+148.0]
-		_add_static_box(Vector3(2.1, fy - slab_t * 0.5, 133.0), Vector3(34.2, slab_t, 14.0), c_mat, true)
-		_add_static_box(Vector3(-9.75, fy - slab_t * 0.5, 145.0), Vector3(10.5, slab_t, 10.6), c_mat, true)
-		_add_static_box(Vector3(12.85, fy - slab_t * 0.5, 145.0), Vector3(12.7, slab_t, 10.6), c_mat, true)
-		_add_static_box(Vector3(1.0, fy - slab_t * 0.5, 149.25), Vector3(11.0, slab_t, 2.5), c_mat, true)
+		# Central block slabs leaving clean stairwell opening at X[-4.5..+6.5], Z[+140.0..+148.0] (with cream ceilings!)
+		_add_slab_with_ceiling(Vector3(2.1, fy - slab_t * 0.5, 133.0), Vector3(34.2, slab_t, 14.0), c_mat, true)
+		_add_slab_with_ceiling(Vector3(-9.75, fy - slab_t * 0.5, 145.0), Vector3(10.5, slab_t, 10.6), c_mat, true)
+		_add_slab_with_ceiling(Vector3(12.85, fy - slab_t * 0.5, 145.0), Vector3(12.7, slab_t, 10.6), c_mat, true)
+		_add_slab_with_ceiling(Vector3(1.0, fy - slab_t * 0.5, 149.25), Vector3(11.0, slab_t, 2.5), c_mat, true)
 
 		# Flanking 3F Wings (floors 1..3; 3F roof at f==3!)
 		if f <= 3:
@@ -121,18 +121,18 @@ func _build_old_library_slabs_and_plinth() -> void:
 
 			# On 2F (f==1), include fine-grained destructible reading-hall floor spans in wings!
 			if f == 1:
-				_add_static_box(Vector3(-47.4, fy - slab_t * 0.5, 132.5), Vector3(16.8, slab_t, 26.0), w_mat, true)
-				_add_static_box(Vector3(-27.0, fy - slab_t * 0.5, 139.0), Vector3(24.0, slab_t, 13.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(-47.4, fy - slab_t * 0.5, 132.5), Vector3(16.8, slab_t, 26.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(-27.0, fy - slab_t * 0.5, 139.0), Vector3(24.0, slab_t, 13.0), w_mat, true)
 				_destruction.register_floor_slab(BUILDING_ID, Vector3(-27.0, fy - slab_t * 0.5, 126.0), 16.0, 10.5, slab_t, "terrazzo", 0.72)
-				_add_static_box(Vector3(-17.0, fy - slab_t * 0.5, 126.0), Vector3(4.0, slab_t, 13.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(-17.0, fy - slab_t * 0.5, 126.0), Vector3(4.0, slab_t, 13.0), w_mat, true)
 
-				_add_static_box(Vector3(52.5, fy - slab_t * 0.5, 132.5), Vector3(18.0, slab_t, 26.0), w_mat, true)
-				_add_static_box(Vector3(31.35, fy - slab_t * 0.5, 139.0), Vector3(24.3, slab_t, 13.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(52.5, fy - slab_t * 0.5, 132.5), Vector3(18.0, slab_t, 26.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(31.35, fy - slab_t * 0.5, 139.0), Vector3(24.3, slab_t, 13.0), w_mat, true)
 				_destruction.register_floor_slab(BUILDING_ID, Vector3(31.35, fy - slab_t * 0.5, 126.0), 16.0, 10.5, slab_t, "terrazzo", 0.72)
-				_add_static_box(Vector3(21.3, fy - slab_t * 0.5, 126.0), Vector3(4.2, slab_t, 13.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(21.3, fy - slab_t * 0.5, 126.0), Vector3(4.2, slab_t, 13.0), w_mat, true)
 			else:
-				_add_static_box(Vector3(-35.4, fy - slab_t * 0.5, 132.5), Vector3(40.8, slab_t, 26.0), w_mat, true)
-				_add_static_box(Vector3(40.35, fy - slab_t * 0.5, 132.5), Vector3(42.3, slab_t, 26.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(-35.4, fy - slab_t * 0.5, 132.5), Vector3(40.8, slab_t, 26.0), w_mat, true)
+				_add_slab_with_ceiling(Vector3(40.35, fy - slab_t * 0.5, 132.5), Vector3(42.3, slab_t, 26.0), w_mat, true)
 
 	# 4F flanking arched clerestory gallery extensions (3+3 setback arched bays!)
 	_add_static_box(Vector3(-21.6, CENTER_ROOF_Y - 0.14, 136.5), Vector3(13.2, 0.28, 17.5), "concrete", true)
@@ -185,13 +185,15 @@ func _build_old_library_facades_and_15_arches() -> void:
 	for i in range(9):
 		var u_mid: float = (float(i) + 0.5) * c_step
 		c_openings.append(Rect2(u_mid - 1.05, 0.80, 2.10, 2.35))
-		var arch_world := Vector3(-15.0 + u_mid, f4_y + 1.98, 126.0)
-		_add_semi_circular_arched_window(arch_world, 2.10, 2.35, 0.44, 0.0)
 		# Crisp white vertical pilaster separating each arched bay!
 		var pil_x: float = -15.0 + float(i) * c_step
 		_add_static_box(Vector3(pil_x, f4_cy, 125.92), Vector3(0.42, f4_h, 0.52), "mullion_white", true)
 	_add_static_box(Vector3(19.2, f4_cy, 125.92), Vector3(0.42, f4_h, 0.52), "mullion_white", true)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(2.1, f4_cy, 126.0), Vector3(c_width, f4_h, 0.36), "red_brick", 0.0, 0.55, 0.45, true, true, c_openings)
+	var c_panel_id: int = _destruction.register_wall_box(BUILDING_ID, Vector3(2.1, f4_cy, 126.0), Vector3(c_width, f4_h, 0.36), "red_brick", 0.0, 0.55, 0.45, true, true, c_openings)
+	for i in range(9):
+		var u_mid: float = (float(i) + 0.5) * c_step
+		var arch_world := Vector3(-15.0 + u_mid, f4_y + 1.98, 126.0)
+		_add_semi_circular_arched_window(arch_world, 2.10, 2.35, 0.44, 0.0, c_panel_id, c_openings[i] as Rect2)
 
 	# 3. Flanking 3 + 3 Set-Back 4F Semi-Circular Arched Bays (Total = 9 + 3 + 3 = EXACT 15 ARCHES!)
 	var west_arch_origin_x: float = -28.2
@@ -204,11 +206,13 @@ func _build_old_library_facades_and_15_arches() -> void:
 		for j in range(3):
 			var u_mid: float = (float(j) + 0.5) * flank_step
 			f_openings.append(Rect2(u_mid - 1.05, 0.80, 2.10, 2.35))
-			var arch_wpos := Vector3(ox + u_mid, f4_y + 1.98, 127.8)
-			_add_semi_circular_arched_window(arch_wpos, 2.10, 2.35, 0.44, 0.0)
 			_add_static_box(Vector3(ox + float(j) * flank_step, f4_cy, 127.72), Vector3(0.42, f4_h, 0.50), "mullion_white", true)
 		_add_static_box(Vector3(ox + flank_w, f4_cy, 127.72), Vector3(0.42, f4_h, 0.50), "mullion_white", true)
-		_destruction.register_wall_box(BUILDING_ID, Vector3(ox + flank_w * 0.5, f4_cy, 127.8), Vector3(flank_w, f4_h, 0.36), "red_brick", 0.0, 0.55, 0.45, true, true, f_openings)
+		var f_panel_id: int = _destruction.register_wall_box(BUILDING_ID, Vector3(ox + flank_w * 0.5, f4_cy, 127.8), Vector3(flank_w, f4_h, 0.36), "red_brick", 0.0, 0.55, 0.45, true, true, f_openings)
+		for j in range(3):
+			var u_mid: float = (float(j) + 0.5) * flank_step
+			var arch_wpos := Vector3(ox + u_mid, f4_y + 1.98, 127.8)
+			_add_semi_circular_arched_window(arch_wpos, 2.10, 2.35, 0.44, 0.0, f_panel_id, f_openings[j] as Rect2)
 
 	# 4F side walls with open doors stepping out onto 3F West & East Wing Roofs!
 	_add_static_box(Vector3(-28.2, f4_cy, 136.5), Vector3(0.38, f4_h, 17.5), "red_brick", true)
@@ -264,18 +268,7 @@ func _build_brick_pilaster_bay(
 			var u_mid: float = (float(i) + 0.5) * step
 			openings.append(Rect2(u_mid - win_w * 0.5, sill_y, win_w, win_h))
 
-			var wpos := origin + b * Vector3(u_mid, sill_y + win_h * 0.5, 0.0)
-			_add_rect_white_window_frame(wpos, win_w, win_h, thickness + 0.05, yaw_rad)
-
-			# Crisp white vertical pilaster between windows!
-			var pil_pos := origin + b * Vector3(float(i) * step, height * 0.5, -0.06)
-			_add_static_box_rotated(pil_pos, Vector3(0.40, height, thickness + 0.14), yaw_rad, "mullion_white", true)
-
-		var end_pil := origin + b * Vector3(width, height * 0.5, -0.06)
-		_add_static_box_rotated(end_pil, Vector3(0.40, height, thickness + 0.14), yaw_rad, "mullion_white", true)
-		_destruction.register_window_glass_batch(BUILDING_ID, origin, b, width, height, openings, "glass_window", 0.58, 0.52)
-
-	_destruction.register_wall_panel(
+	var panel_id: int = _destruction.register_wall_panel(
 		BUILDING_ID,
 		origin,
 		b,
@@ -291,21 +284,78 @@ func _build_brick_pilaster_bay(
 		openings
 	)
 
+	if win_count > 0:
+		var step: float = width / float(win_count)
+		for i in range(win_count):
+			var u_mid: float = (float(i) + 0.5) * step
+			var wpos := origin + b * Vector3(u_mid, sill_y + win_h * 0.5, 0.0)
+			# Destructible white window frame bound to wall panel so craters NEVER leave floating frames!
+			_add_rect_white_window_frame(wpos, win_w, win_h, thickness + 0.05, yaw_rad, panel_id, openings[i] as Rect2)
 
-func _add_rect_white_window_frame(center: Vector3, w: float, h: float, d: float, yaw_rad: float) -> void:
-	var b := Basis(Vector3.UP, yaw_rad)
+			# Crisp white vertical pilaster between windows!
+			var pil_pos := origin + b * Vector3(float(i) * step, height * 0.5, -0.06)
+			_add_static_box_rotated(pil_pos, Vector3(0.40, height, thickness + 0.14), yaw_rad, "mullion_white", true)
+
+		var end_pil := origin + b * Vector3(width, height * 0.5, -0.06)
+		_add_static_box_rotated(end_pil, Vector3(0.40, height, thickness + 0.14), yaw_rad, "mullion_white", true)
+		_destruction.register_window_glass_batch(BUILDING_ID, origin, b, width, height, openings, "glass_window", 0.58, 0.52)
+
+
+func _add_rect_white_window_frame(
+	center: Vector3,
+	w: float,
+	h: float,
+	d: float,
+	yaw_rad: float,
+	support_panel_id: int = -1,
+	support_rect: Rect2 = Rect2()
+) -> void:
+	var frame_root := Node3D.new()
+	frame_root.position = center
+	frame_root.rotation.y = yaw_rad
+	_decor_root.add_child(frame_root)
+
 	var bar: float = 0.09
-	_add_decor_box_rotated(center + b * Vector3(0.0, h * 0.5, 0.0), Vector3(w + 0.14, bar * 1.3, d), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.18, bar * 1.5, d + 0.06), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.7, h, d * 0.8), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(0.0, h * 0.18, 0.0), Vector3(w, bar * 0.7, d * 0.8), yaw_rad, "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, h * 0.5, 0.0), Vector3(w + 0.14, bar * 1.3, d), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.18, bar * 1.5, d + 0.06), "mullion_white")
+	_add_child_box(frame_root, Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.7, h, d * 0.8), "mullion_white")
+	_add_child_box(frame_root, Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, h * 0.18, 0.0), Vector3(w, bar * 0.7, d * 0.8), "mullion_white")
+
+	var body := StaticBody3D.new()
+	body.collision_mask = 0
+	body.position = center
+	body.rotation.y = yaw_rad
+	_add_collider_box(body, Vector3(0.0, h * 0.5, 0.0), Vector3(w + 0.14, 0.12, d))
+	_add_collider_box(body, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.14, 0.14, d))
+	_add_collider_box(body, Vector3(-w * 0.5, 0.0, 0.0), Vector3(0.11, h, d))
+	_add_collider_box(body, Vector3(w * 0.5, 0.0, 0.0), Vector3(0.11, h, d))
+	_static_root.add_child(body)
+
+	_destruction.register_destructible_prop(
+		BUILDING_ID,
+		body,
+		frame_root,
+		38.0,
+		"mullion_white",
+		Vector3(w * 0.5, h * 0.45, d),
+		32.0,
+		support_panel_id,
+		support_rect
+	)
 
 
 ## Builds one of the 15 iconic semi-circular arched 4th-floor Old Library windows with curved white architrave & shatterable glass!
-func _add_semi_circular_arched_window(center: Vector3, w: float, h: float, d: float, yaw_rad: float) -> void:
-	var b := Basis(Vector3.UP, yaw_rad)
+func _add_semi_circular_arched_window(
+	center: Vector3,
+	w: float,
+	h: float,
+	d: float,
+	yaw_rad: float,
+	support_panel_id: int = -1,
+	support_rect: Rect2 = Rect2()
+) -> void:
 	var radius: float = w * 0.5
 	var rect_h: float = h - radius
 	var arch_cy: float = -h * 0.5 + rect_h
@@ -313,12 +363,17 @@ func _add_semi_circular_arched_window(center: Vector3, w: float, h: float, d: fl
 	# Shatterable dark glass panel filling the arched bay
 	_destruction.register_wall_box(BUILDING_ID, center, Vector3(w - 0.14, h - 0.14, 0.08), "glass_window", yaw_rad, 0.62, 0.58)
 
+	var frame_root := Node3D.new()
+	frame_root.position = center
+	frame_root.rotation.y = yaw_rad
+	_decor_root.add_child(frame_root)
+
 	# White sill, jambs, and interior cross mullions
-	_add_decor_box_rotated(center + b * Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.22, 0.14, d + 0.08), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(-radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.11, rect_h, d), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.11, rect_h, d), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(0.0, arch_cy, 0.0), Vector3(w, 0.08, d * 0.82), yaw_rad, "mullion_white")
-	_add_decor_box_rotated(center + b * Vector3(0.0, -h * 0.5 + (rect_h + radius * 0.85) * 0.5, 0.0), Vector3(0.07, rect_h + radius * 0.85, d * 0.82), yaw_rad, "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.22, 0.14, d + 0.08), "mullion_white")
+	_add_child_box(frame_root, Vector3(-radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.11, rect_h, d), "mullion_white")
+	_add_child_box(frame_root, Vector3(radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.11, rect_h, d), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, arch_cy, 0.0), Vector3(w, 0.08, d * 0.82), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 + (rect_h + radius * 0.85) * 0.5, 0.0), Vector3(0.07, rect_h + radius * 0.85, d * 0.82), "mullion_white")
 
 	# True 8-segment semi-circular white architrave molding crowning the window!
 	var segs: int = 8
@@ -335,9 +390,31 @@ func _add_semi_circular_arched_window(center: Vector3, w: float, h: float, d: fl
 		sbox.size = Vector3(seg_len, 0.14, d + 0.05)
 		seg_mi.mesh = sbox
 		seg_mi.material_override = _al.call("get_material", "mullion_white")
-		seg_mi.position = center + b * Vector3(lx, ly, 0.0)
-		seg_mi.basis = b * Basis(Vector3.FORWARD, am - PI * 0.5)
-		_decor_root.add_child(seg_mi)
+		seg_mi.position = Vector3(lx, ly, 0.0)
+		seg_mi.basis = Basis(Vector3.FORWARD, am - PI * 0.5)
+		frame_root.add_child(seg_mi)
+
+	var body := StaticBody3D.new()
+	body.collision_mask = 0
+	body.position = center
+	body.rotation.y = yaw_rad
+	_add_collider_box(body, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.18, 0.14, d))
+	_add_collider_box(body, Vector3(0.0, h * 0.45, 0.0), Vector3(w * 0.85, 0.14, d))
+	_add_collider_box(body, Vector3(-radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.12, rect_h, d))
+	_add_collider_box(body, Vector3(radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.12, rect_h, d))
+	_static_root.add_child(body)
+
+	_destruction.register_destructible_prop(
+		BUILDING_ID,
+		body,
+		frame_root,
+		38.0,
+		"mullion_white",
+		Vector3(w * 0.52, h * 0.48, d),
+		36.0,
+		support_panel_id,
+		support_rect
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -529,6 +606,33 @@ func _build_new_library_crown() -> void:
 # ---------------------------------------------------------------------------
 # Geometry Helpers
 # ---------------------------------------------------------------------------
+func _add_slab_with_ceiling(center: Vector3, size: Vector3, slab_mat: String, with_collider: bool) -> void:
+	_add_static_box(center, size, slab_mat, with_collider)
+	var ceil_size := Vector3(maxf(0.2, size.x - 0.08), 0.035, maxf(0.2, size.z - 0.08))
+	var ceil_center := Vector3(center.x, center.y - size.y * 0.5 - 0.018, center.z)
+	_add_decor_box_rotated(ceil_center, ceil_size, 0.0, "plaster_cream")
+
+
+func _add_child_box(parent: Node3D, local_pos: Vector3, size: Vector3, mat_key: String) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = local_pos
+	parent.add_child(mi)
+	return mi
+
+
+func _add_collider_box(body: StaticBody3D, local_pos: Vector3, size: Vector3) -> void:
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	cs.position = local_pos
+	body.add_child(cs)
+
+
 func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
 	return _add_static_box_rotated(center, size, 0.0, mat_key, with_collider)
 
