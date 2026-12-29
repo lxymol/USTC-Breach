@@ -180,18 +180,21 @@ export class TextureFactory {
     }
 
     const set = this.getTextureSet(key, options.repeatX ?? 1, options.repeatY ?? 1);
-    return new THREE.MeshStandardMaterial({
+    const params: THREE.MeshStandardMaterialParameters = {
       map: set.map,
       bumpMap: set.bumpMap,
       bumpScale: options.bumpScale ?? 0.04,
-      roughnessMap: set.roughnessMap,
       color: options.tint ?? 0xffffff,
       roughness: cfg.roughness,
       metalness: cfg.metalness,
       transparent: options.transparent ?? false,
       opacity: options.opacity ?? 1.0,
       side: options.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
-    });
+    };
+    if (set.roughnessMap) {
+      params.roughnessMap = set.roughnessMap;
+    }
+    return new THREE.MeshStandardMaterial(params);
   }
 
   private defaultTextureForMaterial(materialType: MaterialType): ProceduralTextureKey {

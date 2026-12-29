@@ -279,10 +279,10 @@ export class Game {
       { label: '樱花大道', x: -27, z: 0, w: 9, d: 88, kind: 'road' },
       { label: '东区大道', x: 32, z: 0, w: 32, d: 8, kind: 'road' },
       { label: '郭沫若广场', x: 0, z: 0, w: 36, d: 29, kind: 'plaza' },
-      { label: '第一教学楼', x: ftX, z: ftZ, w: ftW, d: ftD, kind: 'building', accent: '#c96b53' },
-      { label: '物理实验楼', x: plX, z: plZ, w: plW, d: plD, kind: 'building', accent: '#38bdf8' },
+      { label: '一教', x: ftX, z: ftZ, w: ftW, d: ftD, kind: 'building', accent: '#c96b53' },
+      { label: '物理楼', x: plX, z: plZ, w: plW, d: plD, kind: 'building', accent: '#38bdf8' },
       { label: '单车棚', x: 31, z: -19, w: 13, d: 10, kind: 'building', accent: '#94a3b8' },
-      { label: '东区校门', x: 47, z: 0, w: 4, d: 18, kind: 'building', accent: '#fbbf24' },
+      { label: '东门', x: 47, z: 0, w: 4, d: 18, kind: 'building', accent: '#fbbf24' },
     ];
   }
 
