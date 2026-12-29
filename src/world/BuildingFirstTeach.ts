@@ -50,7 +50,7 @@ interface PieceParams {
   h: number;
   d: number;
   material: MaterialType;
-  matInstance: THREE.Material;
+  matInstance: THREE.Material | THREE.Material[];
   hp?: number;
   isLoadBearing?: boolean;
   supportedByIds?: string[];
@@ -120,8 +120,49 @@ export function buildFirstTeachingBuilding(
   const interiorWallMat = textures.createMaterial('concrete', {
     repeatX: 2,
     repeatY: 1.5,
-    tint: 0xf0ece2,
+    tint: 0xf4f1ea,
   });
+  interiorWallMat.emissive.setHex(0xede8dc);
+  interiorWallMat.emissiveIntensity = 0.14;
+
+  // Clean light plastered ceiling material (prevents brown/dark undersides in shadowed rooms!)
+  const ceilingPlasterMat = new THREE.MeshStandardMaterial({
+    color: 0xf7f5ef,
+    emissive: 0xeeeae0,
+    emissiveIntensity: 0.36,
+    roughness: 0.9,
+    metalness: 0.0,
+  });
+  // Sleek USTC classroom/corridor fluorescent ceiling light strips
+  const ceilingFixtureHousingMat = new THREE.MeshStandardMaterial({
+    color: 0xd9dde2,
+    roughness: 0.45,
+    metalness: 0.35,
+  });
+  const ceilingLightMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xfff8e8,
+    emissiveIntensity: 1.55,
+    roughness: 0.2,
+    metalness: 0.0,
+  });
+  // Multi-face slab material arrays: +Y (index 2) = floor/roof surface, -Y (index 3) = clean plastered ceiling
+  const floorSlabMats: THREE.Material[] = [
+    concreteMat,
+    concreteMat,
+    concreteSlabMat,
+    ceilingPlasterMat,
+    concreteMat,
+    concreteMat,
+  ];
+  const roofSlabMats: THREE.Material[] = [
+    concreteMat,
+    concreteMat,
+    roofMembraneMat,
+    ceilingPlasterMat,
+    concreteMat,
+    concreteMat,
+  ];
   const windowGlassMat = textures.createMaterial('glass', {
     opacity: 0.4,
     doubleSide: true,
@@ -169,7 +210,7 @@ export function buildFirstTeachingBuilding(
     h: number,
     d: number,
     material: MaterialType,
-    matInstance: THREE.Material,
+    matInstance: THREE.Material | THREE.Material[],
     castShadow = true
   ) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), matInstance);
@@ -204,6 +245,22 @@ export function buildFirstTeachingBuilding(
     mesh.receiveShadow = true;
     group.add(mesh);
     return mesh;
+  };
+
+  /**
+   * Adds a sleek recessed fluorescent ceiling light strip (visual only, zero physics collider).
+   */
+  const addCeilingLightStrip = (
+    x: number,
+    ceilingY: number,
+    z: number,
+    length: number,
+    alongX: boolean
+  ) => {
+    const w = alongX ? length : 0.24;
+    const d = alongX ? 0.24 : length;
+    addVisualBox(x, ceilingY - 0.025, z, w + 0.06, 0.05, d + 0.06, ceilingFixtureHousingMat, false);
+    addVisualBox(x, ceilingY - 0.055, z, w, 0.03, d, ceilingLightMat, false);
   };
 
   const addDestructible = (p: PieceParams): string => {
@@ -651,9 +708,25 @@ export function buildFirstTeachingBuilding(
         concreteBandMat
       );
     } else {
-      // 2F & 3F Central Lobby Plaza-Overlook Twin Windows (prime sniper windows!)
-      addWindowBayX(`ft_s_core_w_f${f}`, coreMinX, 0, maxZ, f, [colKey(3, 0, f)]);
-      addWindowBayX(`ft_s_core_e_f${f}`, 0, coreMaxX, maxZ, f, [colKey(4, 0, f)]);
+      // 2F & 3F Central Lobby Plaza-Overlook Twin Windows + matching concrete center pier
+      const centerPierId = addDestructible({
+        id: `ft_s_core_pier_f${f}`,
+        x: 0,
+        y: baseY + clearH * 0.5,
+        z: maxZ,
+        w: 0.44,
+        h: clearH,
+        d: 0.44,
+        material: 'concrete',
+        matInstance: concreteMat,
+        hp: 340,
+        isLoadBearing: true,
+        supportedByIds: f > 1 ? [`ft_s_core_pier_f${f - 1}`] : [],
+        floor: floorNum,
+        kind: 'column',
+      });
+      addWindowBayX(`ft_s_core_w_f${f}`, coreMinX, 0, maxZ, f, [colKey(3, 0, f), centerPierId]);
+      addWindowBayX(`ft_s_core_e_f${f}`, 0, coreMaxX, maxZ, f, [centerPierId, colKey(4, 0, f)]);
     }
 
     // 3d. North Facade (z = -34.0) — West Wing bays (0..2), Permanent Stair Core, East Wing bays (4..6)
@@ -886,8 +959,9 @@ export function buildFirstTeachingBuilding(
     // 3h. Floor Slab ABOVE this floor (2F slab at y=3.8, 3F slab at y=7.6, Roof slab at y=11.4)
     const slabTopY = (f + 1) * FLOOR_HEIGHT;
     const slabCenterY = slabTopY - SLAB_THICKNESS * 0.5;
+    const ceilingY = slabTopY - SLAB_THICKNESS;
     const isRoof = f === 2;
-    const slabMat = isRoof ? roofMembraneMat : concreteSlabMat;
+    const slabMat = isRoof ? roofSlabMats : floorSlabMats;
 
     // Permanent Central Core South Lobby slab (z ∈ [-26.2, -18.0]) so stairs always connect safely!
     addStaticBox(
@@ -901,6 +975,19 @@ export function buildFirstTeachingBuilding(
       'concrete',
       slabMat
     );
+
+    // Sleek emissive white fluorescent ceiling light strips across lobby, classrooms & study bays
+    addCeilingLightStrip(-2.1, ceilingY, -21.8, 3.6, false);
+    addCeilingLightStrip(2.1, ceilingY, -21.8, 3.6, false);
+    for (const sideSign of [-1, 1]) {
+      // Main classroom (101/102, 201/202, 301/302) twin rows of fluorescent light banks
+      addCeilingLightStrip(sideSign * 8.4, ceilingY, -20.4, 2.4, true);
+      addCeilingLightStrip(sideSign * 8.4, ceilingY, -23.6, 2.4, true);
+      addCeilingLightStrip(sideSign * 13.0, ceilingY, -20.4, 2.4, true);
+      addCeilingLightStrip(sideSign * 13.0, ceilingY, -23.6, 2.4, true);
+      // Rear study bay light strips
+      addCeilingLightStrip(sideSign * 10.5, ceilingY, -29.8, 3.2, true);
+    }
 
     // Modular Destructible Wing Floor Slabs (West & East wings: 3x2 grid per wing!)
     // Blasting floor slabs or supporting columns opens dramatic vertical holes between floors!
@@ -1054,8 +1141,11 @@ export function buildFirstTeachingBuilding(
       0.28,
       3.0,
       'concrete',
-      concreteMat
+      floorSlabMats
     );
+    // Stairwell fluorescent ceiling strip flush under next mid-landing or penthouse ceiling
+    const landingCeilingY = f < 2 ? topY + 1.62 : roofY + 2.9;
+    addCeilingLightStrip(0, landingCeilingY, -32.3, 3.6, true);
 
     // Flight B (East lane x = +2.2): rises SOUTH from midY to topY
     const rampB = physics.addStaticStairRamp(
@@ -1179,8 +1269,9 @@ export function buildFirstTeachingBuilding(
     0.32,
     pentDepth + 0.6,
     'concrete',
-    roofMembraneMat
+    roofSlabMats
   );
+  addCeilingLightStrip(0, roofY + pentH, -26.5, 3.2, true);
 
   // Prominent Campus-Visible Rooftop "第一教学楼" Sign mounted on Penthouse South crown!
   const roofSign = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.55, 0.16), porticoSignMat);

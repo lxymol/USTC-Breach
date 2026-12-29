@@ -901,6 +901,10 @@ export class DestructionSystem implements IDestructionSystem {
 
         this.activeDebris.push(managed);
         this.debrisByCollider.set(bodyRes.colliderHandle, managed);
+
+        if (this.activeDebris.length > DEBRIS_CONFIG.MAX_ACTIVE_DEBRIS + 8) {
+          this.enforceDebrisBudget();
+        }
       }
     }
 
@@ -919,6 +923,43 @@ export class DestructionSystem implements IDestructionSystem {
 
   private enforceDebrisBudget(): void {
     const maxChunks = DEBRIS_CONFIG.MAX_ACTIVE_DEBRIS;
+    const hardCap = maxChunks + 8;
+
+    // 1. Hard cap: immediately evict oldest fading/settled/smallest non-external chunks
+    // so massive multi-wall blasts never spike hundreds of dynamic bodies in a single frame.
+    while (this.activeDebris.length > hardCap) {
+      let evictIdx = -1;
+      let evictScore = -Infinity;
+
+      for (let i = 0; i < this.activeDebris.length; i++) {
+        const d = this.activeDebris[i];
+        if (d.external) continue;
+
+        const age = this.elapsedTime - d.createdAt;
+        const fadingBonus = d.fadingOut ? 120 : 0;
+        let settledBonus = 0;
+        if (d.body.isValid()) {
+          const lv = d.body.linvel();
+          const speed = Math.hypot(lv.x, lv.y, lv.z);
+          if (d.body.isSleeping() || speed < DEBRIS_CONFIG.SETTLE_SLEEP_SPEED) {
+            settledBonus = 45;
+          }
+        }
+        const smallBonus = Math.max(0, 20 - d.mass * 0.08);
+        // Slightly prefer earlier indices when ages are tied within the same blast frame
+        const orderBonus = (this.activeDebris.length - i) * 0.05;
+        const score = fadingBonus + age * 6 + settledBonus + smallBonus + orderBonus;
+        if (score > evictScore) {
+          evictScore = score;
+          evictIdx = i;
+        }
+      }
+
+      if (evictIdx === -1) break;
+      this.removeDebrisAt(evictIdx);
+    }
+
+    // 2. Soft cap: smoothly fade out oldest settled/smallest chunks above MAX_ACTIVE_DEBRIS
     let nonFadingCount = 0;
     for (let i = 0; i < this.activeDebris.length; i++) {
       const d = this.activeDebris[i];
@@ -926,7 +967,6 @@ export class DestructionSystem implements IDestructionSystem {
     }
 
     while (nonFadingCount > maxChunks) {
-      // Choose oldest settled / smallest non-external chunk to fade out cleanly
       let bestIdx = -1;
       let bestScore = -Infinity;
 

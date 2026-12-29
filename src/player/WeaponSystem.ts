@@ -293,28 +293,32 @@ export class WeaponSystem {
       Math.PI * 0.5
     );
 
-    // Holographic Reflex Sight (centered on x=0, lens center y=0.088 for exact ADS alignment!)
+    // Holographic Reflex Sight (wide open panoramic frame centered on x=0, lens y=0.085 for exact ADS & hipfire centering)
     const opticGroup = new THREE.Group();
     opticGroup.position.set(0, 0.048, -0.02);
     group.add(opticGroup);
-    // Base mount
-    addPart(new THREE.BoxGeometry(0.038, 0.018, 0.085), gunMetal, opticGroup, 0, 0.008, 0);
-    // Left, right, top sight hood
-    addPart(new THREE.BoxGeometry(0.007, 0.048, 0.072), gunMetal, opticGroup, -0.021, 0.038, 0);
-    addPart(new THREE.BoxGeometry(0.007, 0.048, 0.072), gunMetal, opticGroup, 0.021, 0.038, 0);
-    addPart(new THREE.BoxGeometry(0.049, 0.007, 0.072), gunMetal, opticGroup, 0, 0.062, 0);
-    // Translucent glass pane
-    addPart(new THREE.PlaneGeometry(0.036, 0.042), opticGlass, opticGroup, 0, 0.038, -0.004);
-    // Glowing holographic green reticle dot + outer halo ring
+    // Low-profile Picatinny riser base
+    addPart(new THREE.BoxGeometry(0.054, 0.015, 0.054), gunMetal, opticGroup, 0, 0.0075, 0);
+    // Sleek open-frame left, right, and top hood rails (shallow depth prevents hipfire parallax clipping)
+    addPart(new THREE.BoxGeometry(0.0048, 0.044, 0.030), gunMetal, opticGroup, -0.0265, 0.036, 0.002);
+    addPart(new THREE.BoxGeometry(0.0048, 0.044, 0.030), gunMetal, opticGroup, 0.0265, 0.036, 0.002);
+    addPart(new THREE.BoxGeometry(0.0578, 0.0048, 0.030), gunMetal, opticGroup, 0, 0.058, 0.002);
+    // Translucent anti-reflective lens glass
+    addPart(new THREE.PlaneGeometry(0.048, 0.040), opticGlass, opticGroup, 0, 0.037, 0.006);
+    // Glowing holographic green center dot, halo ring & 4 micro-ticks centered cleanly inside window
     const reticleDot = addPart(
-      new THREE.CircleGeometry(0.0022, 12),
+      new THREE.CircleGeometry(0.0017, 14),
       reticleMat,
       opticGroup,
       0,
-      0.038,
-      -0.002
+      0.037,
+      0.008
     );
-    addPart(new THREE.RingGeometry(0.0085, 0.0098, 24), reticleMat, opticGroup, 0, 0.038, -0.002);
+    addPart(new THREE.RingGeometry(0.006, 0.0073, 28), reticleMat, opticGroup, 0, 0.037, 0.008);
+    addPart(new THREE.PlaneGeometry(0.0032, 0.0011), reticleMat, opticGroup, -0.0088, 0.037, 0.008);
+    addPart(new THREE.PlaneGeometry(0.0032, 0.0011), reticleMat, opticGroup, 0.0088, 0.037, 0.008);
+    addPart(new THREE.PlaneGeometry(0.0011, 0.0032), reticleMat, opticGroup, 0, 0.0458, 0.008);
+    addPart(new THREE.PlaneGeometry(0.0011, 0.0032), reticleMat, opticGroup, 0, 0.0282, 0.008);
 
     // Rear cheek-rest stock & pistol grip
     addPart(new THREE.BoxGeometry(0.048, 0.078, 0.21), polymerDark, group, 0, -0.012, 0.21);
@@ -327,9 +331,15 @@ export class WeaponSystem {
     addPart(new THREE.BoxGeometry(0.035, 0.016, 0.066), ustcAccent, magNode, 0, -0.125, -0.008, 0.14, 0, 0);
     group.add(magNode);
 
-    // Stylized tactical left hand & armored forearm bracing the foregrip
-    addPart(new THREE.BoxGeometry(0.068, 0.064, 0.088), gloveMat, group, -0.018, -0.068, -0.28, 0.18, 0.25, 0.12);
-    addPart(new THREE.BoxGeometry(0.076, 0.072, 0.26), ustcAccent, group, -0.095, -0.145, -0.14, 0.42, 0.48, 0.18);
+    // Stylized tactical left hand & slim dark sleeve with USTC Blue wrist accent
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2531,
+      roughness: 0.78,
+      metalness: 0.12,
+    });
+    addPart(new THREE.BoxGeometry(0.062, 0.056, 0.082), gloveMat, group, -0.018, -0.066, -0.28, 0.18, 0.25, 0.12);
+    addPart(new THREE.BoxGeometry(0.064, 0.060, 0.24), sleeveMat, group, -0.092, -0.155, -0.14, 0.44, 0.46, 0.16);
+    addPart(new THREE.BoxGeometry(0.067, 0.063, 0.032), ustcAccent, group, -0.055, -0.110, -0.22, 0.44, 0.46, 0.16);
 
     // World-space muzzle tip marker
     const muzzleNode = new THREE.Object3D();
@@ -691,7 +701,7 @@ export class WeaponSystem {
     const hipZ = isRifle ? -0.37 : -0.38;
 
     const adsX = 0.0;
-    const adsY = isRifle ? -0.086 : -0.058;
+    const adsY = isRifle ? -0.085 : -0.058;
     const adsZ = isRifle ? -0.23 : -0.27;
 
     let posX = lerp(hipX, adsX, this.adsProgress) + bobX + this.swayX;

@@ -47,7 +47,7 @@ interface LabPieceParams {
   h: number;
   d: number;
   material: MaterialType;
-  matInstance: THREE.Material;
+  matInstance: THREE.Material | THREE.Material[];
   hp?: number;
   isLoadBearing?: boolean;
   supportedByIds?: string[];
@@ -127,8 +127,48 @@ export function buildPhysicsLabBuilding(
   const interiorWallMat = textures.createMaterial('concrete', {
     repeatX: 2,
     repeatY: 1.5,
-    tint: 0xf2f4f7,
+    tint: 0xf4f7fb,
   });
+  interiorWallMat.emissive.setHex(0xe8eef5);
+  interiorWallMat.emissiveIntensity = 0.15;
+
+  // Clean bright plastered ceiling material for modern USTC Physics Labs
+  const ceilingPlasterMat = new THREE.MeshStandardMaterial({
+    color: 0xf6f8fc,
+    emissive: 0xe7eef6,
+    emissiveIntensity: 0.38,
+    roughness: 0.88,
+    metalness: 0.0,
+  });
+  const ceilingFixtureHousingMat = new THREE.MeshStandardMaterial({
+    color: 0xd6dde6,
+    roughness: 0.42,
+    metalness: 0.38,
+  });
+  const ceilingLightMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xfff8e8,
+    emissiveIntensity: 1.55,
+    roughness: 0.2,
+    metalness: 0.0,
+  });
+  // Multi-face slab material arrays: +Y (index 2) = floor/roof surface, -Y (index 3) = clean plastered ceiling
+  const floorSlabMats: THREE.Material[] = [
+    concreteMat,
+    concreteMat,
+    terrazzoMat,
+    ceilingPlasterMat,
+    concreteMat,
+    concreteMat,
+  ];
+  const roofSlabMats: THREE.Material[] = [
+    concreteMat,
+    concreteMat,
+    roofMat,
+    ceilingPlasterMat,
+    concreteMat,
+    concreteMat,
+  ];
   const curtainGlassMat = textures.createMaterial('glass', {
     tint: 0x6baed6,
     opacity: 0.44,
@@ -172,7 +212,7 @@ export function buildPhysicsLabBuilding(
     h: number,
     d: number,
     material: MaterialType,
-    matInstance: THREE.Material,
+    matInstance: THREE.Material | THREE.Material[],
     castShadow = true
   ) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), matInstance);
@@ -207,6 +247,22 @@ export function buildPhysicsLabBuilding(
     mesh.receiveShadow = true;
     group.add(mesh);
     return mesh;
+  };
+
+  /**
+   * Adds a sleek recessed LED/fluorescent ceiling light strip (visual only, zero collider).
+   */
+  const addCeilingLightStrip = (
+    x: number,
+    ceilingY: number,
+    z: number,
+    length: number,
+    alongX: boolean
+  ) => {
+    const w = alongX ? length : 0.24;
+    const d = alongX ? 0.24 : length;
+    addVisualBox(x, ceilingY - 0.025, z, w + 0.06, 0.05, d + 0.06, ceilingFixtureHousingMat, false);
+    addVisualBox(x, ceilingY - 0.055, z, w, 0.03, d, ceilingLightMat, false);
   };
 
   const addDestructible = (p: LabPieceParams): string => {
@@ -749,8 +805,9 @@ export function buildPhysicsLabBuilding(
     // 2g. Floor Slab ABOVE this floor (2F slab at y = 3.8, Roof Terrace at y = 7.6)
     const slabTopY = (f + 1) * FLOOR_HEIGHT;
     const slabCenterY = slabTopY - SLAB_THICKNESS * 0.5;
+    const ceilingY = slabTopY - SLAB_THICKNESS;
     const isRoof = f === 1;
-    const slabMat = isRoof ? roofMat : terrazzoMat;
+    const slabMat = isRoof ? roofSlabMats : floorSlabMats;
 
     // Permanent Central Core North Lobby slab (z ∈ [17.0, 24.6])
     addStaticBox(
@@ -764,6 +821,15 @@ export function buildPhysicsLabBuilding(
       'concrete',
       slabMat
     );
+
+    // Sleek emissive fluorescent ceiling light strips across lobby & West/East physics labs
+    addCeilingLightStrip(-1.5, ceilingY, 20.6, 3.4, false);
+    addCeilingLightStrip(1.5, ceilingY, 20.6, 3.4, false);
+    for (const sideSign of [-1, 1]) {
+      addCeilingLightStrip(sideSign * 7.8, ceilingY, 20.4, 3.2, true);
+      addCeilingLightStrip(sideSign * 7.8, ceilingY, 25.6, 3.2, true);
+      addCeilingLightStrip(sideSign * 7.8, ceilingY, 28.8, 2.6, true);
+    }
 
     // Modular Destructible Wing Floor Slabs (2x2 per wing -> 8 modular slabs per level!)
     const wingBayIndices = [0, 1, 3, 4];
@@ -1018,8 +1084,11 @@ export function buildPhysicsLabBuilding(
       0.28,
       2.2,
       'concrete',
-      concreteMat
+      floorSlabMats
     );
+    // Stairwell fluorescent ceiling strip flush under next mid-landing or penthouse ceiling
+    const landingCeilingY = f < 1 ? topY + 1.62 : roofY + 2.85;
+    addCeilingLightStrip(0, landingCeilingY, 29.7, 3.0, true);
 
     // Flight B (East lane x = +1.8): rises NORTH from midY to topY
     const rampB = physics.addStaticStairRamp(
@@ -1142,8 +1211,9 @@ export function buildPhysicsLabBuilding(
     0.32,
     pentDepth + 0.5,
     'concrete',
-    roofMat
+    roofSlabMats
   );
+  addCeilingLightStrip(0, roofY + pentH, 25.0, 2.8, true);
 
   // Iconic "物理实验楼" Architectural Signs (North Rooftop Fascia + Entrance Header)
   const labSignMat = new THREE.MeshStandardMaterial({

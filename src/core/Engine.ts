@@ -234,13 +234,15 @@ export class Engine {
     this.lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
 
-    // Update FPS gauge
-    this.fpsFrames++;
-    this.fpsAccum += rawDt;
-    if (this.fpsAccum >= 0.4) {
-      this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
-      this.fpsFrames = 0;
-      this.fpsAccum = 0;
+    // Update FPS gauge (ignore outlier pauses > 0.25s such as tab switch or screenshot stalls)
+    if (rawDt > 0 && rawDt <= 0.25) {
+      this.fpsFrames++;
+      this.fpsAccum += rawDt;
+      if (this.fpsAccum >= 0.4) {
+        this.currentFps = Math.max(1, Math.round(this.fpsFrames / this.fpsAccum));
+        this.fpsFrames = 0;
+        this.fpsAccum = 0;
+      }
     }
 
     // Fixed-timestep simulation updates

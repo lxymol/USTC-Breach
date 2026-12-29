@@ -178,18 +178,18 @@ export class GrappleSystem {
     }
     root.add(clawGroup);
 
-    // Segmented dynamic 3D tension cable (glowing cyan core + braided steel sheath)
-    const coreGeo = new THREE.CylinderGeometry(0.011, 0.011, 1, 6, 1, false);
-    const sheathGeo = new THREE.CylinderGeometry(0.02, 0.02, 1, 6, 1, true);
+    // Segmented dynamic 3D tension cable (sleek braided titanium sheath + glowing cyan core)
+    const coreGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 1, 8, 1, true);
+    const sheathGeo = new THREE.CylinderGeometry(0.011, 0.011, 1, 8, 1, true);
     const coreMat = new THREE.MeshBasicMaterial({
       color: GRAPPLE_CONFIG.ROPE_COLOR,
     });
     const sheathMat = new THREE.MeshStandardMaterial({
-      color: 0x2a313c,
-      roughness: 0.42,
-      metalness: 0.8,
+      color: 0x252c36,
+      roughness: 0.36,
+      metalness: 0.86,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.72,
     });
 
     const coreSegments: THREE.Mesh[] = [];
@@ -596,15 +596,19 @@ export class GrappleSystem {
       this.tmpSegDir.divideScalar(segLen);
       this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpSegDir);
 
+      // Subtle perspective-balanced radial scale: ultra-sleek near wrist, crisp across 35m plaza
+      const tMid = (t0 + t1) * 0.5;
+      const radialScale = 0.62 + tMid * 0.85;
+
       const core = this.visuals.coreSegments[i];
       core.position.copy(this.tmpSegMid);
       core.quaternion.copy(this.tmpQuat);
-      core.scale.set(1, segLen, 1);
+      core.scale.set(radialScale, segLen, radialScale);
 
       const sheath = this.visuals.sheathSegments[i];
       sheath.position.copy(this.tmpSegMid);
       sheath.quaternion.copy(this.tmpQuat);
-      sheath.scale.set(1, segLen, 1);
+      sheath.scale.set(radialScale, segLen, radialScale);
     }
   }
 

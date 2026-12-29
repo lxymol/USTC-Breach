@@ -1480,9 +1480,10 @@ export class PlayerController implements DamageableEntity {
       this.avatar.leftHandAnchor.getWorldPosition(out);
       return out;
     }
-    // In FPS mode, anchor near lower-left forearm in camera space
+    // In FPS mode, anchor cleanly at the lower-left gauntlet wrist just outside the near-left edge
+    // so the grapple cable enters seamlessly without exposing a floating cylinder end-cap
     this.camera.updateMatrixWorld(true);
-    this.tmpWorldPos.set(-0.26, -0.22, -0.42);
+    this.tmpWorldPos.set(-0.25, -0.21, -0.22);
     out.copy(this.tmpWorldPos).applyMatrix4(this.camera.matrixWorld);
     return out;
   }
