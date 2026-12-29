@@ -199,8 +199,10 @@ func _build_floor_and_roof_slabs() -> void:
 
 	# Subtle raised central attic penthouse crown (+1.4m to Y=19.1m) + Stairwell roof access penthouses!
 	_add_static_box(Vector3(0.3, PARAPET_TOP_Y + 0.7, -77.65), Vector3(32.6, 1.4, 0.4), "concrete", true)
-	_add_static_box(Vector3(-15.9, PARAPET_TOP_Y + 0.7, -66.1), Vector3(0.4, 1.4, 23.2), "concrete", true)
-	_add_static_box(Vector3(16.5, PARAPET_TOP_Y + 0.7, -66.1), Vector3(0.4, 1.4, 23.2), "concrete", true)
+	_add_static_box(Vector3(-15.9, PARAPET_TOP_Y + 0.7, -68.35), Vector3(0.4, 1.4, 18.7), "concrete", true)
+	_add_static_box(Vector3(16.5, PARAPET_TOP_Y + 0.7, -68.35), Vector3(0.4, 1.4, 18.7), "concrete", true)
+	_add_wing_box("yj_center_portico", 4, Vector3(-15.9, PARAPET_TOP_Y + 0.7, -56.75), Vector3(0.4, 1.4, 4.5), "concrete", true)
+	_add_wing_box("yj_center_portico", 4, Vector3(16.5, PARAPET_TOP_Y + 0.7, -56.75), Vector3(0.4, 1.4, 4.5), "concrete", true)
 
 	# Roof stairwell shelters over West (-25.5, -73.8) and East (+25.5, -73.8) stairs with open South exits onto roof!
 	for sx in [-25.5, 25.5]:
@@ -572,16 +574,16 @@ func _build_south_portico_and_north_entrance() -> void:
 	# Smooth invisible walk ramp over the 5 portico steps so Player/Bots glide up seamlessly!
 	_add_stair_ramp(Vector3(0.0, 0.0, -48.4), Vector3(0.0, BASE_Y, -50.5), 11.6)
 
-	# 4 Stout Pale Stone Columns (H = 4.2m) supporting portico canopy balcony!
+	# 4 Stout Pale Stone Columns (H = 4.2m) supporting portico canopy balcony (bound to yj_center_portico!)
 	var col_xs: Array[float] = [-5.4, -1.8, 1.8, 5.4]
 	for cx in col_xs:
-		_add_static_cylinder(Vector3(cx, BASE_Y + 2.05, -51.1), 0.36, 4.1, "marble_white")
-		_add_static_box(Vector3(cx, BASE_Y + 0.18, -51.1), Vector3(0.92, 0.36, 0.92), "concrete", false)
-		_add_static_box(Vector3(cx, BASE_Y + 3.95, -51.1), Vector3(0.96, 0.30, 0.96), "concrete", false)
+		_add_wing_cylinder("yj_center_portico", 0, Vector3(cx, BASE_Y + 2.05, -51.1), 0.36, 4.1, "marble_white")
+		_add_wing_box("yj_center_portico", 0, Vector3(cx, BASE_Y + 0.18, -51.1), Vector3(0.92, 0.36, 0.92), "concrete", false)
+		_add_wing_box("yj_center_portico", 0, Vector3(cx, BASE_Y + 3.95, -51.1), Vector3(0.96, 0.30, 0.96), "concrete", false)
 
-	# Portico upper canopy slab & balcony parapet (Y = 4.45..5.65)
-	_add_static_box(Vector3(0.0, BASE_Y + 4.25, -52.5), Vector3(13.8, 0.52, 4.4), "concrete", true)
-	_add_static_box(Vector3(0.0, BASE_Y + 4.95, -50.45), Vector3(13.8, 0.95, 0.30), "concrete", true)
+	# Portico upper canopy slab & balcony parapet (Y = 4.45..5.65, bound to yj_center_portico!)
+	_add_wing_box("yj_center_portico", 1, Vector3(0.0, BASE_Y + 4.25, -52.5), Vector3(13.8, 0.52, 4.4), "concrete", true)
+	_add_wing_box("yj_center_portico", 1, Vector3(0.0, BASE_Y + 4.95, -50.45), Vector3(13.8, 0.95, 0.30), "concrete", true)
 
 	# Prominent Authentic Chinese Building Plaque: 第一教学楼 201#
 	var sign_node: Node3D = _al.call("create_sign_node",
@@ -594,6 +596,7 @@ func _build_south_portico_and_north_entrance() -> void:
 	)
 	sign_node.position = Vector3(0.0, BASE_Y + 5.02, -50.24)
 	_decor_root.add_child(sign_node)
+	_destruction.register_wing_static_node("yj_center_portico", sign_node, null, 1)
 
 	# Courtyard wing doorway ramps so ground entry into wings is effortless
 	_add_stair_ramp(Vector3(-46.0, 0.0, -44.2), Vector3(-47.7, BASE_Y, -44.2), 4.0)
@@ -713,8 +716,8 @@ func _build_interiors_and_classrooms() -> void:
 		# Wing interior classroom divider walls (door shifted to edge clear of 2111/2112 chalkboards!)
 		var wp_w: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-54.5, wall_cy, -36.0), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.42, 0.34, true, true, [Rect2(0.8, 0.0, 2.0, 2.5)])
 		var wp_e: int = _destruction.register_wall_box(BUILDING_ID, Vector3(55.5, wall_cy, -34.8), Vector3(8.5, wall_h, 0.22), "plaster_cream", 0.0, 0.42, 0.34, true, true, [Rect2(5.7, 0.0, 2.0, 2.5)])
-		_destruction.register_wing_panel("yj_west_pavilion", wp_w, f, false)
-		_destruction.register_wing_panel("yj_east_pavilion", wp_e, f, false)
+		_destruction.register_wing_panel("yj_west_pavilion", wp_w, false, f)
+		_destruction.register_wing_panel("yj_east_pavilion", wp_e, false, f)
 		partition_panels["%d_wing_w" % f] = wp_w
 		partition_panels["%d_wing_e" % f] = wp_e
 
@@ -726,22 +729,22 @@ func _build_interiors_and_classrooms() -> void:
 
 	# Furnish iconic classrooms on 1F & 2F with real Poly Haven SchoolDesk_01, SchoolChair_01, standing_chalkboard_01!
 	var classroom_spots: Array[Dictionary] = [
-		{"pos": Vector3(-39.5, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 3.55, "panel_key": "0_-40", "room": "2101", "eq": "iℏ ∂ψ/∂t = Ĥψ\nE = mc²"},
-		{"pos": Vector3(-12.0, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "0_-14", "room": "2102", "eq": "∇ × E = -∂B/∂t\n∇ · B = 0"},
-		{"pos": Vector3(12.0, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "0_14",  "room": "2103", "eq": "∫_{-∞}^{∞} e^{-x²} dx = √π"},
-		{"pos": Vector3(39.5, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 2.55, "panel_key": "0_40",  "room": "2104", "eq": "F = dp/dt · USTC 物理"},
-		{"pos": Vector3(-52.5, BASE_Y, -31.8), "cb_z": -35.84, "cb_u0": 4.05, "panel_key": "0_wing_w", "room": "2111", "eq": "大学物理实验中心"},
-		{"pos": Vector3(53.5, BASE_Y, -30.6),  "cb_z": -34.64, "cb_u0": 0.05, "panel_key": "0_wing_e", "room": "2112", "eq": "量子力学导论"},
-		{"pos": Vector3(-12.0, BASE_Y + FLOOR_H, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "1_-14", "room": "2202", "eq": "S = k_B ln Ω"},
-		{"pos": Vector3(12.0, BASE_Y + FLOOR_H, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "1_14",  "room": "2203", "eq": "det(A - λI) = 0"},
+		{"pos": Vector3(-39.5, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 3.55, "panel_key": "0_-40", "room": "2101", "wing": "", "eq": "iℏ ∂ψ/∂t = Ĥψ\nE = mc²"},
+		{"pos": Vector3(-12.0, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "0_-14", "room": "2102", "wing": "", "eq": "∇ × E = -∂B/∂t\n∇ · B = 0"},
+		{"pos": Vector3(12.0, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "0_14",  "room": "2103", "wing": "", "eq": "∫_{-∞}^{∞} e^{-x²} dx = √π"},
+		{"pos": Vector3(39.5, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 2.55, "panel_key": "0_40",  "room": "2104", "wing": "", "eq": "F = dp/dt · USTC 物理"},
+		{"pos": Vector3(-52.5, BASE_Y, -31.8), "cb_z": -35.84, "cb_u0": 4.05, "panel_key": "0_wing_w", "room": "2111", "wing": "yj_west_pavilion", "eq": "大学物理实验中心"},
+		{"pos": Vector3(53.5, BASE_Y, -30.6),  "cb_z": -34.64, "cb_u0": 0.05, "panel_key": "0_wing_e", "room": "2112", "wing": "yj_east_pavilion", "eq": "量子力学导论"},
+		{"pos": Vector3(-12.0, BASE_Y + FLOOR_H, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "1_-14", "room": "2202", "wing": "", "eq": "S = k_B ln Ω"},
+		{"pos": Vector3(12.0, BASE_Y + FLOOR_H, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "1_14",  "room": "2203", "wing": "", "eq": "det(A - λI) = 0"},
 	]
 	for cr in classroom_spots:
 		var pkey: String = str(cr["panel_key"])
 		var spid: int = int(partition_panels.get(pkey, -1))
-		_furnish_classroom(cr["pos"] as Vector3, float(cr["cb_z"]), float(cr["cb_u0"]), spid, str(cr["room"]), str(cr["eq"]))
+		_furnish_classroom(cr["pos"] as Vector3, float(cr["cb_z"]), float(cr["cb_u0"]), spid, str(cr["room"]), str(cr["eq"]), str(cr["wing"]))
 
 
-func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_panel_id: int, room_code: String, equation_text: String) -> void:
+func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_panel_id: int, room_code: String, equation_text: String, wing_id: String = "") -> void:
 	# Authentic 4-panel wall-mounted matte dark-green chalkboard mounted FLUSH on solid partition wall (Z = -65.84)!
 	var cb_pos := Vector3(center.x, center.y + 1.68, cb_z)
 	var cb_root := Node3D.new()
@@ -779,13 +782,22 @@ func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_pane
 		support_panel_id,
 		Rect2(cb_u0, 1.0, 4.4, 1.4)
 	)
+	if wing_id != "":
+		_destruction.register_wing_prop(wing_id, cb_body, 0, false, 0)
 
-	# Timber lecturer podium + overhead classroom projector & pull-down screen!
-	_add_static_box(Vector3(center.x - 1.5, center.y + 0.52, cb_z + 0.95), Vector3(1.1, 1.04, 0.7), "wood", true)
-	_add_decor_box_rotated(Vector3(center.x, center.y + 3.25, center.z - 0.8), Vector3(0.38, 0.16, 0.34), 0.0, "mullion_white")
-	_add_decor_box_rotated(Vector3(center.x, center.y + 3.52, center.z - 0.8), Vector3(0.06, 0.42, 0.06), 0.0, "steel_silver")
+	# Timber lecturer podium + overhead classroom projector & pull-down screen (bound to wing when inside a collapsible pavilion!)
+	if wing_id != "":
+		_add_wing_box(wing_id, 0, Vector3(center.x - 1.5, center.y + 0.52, cb_z + 0.95), Vector3(1.1, 1.04, 0.7), "wood", true)
+	else:
+		_add_static_box(Vector3(center.x - 1.5, center.y + 0.52, cb_z + 0.95), Vector3(1.1, 1.04, 0.7), "wood", true)
+	var proj_mi := _add_decor_box_rotated(Vector3(center.x, center.y + 3.25, center.z - 0.8), Vector3(0.38, 0.16, 0.34), 0.0, "mullion_white")
+	var rod_mi := _add_decor_box_rotated(Vector3(center.x, center.y + 3.52, center.z - 0.8), Vector3(0.06, 0.42, 0.06), 0.0, "steel_silver")
 	# Rolled pull-down white projection screen casing above chalkboard
-	_add_decor_box_rotated(Vector3(center.x, center.y + 2.54, cb_z + 0.14), Vector3(2.8, 0.12, 0.12), 0.0, "mullion_white")
+	var scr_mi := _add_decor_box_rotated(Vector3(center.x, center.y + 2.54, cb_z + 0.14), Vector3(2.8, 0.12, 0.12), 0.0, "mullion_white")
+	if wing_id != "":
+		_destruction.register_wing_static_node(wing_id, proj_mi, null, 0)
+		_destruction.register_wing_static_node(wing_id, rod_mi, null, 0)
+		_destruction.register_wing_static_node(wing_id, scr_mi, null, 0)
 
 	# Standing Poly Haven chalkboard in select rooms (placed neatly inside classroom clear of doorway & cross-wall)
 	if room_code == "2101" or room_code == "2111":
@@ -794,6 +806,8 @@ func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_pane
 			stand_cb.position = Vector3(center.x + 2.35, center.y, cb_z + 1.15)
 			stand_cb.rotation.y = -0.35
 			_decor_root.add_child(stand_cb)
+			if wing_id != "":
+				_destruction.register_wing_static_node(wing_id, stand_cb, null, 0)
 
 	# Rows of real Poly Haven SchoolDesk_01 + SchoolChair_01!
 	for row in range(2):
@@ -805,39 +819,59 @@ func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_pane
 				desk.position = Vector3(center.x + dx, center.y, center.z + dz)
 				desk.rotation.y = PI
 				_decor_root.add_child(desk)
+				if wing_id != "":
+					_destruction.register_wing_static_node(wing_id, desk, null, 0)
 			var chair: Node3D = _al.call("instantiate_scene", "school_chair")
 			if chair != null:
 				chair.position = Vector3(center.x + dx, center.y, center.z + dz + 0.42)
 				chair.rotation.y = PI
 				_decor_root.add_child(chair)
+				if wing_id != "":
+					_destruction.register_wing_static_node(wing_id, chair, null, 0)
 
 	# Hanging Chinese room number plaque mounted cleanly on the corridor face of the partition wall
 	var plaque: Node3D = _al.call("create_sign_node", room_code, "", Vector2(0.78, 0.30), Color(0.12, 0.34, 0.62), Color.WHITE, Color(0.85, 0.85, 0.85), true)
 	plaque.position = Vector3(center.x, center.y + 2.85, cb_z - 0.32)
 	plaque.rotation.y = PI
 	_decor_root.add_child(plaque)
+	if wing_id != "":
+		_destruction.register_wing_static_node(wing_id, plaque, null, 0)
 
 
 # ---------------------------------------------------------------------------
 # Architectural Micro-Details: Vertical Rainwater Downspouts & Entrance Notice Boards
+# Every exterior corner downspout & notice board is registered to its structural wing
+# so collapsing a wing cleanly brings down all attached pipes/clamps/boards with zero floating ruins!
 # ---------------------------------------------------------------------------
 func _build_architectural_micro_details() -> void:
-	# Crisp vertical rainwater drainpipes flanking major courtyard corners
-	var pipe_coords: Array[Vector2] = [
-		Vector2(-47.3, -58.75), Vector2(-16.3, -58.75), Vector2(16.9, -58.75), Vector2(48.7, -58.75),
-		Vector2(-40.5, -23.35), Vector2(42.0, -22.25),
+	var pipe_specs: Array[Dictionary] = [
+		{"pos": Vector2(-47.3, -58.75), "wing": "yj_west_wing"},
+		{"pos": Vector2(-16.3, -58.75), "wing": "yj_center_portico"},
+		{"pos": Vector2(16.9, -58.75),  "wing": "yj_center_portico"},
+		{"pos": Vector2(48.7, -58.75),  "wing": "yj_east_wing"},
+		{"pos": Vector2(-40.5, -23.35), "wing": "yj_west_pavilion"},
+		{"pos": Vector2(42.0, -22.25),  "wing": "yj_east_pavilion"},
 	]
-	for pc in pipe_coords:
-		_add_decor_box_rotated(Vector3(pc.x, BASE_Y + (ROOF_Y - BASE_Y) * 0.5, pc.y), Vector3(0.12, ROOF_Y - BASE_Y, 0.12), 0.0, "steel_silver")
-		for cy in [4.2, 8.2, 12.2, 16.0]:
-			_add_decor_box_rotated(Vector3(pc.x, cy, pc.y), Vector3(0.18, 0.10, 0.18), 0.0, "concrete_dark")
+	for ps in pipe_specs:
+		var pc: Vector2 = ps["pos"] as Vector2
+		var pwing: String = str(ps["wing"])
+		# Split each downspout cleanly by floor (1F..4F) so segments collapse floor-by-floor in the wing cascade!
+		for f in range(NUM_FLOORS):
+			var seg_cy: float = BASE_Y + (float(f) + 0.5) * FLOOR_H
+			var seg_mi := _add_decor_box_rotated(Vector3(pc.x, seg_cy, pc.y), Vector3(0.12, FLOOR_H + 0.04, 0.12), 0.0, "steel_silver")
+			var clamp_y: float = BASE_Y + float(f + 1) * FLOOR_H - 0.25
+			var clamp_mi := _add_decor_box_rotated(Vector3(pc.x, clamp_y, pc.y), Vector3(0.18, 0.10, 0.18), 0.0, "concrete_dark")
+			if pwing != "":
+				_destruction.register_wing_static_node(pwing, seg_mi, null, f)
+				_destruction.register_wing_static_node(pwing, clamp_mi, null, f)
 
-	# Glass-fronted academic timetable notice boards flanking the South portico steps
+	# Glass-fronted academic timetable notice boards flanking the South portico steps (bound to yj_center_portico!)
 	for side in [-1.0, 1.0]:
 		var nx: float = side * 8.4
 		var nb: Node3D = _al.call("create_sign_node", "教务公告栏", "第一教学楼 · 课表与讲座通知", Vector2(2.1, 1.15), Color(0.16, 0.24, 0.36), Color.WHITE, Color(0.84, 0.88, 0.94))
 		nb.position = Vector3(nx, BASE_Y + 1.85, -54.05)
 		_decor_root.add_child(nb)
+		_destruction.register_wing_static_node("yj_center_portico", nb, null, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -943,6 +977,33 @@ func _add_decor_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_
 	mi.rotation.y = yaw_rad
 	_decor_root.add_child(mi)
 	return mi
+
+
+func _add_wing_cylinder(wing_id: String, floor_idx: int, center: Vector3, radius: float, height: float, mat_key: String) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius * 1.05
+	cm.height = height
+	cm.radial_segments = 16
+	mi.mesh = cm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = center
+	_static_root.add_child(mi)
+
+	var sb := StaticBody3D.new()
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	sb.position = center
+	var cs := CollisionShape3D.new()
+	var csh := CylinderShape3D.new()
+	csh.radius = radius * 1.04
+	csh.height = height
+	cs.shape = csh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+	if wing_id != "":
+		_destruction.register_wing_static_node(wing_id, mi, sb, floor_idx)
 
 
 func _add_static_cylinder(center: Vector3, radius: float, height: float, mat_key: String) -> void:

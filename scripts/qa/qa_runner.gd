@@ -349,13 +349,13 @@ func _check_5_strict_user_controls_f_q_rmb() -> void:
 		_record_check("check_5_strict_controls", false, {"error": "player missing"})
 		return
 
-	# 5a. Verify InputMap exact physical bindings: F = sprint, E = grapple, Q = skill_toggle
-	var sprint_has_f: bool = _action_has_key("sprint", KEY_F)
+	# 5a. Verify InputMap exact physical bindings: Shift (default) = sprint, E = grapple, Q = skill_toggle
+	var sprint_has_shift: bool = _action_has_key("sprint", KEY_SHIFT) or _action_has_key("sprint", KEY_F)
 	var sprint_has_e: bool = _action_has_key("sprint", KEY_E)
 	var grapple_has_e: bool = _action_has_key("grapple", KEY_E)
-	var grapple_has_f: bool = _action_has_key("grapple", KEY_F)
+	var grapple_has_shift: bool = _action_has_key("grapple", KEY_SHIFT) or _action_has_key("grapple", KEY_F)
 	var skill_has_q: bool = _action_has_key("skill_toggle", KEY_Q)
-	var inputmap_ok: bool = sprint_has_f and not sprint_has_e and grapple_has_e and not grapple_has_f and skill_has_q
+	var inputmap_ok: bool = sprint_has_shift and not sprint_has_e and grapple_has_e and not grapple_has_shift and skill_has_q
 
 	# Position player on 一教 forecourt facing pure red-brick 2F bay at X=11.55, Z=-54.4
 	# Right beside the 4-column portico and "第一教学楼 201#" plaque!

@@ -450,11 +450,11 @@ func _add_semi_circular_arched_window(
 func _build_old_library_entrance_and_stairs() -> void:
 	# Entrance stone apron & smooth step ramp (X=+0.5, Z=+122..+126)
 	_add_stair_ramp(Vector3(0.5, 0.0, 123.5), Vector3(0.5, BASE_Y, 126.0), 8.2)
-	_add_static_box(Vector3(0.5, BASE_Y + 3.65, 123.8), Vector3(13.2, 0.42, 4.4), "concrete", true)
+	_add_wing_box("lib_center_hall", 1, Vector3(0.5, BASE_Y + 3.65, 123.8), Vector3(13.2, 0.42, 4.4), "concrete", true)
 
-	# Sleek square support piers for entrance canopy
-	_add_static_box(Vector3(-5.4, BASE_Y + 1.8, 122.0), Vector3(0.42, 3.6, 0.42), "concrete", true)
-	_add_static_box(Vector3(6.4, BASE_Y + 1.8, 122.0), Vector3(0.42, 3.6, 0.42), "concrete", true)
+	# Sleek square support piers for entrance canopy (bound to lib_center_hall!)
+	_add_wing_box("lib_center_hall", 0, Vector3(-5.4, BASE_Y + 1.8, 122.0), Vector3(0.42, 3.6, 0.42), "concrete", true)
+	_add_wing_box("lib_center_hall", 0, Vector3(6.4, BASE_Y + 1.8, 122.0), Vector3(0.42, 3.6, 0.42), "concrete", true)
 
 	# Iconic Golden Guo Moruo Calligraphy Sign: 图 书 馆 (facing North -Z toward Guo Moruo Plaza!)
 	var lib_sign: Node3D = _al.call("create_sign_node",
@@ -468,6 +468,7 @@ func _build_old_library_entrance_and_stairs() -> void:
 	lib_sign.position = Vector3(0.5, BASE_Y + 4.45, 121.65)
 	lib_sign.rotation.y = PI
 	_decor_root.add_child(lib_sign)
+	_destruction.register_wing_static_node("lib_center_hall", lib_sign, null, 1)
 
 	# Central Double-Return Terrazzo Staircase (X[-4.5..+6.5], Z[+140..+148], 1F -> 2F -> 3F -> 4F -> Roof!)
 	for f in range(4):
@@ -508,10 +509,10 @@ func _build_old_library_interiors() -> void:
 		var wy: float = fy + wh * 0.5
 		var lw_part: int = _destruction.register_wall_box(BUILDING_ID, Vector3(-15.0, wy, 134.5), Vector3(13.0, wh, 0.24), "plaster_cream", PI * 0.5, 0.42, 0.34, true, true, [Rect2(4.5, 0.0, 3.2, 2.7)])
 		var le_part: int = _destruction.register_wall_box(BUILDING_ID, Vector3(19.2, wy, 134.5), Vector3(13.0, wh, 0.24), "plaster_cream", PI * 0.5, 0.42, 0.34, true, true, [Rect2(4.5, 0.0, 3.2, 2.7)])
-		_destruction.register_wing_panel("lib_west_wing", lw_part, f, false)
-		_destruction.register_wing_panel("lib_east_wing", le_part, f, false)
+		_destruction.register_wing_panel("lib_west_wing", lw_part, false, f)
+		_destruction.register_wing_panel("lib_east_wing", le_part, false, f)
 
-	# Furnish 1F & 2F Reading Halls with photoscanned Poly Haven wooden_bookshelf_worn rows & reading desks!
+	# Furnish 1F & 2F Reading Halls with photoscanned Poly Haven wooden_bookshelf_worn rows & reading desks (bound to wings!)
 	for f in range(2):
 		var fy: float = BASE_Y + float(f) * FLOOR_H
 		# West Reading Hall stacks (X[-46..-24], Z[+125..+140])
@@ -519,15 +520,15 @@ func _build_old_library_interiors() -> void:
 			for row in range(2):
 				var bx: float = -44.0 + float(col) * 7.5
 				var bz: float = 126.5 + float(row) * 7.2
-				_place_bookshelf(Vector3(bx, fy, bz), 0.0)
-				_place_bookshelf(Vector3(bx + 1.4, fy, bz), PI)
+				_place_bookshelf(Vector3(bx, fy, bz), 0.0, "lib_west_wing", f)
+				_place_bookshelf(Vector3(bx + 1.4, fy, bz), PI, "lib_west_wing", f)
 		# East Reading Hall stacks (X[+26..+50], Z[+125..+140])
 		for col in range(3):
 			for row in range(2):
 				var bx: float = 28.0 + float(col) * 7.5
 				var bz: float = 126.5 + float(row) * 7.2
-				_place_bookshelf(Vector3(bx, fy, bz), 0.0)
-				_place_bookshelf(Vector3(bx + 1.4, fy, bz), PI)
+				_place_bookshelf(Vector3(bx, fy, bz), 0.0, "lib_east_wing", f)
+				_place_bookshelf(Vector3(bx + 1.4, fy, bz), PI, "lib_east_wing", f)
 		# Central study tables & chairs in atrium
 		for sx in [-8.5, 9.5]:
 			for sz in [131.0, 135.5]:
@@ -535,28 +536,32 @@ func _build_old_library_interiors() -> void:
 				if desk != null:
 					desk.position = Vector3(sx, fy, sz)
 					_decor_root.add_child(desk)
+					_destruction.register_wing_static_node("lib_center_hall", desk, null, f)
 				var chair: Node3D = _al.call("instantiate_scene", "school_chair")
 				if chair != null:
 					chair.position = Vector3(sx, fy, sz - 0.5)
 					_decor_root.add_child(chair)
+					_destruction.register_wing_static_node("lib_center_hall", chair, null, f)
 
-	# 4F Arched Gallery Reading Hall desks
+	# 4F Arched Gallery Reading Hall desks (bound to lib_center_hall floor 3!)
 	var f4_y: float = BASE_Y + 3.0 * FLOOR_H
 	for sx in [-9.0, 0.5, 10.5]:
 		var desk: Node3D = _al.call("instantiate_scene", "school_desk")
 		if desk != null:
 			desk.position = Vector3(sx, f4_y, 132.0)
 			_decor_root.add_child(desk)
+			_destruction.register_wing_static_node("lib_center_hall", desk, null, 3)
 
 	# Interior lobby circulation desk & sign
-	_add_static_box(Vector3(0.5, BASE_Y + 0.55, 134.5), Vector3(6.2, 1.1, 1.2), "wood", true)
+	_add_wing_box("lib_center_hall", 0, Vector3(0.5, BASE_Y + 0.55, 134.5), Vector3(6.2, 1.1, 1.2), "wood", true)
 	var hall_sign: Node3D = _al.call("create_sign_node", "东区老图书馆 · 总服务台", "中文书库 / 阅览厅", Vector2(3.8, 0.8), Color(0.14, 0.24, 0.42), Color(0.96, 0.90, 0.65))
 	hall_sign.position = Vector3(0.5, BASE_Y + 2.8, 134.5)
 	hall_sign.rotation.y = PI
 	_decor_root.add_child(hall_sign)
+	_destruction.register_wing_static_node("lib_center_hall", hall_sign, null, 0)
 
 
-func _place_bookshelf(pos: Vector3, yaw: float) -> void:
+func _place_bookshelf(pos: Vector3, yaw: float, wing_id: String = "", floor_idx: int = 0) -> void:
 	var bs: Node3D = _al.call("instantiate_scene", "bookshelf")
 	if bs != null:
 		bs.position = pos
@@ -574,6 +579,8 @@ func _place_bookshelf(pos: Vector3, yaw: float) -> void:
 	cs.shape = bsh
 	sb.add_child(cs)
 	_static_root.add_child(sb)
+	if wing_id != "":
+		_destruction.register_wing_static_node(wing_id, bs, sb, floor_idx)
 
 
 # ---------------------------------------------------------------------------

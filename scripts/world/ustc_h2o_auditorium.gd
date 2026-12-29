@@ -339,8 +339,8 @@ func _build_auditorium_interior_and_roof_stairs() -> void:
 	# Stage & projection screen on West end (X = +89.5..+93.5)
 	_add_static_box(Vector3(91.4, LOBBY_Y + 0.35, 21.6), Vector3(3.8, 0.70, 11.5), "wood", true)
 	_add_static_box(Vector3(92.6, LOBBY_Y + 1.22, 21.6), Vector3(0.75, 1.05, 1.2), "wood", true) # Speaker lectern
-	# Crisp white cinema/lecture screen
-	_add_decor_box_rotated(Vector3(89.1, LOBBY_Y + 3.8, 21.6), Vector3(0.12, 3.8, 8.8), 0.0, "mullion_white")
+	# Crisp white cinema/lecture screen (bound to h2o_cantilever so it collapses with the auditorium!)
+	var screen_mi := _add_decor_box_rotated(Vector3(89.1, LOBBY_Y + 3.8, 21.6), Vector3(0.12, 3.8, 8.8), 0.0, "mullion_white")
 	var screen_lbl := Label3D.new()
 	screen_lbl.font = _al.call("get_cjk_font")
 	screen_lbl.text = "中国科学技术大学 · 水上报告厅\n学术报告会  H2O AUDITORIUM"
@@ -350,6 +350,8 @@ func _build_auditorium_interior_and_roof_stairs() -> void:
 	screen_lbl.position = Vector3(89.22, LOBBY_Y + 3.9, 21.6)
 	screen_lbl.rotation.y = PI * 0.5
 	_decor_root.add_child(screen_lbl)
+	_destruction.register_wing_static_node("h2o_cantilever", screen_mi, null, 1)
+	_destruction.register_wing_static_node("h2o_cantilever", screen_lbl, null, 1)
 
 	# 5 Tiered Auditorium Seating Rows ascending from X = +95.5 to X = +103.5!
 	var seat_mat := StandardMaterial3D.new()

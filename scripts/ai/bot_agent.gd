@@ -260,9 +260,18 @@ func _physics_process(delta: float) -> void:
 	_grapple_fall_protection = maxf(0.0, _grapple_fall_protection - delta)
 	_unstuck_strafe_timer = maxf(0.0, _unstuck_strafe_timer - delta)
 
-	# Out-of-bounds safety recovery (e.g. knocked into abyss after floor collapse)
+	# Out-of-bounds void recovery without fall damage (if somehow knocked below terrain mesh)
 	if global_position.y < -12.0:
-		take_damage(max_hp * 2.0, "fall", "", "坠落", global_position, Vector3.ZERO, false)
+		velocity = Vector3.ZERO
+		var safe_pos := Vector3(0.0, 0.5, 16.0)
+		if _respawn_provider_cb.is_valid():
+			var info: Variant = _respawn_provider_cb.call(team, self)
+			if info is Dictionary:
+				safe_pos = info.get("pos", safe_pos)
+			elif info is Vector3:
+				safe_pos = info
+		global_position = safe_pos
+		_clear_path()
 		return
 
 	if not combat_enabled:
@@ -1044,9 +1053,7 @@ func _handle_fall_and_landing(_delta: float) -> void:
 			_clear_path()
 			if _state == AIState.CLIMB_HIGH_GROUND:
 				_enter_state(AIState.PATROL)
-		if fall_dist > 10.5 and _grapple_fall_protection <= 0.0:
-			var fall_dmg := clampf((fall_dist - 9.0) * 9.0, 10.0, 85.0)
-			take_damage(fall_dmg, "fall", "", "高空坠落", global_position, Vector3.ZERO, false)
+		# Fall damage is disabled globally (0 HP loss from rooftop jumps or collapsed-building drops)
 	_was_on_floor = on_floor_now
 
 
@@ -1184,7 +1191,11 @@ func take_damage(
 		else:
 			atk_name_str = atk_id_str if atk_id_str != "" else "未知"
 
-	# Prevent friendly fire in team modes (except self-explosion/fall/debris crush!)
+	# Fall damage is disabled globally; gunfire, headshots, bombs, and debris crush deal full damage
+	if weapon_id == "fall":
+		return false
+
+	# Prevent friendly fire in team modes (except self-explosion/debris crush!)
 	var is_debris_crush := weapon_id in ["debris", "crush", "falling_debris"]
 	if is_instance_valid(source_node) and source_node != self and not is_debris_crush:
 		if not _is_enemy(source_node):

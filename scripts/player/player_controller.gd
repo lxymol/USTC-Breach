@@ -705,16 +705,15 @@ func _process_landing_and_footsteps(delta: float) -> void:
 		_fall_peak_vy = 0.0
 		if impact_speed > 7.5:
 			_trigger_tps_override("jump_5_hardlanding", 0.30)
+			# Subtle tactile camera landing dip (fall damage disabled per user request!)
+			_step_cam_offset = maxf(_step_cam_offset - clampf(impact_speed * 0.012, 0.06, 0.18), -0.22)
 			if ev != null:
 				ev.emit_signal("sfx_requested", "land", global_position, -2.0, 0.92)
-				ev.emit_signal("camera_shake_requested", clampf(impact_speed * 0.025, 0.12, 0.45), 0.18, global_position)
+				ev.emit_signal("camera_shake_requested", clampf(impact_speed * 0.022, 0.10, 0.36), 0.16, global_position)
 		elif impact_speed > 3.0 and ev != null:
 			ev.emit_signal("sfx_requested", "land", global_position, -6.5, 1.04)
 
-		var protected: bool = grapple_controller != null and bool(grapple_controller.call("has_fall_protection"))
-		if impact_speed > 15.0 and not protected:
-			var fall_dmg: float = clampf((impact_speed - 14.5) * 6.5, 6.0, 65.0)
-			take_damage(fall_dmg, "fall", "world", "高空坠落", global_position, Vector3.ZERO, false)
+		# Fall damage is completely disabled (landing from any rooftop/collapse height deals 0 HP loss).
 
 	_was_on_floor = on_floor_now
 
@@ -977,9 +976,9 @@ func take_damage(
 	impulse: Vector3 = Vector3.ZERO,
 	is_headshot: bool = false
 ) -> void:
-	if not is_alive() or amount <= 0.0:
+	if not is_alive() or amount <= 0.0 or source == "fall":
 		return
-	if _spawn_invuln_timer > 0.0 and source != "fall":
+	if _spawn_invuln_timer > 0.0:
 		return
 
 	hp = maxf(0.0, hp - amount)
