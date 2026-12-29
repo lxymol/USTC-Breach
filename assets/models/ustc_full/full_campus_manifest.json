@@ -1,0 +1,3927 @@
+{
+	"accounting": {
+		"accounted_for": 2395,
+		"buildings_extracted": 144,
+		"environment_layers": 8,
+		"glb_total_objects": 2395,
+		"hero_buildings_excluded": 3,
+		"micro_understory_tiles": 105,
+		"north_gate_merged_parts": 1,
+		"plaza_core_replaced": 4,
+		"street_detail_tiles": 92,
+		"trees_total": 1985,
+		"west_gate_merged_parts": 52
+	},
+	"alignment": {
+		"grid_rot_deg": -4.1,
+		"guo_origin_src": [
+			-11.0,
+			0.0,
+			-170.3
+		]
+	},
+	"buildings": [
+		{
+			"aabb_size": [
+				14.0,
+				5.1,
+				8.0
+			],
+			"category": "landmark",
+			"dist_plaza": 0.0,
+			"id": "bldg_guo_statue",
+			"is_world_origin": false,
+			"name_zh": "郭沫若像",
+			"pos": [
+				0.0,
+				0.0,
+				-0.03
+			],
+			"rot_y_deg": -0.26,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_guo_statue.scn",
+			"src_name": "GEO-guo-郭沫若像",
+			"tris": 11712,
+			"world_center": [
+				0.0,
+				2.6,
+				0.0
+			]
+		},
+		{
+			"aabb_size": [
+				20.2,
+				4.9,
+				15.4
+			],
+			"category": "landmark",
+			"dist_plaza": 45.1,
+			"id": "bldg_268207470",
+			"is_world_origin": false,
+			"name_zh": "1958咖啡馆",
+			"pos": [
+				-44.46,
+				0.0,
+				3.26
+			],
+			"rot_y_deg": -4.67,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_268207470.scn",
+			"src_name": "GEO-268207470-1958咖啡馆",
+			"tris": 26192,
+			"world_center": [
+				-44.7,
+				2.4,
+				6.0
+			]
+		},
+		{
+			"aabb_size": [
+				8.8,
+				3.6,
+				25.1
+			],
+			"category": "wall_fence",
+			"dist_plaza": 98.4,
+			"id": "bldg_306371643",
+			"is_world_origin": false,
+			"name_zh": "配套用房",
+			"pos": [
+				-90.42,
+				0.0,
+				-38.71
+			],
+			"rot_y_deg": -3.3,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_306371643.scn",
+			"src_name": "GEO-306371643-配套用房",
+			"tris": 160,
+			"world_center": [
+				-90.4,
+				1.7,
+				-38.7
+			]
+		},
+		{
+			"aabb_size": [
+				49.8,
+				21.4,
+				30.5
+			],
+			"category": "landmark",
+			"dist_plaza": 116.8,
+			"id": "bldg_1135310337",
+			"is_world_origin": false,
+			"name_zh": "少年班学院",
+			"pos": [
+				96.0,
+				0.0,
+				73.35
+			],
+			"rot_y_deg": -89.34,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310337.scn",
+			"src_name": "GEO-1135310337-少年班学院",
+			"tris": 60156,
+			"world_center": [
+				90.1,
+				10.6,
+				74.3
+			]
+		},
+		{
+			"aabb_size": [
+				50.4,
+				3.6,
+				14.0
+			],
+			"category": "wall_fence",
+			"dist_plaza": 135.7,
+			"id": "bldg_306371641",
+			"is_world_origin": false,
+			"name_zh": "配套用房",
+			"pos": [
+				-127.63,
+				0.0,
+				-46.34
+			],
+			"rot_y_deg": -3.3,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_306371641.scn",
+			"src_name": "GEO-306371641-配套用房",
+			"tris": 760,
+			"world_center": [
+				-127.6,
+				1.7,
+				-46.3
+			]
+		},
+		{
+			"aabb_size": [
+				45.0,
+				4.6,
+				14.4
+			],
+			"category": "wall_fence",
+			"dist_plaza": 142.4,
+			"id": "bldg_306371640",
+			"is_world_origin": false,
+			"name_zh": "校车队",
+			"pos": [
+				-121.33,
+				0.0,
+				-74.54
+			],
+			"rot_y_deg": -91.16,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_306371640.scn",
+			"src_name": "GEO-306371640-校车队",
+			"tris": 1148,
+			"world_center": [
+				-121.3,
+				2.2,
+				-74.5
+			]
+		},
+		{
+			"aabb_size": [
+				21.8,
+				3.6,
+				10.6
+			],
+			"category": "wall_fence",
+			"dist_plaza": 143.6,
+			"id": "bldg_306371644",
+			"is_world_origin": false,
+			"name_zh": "配套用房",
+			"pos": [
+				-103.43,
+				0.0,
+				-99.72
+			],
+			"rot_y_deg": -3.3,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_306371644.scn",
+			"src_name": "GEO-306371644-配套用房",
+			"tris": 384,
+			"world_center": [
+				-103.4,
+				1.7,
+				-99.6
+			]
+		},
+		{
+			"aabb_size": [
+				75.0,
+				33.9,
+				58.4
+			],
+			"category": "landmark",
+			"dist_plaza": 161.2,
+			"id": "bldg_271958257",
+			"is_world_origin": false,
+			"name_zh": "第二教学楼",
+			"pos": [
+				141.49,
+				0.0,
+				80.11
+			],
+			"rot_y_deg": -4.1,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958257.scn",
+			"src_name": "GEO-271958257-第二教学楼",
+			"tris": 34847,
+			"world_center": [
+				140.5,
+				16.8,
+				79.0
+			]
+		},
+		{
+			"aabb_size": [
+				119.2,
+				11.1,
+				20.6
+			],
+			"category": "academic",
+			"dist_plaza": 164.6,
+			"id": "bldg_306371639",
+			"is_world_origin": false,
+			"name_zh": "高科技广场北一座",
+			"pos": [
+				-154.75,
+				0.0,
+				-59.18
+			],
+			"rot_y_deg": 54.62,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_306371639.scn",
+			"src_name": "GEO-306371639-高科技广场北一座",
+			"tris": 16166,
+			"world_center": [
+				-153.9,
+				5.4,
+				-58.6
+			]
+		},
+		{
+			"aabb_size": [
+				11.1,
+				7.5,
+				9.7
+			],
+			"category": "landmark",
+			"dist_plaza": 168.7,
+			"id": "bldg_yijian_pavilion",
+			"is_world_origin": false,
+			"name_zh": "一鉴亭",
+			"pos": [
+				42.64,
+				0.0,
+				-163.22
+			],
+			"rot_y_deg": -4.1,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_yijian_pavilion.scn",
+			"src_name": "GEO-pavilion-一鉴亭",
+			"tris": 6948,
+			"world_center": [
+				42.6,
+				3.7,
+				-163.2
+			]
+		},
+		{
+			"aabb_size": [
+				123.0,
+				27.8,
+				40.4
+			],
+			"category": "landmark",
+			"dist_plaza": 170.4,
+			"id": "bldg_284161541",
+			"is_world_origin": false,
+			"name_zh": "东区图书馆",
+			"pos": [
+				4.01,
+				0.0,
+				167.67
+			],
+			"rot_y_deg": -0.43,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_284161541.scn",
+			"src_name": "GEO-284161541-东区图书馆",
+			"tris": 44596,
+			"world_center": [
+				4.0,
+				13.9,
+				170.4
+			]
+		},
+		{
+			"aabb_size": [
+				66.0,
+				22.0,
+				19.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 182.5,
+			"id": "bldg_298741849",
+			"is_world_origin": false,
+			"name_zh": "专家公寓1号楼",
+			"pos": [
+				138.19,
+				0.0,
+				-118.69
+			],
+			"rot_y_deg": -0.56,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_298741849.scn",
+			"src_name": "GEO-298741849-专家公寓1号楼",
+			"tris": 16480,
+			"world_center": [
+				138.2,
+				10.9,
+				-119.2
+			]
+		},
+		{
+			"aabb_size": [
+				166.6,
+				5.4,
+				104.5
+			],
+			"category": "wall_fence",
+			"dist_plaza": 191.8,
+			"id": "bldg_zhou_works",
+			"is_world_origin": true,
+			"name_zh": "周光召楼（在建示意）",
+			"pos": [
+				0.0,
+				0.0,
+				0.0
+			],
+			"rot_y_deg": 0.0,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_zhou_works.scn",
+			"src_name": "GEO-works-周光召楼（在建示意）",
+			"tris": 18033,
+			"world_center": [
+				-165.4,
+				0.6,
+				97.2
+			]
+		},
+		{
+			"aabb_size": [
+				13.6,
+				7.9,
+				19.2
+			],
+			"category": "academic",
+			"dist_plaza": 202.9,
+			"id": "bldg_1135360046",
+			"is_world_origin": false,
+			"name_zh": "退休教职工活动中心",
+			"pos": [
+				202.76,
+				0.0,
+				-6.93
+			],
+			"rot_y_deg": -0.06,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360046.scn",
+			"src_name": "GEO-1135360046-退休教职工活动中心",
+			"tris": 2548,
+			"world_center": [
+				202.8,
+				4.0,
+				-5.9
+			]
+		},
+		{
+			"aabb_size": [
+				139.4,
+				11.1,
+				18.6
+			],
+			"category": "academic",
+			"dist_plaza": 203.6,
+			"id": "bldg_267646978",
+			"is_world_origin": false,
+			"name_zh": "高科技广场北二座",
+			"pos": [
+				-60.7,
+				0.0,
+				-195.11
+			],
+			"rot_y_deg": 54.34,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267646978.scn",
+			"src_name": "GEO-267646978-高科技广场北二座",
+			"tris": 19298,
+			"world_center": [
+				-60.0,
+				5.4,
+				-194.6
+			]
+		},
+		{
+			"aabb_size": [
+				24.1,
+				14.0,
+				9.0
+			],
+			"category": "landmark",
+			"dist_plaza": 207.4,
+			"id": "bldg_298813543",
+			"is_world_origin": false,
+			"name_zh": "西门",
+			"pos": [
+				-205.38,
+				0.0,
+				28.79
+			],
+			"rot_y_deg": -92.38,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_298813543.scn",
+			"src_name": "GEO-298813543-西门",
+			"tris": 29722,
+			"world_center": [
+				-205.4,
+				6.9,
+				28.8
+			]
+		},
+		{
+			"aabb_size": [
+				38.4,
+				17.8,
+				14.4
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 208.2,
+			"id": "bldg_1135360044",
+			"is_world_origin": false,
+			"name_zh": "家属区14号楼",
+			"pos": [
+				203.8,
+				0.0,
+				-41.78
+			],
+			"rot_y_deg": 1.27,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360044.scn",
+			"src_name": "GEO-1135360044-家属区14号楼",
+			"tris": 6120,
+			"world_center": [
+				203.8,
+				8.8,
+				-42.4
+			]
+		},
+		{
+			"aabb_size": [
+				78.6,
+				21.2,
+				21.2
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 213.8,
+			"id": "bldg_267624863",
+			"is_world_origin": false,
+			"name_zh": "学生公寓320号楼",
+			"pos": [
+				-130.21,
+				0.0,
+				170.02
+			],
+			"rot_y_deg": -0.04,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267624863.scn",
+			"src_name": "GEO-267624863-学生公寓320号楼",
+			"tris": 19002,
+			"world_center": [
+				-130.2,
+				10.5,
+				169.5
+			]
+		},
+		{
+			"aabb_size": [
+				662.4,
+				3.1,
+				949.8
+			],
+			"category": "wall_fence",
+			"dist_plaza": 214.0,
+			"id": "bldg_secondary_entrances",
+			"is_world_origin": true,
+			"name_zh": "次要入口",
+			"pos": [
+				0.0,
+				0.0,
+				0.0
+			],
+			"rot_y_deg": 0.0,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_secondary_entrances.scn",
+			"src_name": "GEO-Lamps-次要入口",
+			"tris": 2336,
+			"world_center": [
+				57.4,
+				1.5,
+				206.1
+			]
+		},
+		{
+			"aabb_size": [
+				41.6,
+				17.8,
+				15.4
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 214.9,
+			"id": "bldg_1135360038",
+			"is_world_origin": false,
+			"name_zh": "家属区13号楼",
+			"pos": [
+				203.24,
+				0.0,
+				-69.34
+			],
+			"rot_y_deg": 0.91,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360038.scn",
+			"src_name": "GEO-1135360038-家属区13号楼",
+			"tris": 6420,
+			"world_center": [
+				203.2,
+				8.8,
+				-70.0
+			]
+		},
+		{
+			"aabb_size": [
+				69.2,
+				18.9,
+				40.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 216.2,
+			"id": "bldg_270537516",
+			"is_world_origin": false,
+			"name_zh": "专家楼",
+			"pos": [
+				59.38,
+				0.0,
+				-210.97
+			],
+			"rot_y_deg": -1.18,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270537516.scn",
+			"src_name": "GEO-270537516-专家楼",
+			"tris": 22304,
+			"world_center": [
+				54.2,
+				9.5,
+				-209.3
+			]
+		},
+		{
+			"aabb_size": [
+				6.8,
+				3.5,
+				6.6
+			],
+			"category": "wall_fence",
+			"dist_plaza": 217.2,
+			"id": "bldg_334120555",
+			"is_world_origin": false,
+			"name_zh": "配套用房",
+			"pos": [
+				163.23,
+				0.0,
+				-143.67
+			],
+			"rot_y_deg": -90.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_334120555.scn",
+			"src_name": "GEO-334120555-配套用房",
+			"tris": 120,
+			"world_center": [
+				162.9,
+				1.8,
+				-143.7
+			]
+		},
+		{
+			"aabb_size": [
+				76.1,
+				12.9,
+				50.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 218.8,
+			"id": "bldg_284161542",
+			"is_world_origin": false,
+			"name_zh": "东区学生食堂",
+			"pos": [
+				138.64,
+				0.0,
+				170.26
+			],
+			"rot_y_deg": -0.14,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_284161542.scn",
+			"src_name": "GEO-284161542-东区学生食堂",
+			"tris": 34040,
+			"world_center": [
+				138.1,
+				6.4,
+				169.7
+			]
+		},
+		{
+			"aabb_size": [
+				33.9,
+				18.4,
+				12.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 220.0,
+			"id": "bldg_1135360049",
+			"is_world_origin": false,
+			"name_zh": "家属区43号楼",
+			"pos": [
+				215.64,
+				0.0,
+				44.0
+			],
+			"rot_y_deg": -0.42,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360049.scn",
+			"src_name": "GEO-1135360049-家属区43号楼",
+			"tris": 5344,
+			"world_center": [
+				215.6,
+				9.1,
+				43.4
+			]
+		},
+		{
+			"aabb_size": [
+				75.7,
+				14.7,
+				25.8
+			],
+			"category": "landmark",
+			"dist_plaza": 220.1,
+			"id": "bldg_271365631",
+			"is_world_origin": false,
+			"name_zh": "行政楼",
+			"pos": [
+				56.71,
+				0.0,
+				212.66
+			],
+			"rot_y_deg": 0.71,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271365631.scn",
+			"src_name": "GEO-271365631-行政楼",
+			"tris": 33294,
+			"world_center": [
+				56.8,
+				7.2,
+				212.7
+			]
+		},
+		{
+			"aabb_size": [
+				42.8,
+				17.8,
+				16.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 221.9,
+			"id": "bldg_1135360036",
+			"is_world_origin": false,
+			"name_zh": "家属区12号楼",
+			"pos": [
+				202.21,
+				0.0,
+				-90.68
+			],
+			"rot_y_deg": 0.33,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360036.scn",
+			"src_name": "GEO-1135360036-家属区12号楼",
+			"tris": 6928,
+			"world_center": [
+				202.2,
+				8.8,
+				-91.3
+			]
+		},
+		{
+			"aabb_size": [
+				53.0,
+				18.4,
+				16.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 225.2,
+			"id": "bldg_1135360048",
+			"is_world_origin": false,
+			"name_zh": "家属区42号楼",
+			"pos": [
+				224.09,
+				0.0,
+				23.33
+			],
+			"rot_y_deg": -2.53,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360048.scn",
+			"src_name": "GEO-1135360048-家属区42号楼",
+			"tris": 8120,
+			"world_center": [
+				224.1,
+				9.1,
+				22.7
+			]
+		},
+		{
+			"aabb_size": [
+				66.8,
+				22.0,
+				19.0
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 226.2,
+			"id": "bldg_298741850",
+			"is_world_origin": false,
+			"name_zh": "专家公寓2号楼",
+			"pos": [
+				138.9,
+				0.0,
+				-178.07
+			],
+			"rot_y_deg": -0.77,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_298741850.scn",
+			"src_name": "GEO-298741850-专家公寓2号楼",
+			"tris": 15556,
+			"world_center": [
+				138.9,
+				10.9,
+				-178.6
+			]
+		},
+		{
+			"aabb_size": [
+				6.8,
+				3.5,
+				6.6
+			],
+			"category": "wall_fence",
+			"dist_plaza": 227.5,
+			"id": "bldg_334120554",
+			"is_world_origin": false,
+			"name_zh": "配套用房",
+			"pos": [
+				163.15,
+				0.0,
+				-158.91
+			],
+			"rot_y_deg": -90.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_334120554.scn",
+			"src_name": "GEO-334120554-配套用房",
+			"tris": 120,
+			"world_center": [
+				162.8,
+				1.8,
+				-158.9
+			]
+		},
+		{
+			"aabb_size": [
+				37.1,
+				17.4,
+				15.2
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 234.3,
+			"id": "bldg_1135360047",
+			"is_world_origin": false,
+			"name_zh": "家属区41号楼",
+			"pos": [
+				234.08,
+				0.0,
+				-8.45
+			],
+			"rot_y_deg": -0.99,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360047.scn",
+			"src_name": "GEO-1135360047-家属区41号楼",
+			"tris": 5704,
+			"world_center": [
+				234.1,
+				8.6,
+				-9.1
+			]
+		},
+		{
+			"aabb_size": [
+				57.7,
+				17.4,
+				16.1
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 236.2,
+			"id": "bldg_1135360050",
+			"is_world_origin": false,
+			"name_zh": "家属区44号楼",
+			"pos": [
+				228.85,
+				0.0,
+				59.18
+			],
+			"rot_y_deg": -0.15,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360050.scn",
+			"src_name": "GEO-1135360050-家属区44号楼",
+			"tris": 8500,
+			"world_center": [
+				228.8,
+				8.6,
+				58.5
+			]
+		},
+		{
+			"aabb_size": [
+				21.0,
+				7.0,
+				11.9
+			],
+			"category": "landmark",
+			"dist_plaza": 240.6,
+			"id": "bldg_1135310350",
+			"is_world_origin": false,
+			"name_zh": "老北门",
+			"pos": [
+				-1.16,
+				0.0,
+				-241.1
+			],
+			"rot_y_deg": -182.67,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310350.scn",
+			"src_name": "GEO-1135310350-老北门",
+			"tris": 56360,
+			"world_center": [
+				-1.2,
+				3.4,
+				-240.6
+			]
+		},
+		{
+			"aabb_size": [
+				57.4,
+				17.4,
+				16.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 244.0,
+			"id": "bldg_1135360051",
+			"is_world_origin": false,
+			"name_zh": "家属区45号楼",
+			"pos": [
+				227.05,
+				0.0,
+				89.9
+			],
+			"rot_y_deg": 0.06,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360051.scn",
+			"src_name": "GEO-1135360051-家属区45号楼",
+			"tris": 8482,
+			"world_center": [
+				227.1,
+				8.6,
+				89.2
+			]
+		},
+		{
+			"aabb_size": [
+				78.9,
+				21.2,
+				18.0
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 249.3,
+			"id": "bldg_267624864",
+			"is_world_origin": false,
+			"name_zh": "学生公寓321号楼",
+			"pos": [
+				-131.19,
+				0.0,
+				213.05
+			],
+			"rot_y_deg": -0.32,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267624864.scn",
+			"src_name": "GEO-267624864-学生公寓321号楼",
+			"tris": 21454,
+			"world_center": [
+				-131.2,
+				10.5,
+				212.0
+			]
+		},
+		{
+			"aabb_size": [
+				44.6,
+				17.8,
+				15.9
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 268.7,
+			"id": "bldg_1135360039",
+			"is_world_origin": false,
+			"name_zh": "家属区20号楼",
+			"pos": [
+				260.4,
+				0.0,
+				-65.6
+			],
+			"rot_y_deg": 0.73,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360039.scn",
+			"src_name": "GEO-1135360039-家属区20号楼",
+			"tris": 7342,
+			"world_center": [
+				260.4,
+				8.8,
+				-66.3
+			]
+		},
+		{
+			"aabb_size": [
+				57.0,
+				17.8,
+				18.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 270.8,
+			"id": "bldg_1135360045",
+			"is_world_origin": false,
+			"name_zh": "家属区21号楼",
+			"pos": [
+				267.44,
+				0.0,
+				-41.78
+			],
+			"rot_y_deg": -1.0,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360045.scn",
+			"src_name": "GEO-1135360045-家属区21号楼",
+			"tris": 9046,
+			"world_center": [
+				267.5,
+				8.8,
+				-42.5
+			]
+		},
+		{
+			"aabb_size": [
+				51.6,
+				17.4,
+				26.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 272.4,
+			"id": "bldg_1135310352",
+			"is_world_origin": false,
+			"name_zh": "学生公寓47号楼",
+			"pos": [
+				223.9,
+				0.0,
+				155.72
+			],
+			"rot_y_deg": 1.08,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310352.scn",
+			"src_name": "GEO-1135310352-学生公寓47号楼",
+			"tris": 7854,
+			"world_center": [
+				223.9,
+				8.6,
+				155.1
+			]
+		},
+		{
+			"aabb_size": [
+				47.9,
+				17.8,
+				16.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 274.0,
+			"id": "bldg_1135360037",
+			"is_world_origin": false,
+			"name_zh": "家属区19号楼",
+			"pos": [
+				258.75,
+				0.0,
+				-89.42
+			],
+			"rot_y_deg": 0.19,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360037.scn",
+			"src_name": "GEO-1135360037-家属区19号楼",
+			"tris": 7764,
+			"world_center": [
+				258.7,
+				8.8,
+				-90.1
+			]
+		},
+		{
+			"aabb_size": [
+				83.7,
+				28.1,
+				52.9
+			],
+			"category": "landmark",
+			"dist_plaza": 280.7,
+			"id": "bldg_267624861",
+			"is_world_origin": false,
+			"name_zh": "东区活动中心",
+			"pos": [
+				150.42,
+				0.0,
+				243.02
+			],
+			"rot_y_deg": -0.65,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267624861.scn",
+			"src_name": "GEO-267624861-东区活动中心",
+			"tris": 54318,
+			"world_center": [
+				138.9,
+				14.0,
+				243.9
+			]
+		},
+		{
+			"aabb_size": [
+				21.4,
+				17.4,
+				16.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 282.6,
+			"id": "bldg_1135360069",
+			"is_world_origin": false,
+			"name_zh": "家属区48号楼",
+			"pos": [
+				278.96,
+				0.0,
+				45.32
+			],
+			"rot_y_deg": -0.28,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360069.scn",
+			"src_name": "GEO-1135360069-家属区48号楼",
+			"tris": 3294,
+			"world_center": [
+				279.0,
+				8.6,
+				44.9
+			]
+		},
+		{
+			"aabb_size": [
+				75.3,
+				21.2,
+				17.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 283.0,
+			"id": "bldg_267624865",
+			"is_world_origin": false,
+			"name_zh": "学生公寓322号楼",
+			"pos": [
+				-129.89,
+				0.0,
+				251.94
+			],
+			"rot_y_deg": -1.14,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267624865.scn",
+			"src_name": "GEO-267624865-学生公寓322号楼",
+			"tris": 19516,
+			"world_center": [
+				-129.9,
+				10.5,
+				251.4
+			]
+		},
+		{
+			"aabb_size": [
+				29.5,
+				17.4,
+				13.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 287.9,
+			"id": "bldg_1135310357",
+			"is_world_origin": false,
+			"name_zh": "幼儿园片区36号楼",
+			"pos": [
+				287.77,
+				0.0,
+				-7.04
+			],
+			"rot_y_deg": -1.39,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310357.scn",
+			"src_name": "GEO-1135310357-幼儿园片区36号楼",
+			"tris": 4722,
+			"world_center": [
+				287.8,
+				8.6,
+				-7.6
+			]
+		},
+		{
+			"aabb_size": [
+				52.0,
+				17.4,
+				20.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 291.8,
+			"id": "bldg_1135360065",
+			"is_world_origin": false,
+			"name_zh": "家属区67号楼",
+			"pos": [
+				221.32,
+				0.0,
+				190.84
+			],
+			"rot_y_deg": -0.24,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360065.scn",
+			"src_name": "GEO-1135360065-家属区67号楼",
+			"tris": 7682,
+			"world_center": [
+				221.3,
+				8.6,
+				190.2
+			]
+		},
+		{
+			"aabb_size": [
+				75.4,
+				18.4,
+				23.5
+			],
+			"category": "landmark",
+			"dist_plaza": 292.1,
+			"id": "bldg_271365634",
+			"is_world_origin": false,
+			"name_zh": "校史馆",
+			"pos": [
+				57.56,
+				0.0,
+				286.45
+			],
+			"rot_y_deg": -179.86,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271365634.scn",
+			"src_name": "GEO-271365634-校史馆",
+			"tris": 70502,
+			"world_center": [
+				57.6,
+				9.2,
+				286.4
+			]
+		},
+		{
+			"aabb_size": [
+				42.9,
+				17.4,
+				14.6
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 298.7,
+			"id": "bldg_1135360070",
+			"is_world_origin": false,
+			"name_zh": "家属区49号楼",
+			"pos": [
+				289.94,
+				0.0,
+				72.35
+			],
+			"rot_y_deg": 0.5,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360070.scn",
+			"src_name": "GEO-1135360070-家属区49号楼",
+			"tris": 6268,
+			"world_center": [
+				289.9,
+				8.6,
+				71.8
+			]
+		},
+		{
+			"aabb_size": [
+				16.7,
+				17.4,
+				18.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 300.1,
+			"id": "bldg_1135360066",
+			"is_world_origin": false,
+			"name_zh": "家属区68号楼",
+			"pos": [
+				205.22,
+				0.0,
+				219.57
+			],
+			"rot_y_deg": 0.81,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360066.scn",
+			"src_name": "GEO-1135360066-家属区68号楼",
+			"tris": 2872,
+			"world_center": [
+				205.2,
+				8.6,
+				218.9
+			]
+		},
+		{
+			"aabb_size": [
+				61.2,
+				17.4,
+				19.9
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 301.7,
+			"id": "bldg_1135310358",
+			"is_world_origin": false,
+			"name_zh": "幼儿园片区37号楼",
+			"pos": [
+				301.62,
+				0.0,
+				6.65
+			],
+			"rot_y_deg": -2.18,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310358.scn",
+			"src_name": "GEO-1135310358-幼儿园片区37号楼",
+			"tris": 9800,
+			"world_center": [
+				301.6,
+				8.6,
+				6.0
+			]
+		},
+		{
+			"aabb_size": [
+				95.0,
+				15.8,
+				177.1
+			],
+			"category": "sports",
+			"dist_plaza": 308.7,
+			"id": "bldg_1502386122",
+			"is_world_origin": false,
+			"name_zh": "东区田径场",
+			"pos": [
+				-224.51,
+				0.0,
+				211.89
+			],
+			"rot_y_deg": 0.08,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1502386122.scn",
+			"src_name": "GEO-1502386122-东区田径场",
+			"tris": 3506,
+			"world_center": [
+				-224.5,
+				7.9,
+				211.9
+			]
+		},
+		{
+			"aabb_size": [
+				73.1,
+				2.5,
+				109.4
+			],
+			"category": "sports",
+			"dist_plaza": 308.7,
+			"id": "bldg_1502386124",
+			"is_world_origin": false,
+			"name_zh": "足球场",
+			"pos": [
+				-224.51,
+				0.0,
+				211.89
+			],
+			"rot_y_deg": 0.08,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1502386124.scn",
+			"src_name": "GEO-1502386124-足球场",
+			"tris": 1430,
+			"world_center": [
+				-224.5,
+				1.4,
+				211.9
+			]
+		},
+		{
+			"aabb_size": [
+				78.5,
+				21.2,
+				18.1
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 314.5,
+			"id": "bldg_267624866",
+			"is_world_origin": false,
+			"name_zh": "学生公寓323号楼",
+			"pos": [
+				-131.04,
+				0.0,
+				286.92
+			],
+			"rot_y_deg": -0.91,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267624866.scn",
+			"src_name": "GEO-267624866-学生公寓323号楼",
+			"tris": 20920,
+			"world_center": [
+				-131.0,
+				10.5,
+				285.9
+			]
+		},
+		{
+			"aabb_size": [
+				63.2,
+				17.4,
+				16.2
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 316.5,
+			"id": "bldg_1135360072",
+			"is_world_origin": false,
+			"name_zh": "家属区53号楼",
+			"pos": [
+				301.83,
+				0.0,
+				95.74
+			],
+			"rot_y_deg": 0.51,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360072.scn",
+			"src_name": "GEO-1135360072-家属区53号楼",
+			"tris": 9656,
+			"world_center": [
+				301.8,
+				8.6,
+				95.1
+			]
+		},
+		{
+			"aabb_size": [
+				150.4,
+				11.1,
+				18.9
+			],
+			"category": "academic",
+			"dist_plaza": 319.0,
+			"id": "bldg_268836823",
+			"is_world_origin": false,
+			"name_zh": "高科技广场南一座",
+			"pos": [
+				-283.29,
+				0.0,
+				147.85
+			],
+			"rot_y_deg": 65.03,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_268836823.scn",
+			"src_name": "GEO-268836823-高科技广场南一座",
+			"tris": 20854,
+			"world_center": [
+				-282.4,
+				5.4,
+				148.2
+			]
+		},
+		{
+			"aabb_size": [
+				33.9,
+				17.4,
+				23.9
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 319.4,
+			"id": "bldg_1135310355",
+			"is_world_origin": false,
+			"name_zh": "幼儿园保教楼（35号楼）",
+			"pos": [
+				316.07,
+				0.0,
+				-45.68
+			],
+			"rot_y_deg": -1.87,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310355.scn",
+			"src_name": "GEO-1135310355-幼儿园保教楼（35号楼）",
+			"tris": 5886,
+			"world_center": [
+				316.1,
+				8.6,
+				-46.2
+			]
+		},
+		{
+			"aabb_size": [
+				41.3,
+				17.4,
+				18.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 319.7,
+			"id": "bldg_1135310359",
+			"is_world_origin": false,
+			"name_zh": "幼儿园片区38号楼",
+			"pos": [
+				318.39,
+				0.0,
+				29.39
+			],
+			"rot_y_deg": -2.64,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310359.scn",
+			"src_name": "GEO-1135310359-幼儿园片区38号楼",
+			"tris": 6612,
+			"world_center": [
+				318.4,
+				8.6,
+				28.8
+			]
+		},
+		{
+			"aabb_size": [
+				39.1,
+				17.4,
+				17.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 320.9,
+			"id": "bldg_1135310360",
+			"is_world_origin": false,
+			"name_zh": "幼儿园片区39号楼",
+			"pos": [
+				317.62,
+				0.0,
+				46.39
+			],
+			"rot_y_deg": -0.94,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310360.scn",
+			"src_name": "GEO-1135310360-幼儿园片区39号楼",
+			"tris": 6352,
+			"world_center": [
+				317.6,
+				8.6,
+				45.8
+			]
+		},
+		{
+			"aabb_size": [
+				37.8,
+				17.4,
+				18.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 325.4,
+			"id": "bldg_1135360067",
+			"is_world_origin": false,
+			"name_zh": "家属区69号楼",
+			"pos": [
+				213.2,
+				0.0,
+				246.37
+			],
+			"rot_y_deg": 0.86,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360067.scn",
+			"src_name": "GEO-1135360067-家属区69号楼",
+			"tris": 5694,
+			"world_center": [
+				213.2,
+				8.6,
+				245.8
+			]
+		},
+		{
+			"aabb_size": [
+				41.4,
+				4.0,
+				11.3
+			],
+			"category": "wall_fence",
+			"dist_plaza": 326.9,
+			"id": "bldg_1135310354",
+			"is_world_origin": false,
+			"name_zh": "家属区自行车棚",
+			"pos": [
+				321.2,
+				0.0,
+				-60.6
+			],
+			"rot_y_deg": -0.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310354.scn",
+			"src_name": "GEO-1135310354-家属区自行车棚",
+			"tris": 1272,
+			"world_center": [
+				321.2,
+				2.0,
+				-60.6
+			]
+		},
+		{
+			"aabb_size": [
+				61.0,
+				7.8,
+				14.4
+			],
+			"category": "academic",
+			"dist_plaza": 328.9,
+			"id": "bldg_271365637",
+			"is_world_origin": false,
+			"name_zh": "服务楼",
+			"pos": [
+				146.81,
+				0.0,
+				294.29
+			],
+			"rot_y_deg": -0.85,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271365637.scn",
+			"src_name": "GEO-271365637-服务楼",
+			"tris": 3718,
+			"world_center": [
+				146.8,
+				3.8,
+				294.3
+			]
+		},
+		{
+			"aabb_size": [
+				40.1,
+				0.0,
+				9.1
+			],
+			"category": "sports",
+			"dist_plaza": 330.4,
+			"id": "bldg_1135310356",
+			"is_world_origin": false,
+			"name_zh": "家属区活动场地",
+			"pos": [
+				330.32,
+				0.0,
+				-7.69
+			],
+			"rot_y_deg": -0.49,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310356.scn",
+			"src_name": "GEO-1135310356-家属区活动场地",
+			"tris": 28,
+			"world_center": [
+				330.3,
+				0.2,
+				-7.7
+			]
+		},
+		{
+			"aabb_size": [
+				53.2,
+				18.7,
+				18.2
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 332.7,
+			"id": "bldg_1135360061",
+			"is_world_origin": false,
+			"name_zh": "家属区30号楼",
+			"pos": [
+				322.33,
+				0.0,
+				-81.72
+			],
+			"rot_y_deg": -2.33,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360061.scn",
+			"src_name": "GEO-1135360061-家属区30号楼",
+			"tris": 7982,
+			"world_center": [
+				322.4,
+				9.3,
+				-82.4
+			]
+		},
+		{
+			"aabb_size": [
+				38.2,
+				17.4,
+				18.1
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 335.2,
+			"id": "bldg_1135360085",
+			"is_world_origin": false,
+			"name_zh": "家属区59号楼",
+			"pos": [
+				280.01,
+				0.0,
+				184.75
+			],
+			"rot_y_deg": 1.06,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360085.scn",
+			"src_name": "GEO-1135360085-家属区59号楼",
+			"tris": 5724,
+			"world_center": [
+				280.0,
+				8.6,
+				184.1
+			]
+		},
+		{
+			"aabb_size": [
+				53.9,
+				3.6,
+				13.0
+			],
+			"category": "landmark",
+			"dist_plaza": 336.4,
+			"id": "bldg_north_gate_huangshan",
+			"is_world_origin": false,
+			"name_zh": "北门·黄山路",
+			"pos": [
+				111.96,
+				0.0,
+				-319.91
+			],
+			"rot_y_deg": -182.15,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_north_gate_huangshan.scn",
+			"src_name": "GEO-north-北门·黄山路",
+			"tris": 33108,
+			"world_center": [
+				106.6,
+				1.6,
+				-319.1
+			]
+		},
+		{
+			"aabb_size": [
+				84.5,
+				57.3,
+				25.3
+			],
+			"category": "landmark",
+			"dist_plaza": 336.9,
+			"id": "bldg_270537512",
+			"is_world_origin": false,
+			"name_zh": "教学行政楼",
+			"pos": [
+				171.65,
+				0.0,
+				-289.83
+			],
+			"rot_y_deg": -1.85,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270537512.scn",
+			"src_name": "GEO-270537512-教学行政楼",
+			"tris": 21376,
+			"world_center": [
+				171.6,
+				28.5,
+				-289.9
+			]
+		},
+		{
+			"aabb_size": [
+				115.6,
+				21.9,
+				31.7
+			],
+			"category": "academic",
+			"dist_plaza": 337.1,
+			"id": "bldg_265575547",
+			"is_world_origin": false,
+			"name_zh": "第五教学楼",
+			"pos": [
+				223.61,
+				0.0,
+				-252.25
+			],
+			"rot_y_deg": -2.16,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_265575547.scn",
+			"src_name": "GEO-265575547-第五教学楼",
+			"tris": 20623,
+			"world_center": [
+				223.6,
+				10.8,
+				-252.3
+			]
+		},
+		{
+			"aabb_size": [
+				35.4,
+				18.4,
+				16.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 337.3,
+			"id": "bldg_1135360059",
+			"is_world_origin": false,
+			"name_zh": "家属区29号楼",
+			"pos": [
+				318.25,
+				0.0,
+				-111.14
+			],
+			"rot_y_deg": 0.01,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360059.scn",
+			"src_name": "GEO-1135360059-家属区29号楼",
+			"tris": 5326,
+			"world_center": [
+				318.2,
+				9.2,
+				-111.8
+			]
+		},
+		{
+			"aabb_size": [
+				39.5,
+				16.7,
+				29.7
+			],
+			"category": "academic",
+			"dist_plaza": 340.9,
+			"id": "bldg_270334649",
+			"is_world_origin": false,
+			"name_zh": "国际学院（国际合作与交流部）",
+			"pos": [
+				-112.14,
+				0.0,
+				320.58
+			],
+			"rot_y_deg": 0.22,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270334649.scn",
+			"src_name": "GEO-270334649-国际学院（国际合作与交流部）",
+			"tris": 12634,
+			"world_center": [
+				-112.1,
+				8.4,
+				321.9
+			]
+		},
+		{
+			"aabb_size": [
+				21.8,
+				7.9,
+				12.6
+			],
+			"category": "wall_fence",
+			"dist_plaza": 345.1,
+			"id": "bldg_271958264",
+			"is_world_origin": false,
+			"name_zh": "热交换站",
+			"pos": [
+				-143.8,
+				0.0,
+				312.64
+			],
+			"rot_y_deg": -0.48,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958264.scn",
+			"src_name": "GEO-271958264-热交换站",
+			"tris": 1356,
+			"world_center": [
+				-143.8,
+				4.0,
+				313.8
+			]
+		},
+		{
+			"aabb_size": [
+				37.0,
+				18.6,
+				17.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 346.7,
+			"id": "bldg_1135360057",
+			"is_world_origin": false,
+			"name_zh": "家属区28号楼",
+			"pos": [
+				317.95,
+				0.0,
+				-137.69
+			],
+			"rot_y_deg": 0.97,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360057.scn",
+			"src_name": "GEO-1135360057-家属区28号楼",
+			"tris": 5798,
+			"world_center": [
+				317.9,
+				9.2,
+				-138.3
+			]
+		},
+		{
+			"aabb_size": [
+				41.2,
+				17.4,
+				16.9
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 349.6,
+			"id": "bldg_1135360071",
+			"is_world_origin": false,
+			"name_zh": "家属区50号楼",
+			"pos": [
+				341.93,
+				0.0,
+				73.18
+			],
+			"rot_y_deg": -0.26,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360071.scn",
+			"src_name": "GEO-1135360071-家属区50号楼",
+			"tris": 6034,
+			"world_center": [
+				342.0,
+				8.6,
+				72.5
+			]
+		},
+		{
+			"aabb_size": [
+				129.0,
+				6.9,
+				17.6
+			],
+			"category": "sports",
+			"dist_plaza": 350.7,
+			"id": "bldg_267624862",
+			"is_world_origin": false,
+			"name_zh": "田径场看台",
+			"pos": [
+				-276.36,
+				0.0,
+				215.38
+			],
+			"rot_y_deg": 89.62,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267624862.scn",
+			"src_name": "GEO-267624862-田径场看台",
+			"tris": 13052,
+			"world_center": [
+				-276.7,
+				3.4,
+				215.4
+			]
+		},
+		{
+			"aabb_size": [
+				50.6,
+				18.4,
+				17.2
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 351.4,
+			"id": "bldg_1135360074",
+			"is_world_origin": false,
+			"name_zh": "家属区71号楼",
+			"pos": [
+				219.08,
+				0.0,
+				275.33
+			],
+			"rot_y_deg": 0.78,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360074.scn",
+			"src_name": "GEO-1135360074-家属区71号楼",
+			"tris": 7800,
+			"world_center": [
+				219.1,
+				9.1,
+				274.7
+			]
+		},
+		{
+			"aabb_size": [
+				65.5,
+				14.9,
+				19.9
+			],
+			"category": "academic",
+			"dist_plaza": 353.5,
+			"id": "bldg_271958263",
+			"is_world_origin": false,
+			"name_zh": "档案馆",
+			"pos": [
+				140.58,
+				0.0,
+				324.36
+			],
+			"rot_y_deg": -1.24,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958263.scn",
+			"src_name": "GEO-271958263-档案馆",
+			"tris": 10404,
+			"world_center": [
+				140.6,
+				7.3,
+				324.3
+			]
+		},
+		{
+			"aabb_size": [
+				47.9,
+				17.4,
+				17.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 353.9,
+			"id": "bldg_1135360086",
+			"is_world_origin": false,
+			"name_zh": "家属区60号楼",
+			"pos": [
+				283.35,
+				0.0,
+				212.66
+			],
+			"rot_y_deg": 1.74,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360086.scn",
+			"src_name": "GEO-1135360086-家属区60号楼",
+			"tris": 7286,
+			"world_center": [
+				283.3,
+				8.6,
+				212.1
+			]
+		},
+		{
+			"aabb_size": [
+				68.9,
+				21.2,
+				26.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 358.1,
+			"id": "bldg_270048433",
+			"is_world_origin": false,
+			"name_zh": "学生公寓221号楼",
+			"pos": [
+				52.37,
+				0.0,
+				354.69
+			],
+			"rot_y_deg": -0.36,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270048433.scn",
+			"src_name": "GEO-270048433-学生公寓221号楼",
+			"tris": 17990,
+			"world_center": [
+				52.4,
+				10.5,
+				354.2
+			]
+		},
+		{
+			"aabb_size": [
+				41.9,
+				17.9,
+				13.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 360.0,
+			"id": "bldg_1135360055",
+			"is_world_origin": false,
+			"name_zh": "家属区27号楼",
+			"pos": [
+				319.33,
+				0.0,
+				-165.53
+			],
+			"rot_y_deg": -0.87,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360055.scn",
+			"src_name": "GEO-1135360055-家属区27号楼",
+			"tris": 6048,
+			"world_center": [
+				319.3,
+				8.9,
+				-166.1
+			]
+		},
+		{
+			"aabb_size": [
+				25.2,
+				17.4,
+				15.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 361.7,
+			"id": "bldg_1135360073",
+			"is_world_origin": false,
+			"name_zh": "家属区51号楼",
+			"pos": [
+				347.94,
+				0.0,
+				99.47
+			],
+			"rot_y_deg": 0.84,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360073.scn",
+			"src_name": "GEO-1135360073-家属区51号楼",
+			"tris": 3716,
+			"world_center": [
+				347.9,
+				8.6,
+				98.8
+			]
+		},
+		{
+			"aabb_size": [
+				11.8,
+				3.6,
+				11.1
+			],
+			"category": "sports",
+			"dist_plaza": 363.1,
+			"id": "bldg_271958265",
+			"is_world_origin": false,
+			"name_zh": "球场旁商店",
+			"pos": [
+				-167.06,
+				0.0,
+				321.57
+			],
+			"rot_y_deg": -0.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958265.scn",
+			"src_name": "GEO-271958265-球场旁商店",
+			"tris": 208,
+			"world_center": [
+				-167.1,
+				1.7,
+				322.4
+			]
+		},
+		{
+			"aabb_size": [
+				67.5,
+				21.2,
+				19.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 364.4,
+			"id": "bldg_270048432",
+			"is_world_origin": false,
+			"name_zh": "学生公寓229号楼",
+			"pos": [
+				-38.73,
+				0.0,
+				362.87
+			],
+			"rot_y_deg": -0.86,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270048432.scn",
+			"src_name": "GEO-270048432-学生公寓229号楼",
+			"tris": 12932,
+			"world_center": [
+				-38.7,
+				10.5,
+				362.4
+			]
+		},
+		{
+			"aabb_size": [
+				35.8,
+				17.4,
+				16.4
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 366.4,
+			"id": "bldg_1135360087",
+			"is_world_origin": false,
+			"name_zh": "家属区61号楼",
+			"pos": [
+				275.51,
+				0.0,
+				242.19
+			],
+			"rot_y_deg": -0.08,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360087.scn",
+			"src_name": "GEO-1135360087-家属区61号楼",
+			"tris": 5580,
+			"world_center": [
+				275.4,
+				8.6,
+				241.6
+			]
+		},
+		{
+			"aabb_size": [
+				40.0,
+				17.4,
+				20.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 367.1,
+			"id": "bldg_1135360091",
+			"is_world_origin": false,
+			"name_zh": "家属区57号楼",
+			"pos": [
+				336.9,
+				0.0,
+				146.45
+			],
+			"rot_y_deg": -2.79,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360091.scn",
+			"src_name": "GEO-1135360091-家属区57号楼",
+			"tris": 6320,
+			"world_center": [
+				336.9,
+				8.6,
+				145.8
+			]
+		},
+		{
+			"aabb_size": [
+				23.1,
+				17.4,
+				15.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 367.9,
+			"id": "bldg_1135360090",
+			"is_world_origin": false,
+			"name_zh": "家属区52号楼",
+			"pos": [
+				346.09,
+				0.0,
+				125.56
+			],
+			"rot_y_deg": -1.29,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360090.scn",
+			"src_name": "GEO-1135360090-家属区52号楼",
+			"tris": 3568,
+			"world_center": [
+				346.0,
+				8.6,
+				125.0
+			]
+		},
+		{
+			"aabb_size": [
+				28.7,
+				4.1,
+				14.1
+			],
+			"category": "wall_fence",
+			"dist_plaza": 368.1,
+			"id": "bldg_271958261",
+			"is_world_origin": false,
+			"name_zh": "配套用房",
+			"pos": [
+				127.92,
+				0.0,
+				345.17
+			],
+			"rot_y_deg": -0.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958261.scn",
+			"src_name": "GEO-271958261-配套用房",
+			"tris": 408,
+			"world_center": [
+				127.9,
+				1.9,
+				345.2
+			]
+		},
+		{
+			"aabb_size": [
+				17.2,
+				17.4,
+				16.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 370.7,
+			"id": "bldg_1135360062",
+			"is_world_origin": false,
+			"name_zh": "家属区34号楼",
+			"pos": [
+				360.39,
+				0.0,
+				-86.09
+			],
+			"rot_y_deg": -1.64,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360062.scn",
+			"src_name": "GEO-1135360062-家属区34号楼",
+			"tris": 2902,
+			"world_center": [
+				360.4,
+				8.6,
+				-86.7
+			]
+		},
+		{
+			"aabb_size": [
+				41.5,
+				17.7,
+				12.7
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 372.6,
+			"id": "bldg_1135310365",
+			"is_world_origin": false,
+			"name_zh": "家属区23号楼",
+			"pos": [
+				319.3,
+				0.0,
+				-191.3
+			],
+			"rot_y_deg": -2.96,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310365.scn",
+			"src_name": "GEO-1135310365-家属区23号楼",
+			"tris": 6038,
+			"world_center": [
+				319.3,
+				8.8,
+				-191.9
+			]
+		},
+		{
+			"aabb_size": [
+				31.1,
+				17.4,
+				27.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 372.9,
+			"id": "bldg_1135360060",
+			"is_world_origin": false,
+			"name_zh": "家属区33号楼",
+			"pos": [
+				354.72,
+				0.0,
+				-114.0
+			],
+			"rot_y_deg": -0.71,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360060.scn",
+			"src_name": "GEO-1135360060-家属区33号楼",
+			"tris": 4882,
+			"world_center": [
+				354.8,
+				8.6,
+				-114.7
+			]
+		},
+		{
+			"aabb_size": [
+				20.1,
+				17.4,
+				17.6
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 372.9,
+			"id": "bldg_1135360092",
+			"is_world_origin": false,
+			"name_zh": "家属区58号楼",
+			"pos": [
+				328.44,
+				0.0,
+				177.18
+			],
+			"rot_y_deg": 0.43,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360092.scn",
+			"src_name": "GEO-1135360092-家属区58号楼",
+			"tris": 3284,
+			"world_center": [
+				328.4,
+				8.6,
+				176.7
+			]
+		},
+		{
+			"aabb_size": [
+				50.9,
+				18.4,
+				14.4
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 373.2,
+			"id": "bldg_1135360075",
+			"is_world_origin": false,
+			"name_zh": "家属区72号楼",
+			"pos": [
+				217.79,
+				0.0,
+				303.64
+			],
+			"rot_y_deg": -0.94,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360075.scn",
+			"src_name": "GEO-1135360075-家属区72号楼",
+			"tris": 7810,
+			"world_center": [
+				217.7,
+				9.1,
+				303.0
+			]
+		},
+		{
+			"aabb_size": [
+				31.7,
+				8.6,
+				14.8
+			],
+			"category": "academic",
+			"dist_plaza": 374.4,
+			"id": "bldg_298766878",
+			"is_world_origin": false,
+			"name_zh": "能源保障中心",
+			"pos": [
+				-111.99,
+				0.0,
+				356.27
+			],
+			"rot_y_deg": -0.92,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_298766878.scn",
+			"src_name": "GEO-298766878-能源保障中心",
+			"tris": 3946,
+			"world_center": [
+				-112.0,
+				4.2,
+				357.3
+			]
+		},
+		{
+			"aabb_size": [
+				18.7,
+				1.4,
+				23.1
+			],
+			"category": "sports",
+			"dist_plaza": 375.3,
+			"id": "bldg_271959064",
+			"is_world_origin": false,
+			"name_zh": "门球场",
+			"pos": [
+				-298.34,
+				0.0,
+				227.66
+			],
+			"rot_y_deg": -1.41,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271959064.scn",
+			"src_name": "GEO-271959064-门球场",
+			"tris": 696,
+			"world_center": [
+				-298.3,
+				0.8,
+				227.7
+			]
+		},
+		{
+			"aabb_size": [
+				31.9,
+				18.5,
+				20.3
+			],
+			"category": "academic",
+			"dist_plaza": 377.8,
+			"id": "bldg_270537514",
+			"is_world_origin": false,
+			"name_zh": "管理学院MBA中心",
+			"pos": [
+				241.39,
+				0.0,
+				-290.67
+			],
+			"rot_y_deg": -1.25,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270537514.scn",
+			"src_name": "GEO-270537514-管理学院MBA中心",
+			"tris": 1576,
+			"world_center": [
+				241.4,
+				9.1,
+				-290.7
+			]
+		},
+		{
+			"aabb_size": [
+				36.2,
+				8.3,
+				33.7
+			],
+			"category": "academic",
+			"dist_plaza": 381.2,
+			"id": "bldg_1135310342",
+			"is_world_origin": false,
+			"name_zh": "可再生资源与洁净能源实验室",
+			"pos": [
+				-201.37,
+				0.0,
+				325.18
+			],
+			"rot_y_deg": -1.52,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310342.scn",
+			"src_name": "GEO-1135310342-可再生资源与洁净能源实验室",
+			"tris": 12062,
+			"world_center": [
+				-201.3,
+				4.0,
+				323.7
+			]
+		},
+		{
+			"aabb_size": [
+				18.4,
+				17.4,
+				17.4
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 381.3,
+			"id": "bldg_1135360084",
+			"is_world_origin": false,
+			"name_zh": "家属区62号楼",
+			"pos": [
+				264.06,
+				0.0,
+				275.65
+			],
+			"rot_y_deg": 1.36,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360084.scn",
+			"src_name": "GEO-1135360084-家属区62号楼",
+			"tris": 2912,
+			"world_center": [
+				264.1,
+				8.6,
+				275.0
+			]
+		},
+		{
+			"aabb_size": [
+				31.0,
+				17.4,
+				24.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 382.6,
+			"id": "bldg_1135360058",
+			"is_world_origin": false,
+			"name_zh": "家属区26号楼",
+			"pos": [
+				355.43,
+				0.0,
+				-141.01
+			],
+			"rot_y_deg": 0.02,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360058.scn",
+			"src_name": "GEO-1135360058-家属区26号楼",
+			"tris": 4998,
+			"world_center": [
+				355.4,
+				8.6,
+				-141.6
+			]
+		},
+		{
+			"aabb_size": [
+				10.7,
+				4.1,
+				13.2
+			],
+			"category": "wall_fence",
+			"dist_plaza": 383.1,
+			"id": "bldg_271958262",
+			"is_world_origin": false,
+			"name_zh": "配套用房",
+			"pos": [
+				164.82,
+				0.0,
+				345.79
+			],
+			"rot_y_deg": -0.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958262.scn",
+			"src_name": "GEO-271958262-配套用房",
+			"tris": 152,
+			"world_center": [
+				164.8,
+				1.9,
+				345.8
+			]
+		},
+		{
+			"aabb_size": [
+				64.2,
+				19.4,
+				18.4
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 384.4,
+			"id": "bldg_271958260",
+			"is_world_origin": false,
+			"name_zh": "学生公寓215号楼",
+			"pos": [
+				138.24,
+				0.0,
+				359.21
+			],
+			"rot_y_deg": -0.45,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958260.scn",
+			"src_name": "GEO-271958260-学生公寓215号楼",
+			"tris": 13552,
+			"world_center": [
+				138.2,
+				9.7,
+				358.7
+			]
+		},
+		{
+			"aabb_size": [
+				67.0,
+				19.4,
+				24.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 393.4,
+			"id": "bldg_271958258",
+			"is_world_origin": false,
+			"name_zh": "学生公寓222号楼",
+			"pos": [
+				48.37,
+				0.0,
+				390.91
+			],
+			"rot_y_deg": 0.32,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958258.scn",
+			"src_name": "GEO-271958258-学生公寓222号楼",
+			"tris": 13160,
+			"world_center": [
+				48.4,
+				9.7,
+				390.4
+			]
+		},
+		{
+			"aabb_size": [
+				69.5,
+				8.6,
+				9.9
+			],
+			"category": "academic",
+			"dist_plaza": 393.5,
+			"id": "bldg_1135310364",
+			"is_world_origin": false,
+			"name_zh": "固态量子芯片实验室",
+			"pos": [
+				333.18,
+				0.0,
+				-210.39
+			],
+			"rot_y_deg": -2.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310364.scn",
+			"src_name": "GEO-1135310364-固态量子芯片实验室",
+			"tris": 7962,
+			"world_center": [
+				333.1,
+				4.2,
+				-209.4
+			]
+		},
+		{
+			"aabb_size": [
+				19.0,
+				17.4,
+				17.1
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 394.6,
+			"id": "bldg_1135360093",
+			"is_world_origin": false,
+			"name_zh": "家属区63号楼",
+			"pos": [
+				350.1,
+				0.0,
+				182.6
+			],
+			"rot_y_deg": -1.45,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360093.scn",
+			"src_name": "GEO-1135360093-家属区63号楼",
+			"tris": 2892,
+			"world_center": [
+				350.1,
+				8.6,
+				182.0
+			]
+		},
+		{
+			"aabb_size": [
+				52.0,
+				18.4,
+				14.2
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 395.1,
+			"id": "bldg_1135360076",
+			"is_world_origin": false,
+			"name_zh": "家属区73号楼",
+			"pos": [
+				214.11,
+				0.0,
+				332.61
+			],
+			"rot_y_deg": 0.31,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360076.scn",
+			"src_name": "GEO-1135360076-家属区73号楼",
+			"tris": 7940,
+			"world_center": [
+				214.1,
+				9.1,
+				332.0
+			]
+		},
+		{
+			"aabb_size": [
+				27.4,
+				17.4,
+				25.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 396.5,
+			"id": "bldg_1135360056",
+			"is_world_origin": false,
+			"name_zh": "家属区25号楼",
+			"pos": [
+				356.91,
+				0.0,
+				-172.13
+			],
+			"rot_y_deg": -2.08,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360056.scn",
+			"src_name": "GEO-1135360056-家属区25号楼",
+			"tris": 4806,
+			"world_center": [
+				356.9,
+				8.6,
+				-172.8
+			]
+		},
+		{
+			"aabb_size": [
+				40.9,
+				17.4,
+				19.2
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 396.6,
+			"id": "bldg_1135360089",
+			"is_world_origin": false,
+			"name_zh": "家属区64号楼",
+			"pos": [
+				337.77,
+				0.0,
+				208.28
+			],
+			"rot_y_deg": -2.36,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360089.scn",
+			"src_name": "GEO-1135360089-家属区64号楼",
+			"tris": 6358,
+			"world_center": [
+				337.8,
+				8.6,
+				207.7
+			]
+		},
+		{
+			"aabb_size": [
+				65.8,
+				19.4,
+				23.9
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 396.7,
+			"id": "bldg_271958268",
+			"is_world_origin": false,
+			"name_zh": "学生公寓230号楼",
+			"pos": [
+				-38.85,
+				0.0,
+				395.33
+			],
+			"rot_y_deg": -0.87,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958268.scn",
+			"src_name": "GEO-271958268-学生公寓230号楼",
+			"tris": 13220,
+			"world_center": [
+				-38.8,
+				9.7,
+				394.8
+			]
+		},
+		{
+			"aabb_size": [
+				15.7,
+				17.4,
+				14.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 400.2,
+			"id": "bldg_1135310366",
+			"is_world_origin": false,
+			"name_zh": "家属区24号楼",
+			"pos": [
+				350.29,
+				0.0,
+				-192.73
+			],
+			"rot_y_deg": -0.7,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310366.scn",
+			"src_name": "GEO-1135310366-家属区24号楼",
+			"tris": 2374,
+			"world_center": [
+				350.4,
+				8.6,
+				-193.3
+			]
+		},
+		{
+			"aabb_size": [
+				15.4,
+				17.4,
+				17.5
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 401.7,
+			"id": "bldg_1135360080",
+			"is_world_origin": false,
+			"name_zh": "家属区76号楼",
+			"pos": [
+				259.29,
+				0.0,
+				307.46
+			],
+			"rot_y_deg": 1.02,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360080.scn",
+			"src_name": "GEO-1135360080-家属区76号楼",
+			"tris": 2364,
+			"world_center": [
+				259.3,
+				8.6,
+				306.8
+			]
+		},
+		{
+			"aabb_size": [
+				34.9,
+				15.0,
+				37.6
+			],
+			"category": "academic",
+			"dist_plaza": 402.1,
+			"id": "bldg_270334648",
+			"is_world_origin": false,
+			"name_zh": "学生服务中心",
+			"pos": [
+				-108.87,
+				0.0,
+				385.96
+			],
+			"rot_y_deg": 0.11,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270334648.scn",
+			"src_name": "GEO-270334648-学生服务中心",
+			"tris": 7024,
+			"world_center": [
+				-108.9,
+				7.5,
+				387.0
+			]
+		},
+		{
+			"aabb_size": [
+				39.6,
+				17.1,
+				33.2
+			],
+			"category": "academic",
+			"dist_plaza": 405.8,
+			"id": "bldg_1135360068",
+			"is_world_origin": false,
+			"name_zh": "人文与社会科学学院",
+			"pos": [
+				-304.95,
+				0.0,
+				269.59
+			],
+			"rot_y_deg": 0.14,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360068.scn",
+			"src_name": "GEO-1135360068-人文与社会科学学院",
+			"tris": 15836,
+			"world_center": [
+				-303.5,
+				8.4,
+				269.4
+			]
+		},
+		{
+			"aabb_size": [
+				81.9,
+				53.7,
+				22.8
+			],
+			"category": "academic",
+			"dist_plaza": 410.1,
+			"id": "bldg_270537513",
+			"is_world_origin": false,
+			"name_zh": "管理科学教学科研楼",
+			"pos": [
+				293.19,
+				0.0,
+				-286.78
+			],
+			"rot_y_deg": -2.08,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270537513.scn",
+			"src_name": "GEO-270537513-管理科学教学科研楼",
+			"tris": 18916,
+			"world_center": [
+				293.2,
+				26.7,
+				-286.8
+			]
+		},
+		{
+			"aabb_size": [
+				81.1,
+				9.4,
+				73.7
+			],
+			"category": "sports",
+			"dist_plaza": 411.3,
+			"id": "bldg_1135310343",
+			"is_world_origin": false,
+			"name_zh": "篮球场",
+			"pos": [
+				-223.61,
+				0.0,
+				350.21
+			],
+			"rot_y_deg": -0.32,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310343.scn",
+			"src_name": "GEO-1135310343-篮球场",
+			"tris": 5828,
+			"world_center": [
+				-224.1,
+				4.7,
+				345.0
+			]
+		},
+		{
+			"aabb_size": [
+				86.5,
+				8.9,
+				77.3
+			],
+			"category": "sports",
+			"dist_plaza": 412.0,
+			"id": "bldg_1135310344",
+			"is_world_origin": false,
+			"name_zh": "网球场",
+			"pos": [
+				-168.47,
+				0.0,
+				378.22
+			],
+			"rot_y_deg": -0.32,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310344.scn",
+			"src_name": "GEO-1135310344-网球场",
+			"tris": 6924,
+			"world_center": [
+				-180.3,
+				4.5,
+				370.5
+			]
+		},
+		{
+			"aabb_size": [
+				39.5,
+				17.4,
+				19.6
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 412.5,
+			"id": "bldg_1135360088",
+			"is_world_origin": false,
+			"name_zh": "家属区65号楼",
+			"pos": [
+				339.45,
+				0.0,
+				235.04
+			],
+			"rot_y_deg": -3.1,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360088.scn",
+			"src_name": "GEO-1135360088-家属区65号楼",
+			"tris": 5874,
+			"world_center": [
+				339.4,
+				8.6,
+				234.4
+			]
+		},
+		{
+			"aabb_size": [
+				57.5,
+				22.4,
+				23.0
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 413.5,
+			"id": "bldg_1135360083",
+			"is_world_origin": false,
+			"name_zh": "家属区78号楼",
+			"pos": [
+				305.45,
+				0.0,
+				278.78
+			],
+			"rot_y_deg": 2.14,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360083.scn",
+			"src_name": "GEO-1135360083-家属区78号楼",
+			"tris": 10170,
+			"world_center": [
+				305.4,
+				11.1,
+				278.7
+			]
+		},
+		{
+			"aabb_size": [
+				50.5,
+				19.4,
+				18.0
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 417.1,
+			"id": "bldg_270048434",
+			"is_world_origin": false,
+			"name_zh": "学生公寓216号楼",
+			"pos": [
+				131.24,
+				0.0,
+				396.45
+			],
+			"rot_y_deg": 0.47,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_270048434.scn",
+			"src_name": "GEO-270048434-学生公寓216号楼",
+			"tris": 9332,
+			"world_center": [
+				131.2,
+				9.7,
+				395.9
+			]
+		},
+		{
+			"aabb_size": [
+				13.8,
+				17.4,
+				16.4
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 418.6,
+			"id": "bldg_1135360079",
+			"is_world_origin": false,
+			"name_zh": "家属区77号楼",
+			"pos": [
+				256.13,
+				0.0,
+				331.65
+			],
+			"rot_y_deg": -1.52,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360079.scn",
+			"src_name": "GEO-1135360079-家属区77号楼",
+			"tris": 2374,
+			"world_center": [
+				256.2,
+				8.6,
+				331.0
+			]
+		},
+		{
+			"aabb_size": [
+				49.5,
+				18.4,
+				16.0
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 418.7,
+			"id": "bldg_1135360077",
+			"is_world_origin": false,
+			"name_zh": "家属区74号楼",
+			"pos": [
+				210.93,
+				0.0,
+				362.33
+			],
+			"rot_y_deg": -0.83,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360077.scn",
+			"src_name": "GEO-1135360077-家属区74号楼",
+			"tris": 7800,
+			"world_center": [
+				210.9,
+				9.1,
+				361.7
+			]
+		},
+		{
+			"aabb_size": [
+				66.9,
+				28.8,
+				60.4
+			],
+			"category": "academic",
+			"dist_plaza": 424.7,
+			"id": "bldg_267646979",
+			"is_world_origin": false,
+			"name_zh": "科研楼",
+			"pos": [
+				336.38,
+				0.0,
+				-259.23
+			],
+			"rot_y_deg": -2.9,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_267646979.scn",
+			"src_name": "GEO-267646979-科研楼",
+			"tris": 20350,
+			"world_center": [
+				336.4,
+				14.3,
+				-259.2
+			]
+		},
+		{
+			"aabb_size": [
+				61.3,
+				21.5,
+				18.6
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 433.7,
+			"id": "bldg_1135360082",
+			"is_world_origin": false,
+			"name_zh": "家属区79号楼",
+			"pos": [
+				301.97,
+				0.0,
+				311.41
+			],
+			"rot_y_deg": 1.19,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360082.scn",
+			"src_name": "GEO-1135360082-家属区79号楼",
+			"tris": 10912,
+			"world_center": [
+				302.0,
+				10.7,
+				311.3
+			]
+		},
+		{
+			"aabb_size": [
+				57.6,
+				12.1,
+				23.7
+			],
+			"category": "academic",
+			"dist_plaza": 436.0,
+			"id": "bldg_1135310336",
+			"is_world_origin": false,
+			"name_zh": "人文楼南侧附楼",
+			"pos": [
+				-307.63,
+				0.0,
+				310.0
+			],
+			"rot_y_deg": 0.6,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310336.scn",
+			"src_name": "GEO-1135310336-人文楼南侧附楼",
+			"tris": 15176,
+			"world_center": [
+				-307.1,
+				5.9,
+				309.4
+			]
+		},
+		{
+			"aabb_size": [
+				148.9,
+				11.1,
+				24.1
+			],
+			"category": "academic",
+			"dist_plaza": 443.5,
+			"id": "bldg_268836824",
+			"is_world_origin": false,
+			"name_zh": "高科技广场南二座",
+			"pos": [
+				-336.65,
+				0.0,
+				288.49
+			],
+			"rot_y_deg": 73.43,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_268836824.scn",
+			"src_name": "GEO-268836824-高科技广场南二座",
+			"tris": 20316,
+			"world_center": [
+				-337.0,
+				5.4,
+				288.4
+			]
+		},
+		{
+			"aabb_size": [
+				54.3,
+				18.4,
+				19.3
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 444.4,
+			"id": "bldg_1135360078",
+			"is_world_origin": false,
+			"name_zh": "家属区75号楼",
+			"pos": [
+				208.49,
+				0.0,
+				393.14
+			],
+			"rot_y_deg": -0.63,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360078.scn",
+			"src_name": "GEO-1135360078-家属区75号楼",
+			"tris": 8100,
+			"world_center": [
+				208.4,
+				9.1,
+				392.5
+			]
+		},
+		{
+			"aabb_size": [
+				89.5,
+				43.8,
+				31.2
+			],
+			"category": "academic",
+			"dist_plaza": 450.3,
+			"id": "bldg_686068242",
+			"is_world_origin": false,
+			"name_zh": "物质科学教研A楼",
+			"pos": [
+				65.45,
+				0.0,
+				444.13
+			],
+			"rot_y_deg": -0.95,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_686068242.scn",
+			"src_name": "GEO-686068242-物质科学教研A楼",
+			"tris": 44486,
+			"world_center": [
+				67.3,
+				21.9,
+				445.2
+			]
+		},
+		{
+			"aabb_size": [
+				62.9,
+				10.8,
+				20.1
+			],
+			"category": "sports",
+			"dist_plaza": 455.5,
+			"id": "bldg_271959067",
+			"is_world_origin": false,
+			"name_zh": "羽毛球馆",
+			"pos": [
+				-306.89,
+				0.0,
+				338.03
+			],
+			"rot_y_deg": 1.46,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271959067.scn",
+			"src_name": "GEO-271959067-羽毛球馆",
+			"tris": 2402,
+			"world_center": [
+				-305.3,
+				5.3,
+				338.0
+			]
+		},
+		{
+			"aabb_size": [
+				60.5,
+				21.7,
+				19.6
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 458.1,
+			"id": "bldg_1135360081",
+			"is_world_origin": false,
+			"name_zh": "家属区80号楼",
+			"pos": [
+				301.08,
+				0.0,
+				345.31
+			],
+			"rot_y_deg": 0.88,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360081.scn",
+			"src_name": "GEO-1135360081-家属区80号楼",
+			"tris": 10952,
+			"world_center": [
+				301.1,
+				10.8,
+				345.2
+			]
+		},
+		{
+			"aabb_size": [
+				74.6,
+				72.3,
+				36.5
+			],
+			"category": "academic",
+			"dist_plaza": 472.2,
+			"id": "bldg_686068854",
+			"is_world_origin": false,
+			"name_zh": "物质科学教研B楼",
+			"pos": [
+				145.85,
+				0.0,
+				448.76
+			],
+			"rot_y_deg": -0.66,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_686068854.scn",
+			"src_name": "GEO-686068854-物质科学教研B楼",
+			"tris": 41784,
+			"world_center": [
+				146.9,
+				35.7,
+				448.8
+			]
+		},
+		{
+			"aabb_size": [
+				30.5,
+				8.3,
+				13.7
+			],
+			"category": "academic",
+			"dist_plaza": 472.8,
+			"id": "bldg_686072850",
+			"is_world_origin": false,
+			"name_zh": "化学与材料科学学院行政楼",
+			"pos": [
+				-248.09,
+				0.0,
+				401.05
+			],
+			"rot_y_deg": 0.14,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_686072850.scn",
+			"src_name": "GEO-686072850-化学与材料科学学院行政楼",
+			"tris": 6124,
+			"world_center": [
+				-248.1,
+				4.0,
+				402.5
+			]
+		},
+		{
+			"aabb_size": [
+				81.2,
+				16.5,
+				54.2
+			],
+			"category": "academic",
+			"dist_plaza": 488.9,
+			"id": "bldg_271958271",
+			"is_world_origin": false,
+			"name_zh": "东区大礼堂",
+			"pos": [
+				-132.8,
+				0.0,
+				470.76
+			],
+			"rot_y_deg": -4.1,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271958271.scn",
+			"src_name": "GEO-271958271-东区大礼堂",
+			"tris": 11816,
+			"world_center": [
+				-130.7,
+				8.2,
+				471.1
+			]
+		},
+		{
+			"aabb_size": [
+				84.5,
+				21.2,
+				60.1
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 495.0,
+			"id": "bldg_271959068",
+			"is_world_origin": false,
+			"name_zh": "研究生公寓364、365号楼",
+			"pos": [
+				-317.07,
+				0.0,
+				380.64
+			],
+			"rot_y_deg": -0.66,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_271959068.scn",
+			"src_name": "GEO-271959068-研究生公寓364、365号楼",
+			"tris": 28754,
+			"world_center": [
+				-317.1,
+				10.5,
+				380.1
+			]
+		},
+		{
+			"aabb_size": [
+				42.9,
+				32.2,
+				16.6
+			],
+			"category": "academic",
+			"dist_plaza": 500.5,
+			"id": "bldg_1135360053",
+			"is_world_origin": false,
+			"name_zh": "物质科研楼连廊",
+			"pos": [
+				124.04,
+				0.0,
+				484.82
+			],
+			"rot_y_deg": -89.36,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135360053.scn",
+			"src_name": "GEO-1135360053-物质科研楼连廊",
+			"tris": 16418,
+			"world_center": [
+				124.1,
+				16.1,
+				484.8
+			]
+		},
+		{
+			"aabb_size": [
+				114.6,
+				27.2,
+				51.7
+			],
+			"category": "academic",
+			"dist_plaza": 527.5,
+			"id": "bldg_298742273",
+			"is_world_origin": false,
+			"name_zh": "环境与资源楼",
+			"pos": [
+				-247.04,
+				0.0,
+				466.54
+			],
+			"rot_y_deg": 0.03,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_298742273.scn",
+			"src_name": "GEO-298742273-环境与资源楼",
+			"tris": 55972,
+			"world_center": [
+				-247.1,
+				13.5,
+				466.1
+			]
+		},
+		{
+			"aabb_size": [
+				54.5,
+				13.6,
+				29.7
+			],
+			"category": "academic",
+			"dist_plaza": 533.0,
+			"id": "bldg_1135310347",
+			"is_world_origin": false,
+			"name_zh": "单分子科学楼",
+			"pos": [
+				-90.33,
+				0.0,
+				526.7
+			],
+			"rot_y_deg": -1.29,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310347.scn",
+			"src_name": "GEO-1135310347-单分子科学楼",
+			"tris": 9572,
+			"world_center": [
+				-90.3,
+				6.7,
+				525.3
+			]
+		},
+		{
+			"aabb_size": [
+				82.6,
+				21.2,
+				20.8
+			],
+			"category": "academic",
+			"dist_plaza": 538.2,
+			"id": "bldg_298766164",
+			"is_world_origin": false,
+			"name_zh": "新数学楼（物理楼）",
+			"pos": [
+				4.52,
+				0.0,
+				539.77
+			],
+			"rot_y_deg": -0.38,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_298766164.scn",
+			"src_name": "GEO-298766164-新数学楼（物理楼）",
+			"tris": 25250,
+			"world_center": [
+				4.5,
+				10.5,
+				538.2
+			]
+		},
+		{
+			"aabb_size": [
+				81.2,
+				72.3,
+				31.3
+			],
+			"category": "academic",
+			"dist_plaza": 540.0,
+			"id": "bldg_686069052",
+			"is_world_origin": false,
+			"name_zh": "物质科学教研C楼",
+			"pos": [
+				151.05,
+				0.0,
+				518.55
+			],
+			"rot_y_deg": -0.03,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_686069052.scn",
+			"src_name": "GEO-686069052-物质科学教研C楼",
+			"tris": 42834,
+			"world_center": [
+				150.7,
+				35.7,
+				518.5
+			]
+		},
+		{
+			"aabb_size": [
+				50.7,
+				16.4,
+				55.8
+			],
+			"category": "academic",
+			"dist_plaza": 568.9,
+			"id": "bldg_298766431",
+			"is_world_origin": false,
+			"name_zh": "近代物理楼",
+			"pos": [
+				-142.16,
+				0.0,
+				550.55
+			],
+			"rot_y_deg": -1.06,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_298766431.scn",
+			"src_name": "GEO-298766431-近代物理楼",
+			"tris": 19972,
+			"world_center": [
+				-141.2,
+				8.1,
+				551.1
+			]
+		},
+		{
+			"aabb_size": [
+				43.6,
+				21.2,
+				25.0
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 571.5,
+			"id": "bldg_290097996",
+			"is_world_origin": false,
+			"name_zh": "学生公寓366号楼",
+			"pos": [
+				-358.42,
+				0.0,
+				445.61
+			],
+			"rot_y_deg": 0.55,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_290097996.scn",
+			"src_name": "GEO-290097996-学生公寓366号楼",
+			"tris": 8508,
+			"world_center": [
+				-358.4,
+				10.5,
+				445.1
+			]
+		},
+		{
+			"aabb_size": [
+				24.9,
+				5.3,
+				15.6
+			],
+			"category": "wall_fence",
+			"dist_plaza": 584.7,
+			"id": "bldg_285860079",
+			"is_world_origin": false,
+			"name_zh": "化学品存放仓库",
+			"pos": [
+				-278.85,
+				0.0,
+				513.98
+			],
+			"rot_y_deg": -0.38,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_285860079.scn",
+			"src_name": "GEO-285860079-化学品存放仓库",
+			"tris": 814,
+			"world_center": [
+				-278.8,
+				2.5,
+				514.0
+			]
+		},
+		{
+			"aabb_size": [
+				42.6,
+				12.7,
+				47.2
+			],
+			"category": "academic",
+			"dist_plaza": 586.4,
+			"id": "bldg_290097999",
+			"is_world_origin": false,
+			"name_zh": "化学材料楼",
+			"pos": [
+				-217.33,
+				0.0,
+				544.64
+			],
+			"rot_y_deg": -1.35,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_290097999.scn",
+			"src_name": "GEO-290097999-化学材料楼",
+			"tris": 20668,
+			"world_center": [
+				-217.3,
+				6.2,
+				544.6
+			]
+		},
+		{
+			"aabb_size": [
+				52.6,
+				12.1,
+				33.7
+			],
+			"category": "academic",
+			"dist_plaza": 590.0,
+			"id": "bldg_290098001",
+			"is_world_origin": false,
+			"name_zh": "计算小楼",
+			"pos": [
+				-72.73,
+				0.0,
+				584.02
+			],
+			"rot_y_deg": -1.58,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_290098001.scn",
+			"src_name": "GEO-290098001-计算小楼",
+			"tris": 15380,
+			"world_center": [
+				-72.8,
+				5.9,
+				585.5
+			]
+		},
+		{
+			"aabb_size": [
+				82.2,
+				41.0,
+				66.2
+			],
+			"category": "academic",
+			"dist_plaza": 592.1,
+			"id": "bldg_1135310341",
+			"is_world_origin": false,
+			"name_zh": "理化大楼",
+			"pos": [
+				5.25,
+				0.0,
+				593.79
+			],
+			"rot_y_deg": -0.15,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310341.scn",
+			"src_name": "GEO-1135310341-理化大楼",
+			"tris": 42308,
+			"world_center": [
+				5.3,
+				20.4,
+				592.1
+			]
+		},
+		{
+			"aabb_size": [
+				39.2,
+				21.2,
+				39.8
+			],
+			"category": "dorm_residence",
+			"dist_plaza": 593.0,
+			"id": "bldg_290097997",
+			"is_world_origin": false,
+			"name_zh": "学生公寓367号楼",
+			"pos": [
+				-356.67,
+				0.0,
+				474.27
+			],
+			"rot_y_deg": -0.35,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_290097997.scn",
+			"src_name": "GEO-290097997-学生公寓367号楼",
+			"tris": 8246,
+			"world_center": [
+				-356.7,
+				10.5,
+				473.8
+			]
+		},
+		{
+			"aabb_size": [
+				17.7,
+				9.2,
+				48.7
+			],
+			"category": "academic",
+			"dist_plaza": 602.3,
+			"id": "bldg_290097998",
+			"is_world_origin": false,
+			"name_zh": "出版社",
+			"pos": [
+				-383.23,
+				0.0,
+				465.82
+			],
+			"rot_y_deg": -0.38,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_290097998.scn",
+			"src_name": "GEO-290097998-出版社",
+			"tris": 7946,
+			"world_center": [
+				-381.8,
+				4.5,
+				465.9
+			]
+		},
+		{
+			"aabb_size": [
+				34.6,
+				9.0,
+				21.7
+			],
+			"category": "academic",
+			"dist_plaza": 608.5,
+			"id": "bldg_1135310348",
+			"is_world_origin": false,
+			"name_zh": "化学实验楼",
+			"pos": [
+				-152.03,
+				0.0,
+				587.79
+			],
+			"rot_y_deg": -3.64,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310348.scn",
+			"src_name": "GEO-1135310348-化学实验楼",
+			"tris": 8236,
+			"world_center": [
+				-152.1,
+				4.4,
+				589.2
+			]
+		},
+		{
+			"aabb_size": [
+				25.2,
+				5.3,
+				6.8
+			],
+			"category": "academic",
+			"dist_plaza": 614.1,
+			"id": "bldg_1135310349",
+			"is_world_origin": false,
+			"name_zh": "急诊部",
+			"pos": [
+				-279.9,
+				0.0,
+				542.47
+			],
+			"rot_y_deg": -7.77,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310349.scn",
+			"src_name": "GEO-1135310349-急诊部",
+			"tris": 2414,
+			"world_center": [
+				-279.8,
+				2.5,
+				546.7
+			]
+		},
+		{
+			"aabb_size": [
+				20.6,
+				5.4,
+				26.3
+			],
+			"category": "academic",
+			"dist_plaza": 630.4,
+			"id": "bldg_285860078",
+			"is_world_origin": false,
+			"name_zh": "校医院门诊楼",
+			"pos": [
+				-278.8,
+				0.0,
+				571.47
+			],
+			"rot_y_deg": -7.77,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_285860078.scn",
+			"src_name": "GEO-285860078-校医院门诊楼",
+			"tris": 4244,
+			"world_center": [
+				-284.4,
+				2.5,
+				562.6
+			]
+		},
+		{
+			"aabb_size": [
+				106.0,
+				48.3,
+				87.9
+			],
+			"category": "academic",
+			"dist_plaza": 632.3,
+			"id": "bldg_1135310338",
+			"is_world_origin": false,
+			"name_zh": "地球和空间科学前沿研究中心",
+			"pos": [
+				165.88,
+				0.0,
+				610.27
+			],
+			"rot_y_deg": -4.1,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_1135310338.scn",
+			"src_name": "GEO-1135310338-地球和空间科学前沿研究中心",
+			"tris": 54976,
+			"world_center": [
+				165.8,
+				24.2,
+				610.2
+			]
+		},
+		{
+			"aabb_size": [
+				68.6,
+				23.3,
+				55.7
+			],
+			"category": "academic",
+			"dist_plaza": 635.5,
+			"id": "bldg_285860077",
+			"is_world_origin": false,
+			"name_zh": "校医院综合楼",
+			"pos": [
+				-335.82,
+				0.0,
+				537.95
+			],
+			"rot_y_deg": -7.37,
+			"scene_res": "res://assets/models/ustc_full/buildings/bldg_285860077.scn",
+			"src_name": "GEO-285860077-校医院综合楼",
+			"tris": 25442,
+			"world_center": [
+				-336.0,
+				11.5,
+				539.4
+			]
+		}
+	],
+	"environment_layers": {
+		"ustc_env_glasses_lake": {
+			"aabb_max": [
+				165.0,
+				1.62,
+				41.8
+			],
+			"aabb_min": [
+				-62.6,
+				-0.78,
+				-186.6
+			],
+			"cast_shadows": false,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_glasses_lake.scn",
+			"size_mb": 0.28,
+			"surfaces": 1,
+			"tris": 29150,
+			"vis_range_end": 0.0
+		},
+		"ustc_env_ground_roads": {
+			"aabb_max": [
+				379.1,
+				0.16,
+				699.5
+			],
+			"aabb_min": [
+				-395.4,
+				-3.98,
+				-328.1
+			],
+			"cast_shadows": false,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_ground_roads.scn",
+			"size_mb": 0.38,
+			"surfaces": 4,
+			"tris": 20832,
+			"vis_range_end": 0.0
+		},
+		"ustc_env_hedges_all": {
+			"aabb_max": [
+				366.4,
+				2.02,
+				657.1
+			],
+			"aabb_min": [
+				-384.8,
+				-0.28,
+				-323.5
+			],
+			"cast_shadows": false,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_hedges_all.scn",
+			"size_mb": 0.78,
+			"surfaces": 2,
+			"tris": 64000,
+			"vis_range_end": 320.0
+		},
+		"ustc_env_streetscape_far": {
+			"aabb_max": [
+				378.3,
+				6.04,
+				668.1
+			],
+			"aabb_min": [
+				-385.4,
+				-0.1,
+				-327.4
+			],
+			"cast_shadows": false,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_streetscape_far.scn",
+			"size_mb": 3.38,
+			"surfaces": 5,
+			"tris": 303663,
+			"vis_range_end": 0.0
+		},
+		"ustc_env_streetscape_near": {
+			"aabb_max": [
+				230.6,
+				6.04,
+				250.7
+			],
+			"aabb_min": [
+				-238.3,
+				-0.02,
+				-231.3
+			],
+			"cast_shadows": true,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_streetscape_near.scn",
+			"size_mb": 2.26,
+			"surfaces": 5,
+			"tris": 159769,
+			"vis_range_end": 0.0
+		},
+		"ustc_env_understory_far": {
+			"aabb_max": [
+				377.3,
+				1.0,
+				666.9
+			],
+			"aabb_min": [
+				-384.8,
+				-0.02,
+				-320.8
+			],
+			"cast_shadows": false,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_understory_far.scn",
+			"size_mb": 1.3,
+			"surfaces": 3,
+			"tris": 61859,
+			"vis_range_end": 240.0
+		},
+		"ustc_env_understory_inner": {
+			"aabb_max": [
+				110.3,
+				0.94,
+				107.3
+			],
+			"aabb_min": [
+				-110.2,
+				-0.02,
+				-110.0
+			],
+			"cast_shadows": false,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_understory_inner.scn",
+			"size_mb": 0.3,
+			"surfaces": 3,
+			"tris": 14344,
+			"vis_range_end": 140.0
+		},
+		"ustc_env_understory_outer": {
+			"aabb_max": [
+				279.8,
+				1.0,
+				280.2
+			],
+			"aabb_min": [
+				-255.6,
+				-0.02,
+				-280.0
+			],
+			"cast_shadows": false,
+			"scene_res": "res://assets/models/ustc_full/environment/ustc_env_understory_outer.scn",
+			"size_mb": 1.4,
+			"surfaces": 3,
+			"tris": 66792,
+			"vis_range_end": 200.0
+		}
+	},
+	"excluded_hero_buildings": [
+		"GEO-265575551-第一教学楼",
+		"GEO-284161540-老图书馆",
+		"GEO-267646980-水上报告厅"
+	],
+	"playable_cutout_rect": {
+		"max_x": 128.0,
+		"max_z": 152.0,
+		"min_x": -80.0,
+		"min_z": -88.0
+	},
+	"source": "williamjoe-hub/USTC v6.0.0 (100% Full Extraction)"
+}

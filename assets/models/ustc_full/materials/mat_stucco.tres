@@ -1,0 +1,14 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_stucco.jpg" id="1_cwbaf"]
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_stucco_n.jpg" id="2_b36te"]
+
+[resource]
+resource_name = "ustc_full_stucco"
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_cwbaf")
+roughness = 0.78
+normal_enabled = true
+normal_scale = 0.85
+normal_texture = ExtResource("2_b36te")

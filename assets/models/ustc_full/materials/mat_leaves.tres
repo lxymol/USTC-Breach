@@ -1,0 +1,15 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_leaves.png" id="1_vgox4"]
+
+[resource]
+resource_name = "ustc_full_leaves"
+transparency = 2
+alpha_scissor_threshold = 0.37
+alpha_antialiasing_mode = 0
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_vgox4")
+roughness = 0.83
+backlight_enabled = true
+backlight = Color(0.14, 0.2, 0.08, 1)

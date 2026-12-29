@@ -182,26 +182,25 @@ func _populate_authentic_ustc_trees() -> void:
 		_place_tree("fallback_sakura_1", "sakura_tree", Vector3(-32.5, 0.0, -25.0), Vector3.ONE, false, true)
 		return
 
-	# Clean exclusion zones so ZERO trees spawn inside enterable classrooms, hallways, water pools, or roads!
+	# Tight exclusion zones ONLY for our 3 enterable hero buildings, H2O Pond water & plaza monuments!
+	# Leaves 100% of outer campus trees (樱花大道, 眼镜湖 shore, dorms, sports fields, avenues) at exact planting.json spots!
 	var excl_rects: Array[Rect2] = [
-		Rect2(-62.8, -79.2, 126.6, 21.4),  # 一教 Main Spine
-		Rect2(-17.4, -59.5, 35.2, 11.4),   # 一教 South Portico & Steps
-		Rect2(-62.8, -59.5, 22.8, 37.2),   # 一教 West Wing & Pavilion
-		Rect2(41.2, -59.5, 22.6, 38.2),    # 一教 East Wing & Pavilion
-		Rect2(-57.2, 117.8, 120.2, 34.8),  # 老图书馆
-		Rect2(-60.0, 150.0, 126.0, 38.0),  # 新图书馆
+		Rect2(-62.5, -78.8, 126.0, 20.6),  # 一教 Main Spine
+		Rect2(-17.0, -59.2, 34.6, 11.0),   # 一教 South Portico & Steps
+		Rect2(-62.5, -59.2, 22.2, 36.6),   # 一教 West Wing & Pavilion
+		Rect2(41.5, -59.2, 21.8, 37.6),    # 一教 East Wing & Pavilion
+		Rect2(-56.8, 118.0, 119.4, 34.2),  # 老图书馆
 		Rect2(81.8, 3.8, 41.8, 36.4),      # 水上报告厅 + Pond water
-		Rect2(-55.8, -3.2, 22.8, 15.2),    # 1958 咖啡馆 + wooden patio
-		Rect2(-11.0, -8.0, 22.0, 13.5),    # 郭沫若像 terrace
-		Rect2(-3.6, 9.8, 7.2, 21.0),       # 倒影水池
-		Rect2(-9.2, 73.5, 19.2, 19.0),     # 国旗台 terrace
-		Rect2(-18.0, 111.0, 6.0, 6.0),     # Avoid duplicating West Library Cedar
-		Rect2(14.0, 111.0, 6.0, 6.0),      # Avoid duplicating East Library Cedar
-		Rect2(-10.5, -18.5, 21.0, 10.5),   # Central 勤奋路 portico vista
-		Rect2(-63.0, -172.0, 47.0, 61.0),  # 眼镜湖 open water body
-		Rect2(-62.2, 44.8, 8.4, 6.4),      # West Lawn Rest Pergola
-		Rect2(54.8, 41.8, 8.4, 6.4),       # East Lawn Rest Pergola
-		Rect2(48.5, 8.5, 6.8, 5.2),        # 校风纪念碑
+		Rect2(-55.4, -2.8, 22.0, 14.5),    # 1958 咖啡馆 + wooden patio
+		Rect2(-10.6, -7.6, 21.2, 12.8),    # 郭沫若像 terrace
+		Rect2(-3.2, 10.2, 6.4, 20.2),      # 倒影水池
+		Rect2(-8.8, 73.8, 18.4, 18.4),     # 国旗台 terrace
+		Rect2(-17.5, 111.5, 5.0, 5.0),     # Avoid duplicating West Library Cedar
+		Rect2(14.5, 111.5, 5.0, 5.0),      # Avoid duplicating East Library Cedar
+		Rect2(-10.0, -18.0, 20.0, 10.0),   # Central 勤奋路 portico vista
+		Rect2(-61.8, 45.2, 7.6, 5.6),      # West Lawn Rest Pergola
+		Rect2(55.2, 42.2, 7.6, 5.6),       # East Lawn Rest Pergola
+		Rect2(48.8, 8.8, 6.2, 4.6),        # 校风纪念碑
 	]
 	var raised_plaza_lawns: Array[Rect2] = [
 		Rect2(-67.0, 15.0, 36.0, 12.0), Rect2(-67.0, 33.0, 36.0, 29.0), Rect2(-67.0, 68.0, 36.0, 20.0),
@@ -215,22 +214,19 @@ func _populate_authentic_ustc_trees() -> void:
 		Rect2(6.0, -40.8, 27.0, 17.5),
 	]
 
-	# Prototype batches for Tier B ultra-fast GPU-instanced trees (<= 11 draw calls for 500+ trees!)
+	# Prototype batches for Tier B ultra-fast GPU-instanced trees (<= 11 draw calls for ALL ~1,900+ campus trees!)
 	var proto_xforms: Dictionary = {} # int(proto) -> Array[Transform3D]
-	var destructible_cap: int = 86
+	var destructible_cap: int = 95
 	var destructible_placed: int = 0
 
 	for idx in range(manifest_trees.size()):
 		var td: Dictionary = manifest_trees[idx]
-		var dist_m: float = float(td.get("d", 999.0))
-		if dist_m > 265.0:
-			break # Manifest is pre-sorted by distance d!
 		var tx: float = float(td.get("x", 0.0))
 		var tz: float = float(td.get("z", 0.0))
 		if _tree_pt_excluded(tx, tz, excl_rects):
 			continue
-		# Keep asphalt road carriageways clear of tree trunks!
-		if _is_on_road_lane(tx, tz):
+		# Keep playable plaza road carriageways clear of tree trunks (outer planting.json already avoids outer roads!)
+		if tx >= -84.0 and tx <= 128.0 and tz >= -88.0 and tz <= 156.0 and _is_on_road_lane(tx, tz):
 			continue
 
 		var proto: int = clampi(int(td.get("p", 3)), 0, 10)
@@ -255,7 +251,7 @@ func _populate_authentic_ustc_trees() -> void:
 			var basis := Basis(Vector3.UP, ry).scaled(Vector3(sx, sy, sz))
 			(proto_xforms[proto] as Array).append(Transform3D(basis, Vector3(tx, base_y, tz)))
 
-	# Build <= 11 GPU-instanced MultiMeshInstance3D canopy layers for all boulevard, 樱花大道 & surrounding trees!
+	# Build <= 11 GPU-instanced MultiMeshInstance3D canopy layers for ALL boulevard, 樱花大道, 眼镜湖 & full campus trees!
 	for proto_k in proto_xforms.keys():
 		var p_idx: int = int(proto_k)
 		var xforms: Array = proto_xforms[p_idx]
@@ -275,7 +271,7 @@ func _populate_authentic_ustc_trees() -> void:
 		mmi.name = "USTCTreeCanopy_P%02d" % p_idx
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 320.0
+		mmi.visibility_range_end = 780.0
 		_vista_root.add_child(mmi)
 		_total_tree_count += xforms.size()
 

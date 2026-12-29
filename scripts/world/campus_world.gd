@@ -339,6 +339,7 @@ func get_world_stats() -> Dictionary:
 		"crater_count": destructible_ground.get_crater_count() if destructible_ground != null else 0,
 		"grass_tufts": destructible_ground.get_grass_tuft_count() if destructible_ground != null else 0,
 		"physics_buildings": get_physics_building_count(),
+		"env_layers": plaza_and_campus.get_env_layer_count() if plaza_and_campus != null else 0,
 		"active_debris": destruction_system.get_active_debris_count() if destruction_system != null else 0,
 		"total_trees": tree_manager.get_total_tree_count() if tree_manager != null else 0,
 		"playable_trees": tree_manager.get_playable_tree_count() if tree_manager != null else 0,

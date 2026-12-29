@@ -89,12 +89,23 @@ const SCENE_PATHS: Dictionary = {
 	"ustc_tree_08": "res://assets/models/ustc_ext/nature/ustc_tree_08.scn",
 	"ustc_tree_09": "res://assets/models/ustc_ext/nature/ustc_tree_09.scn",
 	"ustc_tree_10": "res://assets/models/ustc_ext/nature/ustc_tree_10.scn",
-	"ustc_understory_inner": "res://assets/models/ustc_ext/nature/ustc_understory_inner.scn",
-	"ustc_understory_outer": "res://assets/models/ustc_ext/nature/ustc_understory_outer.scn",
-	"ustc_hedges_campus": "res://assets/models/ustc_ext/nature/ustc_hedges_campus.scn",
+	"ustc_understory_inner": "res://assets/models/ustc_full/environment/ustc_env_understory_inner.scn",
+	"ustc_understory_outer": "res://assets/models/ustc_full/environment/ustc_env_understory_outer.scn",
+	"ustc_understory_far": "res://assets/models/ustc_full/environment/ustc_env_understory_far.scn",
+	"ustc_hedges_campus": "res://assets/models/ustc_full/environment/ustc_env_hedges_all.scn",
+	# Full 100% USTC East Campus Environment Layers (razor-clipped outside playable DestructibleGround rect)
+	"ustc_env_ground_roads": "res://assets/models/ustc_full/environment/ustc_env_ground_roads.scn",
+	"ustc_env_glasses_lake": "res://assets/models/ustc_full/environment/ustc_env_glasses_lake.scn",
+	"ustc_env_streetscape_near": "res://assets/models/ustc_full/environment/ustc_env_streetscape_near.scn",
+	"ustc_env_streetscape_far": "res://assets/models/ustc_full/environment/ustc_env_streetscape_far.scn",
+	"ustc_env_hedges_all": "res://assets/models/ustc_full/environment/ustc_env_hedges_all.scn",
+	"ustc_env_understory_inner": "res://assets/models/ustc_full/environment/ustc_env_understory_inner.scn",
+	"ustc_env_understory_outer": "res://assets/models/ustc_full/environment/ustc_env_understory_outer.scn",
+	"ustc_env_understory_far": "res://assets/models/ustc_full/environment/ustc_env_understory_far.scn",
 }
 
 const USTC_NATURE_MANIFEST_PATH: String = "res://assets/models/ustc_ext/ustc_nature_manifest.json"
+const USTC_FULL_MANIFEST_PATH: String = "res://assets/models/ustc_full/full_campus_manifest.json"
 
 # AmbientCG Photographic PBR Texture Sets
 const PBR_SPECS: Dictionary = {
@@ -257,8 +268,48 @@ var _material_cache: Dictionary = {}
 var _scene_cache: Dictionary = {}
 var _texture_cache: Dictionary = {}
 var _nature_manifest_cache: Dictionary = {}
+var _full_manifest_cache: Dictionary = {}
 var _cjk_font: SystemFont = null
 var _hdri_tex: Texture2D = null
+
+
+func load_ustc_full_manifest() -> Dictionary:
+	if not _full_manifest_cache.is_empty():
+		return _full_manifest_cache
+	if not FileAccess.file_exists(USTC_FULL_MANIFEST_PATH):
+		push_warning("AssetLibrary: USTC full campus manifest missing at %s" % USTC_FULL_MANIFEST_PATH)
+		return {}
+	var txt := FileAccess.get_file_as_string(USTC_FULL_MANIFEST_PATH)
+	var parsed: Variant = JSON.parse_string(txt)
+	if parsed is Dictionary:
+		_full_manifest_cache = parsed as Dictionary
+	return _full_manifest_cache
+
+
+func load_ustc_full_scene(path_or_key: String) -> PackedScene:
+	var resolved: String = path_or_key
+	if SCENE_PATHS.has(path_or_key):
+		resolved = str(SCENE_PATHS[path_or_key])
+	elif not path_or_key.begins_with("res://"):
+		if path_or_key.ends_with(".scn"):
+			resolved = "res://assets/models/ustc_full/" + path_or_key
+		elif path_or_key.begins_with("ustc_env_"):
+			resolved = "res://assets/models/ustc_full/environment/%s.scn" % path_or_key
+		else:
+			resolved = "res://assets/models/ustc_full/buildings/%s.scn" % path_or_key
+	return load_scene(resolved)
+
+
+func instantiate_ustc_full_scene(path_or_key: String) -> Node3D:
+	var packed := load_ustc_full_scene(path_or_key)
+	if packed == null:
+		return null
+	var inst := packed.instantiate()
+	if inst is Node3D:
+		return inst as Node3D
+	var wrapper := Node3D.new()
+	wrapper.add_child(inst)
+	return wrapper
 
 
 func load_ustc_nature_manifest() -> Dictionary:

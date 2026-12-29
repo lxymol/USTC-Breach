@@ -1,0 +1,16 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_tuft.png" id="1_numby"]
+
+[resource]
+resource_name = "ustc_full_tuft"
+transparency = 2
+alpha_scissor_threshold = 0.37
+alpha_antialiasing_mode = 0
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_color = Color(0.76, 0.86, 0.72, 1)
+albedo_texture = ExtResource("1_numby")
+roughness = 0.93
+backlight_enabled = true
+backlight = Color(0.06, 0.1, 0.03, 1)

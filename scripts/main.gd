@@ -57,7 +57,7 @@ func _ready() -> void:
 		menu_camera = Camera3D.new()
 		menu_camera.name = "MenuCamera"
 		menu_camera.fov = 62.0
-		menu_camera.far = 680.0
+		menu_camera.far = 1100.0
 		add_child(menu_camera)
 
 	_mount_subsystems()

@@ -1,0 +1,14 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_bark.jpg" id="1_j5nia"]
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_bark_n.jpg" id="2_6lkd1"]
+
+[resource]
+resource_name = "ustc_full_bark"
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_j5nia")
+roughness = 0.91
+normal_enabled = true
+normal_scale = 0.85
+normal_texture = ExtResource("2_6lkd1")

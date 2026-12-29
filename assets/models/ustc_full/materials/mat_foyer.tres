@@ -1,0 +1,17 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_foyer.jpg" id="1_hixd7"]
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_foyer_n.jpg" id="2_6cg6g"]
+
+[resource]
+resource_name = "ustc_full_foyer"
+transparency = 4
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_color = Color(1, 1, 1, 0.46)
+albedo_texture = ExtResource("1_hixd7")
+metallic = 0.14
+roughness = 0.21
+normal_enabled = true
+normal_scale = 0.85
+normal_texture = ExtResource("2_6cg6g")

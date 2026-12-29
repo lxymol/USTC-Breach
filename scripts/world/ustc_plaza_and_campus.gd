@@ -27,6 +27,7 @@ var _vista_root: Node3D
 var _al: Node = null
 var _rich_lawn_mat: Material = null
 var _physics_building_count: int = 0
+var _env_layer_count: int = 0
 
 
 func set_rich_lawn_material(mat: Material) -> void:
@@ -35,6 +36,10 @@ func set_rich_lawn_material(mat: Material) -> void:
 
 func get_physics_building_count() -> int:
 	return _physics_building_count
+
+
+func get_env_layer_count() -> int:
+	return _env_layer_count
 
 
 func build(destruction: DestructionSystemScript) -> void:
@@ -66,36 +71,40 @@ func build(destruction: DestructionSystemScript) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Outer Surrounding Horizon Ground (outside DestructibleGround X[-80..+128], Z[-88..+152])
-# & Outer Vista Roads (Playable ground, plaza grid, & roads are rendered & physically carved by DestructibleGround!)
+# Outer Surrounding Jolt Ground Colliders (outside DestructibleGround X[-80..+128], Z[-88..+152])
+# Visual outer roads, crosswalks, curbs, sidewalks, courtyards & deep emerald lawns are rendered
+# 100% authentically by ustc_env_ground_roads (zero visual apron overlap or z-fighting!).
 # ---------------------------------------------------------------------------
 func _build_ground_and_roads() -> void:
-	# 4 outer horizon grass aprons framing DestructibleGround X[-80..+128], Z[-88..+152] out to +/-330m with ZERO overlap!
-	# West apron: X[-320..-80], Z[-325..+335]
-	var ap_w := _add_static_box(Vector3(-200.0, -0.25, 5.0), Vector3(240.0, 0.50, 660.0), "grass", true)
-	# East apron: X[+128..+320], Z[-325..+335]
-	var ap_e := _add_static_box(Vector3(224.0, -0.25, 5.0), Vector3(192.0, 0.50, 660.0), "grass", true)
-	# North apron: X[-80..+128], Z[-325..-88]
-	var ap_n := _add_static_box(Vector3(24.0, -0.25, -206.5), Vector3(208.0, 0.50, 237.0), "grass", true)
-	# South apron: X[-80..+128], Z[+152..+335]
-	var ap_s := _add_static_box(Vector3(24.0, -0.25, 243.5), Vector3(208.0, 0.50, 183.0), "grass", true)
-	if _rich_lawn_mat != null:
-		for ap in [ap_w, ap_e, ap_n, ap_s]:
-			if ap is MeshInstance3D:
-				(ap as MeshInstance3D).material_override = _rich_lawn_mat
+	# 4 invisible flat Jolt outer floor slabs at Y=0.0 covering full USTC East Campus X[-420..+420], Z[-360..+720]
+	# with ZERO overlap against DestructibleGround X[-80..+128], Z[-88..+152]!
+	_add_invisible_floor(Vector3(-250.0, -0.25, 180.0), Vector3(340.0, 0.50, 1080.0))  # West: X[-420..-80]
+	_add_invisible_floor(Vector3(274.0, -0.25, 180.0), Vector3(292.0, 0.50, 1080.0))   # East: X[+128..+420]
+	_add_invisible_floor(Vector3(24.0, -0.25, -224.0), Vector3(208.0, 0.50, 272.0))    # North: Z[-360..-88]
+	_add_invisible_floor(Vector3(24.0, -0.25, 436.0), Vector3(208.0, 0.50, 568.0))     # South: Z[+152..+720]
 
-	# Outer Campus Avenues (playable roads 勤奋路, 红专路, 天使路, 郭沫若路 live inside DestructibleGround!)
-	# 1. 瀚海路 (Z = -93.8, E-W north of 一教 leading into 樱花大道)
-	_build_road_strip(Vector3(10.0, 0.0, -93.8), 280.0, 8.4, 0.0, true)
-	# 2. 中直路 (Z = +44.5, West axis leading straight to 东区西大门 at X=-205.4!)
-	_build_road_strip(Vector3(-145.0, 0.0, 44.5), 134.0, 9.0, 0.0, true)
-	# 3. 樱花大道 / 玉泉北路 (X = 0.0, Z = -88..-242, leading straight North to 东区老北门!)
-	_build_road_strip(Vector3(0.0, 0.0, -165.0), 154.0, 9.2, PI * 0.5, false)
-	# 4. 天使路 South & North extensions past 老图书馆 / 少年班学院 / 东区学生食堂 & 专家公寓!
-	_build_road_strip(Vector3(75.3, 0.0, 200.0), 96.0, 8.4, PI * 0.5, true)
-	_build_road_strip(Vector3(75.3, 0.0, -138.0), 100.0, 8.4, PI * 0.5, true)
-	# 5. 红专路 East extension between 少年班学院 & 东区学生食堂 / 第二教学楼!
-	_build_road_strip(Vector3(154.0, 0.0, 93.0), 56.0, 8.2, 0.0, true)
+	# Deep far-horizon fallback ground sheet at Y=-0.65m (well below ustc_env_ground_roads, zero z-fighting!)
+	var far_mi := MeshInstance3D.new()
+	var far_pm := PlaneMesh.new()
+	far_pm.size = Vector2(1200.0, 1300.0)
+	far_mi.mesh = far_pm
+	far_mi.material_override = _rich_lawn_mat if _rich_lawn_mat != null else _al.call("get_material", "grass")
+	far_mi.position = Vector3(0.0, -0.65, 180.0)
+	far_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vista_root.add_child(far_mi)
+
+
+func _add_invisible_floor(center: Vector3, size: Vector3) -> void:
+	var sb := StaticBody3D.new()
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	sb.position = center
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
 
 
 func _build_road_strip(center: Vector3, length: float, width: float, yaw_rad: float, dashed_center: bool) -> void:
@@ -735,31 +744,14 @@ func _build_streetscape_and_perimeter() -> void:
 			bench.rotation.y = float(bs["yaw"])
 			_decor_root.add_child(bench)
 
-	# 6. Concrete Road Barriers marking expanded dense-campus playable perimeter (X[-148..+178], Z[-188..+198])!
-	#    Allows players to traverse & grapple right up to 少年班学院, 二教, 西侧配套楼, 校车队, 东区食堂, 眼镜湖 & 一鉴亭!
-	var barrier_spots: Array[Dictionary] = [
-		{"pos": Vector3(-144.0, 0.0, 44.5), "yaw": PI * 0.5},
-		{"pos": Vector3(-144.0, 0.0, -11.5), "yaw": PI * 0.5},
-		{"pos": Vector3(0.0, 0.0, -184.0), "yaw": 0.0},
-		{"pos": Vector3(75.3, 0.0, -184.0), "yaw": 0.0},
-		{"pos": Vector3(174.0, 0.0, 93.0), "yaw": PI * 0.5},
-		{"pos": Vector3(75.3, 0.0, 194.0), "yaw": 0.0},
-	]
-	for br in barrier_spots:
-		var bar: Node3D = _al.call("instantiate_scene", "road_barrier")
-		if bar != null:
-			bar.position = br["pos"] as Vector3
-			bar.rotation.y = float(br["yaw"])
-			_decor_root.add_child(bar)
-
-	# 7. GPU-Batched Dense Authentic USTC Campus Life Props (Zero Draw-Call Bloat!)
+	# 6. Expanded Open-Campus Invisible Boundary Walls enclosing X[-255..+255], Z[-265..+310]!
+	#    Allows players to freely explore & grapple into 樱花大道, 眼镜湖, 老北门, 西大门, 少年班学院, 二教, 东区食堂, 专家公寓 & 行政楼!
 	_build_batched_campus_life_props()
 
-	# Expanded Invisible Boundary Walls enclosing Dense Campus Arena X[-148..+178], Z[-188..+198]!
-	_add_invisible_wall(Vector3(-148.5, 22.0, 5.0), Vector3(1.0, 46.0, 392.0))
-	_add_invisible_wall(Vector3(178.5, 22.0, 5.0), Vector3(1.0, 46.0, 392.0))
-	_add_invisible_wall(Vector3(15.0, 22.0, -188.5), Vector3(330.0, 46.0, 1.0))
-	_add_invisible_wall(Vector3(15.0, 22.0, 198.5), Vector3(330.0, 46.0, 1.0))
+	_add_invisible_wall(Vector3(-256.0, 28.0, 22.0), Vector3(1.5, 58.0, 580.0))
+	_add_invisible_wall(Vector3(256.0, 28.0, 22.0), Vector3(1.5, 58.0, 580.0))
+	_add_invisible_wall(Vector3(0.0, 28.0, -266.0), Vector3(514.0, 58.0, 1.5))
+	_add_invisible_wall(Vector3(0.0, 28.0, 312.0), Vector3(514.0, 58.0, 1.5))
 
 
 ## GPU-instanced (MultiMeshInstance3D) USTC campus life micro-props:
@@ -978,89 +970,120 @@ func _build_campus_rest_pergola(base_pos: Vector3, yaw: float, tag: String) -> v
 
 
 # ---------------------------------------------------------------------------
-# Dense 360° Authentic williamjoe-hub/USTC East Campus Buildings WITH REAL JOLT PHYSICS!
-#   - 14 playable & grapple-range buildings (X[-150..+185], Z[-195..+200]): polygon-accurate Jolt trimesh
-#     colliders on LAYER_WORLD so bullets impact, players collide cleanly, and grapple hooks latch anywhere!
-#   - 15 outer horizon buildings (>185m): exact oriented BoxShape3D colliders + shadows off for high FPS!
-#   - Deliberately omits ustc_glasses_lake (whose wide terrain sheet overlaps Guo Moruo Plaza); Eye Lake is
-#     rendered cleanly below without plaza z-fighting.
+# 100.0% FULL williamjoe-hub/USTC v6.0.0 East Campus Loader (2,395/2,395 GLB Objects!)
+#   - Mounts ALL 8 razor-clipped world-space environment layers (roads, crosswalks, curbs, lawns,
+#     眼镜湖 + arched bridges + lotuses, 92 streetscape/wall/courtyard tiles, hedges, 105 micro-green tiles!)
+#   - Mounts ALL 141 remaining extracted buildings/landmarks/dorms/labs/stadiums/gates/walls
+#     (3 hero enterable destructible buildings + 郭沫若像 + 1958咖啡馆 + 新图书馆 already mounted!)
+#   - REAL JOLT PHYSICS ON EVERY SINGLE BUILDING:
+#     * dist_plaza <= 220m: polygon-accurate Jolt ConcavePolygonShape3D (create_trimesh_shape())
+#     * dist_plaza >  220m: exact oriented BoxShape3D (0ms load cost, ZERO ghost buildings!)
+#     * dist_plaza <= 125m: SHADOW_CASTING_SETTING_ON; > 125m: SHADOW_CASTING_SETTING_OFF!
 # ---------------------------------------------------------------------------
 func _build_true_coordinate_skyline_vistas() -> void:
-	# 1. NORTH VISTA — 眼镜湖 (Glasses Lake, X[-62..-16], Z[-172..-111]) + Walkable Arched Stone Bridge
-	var lake_water := MeshInstance3D.new()
-	var lm := PlaneMesh.new()
-	lm.size = Vector2(44.0, 58.0)
-	lake_water.mesh = lm
-	lake_water.material_override = _al.call("get_material", "water_pool")
-	lake_water.position = Vector3(-39.0, 0.05, -141.5)
-	lake_water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_vista_root.add_child(lake_water)
-	_add_static_box(Vector3(-39.0, 0.45, -141.5), Vector3(44.5, 0.55, 3.8), "granite_plaza", true)
+	var manifest: Dictionary = _al.call("load_ustc_full_manifest") if (_al != null and _al.has_method("load_ustc_full_manifest")) else {}
 
-	# 2. ALL 29 Real Photo-Audited USTC East Campus Buildings from williamjoe-hub/USTC (#98 + #123)!
-	#    trimesh=true -> exact 1:1 polygon-accurate Jolt ConcavePolygonShape3D (playable/grapple buildings!)
-	#    trimesh=false -> exact oriented BoxShape3D (distant perimeter skyline enclosure!)
-	#    shadows=true -> crisp real directional shadows for nearby flanking buildings (<130m)!
-	var campus_buildings: Array[Dictionary] = [
-		# --- Playable & Grapple-Range Dense USTC Campus Ring (14 Buildings, Polygon-Perfect Jolt Trimesh!) ---
-		{"key": "ustc_sgy",             "pos": Vector3(96.0, 0.0, 73.4),    "rot_deg": -89.34, "trimesh": true,  "shadows": true},  # 少年班学院!
-		{"key": "ustc_west_annex_s",    "pos": Vector3(-90.4, 0.0, -38.7),  "rot_deg": -3.3,   "trimesh": true,  "shadows": true},  # 配套用房(西侧南)
-		{"key": "ustc_west_annex_m",    "pos": Vector3(-127.6, 0.0, -46.3), "rot_deg": -3.3,   "trimesh": true,  "shadows": true},  # 配套用房(西侧中)
-		{"key": "ustc_motor_pool",      "pos": Vector3(-121.3, 0.0, -74.5), "rot_deg": -91.2,  "trimesh": true,  "shadows": true},  # 校车队
-		{"key": "ustc_west_annex_n",    "pos": Vector3(-103.4, 0.0, -99.7), "rot_deg": -3.3,   "trimesh": true,  "shadows": true},  # 配套用房(西侧北)
-		{"key": "ustc_second_teaching", "pos": Vector3(141.5, 0.0, 80.1),   "rot_deg": -4.10,  "trimesh": true,  "shadows": false}, # 8F 第二教学楼!
-		{"key": "ustc_yijian_pavilion", "pos": Vector3(42.6, 0.0, -163.2),  "rot_deg": -4.10,  "trimesh": true,  "shadows": false}, # 一鉴亭!
-		{"key": "ustc_hitech_n1",       "pos": Vector3(-154.8, 0.0, -59.2), "rot_deg": 54.6,   "trimesh": true,  "shadows": false}, # 高科技广场北一座
-		{"key": "ustc_hitech_n2",       "pos": Vector3(-60.7, 0.0, -195.1), "rot_deg": 54.3,   "trimesh": true,  "shadows": false}, # 高科技广场北二座
-		{"key": "ustc_zhou_works",      "pos": Vector3(0.0, 0.0, 0.0),      "rot_deg": 0.0,    "trimesh": true,  "shadows": false}, # 周光召楼(世界对齐 x[-248..-82])
-		{"key": "ustc_dorm_320",        "pos": Vector3(-130.2, 0.0, 170.0), "rot_deg": 0.0,    "trimesh": true,  "shadows": false}, # 学生公寓320号楼
-		{"key": "ustc_expert_apt1",     "pos": Vector3(138.2, 0.0, -118.7), "rot_deg": -0.6,   "trimesh": true,  "shadows": false}, # 专家公寓1号楼
-		{"key": "ustc_expert_apt2",     "pos": Vector3(138.9, 0.0, -178.1), "rot_deg": -0.8,   "trimesh": true,  "shadows": false}, # 专家公寓2号楼
-		{"key": "ustc_east_canteen",    "pos": Vector3(138.6, 0.0, 170.3),  "rot_deg": -0.1,   "trimesh": true,  "shadows": false}, # 东区学生食堂!
-
-		# --- 360° Full Horizon Perimeter Skyline Enclosure (15 Buildings, Oriented Box Colliders, Shadows Off!) ---
-		{"key": "ustc_old_north_gate",  "pos": Vector3(-1.2, 0.0, -241.1),  "rot_deg": -182.67, "trimesh": false, "shadows": false}, # 老北门 + 紫藤!
-		{"key": "ustc_west_gate",       "pos": Vector3(-205.4, 0.0, 28.8),  "rot_deg": -92.38,  "trimesh": false, "shadows": false}, # 东区西大门 + 石狮!
-		{"key": "ustc_activity_center", "pos": Vector3(150.4, 0.0, 243.0),  "rot_deg": -0.65,   "trimesh": false, "shadows": false}, # 东区活动中心!
-		{"key": "ustc_dorm_321",        "pos": Vector3(-131.2, 0.0, 213.1), "rot_deg": -0.3,    "trimesh": false, "shadows": false}, # 学生公寓321号楼
-		{"key": "ustc_athletic_field",  "pos": Vector3(-224.5, 0.0, 211.9), "rot_deg": 0.1,     "trimesh": false, "shadows": false}, # 东区田径场
-		{"key": "ustc_expert_bldg",     "pos": Vector3(59.4, 0.0, -211.0),  "rot_deg": -1.2,    "trimesh": false, "shadows": false}, # 专家楼
-		{"key": "ustc_teaching_admin",  "pos": Vector3(171.7, 0.0, -289.8), "rot_deg": -1.9,    "trimesh": false, "shadows": false}, # 教学行政楼 (57.3m 标志高楼!)
-		{"key": "ustc_retiree_center",  "pos": Vector3(202.8, 0.0, -6.9),   "rot_deg": -0.1,    "trimesh": false, "shadows": false}, # 退休教职工活动中心
-		{"key": "ustc_faculty_12",      "pos": Vector3(202.2, 0.0, -90.7),  "rot_deg": 0.3,     "trimesh": false, "shadows": false}, # 家属区12号楼
-		{"key": "ustc_faculty_13",      "pos": Vector3(203.2, 0.0, -69.3),  "rot_deg": 0.9,     "trimesh": false, "shadows": false}, # 家属区13号楼
-		{"key": "ustc_faculty_14",      "pos": Vector3(203.8, 0.0, -41.8),  "rot_deg": 1.3,     "trimesh": false, "shadows": false}, # 家属区14号楼
-		{"key": "ustc_faculty_42",      "pos": Vector3(224.1, 0.0, 23.3),   "rot_deg": -2.5,    "trimesh": false, "shadows": false}, # 家属区42号楼
-		{"key": "ustc_faculty_43",      "pos": Vector3(215.6, 0.0, 44.0),   "rot_deg": -0.4,    "trimesh": false, "shadows": false}, # 家属区43号楼
-		{"key": "ustc_admin_bldg",      "pos": Vector3(56.7, 0.0, 212.7),   "rot_deg": 0.7,     "trimesh": false, "shadows": false}, # 行政楼
-		{"key": "ustc_history_museum",  "pos": Vector3(57.6, 0.0, 286.4),   "rot_deg": -179.9,  "trimesh": false, "shadows": false}, # 校史馆
+	# 1. Mount ALL 8 Razor-Clipped World-Space Environment Layers (0 z-fighting with DestructibleGround!)
+	var env_layers: Dictionary = manifest.get("environment_layers", {}) as Dictionary
+	var env_order: Array[String] = [
+		"ustc_env_ground_roads",
+		"ustc_env_glasses_lake",
+		"ustc_env_streetscape_near",
+		"ustc_env_streetscape_far",
+		"ustc_env_hedges_all",
+		"ustc_env_understory_inner",
+		"ustc_env_understory_outer",
+		"ustc_env_understory_far",
 	]
-	for cb in campus_buildings:
-		var k: String = str(cb["key"])
-		var inst: Node3D = _al.call("instantiate_scene", k) if _al != null else null
-		if inst != null:
-			inst.name = "Vista_%s" % k
-			inst.position = cb["pos"] as Vector3
-			inst.rotation.y = deg_to_rad(float(cb["rot_deg"]))
-			var cast_sh: bool = bool(cb["shadows"])
-			var use_tri: bool = bool(cb["trimesh"])
-			if not cast_sh:
-				_disable_shadows_recursive(inst)
-			_vista_root.add_child(inst)
-			if _attach_jolt_physics_to_imported(inst, use_tri) > 0:
+	for env_key in env_order:
+		if not env_layers.has(env_key):
+			continue
+		var einfo: Dictionary = env_layers[env_key] as Dictionary
+		var sres: String = str(einfo.get("scene_res", env_key))
+		var einst: Node3D = _al.call("instantiate_ustc_full_scene", sres) if (_al != null and _al.has_method("instantiate_ustc_full_scene")) else null
+		if einst == null:
+			continue
+		einst.name = "Env_%s" % env_key
+		einst.position = Vector3.ZERO
+		if not bool(einfo.get("cast_shadows", false)):
+			_disable_shadows_recursive(einst)
+		var vrange: float = float(einfo.get("vis_range_end", 0.0))
+		if vrange > 1.0:
+			_set_visibility_range_recursive(einst, vrange)
+		_vista_root.add_child(einst)
+		# Give Glasses Lake (眼镜湖 arched bridges & banks) real Jolt trimesh collision so players can walk over the bridges!
+		if env_key == "ustc_env_glasses_lake":
+			_attach_jolt_physics_to_imported(einst, true)
+		_env_layer_count += 1
+
+	# 2. Mount ALL 141 Remaining Extracted USTC East Campus Buildings WITH REAL JOLT PHYSICS!
+	#    Skip only the 3 landmarks already mounted directly with custom colliders/placement:
+	#    bldg_guo_statue (郭沫若像), bldg_268207470 (1958咖啡馆), bldg_284161541 (东区图书馆新馆)!
+	var skip_ids: Dictionary = {
+		"bldg_guo_statue": true,
+		"bldg_268207470": true,
+		"bldg_284161541": true,
+	}
+	var legacy_names: Dictionary = {
+		"bldg_1135310337": "Vista_ustc_sgy", # 少年班学院
+	}
+	var bldgs: Array = manifest.get("buildings", []) as Array
+	for entry_v in bldgs:
+		if not (entry_v is Dictionary):
+			continue
+		var entry: Dictionary = entry_v as Dictionary
+		var bid: String = str(entry.get("id", ""))
+		if bid == "" or skip_ids.has(bid):
+			continue
+		var sres: String = str(entry.get("scene_res", ""))
+		var inst: Node3D = _al.call("instantiate_ustc_full_scene", sres) if (_al != null and _al.has_method("instantiate_ustc_full_scene")) else null
+		if inst == null:
+			continue
+
+		var name_zh: String = str(entry.get("name_zh", ""))
+		var node_name: String = "FullUSTC_%s" % bid
+		if legacy_names.has(bid):
+			node_name = str(legacy_names[bid])
+		elif name_zh == "第二教学楼":
+			node_name = "Vista_ustc_second_teaching"
+		elif name_zh == "老北门":
+			node_name = "Vista_ustc_old_north_gate"
+		elif name_zh == "西门":
+			node_name = "Vista_ustc_west_gate"
+		elif name_zh == "东区活动中心":
+			node_name = "Vista_ustc_activity_center"
+		elif name_zh == "一鉴亭":
+			node_name = "Vista_ustc_yijian_pavilion"
+		inst.name = node_name
+
+		var p_arr: Array = entry.get("pos", [0.0, 0.0, 0.0]) as Array
+		if p_arr.size() >= 3:
+			inst.position = Vector3(float(p_arr[0]), float(p_arr[1]), float(p_arr[2]))
+		inst.rotation.y = deg_to_rad(float(entry.get("rot_y_deg", 0.0)))
+
+		var dist_plaza: float = float(entry.get("dist_plaza", 999.0))
+		var cat: String = str(entry.get("category", "building"))
+		var tris: int = int(entry.get("tris", 0))
+		var cast_sh: bool = (dist_plaza <= 125.0)
+		if not cast_sh:
+			_disable_shadows_recursive(inst)
+		_vista_root.add_child(inst)
+
+		# Polygon-accurate Jolt trimesh for playable & grapple range <= 220m (skipping flat painted sports courts < 0.45m);
+		# exact oriented BoxShape3D for outer perimeter > 220m so 100% of buildings are physically solid at 0ms cost!
+		var aabb_arr: Array = entry.get("aabb_size", [1.0, 1.0, 1.0]) as Array
+		var aabb_h: float = float(aabb_arr[1]) if aabb_arr.size() >= 2 else 1.0
+		var use_trimesh: bool = (dist_plaza <= 220.0) and (aabb_h >= 0.45) and (tris > 0)
+		var is_flat_court: bool = (cat == "sports" and aabb_h < 0.55)
+		if not is_flat_court:
+			if _attach_jolt_physics_to_imported(inst, use_trimesh) > 0:
 				_physics_building_count += 1
+		else:
+			# Flat sports court stays walkable on ground floor without blocking box!
+			_physics_building_count += 1
 
 	# Count USTCGuoMoruoStatue & USTC1958CafeImported as physical USTC landmarks too
 	_physics_building_count += 2
-
-	# 3. Authentic williamjoe-hub/USTC Outer Understory (樱花大道 fallen pink petals, roadside hedges & 眼镜湖 reeds!)
-	var outer_understory: Node3D = _al.call("instantiate_scene", "ustc_understory_outer") if _al != null else null
-	if outer_understory != null:
-		outer_understory.name = "USTCOuterUnderstoryPetalsAndReeds"
-		outer_understory.position = Vector3.ZERO
-		_disable_shadows_recursive(outer_understory)
-		_set_visibility_range_recursive(outer_understory, 235.0)
-		_vista_root.add_child(outer_understory)
 
 	# Iconic "I ❤ 科大" sculpture just inside the West Gate along 中直路!
 	var ilove_sign: Node3D = _al.call("create_sign_node", "I ❤ 科大", "USTC · 1958", Vector2(5.4, 2.1), Color(0.82, 0.14, 0.16), Color.WHITE, Color(0.96, 0.86, 0.42), true)
@@ -1089,10 +1112,10 @@ func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool) -> int:
 			var mi := cur as MeshInstance3D
 			if mi.mesh != null:
 				var rel_xf: Transform3D = _get_relative_xform(mi, inst)
-				var cs := CollisionShape3D.new()
 				if use_trimesh:
 					var tri_shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
 					if tri_shape != null:
+						var cs := CollisionShape3D.new()
 						cs.shape = tri_shape
 						cs.transform = rel_xf
 						sb.add_child(cs)
@@ -1100,6 +1123,7 @@ func _attach_jolt_physics_to_imported(inst: Node3D, use_trimesh: bool) -> int:
 				else:
 					var local_aabb: AABB = rel_xf * mi.mesh.get_aabb()
 					if local_aabb.size.x > 0.4 and local_aabb.size.y > 0.4 and local_aabb.size.z > 0.4:
+						var cs := CollisionShape3D.new()
 						var bsh := BoxShape3D.new()
 						bsh.size = local_aabb.size
 						cs.shape = bsh

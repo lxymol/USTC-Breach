@@ -17,7 +17,7 @@ var environment_res: Environment = null
 
 var _current_preset: String = PRESET_HIGH
 var _initialized: bool = false
-var _base_exposure: float = 1.05
+var _base_exposure: float = 1.00
 var _flash_exposure_boost: float = 0.0
 var _flash_decay_speed: float = 5.5
 
@@ -101,7 +101,7 @@ func _build_environment() -> void:
 	if hdri != null:
 		var sky_mat := PanoramaSkyMaterial.new()
 		sky_mat.panorama = hdri
-		sky_mat.energy_multiplier = 1.08
+		sky_mat.energy_multiplier = 1.00
 		sky_mat.filter = true
 		sky.sky_material = sky_mat
 	else:
@@ -117,22 +117,22 @@ func _build_environment() -> void:
 	env.sky = sky
 	env.sky_rotation = Vector3(0.0, deg_to_rad(145.0), 0.0)
 
-	# Ambient & IBL reflections from HDRI (rich warm sky IBL keeps campus sunlit without SDFGI cost)
+	# Ambient & IBL reflections from HDRI (balanced for crisp sunlit contrast without washing out shadows)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.80
-	env.ambient_light_energy = 1.06
+	env.ambient_light_sky_contribution = 0.78
+	env.ambient_light_energy = 0.96
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
-	# ACES Filmic Tonemap — crisp sunlit clarity with clean highlight rolloff
+	# ACES Filmic Tonemap — crisp photographic daylight clarity with rich highlight rolloff
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = _base_exposure
 	env.tonemap_white = 6.0
 
-	# Subtle sunny Hefei spring afternoon color grade
+	# Crisp photographic Hefei spring afternoon color grade
 	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.01
-	env.adjustment_contrast = 1.04
-	env.adjustment_saturation = 1.06
+	env.adjustment_brightness = 0.99
+	env.adjustment_contrast = 1.07
+	env.adjustment_saturation = 1.08
 
 	# SSAO — crisp architectural contact shadows under porticos, stairs, trees & characters
 	env.ssao_enabled = true
@@ -178,26 +178,26 @@ func _build_environment() -> void:
 	env.set_glow_level(3, 0.42)
 	env.set_glow_level(4, 0.16)
 
-	# Subtle golden-blue sunlit atmospheric aerial perspective (never obscures combat clarity)
+	# Crisp sky-matched distant aerial perspective (keeps all 100+ dense USTC campus buildings & 1,985 trees razor-sharp!)
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_light_color = Color(0.84, 0.88, 0.94)
-	env.fog_light_energy = 1.05
-	env.fog_sun_scatter = 0.28
-	env.fog_density = 0.0011
-	env.fog_aerial_perspective = 0.42
-	env.fog_sky_affect = 0.20
+	env.fog_light_color = Color(0.66, 0.78, 0.92)
+	env.fog_light_energy = 0.88
+	env.fog_sun_scatter = 0.16
+	env.fog_density = 0.00065
+	env.fog_aerial_perspective = 0.68
+	env.fog_sky_affect = 0.08
 
-	# Volumetric fog base parameters (toggled by preset)
+	# Volumetric fog base parameters (ultra-subtle on Ultra preset only)
 	env.volumetric_fog_enabled = false
-	env.volumetric_fog_density = 0.0020
-	env.volumetric_fog_albedo = Color(0.95, 0.93, 0.89)
+	env.volumetric_fog_density = 0.00075
+	env.volumetric_fog_albedo = Color(0.86, 0.90, 0.95)
 	env.volumetric_fog_emission = Color(0.0, 0.0, 0.0)
-	env.volumetric_fog_anisotropy = 0.55
-	env.volumetric_fog_length = 115.0
-	env.volumetric_fog_detail_spread = 2.0
-	env.volumetric_fog_ambient_inject = 0.22
-	env.volumetric_fog_sky_affect = 0.14
+	env.volumetric_fog_anisotropy = 0.50
+	env.volumetric_fog_length = 140.0
+	env.volumetric_fog_detail_spread = 2.2
+	env.volumetric_fog_ambient_inject = 0.16
+	env.volumetric_fog_sky_affect = 0.06
 
 	environment_res = env
 	if world_environment != null:
@@ -213,14 +213,14 @@ func _configure_sun_light() -> void:
 	sun_light.position = Vector3(0.0, 48.0, 0.0)
 	sun_light.rotation_degrees = Vector3(-42.0, -32.0, 0.0)
 	sun_light.light_color = Color(1.0, 0.955, 0.88)
-	sun_light.light_energy = 1.85
-	sun_light.light_indirect_energy = 1.05
-	sun_light.light_volumetric_fog_energy = 1.15
+	sun_light.light_energy = 1.72
+	sun_light.light_indirect_energy = 0.98
+	sun_light.light_volumetric_fog_energy = 0.90
 	sun_light.light_angular_distance = 0.65
 
 	sun_light.shadow_enabled = true
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 160.0
+	sun_light.directional_shadow_max_distance = 185.0
 	sun_light.directional_shadow_blend_splits = true
 	sun_light.directional_shadow_split_1 = 0.09
 	sun_light.directional_shadow_split_2 = 0.25
@@ -253,41 +253,43 @@ func set_graphics_preset(preset: String) -> void:
 		PRESET_ULTRA:
 			environment_res.sdfgi_enabled = true
 			environment_res.sdfgi_cascades = 4
-			environment_res.sdfgi_energy = 0.82
-			environment_res.ambient_light_sky_contribution = 0.74
-			environment_res.ambient_light_energy = 0.96
+			environment_res.sdfgi_energy = 0.78
+			environment_res.ambient_light_sky_contribution = 0.72
+			environment_res.ambient_light_energy = 0.88
 			environment_res.ssao_enabled = true
-			environment_res.ssao_intensity = 1.45
+			environment_res.ssao_intensity = 1.48
 			environment_res.ssil_enabled = true
-			environment_res.ssil_intensity = 0.55
+			environment_res.ssil_intensity = 0.52
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
-			environment_res.fog_density = 0.0010
+			environment_res.fog_density = 0.00058
+			environment_res.fog_aerial_perspective = 0.70
 			environment_res.volumetric_fog_enabled = true
-			environment_res.volumetric_fog_density = 0.0016
+			environment_res.volumetric_fog_density = 0.00075
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun_light.directional_shadow_max_distance = 200.0
+				sun_light.directional_shadow_max_distance = 220.0
 				sun_light.directional_shadow_blend_splits = true
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_4X
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 		PRESET_HIGH:
-			# Rock-solid high-FPS default: crisp HDRI sky IBL + SSAO + 4-split 160m shadows
+			# Rock-solid high-FPS default: crisp HDRI sky IBL + SSAO + 4-split 185m shadows
 			# (SDFGI, SSIL & Volumetric Fog OFF to avoid dynamic-destruction GPU TDR spikes!)
 			environment_res.sdfgi_enabled = false
 			environment_res.ssil_enabled = false
 			environment_res.volumetric_fog_enabled = false
-			environment_res.ambient_light_sky_contribution = 0.80
-			environment_res.ambient_light_energy = 1.06
+			environment_res.ambient_light_sky_contribution = 0.78
+			environment_res.ambient_light_energy = 0.96
 			environment_res.ssao_enabled = true
-			environment_res.ssao_intensity = 1.35
+			environment_res.ssao_intensity = 1.40
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
-			environment_res.fog_density = 0.0012
+			environment_res.fog_density = 0.00065
+			environment_res.fog_aerial_perspective = 0.68
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun_light.directional_shadow_max_distance = 160.0
+				sun_light.directional_shadow_max_distance = 185.0
 				sun_light.directional_shadow_blend_splits = true
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_2X
@@ -297,14 +299,15 @@ func set_graphics_preset(preset: String) -> void:
 			environment_res.ssao_enabled = false
 			environment_res.ssil_enabled = false
 			environment_res.volumetric_fog_enabled = false
-			environment_res.ambient_light_sky_contribution = 0.84
-			environment_res.ambient_light_energy = 1.10
+			environment_res.ambient_light_sky_contribution = 0.82
+			environment_res.ambient_light_energy = 1.00
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
-			environment_res.fog_density = 0.0013
+			environment_res.fog_density = 0.00072
+			environment_res.fog_aerial_perspective = 0.64
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun_light.directional_shadow_max_distance = 110.0
+				sun_light.directional_shadow_max_distance = 120.0
 				sun_light.directional_shadow_blend_splits = false
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_DISABLED

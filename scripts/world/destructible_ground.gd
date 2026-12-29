@@ -440,7 +440,7 @@ func _build_3d_instanced_grass_tufts() -> void:
 	]
 	for lr in raised_plaza_lawns:
 		var area: float = lr.size.x * lr.size.y
-		var cnt: int = clampi(int(area * 1.95), 90, 1750)
+		var cnt: int = clampi(int(area * 2.85), 140, 2600)
 		for _i in range(cnt):
 			var gx: float = grng.randf_range(lr.position.x, lr.position.x + lr.size.x)
 			var gz: float = grng.randf_range(lr.position.y, lr.position.y + lr.size.y)
@@ -454,14 +454,14 @@ func _build_3d_instanced_grass_tufts() -> void:
 		Rect2(6.4, -40.3, 26.2, 16.6),
 	]
 	for lr in yj_lawns:
-		var cnt: int = int(lr.size.x * lr.size.y * 1.85)
+		var cnt: int = int(lr.size.x * lr.size.y * 2.65)
 		for _i in range(cnt):
 			var gx: float = grng.randf_range(lr.position.x, lr.position.x + lr.size.x)
 			var gz: float = grng.randf_range(lr.position.y, lr.position.y + lr.size.y)
 			_append_grass_tuft(Vector3(gx, 0.40, gz), grng, xforms, colors)
 
 	# C. Ground-Level Campus Roadside & Courtyard Lawn Strips inside DestructibleGround (Y = 0.0m, Crater-Clearable!)
-	var ground_samples: int = 4400
+	var ground_samples: int = 5600
 	for _i in range(ground_samples):
 		var gx: float = grng.randf_range(-74.0, 120.0)
 		var gz: float = grng.randf_range(-82.0, 148.0)
@@ -505,27 +505,22 @@ func _pt_in_rects(x: float, z: float, rects: Array[Rect2]) -> bool:
 
 func _append_grass_tuft(pos: Vector3, grng: RandomNumberGenerator, xforms: Array[Transform3D], colors: Array[Color]) -> void:
 	var idx: int = xforms.size()
-	var sc_xz: float = grng.randf_range(1.15, 1.75)
-	var sc_y: float = grng.randf_range(0.88, 1.45)
+	var sc_xz: float = grng.randf_range(1.35, 2.05)
+	var sc_y: float = grng.randf_range(0.85, 1.38)
 	var yaw: float = grng.randf_range(0.0, TAU)
-	var tilt_x: float = grng.randf_range(-0.14, 0.14)
-	var tilt_z: float = grng.randf_range(-0.14, 0.14)
+	var tilt_x: float = grng.randf_range(-0.12, 0.12)
+	var tilt_z: float = grng.randf_range(-0.12, 0.12)
 	var basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)).scaled(Vector3(sc_xz, sc_y, sc_xz))
 	xforms.append(Transform3D(basis, pos))
 	_grass_positions.append(pos)
 
-	# Rich deep linear-space emerald & olive meadow greens (ZERO chalky white grass clumps!)
-	var roll: float = grng.randf()
-	var col: Color
-	if roll < 0.035:
-		col = Color(0.36, 0.44, 0.13, 1.0) # Warm sunlit golden-olive grass accent
-	else:
-		col = Color(
-			grng.randf_range(0.17, 0.33),
-			grng.randf_range(0.34, 0.50),
-			grng.randf_range(0.10, 0.16),
-			1.0
-		)
+	# Seamless per-tuft variation factor (0.85..1.16) applied over shader's lawn-matched meadow gradient (zero polka-dot contrast!)
+	var col := Color(
+		grng.randf_range(0.86, 1.14),
+		grng.randf_range(0.90, 1.16),
+		grng.randf_range(0.84, 1.08),
+		1.0
+	)
 	colors.append(col)
 
 	var bkey := Vector2i(int(floor(pos.x / 8.0)), int(floor(pos.z / 8.0)))
@@ -606,11 +601,13 @@ void fragment() {
 	if (tex.a < 0.35) {
 		discard;
 	}
-	vec3 root_ao = mix(vec3(0.58, 0.64, 0.54), vec3(1.04, 1.06, 0.96), v_tip);
-	ALBEDO = tex.rgb * v_col * root_ao;
+	// Match blade root seamlessly to the deep linear emerald lawn shader underneath -> soft sunlit meadow tips!
+	float tex_lum = clamp(dot(tex.rgb, vec3(0.30, 0.55, 0.15)) * 1.45, 0.55, 1.25);
+	vec3 meadow_grad = mix(vec3(0.11, 0.23, 0.06), vec3(0.24, 0.41, 0.11), smoothstep(0.0, 0.92, v_tip));
+	ALBEDO = meadow_grad * tex_lum * v_col;
 	ROUGHNESS = mix(0.92, 0.80, v_tip);
 	METALLIC = 0.0;
-	BACKLIGHT = vec3(0.06, 0.10, 0.03) * v_tip;
+	BACKLIGHT = vec3(0.06, 0.11, 0.03) * v_tip;
 }
 """
 	var mat := ShaderMaterial.new()

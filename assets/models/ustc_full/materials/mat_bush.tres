@@ -1,0 +1,16 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_full/textures/tex_bush.png" id="1_iiybk"]
+
+[resource]
+resource_name = "ustc_full_bush"
+transparency = 2
+alpha_scissor_threshold = 0.37
+alpha_antialiasing_mode = 0
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_color = Color(0.84, 0.88, 0.82, 1)
+albedo_texture = ExtResource("1_iiybk")
+roughness = 0.86
+backlight_enabled = true
+backlight = Color(0.08, 0.11, 0.05, 1)
