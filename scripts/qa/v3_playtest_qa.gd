@@ -187,7 +187,7 @@ func _check_v2_dense_ustc_campus_and_lush_nature() -> void:
 	var grass_tufts: int = int(stats.get("grass_tufts", 0))
 	var total_blocks: int = int(stats.get("total_blocks", 0))
 
-	# Probe Jolt LAYER_WORLD physics colliders on 6 newly added surrounding USTC buildings!
+	# Probe Jolt LAYER_WORLD physics colliders across spread-out North/South/East/West USTC buildings!
 	var probes: Array[Dictionary] = [
 		{"name": "ustc_sgy", "from": Vector3(72.0, 5.0, 73.4), "to": Vector3(110.0, 5.0, 73.4)},
 		{"name": "ustc_second_teaching", "from": Vector3(115.0, 6.0, 80.1), "to": Vector3(160.0, 6.0, 80.1)},
@@ -195,6 +195,9 @@ func _check_v2_dense_ustc_campus_and_lush_nature() -> void:
 		{"name": "ustc_hitech_n1", "from": Vector3(-115.0, 5.0, -40.0), "to": Vector3(-175.0, 5.0, -72.0)},
 		{"name": "ustc_east_canteen", "from": Vector3(95.0, 5.0, 170.3), "to": Vector3(155.0, 5.0, 170.3)},
 		{"name": "ustc_dorm_320", "from": Vector3(-82.0, 8.0, 170.0), "to": Vector3(-155.0, 8.0, 170.0)},
+		{"name": "ustc_expert_bldg", "from": Vector3(12.0, 8.0, -211.0), "to": Vector3(88.0, 8.0, -211.0)},
+		{"name": "ustc_admin_bldg", "from": Vector3(8.0, 6.0, 212.7), "to": Vector3(88.0, 6.0, 212.7)},
+		{"name": "ustc_expert_apt1", "from": Vector3(95.0, 8.0, -118.7), "to": Vector3(160.0, 8.0, -118.7)},
 	]
 	var hit_buildings: Array[String] = []
 	var space := get_viewport().world_3d.direct_space_state
@@ -216,8 +219,9 @@ func _check_v2_dense_ustc_campus_and_lush_nature() -> void:
 		"Lush USTC plaza lawns, 3D grass tufts, and campus trees"
 	)
 
-	# Shot 2b: Elevated wide panorama proving dense surrounding USTC campus buildings & rich canopies!
+	# Shot 2b: Elevated wide SE panorama proving dense surrounding USTC buildings & crystal-clear skyline!
 	var cam := _ensure_qa_camera()
+	cam.far = 1200.0
 	cam.fov = 68.0
 	cam.global_position = Vector3(-34.0, 26.0, 22.0)
 	cam.look_at(Vector3(38.0, 7.5, 96.0), Vector3.UP)
@@ -228,17 +232,50 @@ func _check_v2_dense_ustc_campus_and_lush_nature() -> void:
 		"Dense physical USTC East Campus skyline and lush green avenues"
 	)
 
+	# Shot 2c: Crisp North-West view across Glasses Lake (眼镜湖) arched bridges, Sakura Avenue (樱花大道) & North Gate!
+	cam.fov = 68.0
+	cam.global_position = Vector3(36.0, 18.5, -92.0)
+	cam.look_at(Vector3(-12.0, 2.5, -158.0), Vector3.UP)
+	await _wait_frames(12)
+	var lake_shot: String = await _capture_screenshot(
+		"02c-glasses-lake-sakura-avenue.png",
+		"Glasses Lake bridges, Sakura Avenue, and dense north campus"
+	)
+
+	# Shot 2d: High-altitude Aerial looking North-West across 一教, 樱花大道, 眼镜湖, Hi-Tech Plaza, West Gate & 147 buildings!
+	cam.fov = 70.0
+	cam.global_position = Vector3(72.0, 56.0, 52.0)
+	cam.look_at(Vector3(-34.0, 4.0, -112.0), Vector3.UP)
+	await _wait_frames(12)
+	var nw_aerial_shot: String = await _capture_screenshot(
+		"02d-aerial-northwest-full-campus.png",
+		"North-West aerial over 一教, Glasses Lake, Sakura Avenue, and 147 buildings"
+	)
+
+	# Shot 2e: High-altitude Aerial looking South-East across Guo Moruo Plaza, Old/New Library, SGY, 二教, Canteen & Dorms!
+	cam.fov = 70.0
+	cam.global_position = Vector3(-88.0, 68.0, -76.0)
+	cam.look_at(Vector3(38.0, 4.0, 96.0), Vector3.UP)
+	await _wait_frames(12)
+	var birdseye_shot: String = await _capture_screenshot(
+		"02e-aerial-southeast-full-campus.png",
+		"South-East aerial over 147-building 1974-tree USTC East Campus"
+	)
+
 	cam.current = false
 	_restore_player_camera(player)
 
 	var ok: bool = (
-		phys_buildings >= 30
-		and total_trees >= 500
-		and grass_tufts >= 8000
+		phys_buildings >= 140
+		and total_trees >= 1900
+		and grass_tufts >= 15000
 		and total_blocks >= 50000
-		and hit_buildings.size() >= 5
+		and hit_buildings.size() >= 7
 		and nature_shot != ""
 		and aerial_shot != ""
+		and lake_shot != ""
+		and nw_aerial_shot != ""
+		and birdseye_shot != ""
 	)
 	_record_check("v2_dense_ustc_campus_and_lush_nature", ok, {
 		"physics_buildings": phys_buildings,
@@ -248,6 +285,9 @@ func _check_v2_dense_ustc_campus_and_lush_nature() -> void:
 		"jolt_raycast_hits": hit_buildings,
 		"nature_screenshot": nature_shot,
 		"aerial_screenshot": aerial_shot,
+		"lake_screenshot": lake_shot,
+		"nw_aerial_screenshot": nw_aerial_shot,
+		"birdseye_screenshot": birdseye_shot,
 	})
 
 
