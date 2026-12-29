@@ -1,27 +1,18 @@
-# Dependencies
-node_modules/
+# Godot 4 generated & local cache
+.godot/
+*.import.tmp
+*.translation
 
-# Build outputs
-dist/
-dist-ssr/
+# Local engine binary & reference repos (not committed to git)
+tools/godot/
+vendor_ref/
 
-# Test & coverage
-coverage/
-test-results/
-playwright-report/
-blob-report/
-playwright/.cache/
-
-# Logs
+# Exported desktop builds & runtime logs
+build/
 *.log
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
 
-# Editor & OS
-.vscode/*
-!.vscode/extensions.json
-.idea/
+# OS / Editor
 .DS_Store
 Thumbs.db
-*.local
+*.tmp
+_dl_tmp/

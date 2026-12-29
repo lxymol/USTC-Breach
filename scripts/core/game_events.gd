@@ -1,0 +1,73 @@
+extends Node
+## Frozen Phase 1 Typed Signal Bus for USTC Campus Combat
+## All subsystems (Campus, Destruction, Combat, AI, VFX/Audio, HUD) communicate cleanly via GameEvents.
+
+# ---------------------------------------------------------------------------
+# Match Lifecycle & Objectives
+# ---------------------------------------------------------------------------
+signal match_start_requested(settings: Dictionary)
+signal match_started(settings: Dictionary)
+signal match_paused(is_paused: bool)
+signal match_ended(winner_team: int, summary: Dictionary)
+signal score_updated(team_scores: Dictionary, leaderboard: Array)
+signal domination_point_updated(point_id: String, owner_team: int, progress: float)
+
+# ---------------------------------------------------------------------------
+# Player State & HUD Updates
+# ---------------------------------------------------------------------------
+signal player_spawned(player: Node3D)
+signal player_health_changed(current_hp: float, max_hp: float)
+signal player_died(killer_name: String, weapon_id: String)
+signal player_respawned(player: Node3D)
+signal weapon_changed(weapon_id: String, weapon_name: String, slot: int)
+signal ammo_changed(mag: int, mag_max: int, reserve: int, is_reloading: bool)
+signal ads_changed(is_ads: bool, target_fov: float)
+signal camera_mode_changed(is_third_person: bool)
+signal sprint_state_changed(is_sprinting: bool)
+signal hit_marker_triggered(is_headshot: bool, is_kill: bool, damage: float)
+signal damage_indicator_triggered(source_world_pos: Vector3, amount: float)
+
+# ---------------------------------------------------------------------------
+# Grappling Hook (Input: E ONLY)
+# ---------------------------------------------------------------------------
+signal grapple_state_changed(state: String, anchor_pos: Vector3, cooldown_ratio: float)
+signal grapple_fired(origin: Vector3, target: Vector3, attached: bool)
+signal grapple_released()
+
+# ---------------------------------------------------------------------------
+# Straight-Line Demolition Bomb Skill (Q Equip Toggle -> LMB Launch / RMB ADS)
+# ---------------------------------------------------------------------------
+signal skill_equip_toggled(is_equipped: bool)
+signal skill_charges_changed(charges: int, max_charges: int, recharge_ratio: float)
+signal bomb_launched(origin: Vector3, direction: Vector3, shooter: Node3D)
+signal bomb_detonated(position: Vector3, normal: Vector3, radius: float, shooter: Node3D)
+
+# ---------------------------------------------------------------------------
+# Combat, Damage & Killfeed
+# ---------------------------------------------------------------------------
+signal weapon_fired(shooter: Node3D, weapon_id: String, muzzle_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, hit_surface: String)
+signal actor_damaged(victim: Node3D, amount: float, hit_pos: Vector3, source: Node3D, weapon_id: String, is_headshot: bool)
+signal actor_killed(victim_name: String, victim_team: int, killer_name: String, killer_team: int, weapon_id: String, is_headshot: bool, is_debris_crush: bool)
+signal killfeed_entry(killer_name: String, victim_name: String, weapon_label: String, is_headshot: bool, is_crush: bool)
+
+# ---------------------------------------------------------------------------
+# Fine-Grained Destruction, Structural Collapse, Debris Crush & Trees
+# ---------------------------------------------------------------------------
+signal explosion_requested(position: Vector3, radius: float, structural_damage: float, impulse: float, source: Node3D, weapon_id: String)
+signal block_damaged(building_id: String, world_pos: Vector3, damage: float, material_type: String)
+signal blocks_destroyed(building_id: String, count: int, center: Vector3, material_type: String)
+signal structural_collapse_triggered(building_id: String, collapsed_count: int, center: Vector3)
+signal debris_crush_impact(victim: Node3D, debris: RigidBody3D, damage: float, impact_pos: Vector3, attacker: Node3D)
+signal tree_felled(tree_id: String, base_pos: Vector3, fall_dir: Vector3, attacker: Node3D)
+
+# ---------------------------------------------------------------------------
+# VFX, Camera Feedback & Audio
+# ---------------------------------------------------------------------------
+signal camera_shake_requested(intensity: float, duration: float, origin: Vector3)
+signal impact_vfx_requested(position: Vector3, normal: Vector3, surface_type: String, scale: float)
+signal sfx_requested(sfx_id: String, world_pos: Vector3, volume_db: float, pitch_scale: float)
+
+# ---------------------------------------------------------------------------
+# QA & Telemetry Hooks
+# ---------------------------------------------------------------------------
+signal qa_event_logged(tag: String, payload: Dictionary)

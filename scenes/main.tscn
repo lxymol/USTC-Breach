@@ -1,0 +1,17 @@
+[gd_scene load_steps=2 format=3 uid="uid://c7ustcmainboot01"]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.819152, -0.369644, 0.438371, 0, 0.766044, 0.642788, -0.573576, -0.527942, 0.627507, 0, 40, 0)
+shadow_enabled = true
+directional_shadow_max_distance = 220.0
+
+[node name="BootCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.965926, 0.258819, 0, -0.258819, 0.965926, 0, 12, -26)
+fov = 75.0

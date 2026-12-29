@@ -1,0 +1,33 @@
+# Third-Party Licenses & Attributions
+
+This project (`USTC 校园战境 — USTC Campus Combat`) is built on Godot Engine 4.8 and incorporates the following open-source code, 3D models, animations, PBR textures, and HDRI skies.
+
+## Engine
+- **Godot Engine 4.8-stable** — MIT License — Copyright (c) 2014-present Godot Engine contributors, Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur. https://godotengine.org/license
+
+## Open-Source Addons & Reference Code
+- **VoronoiShatter** (`addons/voronoishatter/`) — MIT License — Robert Varadan (`robertvaradan/voronoishatter`). https://github.com/robertvaradan/voronoishatter
+- **Cosmo Tree Gen** (`addons/cosmo_tree_gen/`) — MIT License — CosmonautFrog (`FrogCosmonaut/cosmo_tree_gen`). https://github.com/FrogCosmonaut/cosmo_tree_gen
+- **Godot-Advanced-State-Machine-First-Person-Controller** (reference in `vendor_ref/`) — MIT License — `Jeh3no`. https://github.com/Jeh3no/Godot-Advanced-State-Machine-First-Person-Controller
+- **Godot-simple-FPS-weapon-system** (reference in `vendor_ref/`) — MIT License — `Jeh3no`. https://github.com/Jeh3no/Godot-simple-FPS-weapon-system
+- **DestroHook** (reference in `vendor_ref/`) — MIT License — `OverlordDestro`. https://github.com/OverlordDestro/DestroHook
+- **Godot TPS Demo** (`camera_noise_shake_effect.gd` reference, MIT License; `player.glb`, `BlastMesh.glb`, `SparkParticle.glb`, CC-BY 3.0) — Godot Engine contributors (`godotengine/tps-demo`). https://github.com/godotengine/tps-demo
+
+## 3D Characters & Animations
+- **Godot TPS Hero Rig (`assets/characters/tps_hero/player.glb`) & VFX Meshes (`assets/vfx/BlastMesh.glb`, `assets/vfx/SparkParticle.glb`)** — CC-BY 3.0 — Godot Engine TPS Demo (`godotengine/tps-demo`).
+- **Tactical Soldier (`assets/characters/soldier/Soldier.glb`)** — MIT License — Three.js Examples (`mrdoob/three.js`). https://github.com/mrdoob/three.js
+- **Universal Animation Library (`assets/characters/animations/`)** — CC0 1.0 Public Domain — Quaternius, mirrored via `J-Ponzo/gltf-universal-animation-library`.
+- **Godot 4 OpenAnimationLibraries / Mixamo BoneMap (`assets/characters/animations/`)** — MIT / CC0 — `catprisbrey/Godot4-OpenAnimationLibraries`. https://github.com/catprisbrey/Godot4-OpenAnimationLibraries
+
+## 3D Weapons & Viewmodel Arms
+- **Arsenal 3D Weapons (`assets/weapons/classic-assault-rifle.lite.glb`, `bullpup-shotgun.lite.glb`, `bazooka.lite.glb`, `demolition-charge.lite.glb`)** — CC-BY 4.0 — Inhabitants (`inhabitants/sint-3d`, Arsenal pack). https://github.com/inhabitants/sint-3d
+- **IK-Rigged FPS Viewmodel Arms (`assets/weapons/arms.glb`)** — CC0 1.0 Public Domain — `wwwriks/wrad-arms`. https://github.com/wwwriks/wrad-arms
+
+## Photoscanned 3D Models & HDRI Sky (Poly Haven — CC0 1.0)
+All Poly Haven models (`assets/models/`) and HDRI skies (`assets/hdri/`) are licensed under **CC0 1.0 Universal (Public Domain)** via https://polyhaven.com:
+- Models: `jacaranda_tree`, `tree_small_02`, `pine_tree_01`, `shrub_01`, `street_lamp_01`, `painted_wooden_bench`, `concrete_road_barrier`, `SchoolDesk_01`, `SchoolChair_01`, `standing_chalkboard_01`, `wooden_bookshelf_worn`
+- HDRI: `kloofendal_48d_partly_cloudy_puresky_2k.hdr`
+
+## Photographic PBR Texture Sets (AmbientCG — CC0 1.0)
+All AmbientCG 1K PBR texture sets (`assets/textures/`) are licensed under **CC0 1.0 Universal (Public Domain)** via https://ambientcg.com:
+- `Bricks059`, `Bricks075A`, `Plaster001`, `Concrete034`, `PavingStones138`, `Asphalt031`, `RoofingTiles010`, `Terrazzo013`, `Grass004`, `Wood096`, `Marble012`, `Bark014`
