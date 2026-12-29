@@ -12,6 +12,9 @@ const MAX_IMPACT_WOOD_SLOTS: int = 2
 const MAX_IMPACT_FLESH_SLOTS: int = 3
 const MAX_IMPACT_WATER_SLOTS: int = 2
 const MAX_BREACH_SLOTS: int = 6
+const MAX_COLLAPSE_SLOTS: int = 2
+const MAX_CRATER_SLOTS: int = 4
+const MAX_GRAPPLE_VFX_SLOTS: int = 2
 const MAX_TREE_SLOTS: int = 3
 const MAX_TRACER_SLOTS: int = 16
 const MAX_MUZZLE_SLOTS: int = 6
@@ -159,9 +162,16 @@ var _mat_wood: StandardMaterial3D = null
 var _mat_chip_brick: StandardMaterial3D = null
 var _mat_chip_concrete: StandardMaterial3D = null
 var _mat_chip_plaster: StandardMaterial3D = null
+var _mat_clod_asphalt: StandardMaterial3D = null
+var _mat_clod_granite: StandardMaterial3D = null
+var _mat_clod_dirt: StandardMaterial3D = null
 var _mat_dust_brick: StandardMaterial3D = null
 var _mat_dust_concrete: StandardMaterial3D = null
 var _mat_dust_plaster: StandardMaterial3D = null
+var _mat_dust_dirt: StandardMaterial3D = null
+var _mat_dust_asphalt: StandardMaterial3D = null
+var _mat_co2_puff: StandardMaterial3D = null
+var _mat_piton_sparks: StandardMaterial3D = null
 var _mat_water: StandardMaterial3D = null
 var _mat_sakura_petal: StandardMaterial3D = null
 var _mat_green_leaf: StandardMaterial3D = null
@@ -179,6 +189,14 @@ var _pm_hit_sparks: ParticleProcessMaterial = null
 var _pm_water: ParticleProcessMaterial = null
 var _pm_breach_dust: ParticleProcessMaterial = null
 var _pm_breach_chips: ParticleProcessMaterial = null
+var _pm_collapse_storm: ParticleProcessMaterial = null
+var _pm_collapse_surge: ParticleProcessMaterial = null
+var _pm_collapse_rubble: ParticleProcessMaterial = null
+var _pm_crater_clods: ParticleProcessMaterial = null
+var _pm_crater_dust: ParticleProcessMaterial = null
+var _pm_grapple_co2: ParticleProcessMaterial = null
+var _pm_grapple_anchor_sparks: ParticleProcessMaterial = null
+var _pm_grapple_anchor_dust: ParticleProcessMaterial = null
 var _pm_tree_petals: ParticleProcessMaterial = null
 var _pm_tree_splinters: ParticleProcessMaterial = null
 
@@ -201,6 +219,15 @@ var _impact_water_cursor: int = 0
 
 var _breach_pool: Array[Dictionary] = []
 var _breach_cursor: int = 0
+
+var _collapse_pool: Array[Dictionary] = []
+var _collapse_cursor: int = 0
+
+var _crater_pool: Array[Dictionary] = []
+var _crater_cursor: int = 0
+
+var _grapple_pool: Array[Dictionary] = []
+var _grapple_cursor: int = 0
 
 var _tree_pool: Array[Dictionary] = []
 var _tree_cursor: int = 0
@@ -273,9 +300,13 @@ func _connect_events() -> void:
 		["impact_vfx_requested", _on_impact_vfx_requested],
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
+		["building_collapsed", _on_building_collapsed],
+		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["weapon_fired", _on_weapon_fired],
 		["bomb_launched", _on_bomb_launched],
+		["grapple_fired", _on_grapple_fired],
+		["grapple_released", _on_grapple_released],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["camera_shake_requested", _on_camera_shake_requested],
 	]
@@ -296,9 +327,13 @@ func _disconnect_events() -> void:
 		["impact_vfx_requested", _on_impact_vfx_requested],
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
+		["building_collapsed", _on_building_collapsed],
+		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["weapon_fired", _on_weapon_fired],
 		["bomb_launched", _on_bomb_launched],
+		["grapple_fired", _on_grapple_fired],
+		["grapple_released", _on_grapple_released],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["camera_shake_requested", _on_camera_shake_requested],
 	]
@@ -333,6 +368,13 @@ func _apply_quality_to_pools() -> void:
 	for slot in _breach_pool:
 		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
 		(slot["chips"] as GPUParticles3D).amount_ratio = ratio
+	for slot in _collapse_pool:
+		(slot["storm"] as GPUParticles3D).amount_ratio = ratio
+		(slot["surge"] as GPUParticles3D).amount_ratio = ratio
+		(slot["rubble"] as GPUParticles3D).amount_ratio = ratio
+	for slot in _crater_pool:
+		(slot["clods"] as GPUParticles3D).amount_ratio = ratio
+		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
 
 
 func get_camera_shake_helper() -> CameraShakeHelper:
@@ -360,6 +402,8 @@ func get_pool_stats() -> Dictionary:
 		"explosion_slots": _explosion_pool.size(),
 		"impact_slots": _impact_masonry_pool.size() + _impact_glass_pool.size() + _impact_metal_pool.size() + _impact_wood_pool.size() + _impact_flesh_pool.size() + _impact_water_pool.size(),
 		"breach_slots": _breach_pool.size(),
+		"collapse_slots": _collapse_pool.size(),
+		"crater_slots": _crater_pool.size(),
 		"tracer_slots": _tracer_pool.size(),
 		"muzzle_slots": _muzzle_pool.size(),
 		"omni_lights": _light_pool.size(),
@@ -443,6 +487,23 @@ func _init_shared_materials() -> void:
 	_mat_dust_plaster = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_dust_plaster.albedo_color = Color(0.78, 0.76, 0.71, 0.86)
 
+	_mat_dust_dirt = _make_soft_billboard_material(_soft_smoke_tex, false, true)
+	_mat_dust_dirt.albedo_color = Color(0.42, 0.34, 0.24, 0.88)
+
+	_mat_dust_asphalt = _make_soft_billboard_material(_soft_smoke_tex, false, true)
+	_mat_dust_asphalt.albedo_color = Color(0.28, 0.29, 0.31, 0.90)
+
+	_mat_co2_puff = _make_soft_billboard_material(_soft_smoke_tex, false, true)
+	_mat_co2_puff.albedo_color = Color(0.88, 0.93, 0.97, 0.72)
+
+	_mat_piton_sparks = StandardMaterial3D.new()
+	_mat_piton_sparks.vertex_color_use_as_albedo = true
+	_mat_piton_sparks.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_piton_sparks.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_piton_sparks.emission_enabled = true
+	_mat_piton_sparks.emission = Color(1.0, 0.78, 0.34)
+	_mat_piton_sparks.emission_energy_multiplier = 6.2
+
 	_mat_water = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_water.albedo_color = Color(0.76, 0.92, 0.96, 0.85)
 
@@ -510,6 +571,24 @@ func _init_shared_materials() -> void:
 	_mat_chip_plaster.vertex_color_use_as_albedo = true
 	_mat_chip_plaster.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_chip_plaster.roughness = 0.88
+
+	_mat_clod_asphalt = StandardMaterial3D.new()
+	_mat_clod_asphalt.albedo_color = Color(0.20, 0.21, 0.23, 1.0)
+	_mat_clod_asphalt.vertex_color_use_as_albedo = true
+	_mat_clod_asphalt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_clod_asphalt.roughness = 0.94
+
+	_mat_clod_granite = StandardMaterial3D.new()
+	_mat_clod_granite.albedo_color = Color(0.66, 0.64, 0.59, 1.0)
+	_mat_clod_granite.vertex_color_use_as_albedo = true
+	_mat_clod_granite.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_clod_granite.roughness = 0.82
+
+	_mat_clod_dirt = StandardMaterial3D.new()
+	_mat_clod_dirt.albedo_color = Color(0.36, 0.28, 0.18, 1.0)
+	_mat_clod_dirt.vertex_color_use_as_albedo = true
+	_mat_clod_dirt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_clod_dirt.roughness = 0.95
 
 	_mat_sakura_petal = StandardMaterial3D.new()
 	_mat_sakura_petal.albedo_color = Color(0.98, 0.72, 0.84, 1.0)
@@ -827,6 +906,189 @@ func _init_shared_process_materials() -> void:
 	_pm_tree_splinters.scale_min = 0.95
 	_pm_tree_splinters.scale_max = 1.85
 
+	# 13. Massive Building Collapse Rolling Dust Storm, Base Surge & Heavy Rubble
+	_pm_collapse_storm = ParticleProcessMaterial.new()
+	_pm_collapse_storm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	_pm_collapse_storm.emission_box_extents = Vector3(5.5, 2.0, 5.5)
+	_pm_collapse_storm.direction = Vector3.UP
+	_pm_collapse_storm.spread = 82.0
+	_pm_collapse_storm.initial_velocity_min = 3.2
+	_pm_collapse_storm.initial_velocity_max = 9.5
+	_pm_collapse_storm.gravity = Vector3(0.6, 2.4, 0.3)
+	_pm_collapse_storm.damping_min = 1.2
+	_pm_collapse_storm.damping_max = 2.4
+	_pm_collapse_storm.turbulence_enabled = true
+	_pm_collapse_storm.turbulence_noise_strength = 1.85
+	_pm_collapse_storm.turbulence_noise_scale = 2.6
+	_pm_collapse_storm.angle_min = -180.0
+	_pm_collapse_storm.angle_max = 180.0
+	_pm_collapse_storm.angular_velocity_min = -22.0
+	_pm_collapse_storm.angular_velocity_max = 22.0
+	_pm_collapse_storm.scale_min = 2.4
+	_pm_collapse_storm.scale_max = 5.2
+	_pm_collapse_storm.scale_curve = _make_curve([Vector2(0.0, 0.45), Vector2(0.32, 1.15), Vector2(1.0, 2.10)])
+	_pm_collapse_storm.color_ramp = _make_gradient([
+		[0.0, Color(0.54, 0.46, 0.40, 0.62)],
+		[0.45, Color(0.46, 0.42, 0.39, 0.48)],
+		[0.80, Color(0.42, 0.40, 0.38, 0.24)],
+		[1.0, Color(0.40, 0.39, 0.38, 0.0)],
+	])
+
+	_pm_collapse_surge = ParticleProcessMaterial.new()
+	_pm_collapse_surge.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	_pm_collapse_surge.emission_ring_radius = 4.2
+	_pm_collapse_surge.emission_ring_inner_radius = 1.2
+	_pm_collapse_surge.emission_ring_height = 1.4
+	_pm_collapse_surge.emission_ring_axis = Vector3.UP
+	_pm_collapse_surge.radial_velocity_min = 8.5
+	_pm_collapse_surge.radial_velocity_max = 16.5
+	_pm_collapse_surge.direction = Vector3.UP
+	_pm_collapse_surge.spread = 45.0
+	_pm_collapse_surge.initial_velocity_min = 1.2
+	_pm_collapse_surge.initial_velocity_max = 3.5
+	_pm_collapse_surge.gravity = Vector3(0.0, 0.75, 0.0)
+	_pm_collapse_surge.damping_min = 2.8
+	_pm_collapse_surge.damping_max = 4.6
+	_pm_collapse_surge.angle_min = -180.0
+	_pm_collapse_surge.angle_max = 180.0
+	_pm_collapse_surge.angular_velocity_min = -32.0
+	_pm_collapse_surge.angular_velocity_max = 32.0
+	_pm_collapse_surge.scale_min = 2.0
+	_pm_collapse_surge.scale_max = 4.2
+	_pm_collapse_surge.scale_curve = _make_curve([Vector2(0.0, 0.40), Vector2(0.40, 1.25), Vector2(1.0, 2.0)])
+	_pm_collapse_surge.color_ramp = _make_gradient([
+		[0.0, Color(0.58, 0.44, 0.36, 0.58)],
+		[0.55, Color(0.50, 0.46, 0.42, 0.34)],
+		[1.0, Color(0.46, 0.44, 0.42, 0.0)],
+	])
+
+	_pm_collapse_rubble = ParticleProcessMaterial.new()
+	_pm_collapse_rubble.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	_pm_collapse_rubble.emission_box_extents = Vector3(4.5, 2.5, 4.5)
+	_pm_collapse_rubble.direction = Vector3.UP
+	_pm_collapse_rubble.spread = 80.0
+	_pm_collapse_rubble.initial_velocity_min = 3.0
+	_pm_collapse_rubble.initial_velocity_max = 10.5
+	_pm_collapse_rubble.gravity = Vector3(0.0, -16.5, 0.0)
+	_pm_collapse_rubble.angular_velocity_min = -320.0
+	_pm_collapse_rubble.angular_velocity_max = 320.0
+	_pm_collapse_rubble.scale_min = 1.15
+	_pm_collapse_rubble.scale_max = 2.45
+	_pm_collapse_rubble.color_ramp = _make_gradient([
+		[0.0, Color(1.0, 1.0, 1.0, 1.0)],
+		[0.85, Color(1.0, 1.0, 1.0, 0.92)],
+		[1.0, Color(1.0, 1.0, 1.0, 0.0)],
+	])
+
+	# 14. Ground Crater Upward Clod Fountain & Ejecta Dust
+	_pm_crater_clods = ParticleProcessMaterial.new()
+	_pm_crater_clods.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	_pm_crater_clods.emission_ring_radius = 1.4
+	_pm_crater_clods.emission_ring_inner_radius = 0.2
+	_pm_crater_clods.emission_ring_height = 0.25
+	_pm_crater_clods.emission_ring_axis = Vector3.UP
+	_pm_crater_clods.direction = Vector3.UP
+	_pm_crater_clods.spread = 36.0
+	_pm_crater_clods.initial_velocity_min = 7.2
+	_pm_crater_clods.initial_velocity_max = 16.5
+	_pm_crater_clods.gravity = Vector3(0.0, -17.5, 0.0)
+	_pm_crater_clods.angular_velocity_min = -380.0
+	_pm_crater_clods.angular_velocity_max = 380.0
+	_pm_crater_clods.scale_min = 0.85
+	_pm_crater_clods.scale_max = 2.15
+	_pm_crater_clods.color_ramp = _make_gradient([
+		[0.0, Color(1.0, 1.0, 1.0, 1.0)],
+		[0.82, Color(1.0, 1.0, 1.0, 0.95)],
+		[1.0, Color(1.0, 1.0, 1.0, 0.0)],
+	])
+
+	_pm_crater_dust = ParticleProcessMaterial.new()
+	_pm_crater_dust.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	_pm_crater_dust.emission_ring_radius = 1.6
+	_pm_crater_dust.emission_ring_inner_radius = 0.3
+	_pm_crater_dust.emission_ring_height = 0.3
+	_pm_crater_dust.emission_ring_axis = Vector3.UP
+	_pm_crater_dust.direction = Vector3.UP
+	_pm_crater_dust.spread = 48.0
+	_pm_crater_dust.initial_velocity_min = 4.2
+	_pm_crater_dust.initial_velocity_max = 10.5
+	_pm_crater_dust.gravity = Vector3(0.2, 1.2, 0.1)
+	_pm_crater_dust.damping_min = 2.4
+	_pm_crater_dust.damping_max = 4.2
+	_pm_crater_dust.angle_min = -180.0
+	_pm_crater_dust.angle_max = 180.0
+	_pm_crater_dust.angular_velocity_min = -28.0
+	_pm_crater_dust.angular_velocity_max = 28.0
+	_pm_crater_dust.scale_min = 1.1
+	_pm_crater_dust.scale_max = 2.4
+	_pm_crater_dust.scale_curve = _make_curve([Vector2(0.0, 0.40), Vector2(0.35, 1.15), Vector2(1.0, 1.85)])
+	_pm_crater_dust.color_ramp = _make_gradient([
+		[0.0, Color(1.0, 1.0, 1.0, 0.58)],
+		[0.55, Color(1.0, 1.0, 1.0, 0.32)],
+		[1.0, Color(1.0, 1.0, 1.0, 0.0)],
+	])
+
+	# 15. Visceral Grapple Wrist CO2 Puff + Heavy Anchor Tungsten Sparks & Masonry Dust
+	_pm_grapple_co2 = ParticleProcessMaterial.new()
+	_pm_grapple_co2.direction = Vector3.UP
+	_pm_grapple_co2.spread = 34.0
+	_pm_grapple_co2.initial_velocity_min = 2.8
+	_pm_grapple_co2.initial_velocity_max = 6.8
+	_pm_grapple_co2.damping_min = 5.5
+	_pm_grapple_co2.damping_max = 8.5
+	_pm_grapple_co2.gravity = Vector3(0.0, 0.6, 0.0)
+	_pm_grapple_co2.angle_min = -180.0
+	_pm_grapple_co2.angle_max = 180.0
+	_pm_grapple_co2.scale_min = 0.22
+	_pm_grapple_co2.scale_max = 0.52
+	_pm_grapple_co2.scale_curve = _make_curve([Vector2(0.0, 0.35), Vector2(0.35, 1.0), Vector2(1.0, 1.65)])
+	_pm_grapple_co2.color_ramp = _make_gradient([
+		[0.0, Color(0.95, 0.98, 1.0, 0.56)],
+		[0.55, Color(0.86, 0.92, 0.96, 0.26)],
+		[1.0, Color(0.82, 0.88, 0.94, 0.0)],
+	])
+
+	_pm_grapple_anchor_sparks = ParticleProcessMaterial.new()
+	_pm_grapple_anchor_sparks.direction = Vector3.UP
+	_pm_grapple_anchor_sparks.spread = 76.0
+	_pm_grapple_anchor_sparks.initial_velocity_min = 7.0
+	_pm_grapple_anchor_sparks.initial_velocity_max = 17.5
+	_pm_grapple_anchor_sparks.gravity = Vector3(0.0, -14.5, 0.0)
+	_pm_grapple_anchor_sparks.damping_min = 0.6
+	_pm_grapple_anchor_sparks.damping_max = 1.4
+	_pm_grapple_anchor_sparks.particle_flag_align_y = true
+	_pm_grapple_anchor_sparks.scale_min = 0.026
+	_pm_grapple_anchor_sparks.scale_max = 0.056
+	_pm_grapple_anchor_sparks.color_ramp = _make_gradient([
+		[0.0, Color(1.0, 0.98, 0.88, 1.0)],
+		[0.45, Color(1.0, 0.72, 0.24, 0.98)],
+		[0.85, Color(0.95, 0.36, 0.06, 0.72)],
+		[1.0, Color(0.45, 0.12, 0.02, 0.0)],
+	])
+
+	_pm_grapple_anchor_dust = ParticleProcessMaterial.new()
+	_pm_grapple_anchor_dust.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	_pm_grapple_anchor_dust.emission_sphere_radius = 0.24
+	_pm_grapple_anchor_dust.direction = Vector3.UP
+	_pm_grapple_anchor_dust.spread = 82.0
+	_pm_grapple_anchor_dust.initial_velocity_min = 1.8
+	_pm_grapple_anchor_dust.initial_velocity_max = 5.4
+	_pm_grapple_anchor_dust.gravity = Vector3(0.15, 0.6, 0.15)
+	_pm_grapple_anchor_dust.damping_min = 2.6
+	_pm_grapple_anchor_dust.damping_max = 4.4
+	_pm_grapple_anchor_dust.angle_min = -180.0
+	_pm_grapple_anchor_dust.angle_max = 180.0
+	_pm_grapple_anchor_dust.angular_velocity_min = -40.0
+	_pm_grapple_anchor_dust.angular_velocity_max = 40.0
+	_pm_grapple_anchor_dust.scale_min = 0.55
+	_pm_grapple_anchor_dust.scale_max = 1.25
+	_pm_grapple_anchor_dust.scale_curve = _make_curve([Vector2(0.0, 0.4), Vector2(0.4, 1.15), Vector2(1.0, 1.65)])
+	_pm_grapple_anchor_dust.color_ramp = _make_gradient([
+		[0.0, Color(0.68, 0.56, 0.48, 0.56)],
+		[0.55, Color(0.62, 0.54, 0.48, 0.30)],
+		[1.0, Color(0.58, 0.54, 0.50, 0.0)],
+	])
+
 
 # ---------------------------------------------------------------------------
 # Pre-Allocated Fixed Pools Initialization (ZERO Runtime Allocations!)
@@ -915,6 +1177,29 @@ func _init_all_pools() -> void:
 		_breach_pool.append({
 			"dust": _create_pooled_particles("PoolBreachDust_%d" % i, 22, 1.85, 0.88, _pm_breach_dust, _smoke_quad_mesh, _mat_dust_brick),
 			"chips": _create_pooled_particles("PoolBreachChips_%d" % i, 16, 0.95, 0.94, _pm_breach_chips, _chip_box_mesh, _mat_chip_brick),
+		})
+
+	# 3b. Massive Building Collapse Storm Pool (max 2)
+	for i in range(MAX_COLLAPSE_SLOTS):
+		_collapse_pool.append({
+			"storm": _create_pooled_particles("PoolCollapseStorm_%d" % i, 52, 4.6, 0.72, _pm_collapse_storm, _smoke_quad_mesh, _mat_smoke),
+			"surge": _create_pooled_particles("PoolCollapseSurge_%d" % i, 36, 3.2, 0.90, _pm_collapse_surge, _smoke_quad_mesh, _mat_smoke),
+			"rubble": _create_pooled_particles("PoolCollapseRubble_%d" % i, 40, 1.9, 0.85, _pm_collapse_rubble, _chip_box_mesh, _mat_chip_brick),
+		})
+
+	# 3c. Ground Crater Upward Clod Fountain Pool (max 4)
+	for i in range(MAX_CRATER_SLOTS):
+		_crater_pool.append({
+			"clods": _create_pooled_particles("PoolCraterClods_%d" % i, 36, 1.55, 0.94, _pm_crater_clods, _chip_box_mesh, _mat_clod_granite),
+			"dust": _create_pooled_particles("PoolCraterDust_%d" % i, 24, 2.1, 0.88, _pm_crater_dust, _smoke_quad_mesh, _mat_dust_concrete),
+		})
+
+	# 3d. Visceral Grapple Wrist CO2 & Piton Anchor Bite Pool (max 2)
+	for i in range(MAX_GRAPPLE_VFX_SLOTS):
+		_grapple_pool.append({
+			"co2": _create_pooled_particles("PoolGrappleCO2_%d" % i, 16, 0.42, 0.94, _pm_grapple_co2, _smoke_quad_mesh, _mat_co2_puff),
+			"anchor_sparks": _create_pooled_particles("PoolGrappleSparks_%d" % i, 36, 0.72, 0.96, _pm_grapple_anchor_sparks, _spark_particle_mesh, _mat_piton_sparks),
+			"anchor_dust": _create_pooled_particles("PoolGrappleDust_%d" % i, 18, 1.15, 0.90, _pm_grapple_anchor_dust, _smoke_quad_mesh, _mat_dust_brick),
 		})
 
 	# 4. Tree Felled Pool (max 3)
@@ -1088,6 +1373,17 @@ func _stop_all_pooled_effects() -> void:
 		(slot["smoke"] as GPUParticles3D).emitting = false
 		(slot["sparks"] as GPUParticles3D).emitting = false
 		(slot["dust"] as GPUParticles3D).emitting = false
+	for slot in _collapse_pool:
+		(slot["storm"] as GPUParticles3D).emitting = false
+		(slot["surge"] as GPUParticles3D).emitting = false
+		(slot["rubble"] as GPUParticles3D).emitting = false
+	for slot in _crater_pool:
+		(slot["clods"] as GPUParticles3D).emitting = false
+		(slot["dust"] as GPUParticles3D).emitting = false
+	for slot in _grapple_pool:
+		(slot["co2"] as GPUParticles3D).emitting = false
+		(slot["anchor_sparks"] as GPUParticles3D).emitting = false
+		(slot["anchor_dust"] as GPUParticles3D).emitting = false
 	for slot in _tracer_pool:
 		slot["active"] = false
 		(slot["node"] as Node3D).visible = false
@@ -1134,6 +1430,14 @@ func _on_structural_collapse(_building_id: String, collapsed_count: int, center:
 	_trigger_distance_shake(center, clampf(0.28 + float(collapsed_count) * 0.012, 0.3, 0.72), 0.85, 55.0)
 
 
+func _on_building_collapsed(_building_id: String, _wing_id: String, center: Vector3, intensity: float) -> void:
+	spawn_building_collapse_vfx(center, intensity)
+
+
+func _on_ground_crater_requested(center: Vector3, radius: float, depth: float, surface_type: String) -> void:
+	spawn_ground_crater_vfx(center, radius, depth, surface_type)
+
+
 func _on_tree_felled(tree_id: String, base_pos: Vector3, fall_dir: Vector3, _attacker: Variant) -> void:
 	spawn_tree_felled_vfx(tree_id, base_pos, fall_dir)
 
@@ -1157,6 +1461,18 @@ func _on_bomb_launched(origin: Vector3, direction: Vector3, _shooter: Variant) -
 	var dir := direction.normalized() if direction.length_squared() > 0.001 else Vector3.FORWARD
 	spawn_muzzle_flash(origin, dir, 1.45, Color(1.0, 0.72, 0.25), true)
 	spawn_breach_dust(origin - dir * 0.45, 3, "concrete")
+
+
+func _on_grapple_fired(origin: Vector3, target: Vector3, attached: bool) -> void:
+	var dir := (target - origin).normalized() if target.distance_squared_to(origin) > 0.01 else Vector3.FORWARD
+	spawn_grapple_launch_vfx(origin, dir)
+	if attached and target != Vector3.ZERO:
+		# Surface normal points generally back toward launcher so sparks spray cleanly outward!
+		spawn_grapple_anchor_vfx(target, -dir)
+
+
+func _on_grapple_released() -> void:
+	pass
 
 
 func _on_debris_crush_impact(
@@ -1293,13 +1609,27 @@ func spawn_impact(
 	else:
 		var is_brick := surf.contains("brick") or surf.contains("terracotta")
 		var is_plaster := surf.contains("plaster") or surf.contains("cream")
-		var d_mat := _mat_dust_brick if is_brick else (_mat_dust_plaster if is_plaster else _mat_dust_concrete)
-		var c_mat := _mat_chip_brick if is_brick else (_mat_chip_plaster if is_plaster else _mat_chip_concrete)
+		var is_dirt := surf.contains("dirt") or surf.contains("grass") or surf.contains("soil")
+		var is_asphalt := surf.contains("asphalt") or surf.contains("road")
+		var d_mat := _mat_dust_brick if is_brick else (
+			_mat_dust_plaster if is_plaster else (
+				_mat_dust_dirt if is_dirt else (
+					_mat_dust_asphalt if is_asphalt else _mat_dust_concrete
+				)
+			)
+		)
+		var c_mat := _mat_chip_brick if is_brick else (
+			_mat_chip_plaster if is_plaster else (
+				_mat_clod_dirt if is_dirt else (
+					_mat_clod_asphalt if is_asphalt else _mat_chip_concrete
+				)
+			)
+		)
 		var slot: Dictionary = _impact_masonry_pool[_impact_masonry_cursor]
 		_impact_masonry_cursor = (_impact_masonry_cursor + 1) % _impact_masonry_pool.size()
 		_fire_gpu_particles(slot["dust"] as GPUParticles3D, pos + n * 0.06, y_basis, sv, d_mat)
 		_fire_gpu_particles(slot["chips"] as GPUParticles3D, pos + n * 0.04, y_basis, sv, c_mat)
-		if not surf.contains("grass"):
+		if not is_dirt:
 			_place_bullet_decal(pos, n, 0.24 * s)
 
 
@@ -1344,6 +1674,78 @@ func spawn_collapse_plume(center: Vector3, collapsed_count: int) -> void:
 	_breach_cursor = (_breach_cursor + 1) % _breach_pool.size()
 	_fire_gpu_particles(slot["dust"] as GPUParticles3D, center, Basis.IDENTITY, Vector3.ONE * scale_f, _mat_dust_concrete)
 	_fire_gpu_particles(slot["chips"] as GPUParticles3D, center + Vector3(0.0, 1.0, 0.0), Basis.IDENTITY, Vector3.ONE * scale_f, _mat_chip_brick)
+
+
+## Massive whole-wing / building collapse rolling demolition dust storm + seismic shake (ZERO allocations!)
+func spawn_building_collapse_vfx(center: Vector3, intensity: float = 1.0) -> void:
+	if _collapse_pool.is_empty():
+		return
+	var s := clampf(intensity, 0.65, 2.0)
+	var sv := Vector3.ONE * s
+	var slot: Dictionary = _collapse_pool[_collapse_cursor]
+	_collapse_cursor = (_collapse_cursor + 1) % _collapse_pool.size()
+	var ground_center := Vector3(center.x, maxf(0.4, center.y * 0.35), center.z)
+	_fire_gpu_particles(slot["storm"] as GPUParticles3D, center, Basis.IDENTITY, sv)
+	_fire_gpu_particles(slot["surge"] as GPUParticles3D, ground_center, Basis.IDENTITY, sv)
+	_fire_gpu_particles(slot["rubble"] as GPUParticles3D, center + Vector3(0.0, 1.5, 0.0), Basis.IDENTITY, sv, _mat_chip_brick)
+	_place_scorch_decal(Vector3(center.x, 0.05, center.z), Vector3.UP, clampf(9.5 * s, 7.0, 18.0))
+	_trigger_distance_shake(center, clampf(0.68 * s, 0.45, 1.0), 1.45, 90.0)
+
+
+## Ground crater upward asphalt/granite/dirt clod fountain + ejecta dust + crater scorch decal (ZERO allocations!)
+func spawn_ground_crater_vfx(
+	center: Vector3,
+	radius: float = 4.0,
+	depth: float = 0.8,
+	surface_type: String = "granite"
+) -> void:
+	if _crater_pool.is_empty():
+		return
+	var surf := surface_type.strip_edges().to_lower()
+	var c_mat := _mat_clod_granite
+	var d_mat := _mat_dust_concrete
+	if surf.contains("asphalt") or surf.contains("road"):
+		c_mat = _mat_clod_asphalt
+		d_mat = _mat_dust_asphalt
+	elif surf.contains("dirt") or surf.contains("grass") or surf.contains("soil") or surf.contains("lawn"):
+		c_mat = _mat_clod_dirt
+		d_mat = _mat_dust_dirt
+
+	var s := clampf(radius / 4.2 + depth * 0.15, 0.65, 1.85)
+	var sv := Vector3.ONE * s
+	var slot: Dictionary = _crater_pool[_crater_cursor]
+	_crater_cursor = (_crater_cursor + 1) % _crater_pool.size()
+	_fire_gpu_particles(slot["clods"] as GPUParticles3D, center + Vector3(0.0, 0.15, 0.0), Basis.IDENTITY, sv, c_mat)
+	_fire_gpu_particles(slot["dust"] as GPUParticles3D, center + Vector3(0.0, 0.20, 0.0), Basis.IDENTITY, sv, d_mat)
+	_place_scorch_decal(center, Vector3.UP, clampf(radius * 1.45, 3.2, 12.0))
+	_trigger_distance_shake(center, clampf(0.32 * s, 0.22, 0.68), 0.50, 38.0)
+
+
+## Wrist CO2 compressed-air puff + subtle launch spark when firing grapple piton
+func spawn_grapple_launch_vfx(origin: Vector3, forward_dir: Vector3) -> void:
+	if _grapple_pool.is_empty():
+		return
+	var dir := forward_dir.normalized() if forward_dir.length_squared() > 0.001 else Vector3.FORWARD
+	var slot: Dictionary = _grapple_pool[_grapple_cursor]
+	_fire_gpu_particles(slot["co2"] as GPUParticles3D, origin + dir * 0.12, _basis_y_aligned(dir), Vector3.ONE)
+	if not _impact_metal_pool.is_empty():
+		var mp := _impact_metal_pool[_impact_metal_cursor]
+		_impact_metal_cursor = (_impact_metal_cursor + 1) % _impact_metal_pool.size()
+		_fire_gpu_particles(mp, origin + dir * 0.10, _basis_y_aligned(dir), Vector3.ONE * 0.55)
+
+
+## Dense tungsten/steel spark shower + swirling masonry dust + piton-bite chip decal at grapple anchor
+func spawn_grapple_anchor_vfx(anchor_pos: Vector3, normal: Vector3 = Vector3.UP) -> void:
+	if _grapple_pool.is_empty():
+		return
+	var n := normal.normalized() if normal.length_squared() > 0.001 else Vector3.UP
+	var y_basis := _basis_y_aligned(n)
+	var slot: Dictionary = _grapple_pool[_grapple_cursor]
+	_grapple_cursor = (_grapple_cursor + 1) % _grapple_pool.size()
+	_fire_gpu_particles(slot["anchor_sparks"] as GPUParticles3D, anchor_pos + n * 0.05, y_basis, Vector3.ONE)
+	_fire_gpu_particles(slot["anchor_dust"] as GPUParticles3D, anchor_pos + n * 0.08, y_basis, Vector3.ONE)
+	_place_bullet_decal(anchor_pos, n, 0.44)
+	_trigger_distance_shake(anchor_pos, 0.16, 0.22, 48.0)
 
 
 # ---------------------------------------------------------------------------

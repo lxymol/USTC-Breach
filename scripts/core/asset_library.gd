@@ -35,6 +35,19 @@ const SCENE_PATHS: Dictionary = {
 	"school_chair": "res://assets/models/SchoolChair_01/SchoolChair_01_1k.gltf",
 	"chalkboard": "res://assets/models/standing_chalkboard_01/standing_chalkboard_01_1k.gltf",
 	"bookshelf": "res://assets/models/wooden_bookshelf_worn/wooden_bookshelf_worn_1k.gltf",
+	# Authentic Photo-Audited USTC East Campus 3D Landmarks (extracted from williamjoe-hub/USTC v6.0.0)
+	"ustc_guo_statue": "res://assets/models/ustc_ext/ustc_guo_statue.scn",
+	"ustc_first_teaching": "res://assets/models/ustc_ext/ustc_first_teaching.scn",
+	"ustc_old_library": "res://assets/models/ustc_ext/ustc_old_library.scn",
+	"ustc_new_library": "res://assets/models/ustc_ext/ustc_new_library.scn",
+	"ustc_h2o_auditorium": "res://assets/models/ustc_ext/ustc_h2o_auditorium.scn",
+	"ustc_cafe_1958": "res://assets/models/ustc_ext/ustc_cafe_1958.scn",
+	"ustc_sgy": "res://assets/models/ustc_ext/ustc_sgy.scn",
+	"ustc_second_teaching": "res://assets/models/ustc_ext/ustc_second_teaching.scn",
+	"ustc_activity_center": "res://assets/models/ustc_ext/ustc_activity_center.scn",
+	"ustc_old_north_gate": "res://assets/models/ustc_ext/ustc_old_north_gate.scn",
+	"ustc_west_gate": "res://assets/models/ustc_ext/ustc_west_gate.scn",
+	"ustc_yijian_pavilion": "res://assets/models/ustc_ext/ustc_yijian_pavilion.scn",
 }
 
 # AmbientCG Photographic PBR Texture Sets

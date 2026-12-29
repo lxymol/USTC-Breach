@@ -15,9 +15,9 @@ extends Node3D
 
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 
-const MAX_ACTIVE_DEBRIS_HIGH: int = 48
-const MAX_ACTIVE_DEBRIS_PERF: int = 32
-const MAX_DEBRIS_PER_EXPLOSION: int = 14
+const MAX_ACTIVE_DEBRIS_HIGH: int = 56
+const MAX_ACTIVE_DEBRIS_PERF: int = 36
+const MAX_DEBRIS_PER_EXPLOSION: int = 16
 const DEBRIS_LIFETIME: float = 12.0
 const DEBRIS_SETTLE_SPEED_SQ: float = 0.0625 # 0.25^2 m/s
 const DEBRIS_SETTLE_TIME: float = 1.5
@@ -37,6 +37,11 @@ var tree_manager: Node = null
 var _panels: Array[Dictionary] = []
 var _body_to_panel: Dictionary = {}        # int(instance_id) -> int(panel_idx)
 var _props: Dictionary = {}               # int(body_instance_id) -> Dictionary
+var _wings: Dictionary = {}               # String(wing_id) -> Dictionary
+var _panel_to_wing: Dictionary = {}       # int(panel_idx) -> Dictionary {wing_id, is_ground_support, floor_index}
+var _prop_to_wing: Dictionary = {}        # int(body_iid) -> Dictionary {wing_id, is_ground_support, support_weight, floor_index}
+var _pending_wing_cascades: Array[Dictionary] = []
+var _collapsed_wing_count: int = 0
 var _active_debris: Array[Dictionary] = []
 var _pending_collapses: Array[Dictionary] = []
 var _dirty_collider_panels: Dictionary = {} # int(panel_idx) -> true (debounced once-per-frame rebuild)
@@ -46,6 +51,7 @@ var _max_active_debris: int = MAX_ACTIVE_DEBRIS_HIGH
 
 var _panels_root: Node3D
 var _debris_root: Node3D
+var _rubble_root: Node3D
 
 var _total_block_count: int = 0
 var _destroyed_block_count: int = 0
@@ -69,6 +75,10 @@ func _ready() -> void:
 	_debris_root = Node3D.new()
 	_debris_root.name = "ActiveDebris"
 	add_child(_debris_root)
+
+	_rubble_root = Node3D.new()
+	_rubble_root.name = "CollapsedWingRubbleMounds"
+	add_child(_rubble_root)
 
 	_build_fractured_chunk_variants()
 
@@ -167,6 +177,8 @@ func _dispose_debris_entry(entry: Dictionary) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if not _pending_wing_cascades.is_empty():
+		_process_pending_wing_cascades(delta)
 	if not _pending_collapses.is_empty():
 		_process_pending_collapses(delta)
 	if not _dirty_collider_panels.is_empty():
@@ -353,7 +365,7 @@ func _get_material_surface_tag(material_key: String) -> String:
 
 
 # ---------------------------------------------------------------------------
-# Tier 1 Registration — Fine Masonry Sub-Block Grid (~0.55m x 0.45m)
+# Tier 1 Registration — Fine Masonry Sub-Block Grid (~0.42m x 0.34m)
 # ---------------------------------------------------------------------------
 ## Registers a fine-grained destructible wall panel or horizontal floor slab span.
 ## origin: world-space bottom-left corner of the panel when viewed along -basis.z (u in [0..width] along basis.x, v in [0..height] along basis.y).
@@ -366,8 +378,8 @@ func register_wall_panel(
 	height: float,
 	thickness: float,
 	material_key: String,
-	block_w: float = 0.55,
-	block_h: float = 0.45,
+	block_w: float = 0.42,
+	block_h: float = 0.34,
 	is_horizontal_slab: bool = false,
 	anchored_bottom: bool = true,
 	anchored_sides: bool = true,
@@ -553,8 +565,8 @@ func register_wall_box(
 	size: Vector3,
 	material_key: String,
 	yaw_rad: float = 0.0,
-	block_w: float = 0.55,
-	block_h: float = 0.45,
+	block_w: float = 0.42,
+	block_h: float = 0.34,
 	anchored_bottom: bool = true,
 	anchored_sides: bool = true,
 	openings: Array = []
@@ -588,8 +600,8 @@ func register_window_glass_batch(
 	height: float,
 	window_rects: Array,
 	material_key: String = "glass_window",
-	pane_w: float = 0.55,
-	pane_h: float = 0.52
+	pane_w: float = 0.42,
+	pane_h: float = 0.38
 ) -> int:
 	if window_rects.is_empty():
 		return -1
@@ -877,6 +889,384 @@ func register_destructible_prop(
 
 
 # ---------------------------------------------------------------------------
+# Multi-Story Structural Wing / Bay Collapse Registry
+# Tracks ground-floor load-bearing support per wing; losing >= 45% triggers a
+# dramatic top-to-bottom floor cascade + massive slab rubble + walkable ruins!
+# ---------------------------------------------------------------------------
+func register_structural_wing(
+	wing_id: String,
+	building_id: String,
+	center: Vector3,
+	footprint: Vector3,
+	collapse_threshold: float = 0.45
+) -> void:
+	if wing_id == "":
+		return
+	_wings[wing_id] = {
+		"id": wing_id,
+		"building_id": building_id,
+		"center": center,
+		"footprint": footprint,
+		"threshold": clampf(collapse_threshold, 0.25, 0.85),
+		"collapsed": false,
+		"total_support": 0,
+		"destroyed_support": 0,
+		"panels": [] as Array[Dictionary],      # {panel_id, floor, is_ground}
+		"props": [] as Array[Dictionary],       # {body_iid, floor, is_ground, weight}
+		"static_nodes": [] as Array[Dictionary],# {visual, collider, orig_layer, floor}
+		"rubble_mound": null,
+	}
+
+
+func register_wing_panel(
+	wing_id: String,
+	panel_id: int,
+	is_ground_support: bool,
+	floor_index: int = 0
+) -> void:
+	if not _wings.has(wing_id) or panel_id < 0 or panel_id >= _panels.size():
+		return
+	var wing: Dictionary = _wings[wing_id]
+	var panel: Dictionary = _panels[panel_id]
+	var p_list: Array = wing["panels"]
+	p_list.append({
+		"panel_id": panel_id,
+		"floor": floor_index,
+		"is_ground": is_ground_support,
+	})
+	_panel_to_wing[panel_id] = {
+		"wing_id": wing_id,
+		"is_ground": is_ground_support,
+		"floor": floor_index,
+	}
+	if is_ground_support and not bool(panel["is_glass"]):
+		wing["total_support"] = int(wing["total_support"]) + int(panel["total_count"])
+
+
+func register_wing_prop(
+	wing_id: String,
+	prop_body: Variant,
+	floor_index: int = 0,
+	is_ground_support: bool = false,
+	support_weight: int = 120
+) -> void:
+	if not _wings.has(wing_id) or not is_instance_valid(prop_body) or not (prop_body is Object):
+		return
+	var body_iid: int = (prop_body as Object).get_instance_id()
+	var wing: Dictionary = _wings[wing_id]
+	var pr_list: Array = wing["props"]
+	pr_list.append({
+		"body_iid": body_iid,
+		"floor": floor_index,
+		"is_ground": is_ground_support,
+		"weight": support_weight,
+	})
+	_prop_to_wing[body_iid] = {
+		"wing_id": wing_id,
+		"is_ground": is_ground_support,
+		"weight": support_weight,
+		"floor": floor_index,
+	}
+	if is_ground_support:
+		wing["total_support"] = int(wing["total_support"]) + maxi(1, support_weight)
+
+
+func register_wing_static_node(
+	wing_id: String,
+	visual_node: Variant,
+	collider_body: Variant = null,
+	floor_index: int = 0
+) -> void:
+	if not _wings.has(wing_id):
+		return
+	var wing: Dictionary = _wings[wing_id]
+	var orig_layer: int = GameConfigScript.LAYER_WORLD
+	var sb := _safe_staticbody(collider_body)
+	if sb != null:
+		orig_layer = sb.collision_layer
+	var s_list: Array = wing["static_nodes"]
+	s_list.append({
+		"visual": visual_node,
+		"collider": collider_body,
+		"orig_layer": orig_layer,
+		"floor": floor_index,
+	})
+
+
+func _record_wing_support_loss(wing_id: String, lost_weight: int, attacker_id: String, attacker_name: String, attacker_node: Variant) -> void:
+	if wing_id == "" or lost_weight <= 0 or not _wings.has(wing_id):
+		return
+	var wing: Dictionary = _wings[wing_id]
+	if bool(wing["collapsed"]):
+		return
+	var total_sup: int = int(wing["total_support"])
+	if total_sup <= 0:
+		return
+	var destroyed_sup: int = int(wing["destroyed_support"]) + lost_weight
+	wing["destroyed_support"] = destroyed_sup
+	var lost_ratio: float = float(destroyed_sup) / float(total_sup)
+	if lost_ratio >= float(wing["threshold"]):
+		_collapse_structural_wing(wing_id, attacker_id, attacker_name, _obj_id(attacker_node))
+
+
+func _collapse_structural_wing(wing_id: String, attacker_id: String, attacker_name: String, attacker_obj_id: int) -> void:
+	if not _wings.has(wing_id):
+		return
+	var wing: Dictionary = _wings[wing_id]
+	if bool(wing["collapsed"]):
+		return
+	wing["collapsed"] = true
+	_collapsed_wing_count += 1
+
+	var building_id: String = str(wing["building_id"])
+	var center: Vector3 = wing["center"]
+	var fp: Vector3 = wing["footprint"]
+	var intensity: float = clampf((fp.x * fp.z * fp.y) / 3600.0, 0.75, 1.85)
+
+	# Determine highest floor index present in this wing for top-to-bottom demolition cascade!
+	var max_floor: int = 0
+	for pinfo in (wing["panels"] as Array):
+		max_floor = maxi(max_floor, int(pinfo["floor"]))
+	for sinfo in (wing["static_nodes"] as Array):
+		max_floor = maxi(max_floor, int(sinfo["floor"]))
+
+	# Queue staggered top-to-bottom floor cascade (0.09-0.12s per floor) + walkable rubble mound reveal!
+	var step_idx: int = 0
+	for fl in range(max_floor, -1, -1):
+		_pending_wing_cascades.append({
+			"kind": "floor",
+			"wing_id": wing_id,
+			"floor": fl,
+			"delay": float(step_idx) * 0.105,
+			"attacker_id": attacker_id,
+			"attacker_name": attacker_name,
+			"attacker_obj_id": attacker_obj_id,
+		})
+		step_idx += 1
+
+	_pending_wing_cascades.append({
+		"kind": "rubble_mound",
+		"wing_id": wing_id,
+		"floor": 0,
+		"delay": 0.26,
+		"attacker_id": attacker_id,
+		"attacker_name": attacker_name,
+		"attacker_obj_id": attacker_obj_id,
+	})
+
+	var ge := _events()
+	if ge != null:
+		if ge.has_signal("building_collapsed"):
+			ge.building_collapsed.emit(building_id, wing_id, center, intensity)
+		ge.structural_collapse_triggered.emit(building_id, maxi(40, int(wing["total_support"])), center)
+		ge.sfx_requested.emit("building_collapse", center, 3.0, _rng.randf_range(0.92, 1.04))
+
+
+func _process_pending_wing_cascades(delta: float) -> void:
+	var i: int = _pending_wing_cascades.size() - 1
+	while i >= 0:
+		var step: Dictionary = _pending_wing_cascades[i]
+		step["delay"] = float(step["delay"]) - delta
+		if float(step["delay"]) <= 0.0:
+			var wing_id: String = str(step["wing_id"])
+			var kind: String = str(step["kind"])
+			var fl: int = int(step["floor"])
+			var att_id: String = str(step["attacker_id"])
+			var att_name: String = str(step["attacker_name"])
+			var att_obj_id: int = int(step["attacker_obj_id"])
+			_pending_wing_cascades.remove_at(i)
+			if _wings.has(wing_id):
+				if kind == "floor":
+					_execute_wing_floor_collapse(_wings[wing_id], fl, att_id, att_name, att_obj_id)
+				elif kind == "rubble_mound":
+					_reveal_wing_rubble_mound(_wings[wing_id])
+		i -= 1
+
+
+func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id: String, attacker_name: String, attacker_obj_id: int) -> void:
+	var att_node: Node3D = _safe_node3d_from_id(attacker_obj_id)
+	var center: Vector3 = wing["center"]
+	var fp: Vector3 = wing["footprint"]
+	var floor_y: float = 0.8 + float(floor_idx) * 3.9
+
+	# 1. Shatter all remaining fine blocks in panels on this floor of the wing (bounded debris burst!)
+	var fine_budget: int = 4
+	for pinfo in (wing["panels"] as Array):
+		if int(pinfo["floor"]) != floor_idx:
+			continue
+		var pid: int = int(pinfo["panel_id"])
+		if pid < 0 or pid >= _panels.size():
+			continue
+		var panel: Dictionary = _panels[pid]
+		var cell_alive: PackedByteArray = panel["cell_alive"]
+		var alive_cnt: int = int(panel["alive_count"])
+		if alive_cnt <= 0:
+			continue
+		var stride: int = maxi(1, int(ceil(float(alive_cnt) / float(maxi(1, fine_budget)))))
+		var seen: int = 0
+		for ci in range(cell_alive.size()):
+			if cell_alive[ci] == 1:
+				var do_chunk: bool = (fine_budget > 0) and (seen % stride == 0)
+				if do_chunk:
+					fine_budget -= 1
+				var v := Vector3(_rng.randf_range(-4.5, 4.5), _rng.randf_range(-3.5, 1.5), _rng.randf_range(-4.5, 4.5))
+				_destroy_panel_cell(panel, ci, v, attacker_id, attacker_name, att_node, do_chunk, _rng.randf_range(0.75, 1.35), false)
+				seen += 1
+		_check_attached_props_support(panel, attacker_id, attacker_name, att_node)
+
+	# 2. Shatter props belonging to this floor (window frames, AC units, pilasters!)
+	for pr_info in (wing["props"] as Array):
+		if int(pr_info["floor"]) != floor_idx:
+			continue
+		var biid: int = int(pr_info["body_iid"])
+		if _props.has(biid):
+			var prop: Dictionary = _props[biid]
+			if bool(prop["alive"]):
+				var b := _safe_staticbody(prop.get("body", null))
+				var bp: Vector3 = b.global_position if b != null else Vector3(center.x, floor_y, center.z)
+				_damage_prop(prop, float(prop["hp"]) + 10.0, bp, Vector3(0.0, -1.0, 0.0), attacker_id, attacker_name, att_node, 0, false)
+
+	# 3. Collapse all static floor slabs, ceilings, pilasters, and parapets registered on this floor!
+	for sinfo in (wing["static_nodes"] as Array):
+		if int(sinfo["floor"]) != floor_idx:
+			continue
+		var vis := _safe_node3d(sinfo.get("visual", null))
+		if vis != null:
+			vis.visible = false
+		var col := _safe_staticbody(sinfo.get("collider", null))
+		if col != null:
+			col.collision_layer = 0
+
+	# 4. Spawn 2-3 MASSIVE falling fractured roof/floor concrete slab chunks (350-550 kg crush-capable!)
+	var slab_chunks: int = 3 if floor_idx >= 2 else 2
+	for k in range(slab_chunks):
+		var ox: float = _rng.randf_range(-fp.x * 0.36, fp.x * 0.36)
+		var oz: float = _rng.randf_range(-fp.z * 0.36, fp.z * 0.36)
+		var spos := Vector3(center.x + ox, clampf(floor_y + _rng.randf_range(0.4, 1.8), 2.2, fp.y + 1.5), center.z + oz)
+		var ssz := Vector3(_rng.randf_range(1.05, 1.55), _rng.randf_range(0.36, 0.58), _rng.randf_range(0.95, 1.45))
+		var mass_kg: float = _rng.randf_range(350.0, 550.0)
+		var vel := Vector3(ox * 0.25 + _rng.randf_range(-2.0, 2.0), _rng.randf_range(-4.5, -1.2), oz * 0.25 + _rng.randf_range(-2.0, 2.0))
+		var ang := Vector3(_rng.randf_range(-2.5, 2.5), _rng.randf_range(-2.5, 2.5), _rng.randf_range(-2.5, 2.5))
+		var mat_k: String = "concrete" if (k % 2 == 0) else "red_brick"
+		spawn_debris_chunk(spos, ssz, mat_k, mass_kg, vel, ang, attacker_id, attacker_name, att_node)
+
+
+func _reveal_wing_rubble_mound(wing: Dictionary) -> void:
+	var raw_mound: Variant = wing.get("rubble_mound", null)
+	var mound: Node3D = _safe_node3d(raw_mound)
+	if mound == null:
+		mound = _build_wing_rubble_mound(wing)
+		wing["rubble_mound"] = mound
+	if mound != null:
+		mound.visible = true
+		var raw_body: Variant = mound.get_meta("rubble_collider", null)
+		var sb := _safe_staticbody(raw_body)
+		if sb != null:
+			sb.collision_layer = GameConfigScript.LAYER_WORLD
+
+
+func _build_wing_rubble_mound(wing: Dictionary) -> Node3D:
+	var center: Vector3 = wing["center"]
+	var fp: Vector3 = wing["footprint"]
+	var mound := Node3D.new()
+	mound.name = "RubbleMound_%s" % str(wing["id"])
+	mound.position = Vector3(center.x, 0.0, center.z)
+	_rubble_root.add_child(mound)
+
+	var w: float = clampf(fp.x * 0.92, 6.0, 32.0)
+	var d: float = clampf(fp.z * 0.92, 6.0, 24.0)
+	var peak_h: float = clampf(fp.y * 0.13, 1.5, 2.3)
+
+	# Stepped walkable fractured concrete & brick rubble pyramid (players & bots can climb right over ruins!)
+	var tiers: Array[Dictionary] = [
+		{"sx": w * 0.96, "sy": peak_h * 0.34, "sz": d * 0.96, "y": peak_h * 0.17, "mat": "concrete"},
+		{"sx": w * 0.76, "sy": peak_h * 0.34, "sz": d * 0.76, "y": peak_h * 0.50, "mat": "red_brick"},
+		{"sx": w * 0.52, "sy": peak_h * 0.32, "sz": d * 0.52, "y": peak_h * 0.82, "mat": "concrete"},
+	]
+	var sb := StaticBody3D.new()
+	sb.name = "RubbleMoundCollider"
+	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_mask = 0
+	mound.add_child(sb)
+	mound.set_meta("rubble_collider", sb)
+
+	for td in tiers:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		var sz := Vector3(float(td["sx"]), float(td["sy"]), float(td["sz"]))
+		bm.size = sz
+		mi.mesh = bm
+		mi.material_override = _get_fracture_material(str(td["mat"]))
+		mi.position = Vector3(_rng.randf_range(-0.35, 0.35), float(td["y"]), _rng.randf_range(-0.35, 0.35))
+		mi.rotation.y = _rng.randf_range(-0.08, 0.08)
+		mound.add_child(mi)
+
+		var cs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = sz
+		cs.shape = bsh
+		cs.position = mi.position
+		cs.rotation.y = mi.rotation.y
+		sb.add_child(cs)
+
+	# GPU-instanced jagged fractured masonry boulders & slabs crowning the rubble pile!
+	var chunk_cnt: int = 24
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _chunk_meshes[0]
+	mm.instance_count = chunk_cnt
+	for k in range(chunk_cnt):
+		var frac: float = float(k) / float(chunk_cnt)
+		var ring_r: float = lerpf(0.15, 0.48, frac)
+		var ang: float = float(k) * 2.39996 # Golden angle spread
+		var lx: float = cos(ang) * w * ring_r
+		var lz: float = sin(ang) * d * ring_r
+		var ly: float = lerpf(peak_h * 1.02, peak_h * 0.25, frac)
+		var sc := Vector3(_rng.randf_range(0.75, 1.85), _rng.randf_range(0.45, 1.05), _rng.randf_range(0.70, 1.65))
+		var rot := Basis.from_euler(Vector3(_rng.randf_range(-0.5, 0.5), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.5, 0.5))).scaled(sc)
+		mm.set_instance_transform(k, Transform3D(rot, Vector3(lx, ly, lz)))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = _get_fracture_material("red_brick")
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mound.add_child(mmi)
+
+	return mound
+
+
+func get_collapsed_wing_count() -> int:
+	return _collapsed_wing_count
+
+
+func get_wing_ids() -> Array[String]:
+	var out: Array[String] = []
+	for k in _wings.keys():
+		out.append(str(k))
+	return out
+
+
+func get_wing_integrity(wing_id: String) -> float:
+	if not _wings.has(wing_id):
+		return 1.0
+	var wing: Dictionary = _wings[wing_id]
+	if bool(wing["collapsed"]):
+		return 0.0
+	var tot: int = int(wing["total_support"])
+	if tot <= 0:
+		return 1.0
+	return clampf(1.0 - float(int(wing["destroyed_support"])) / float(tot), 0.0, 1.0)
+
+
+func force_collapse_wing_for_qa(wing_id: String, attacker_id: String = "qa", attacker_name: String = "QA") -> bool:
+	if not _wings.has(wing_id):
+		return false
+	if bool(_wings[wing_id]["collapsed"]):
+		return true
+	_collapse_structural_wing(wing_id, attacker_id, attacker_name, 0)
+	return true
+
+
+# ---------------------------------------------------------------------------
 # Public Damage & Explosion API
 # ---------------------------------------------------------------------------
 func damage_collider(
@@ -934,7 +1324,9 @@ func damage_collider(
 
 	var destroyed_count: int = 0
 	if cell_hp[cell_idx] <= 0.0:
-		_destroy_panel_cell(panel, cell_idx, hit_dir.normalized() * clampf(damage * 0.14, 3.5, 11.0), attacker_id, attacker_name, safe_att, true)
+		# Crisp small 0.18-0.36m fractured bricks/shards for gunfire chipping!
+		var chip_scale: float = _rng.randf_range(0.52, 0.84)
+		_destroy_panel_cell(panel, cell_idx, hit_dir.normalized() * clampf(damage * 0.14, 3.5, 11.0), attacker_id, attacker_name, safe_att, true, chip_scale)
 		destroyed_count = 1
 		# Glass panes sympathetically shatter immediate adjacent glass cells for realistic window bursts!
 		if bool(panel["is_glass"]) and damage >= 10.0:
@@ -1039,7 +1431,8 @@ func apply_explosion(
 			var spawn_chunk: bool = (explosion_debris_budget > 0) and (global_cell_counter % global_stride == 0)
 			if spawn_chunk:
 				explosion_debris_budget -= 1
-			var chunk_scale: float = 1.0 if global_stride == 1 else clampf(1.15 + float(global_stride - 1) * 0.08, 1.18, 1.75)
+			# Multi-scale jagged blast debris: chunky 0.45-0.85m reinforced-concrete/masonry fragments!
+			var chunk_scale: float = _rng.randf_range(1.15, 1.95)
 			_destroy_panel_cell(panel, cidx, out_dir.normalized() * speed, attacker_id, attacker_name, safe_source, spawn_chunk, chunk_scale)
 			global_cell_counter += 1
 
@@ -1384,7 +1777,8 @@ func _destroy_panel_cell(
 	attacker_name: String,
 	attacker_node: Node3D,
 	spawn_chunk: bool = true,
-	chunk_scale: float = 1.0
+	chunk_scale: float = 1.0,
+	track_wing_support: bool = true
 ) -> void:
 	var cell_alive: PackedByteArray = panel["cell_alive"]
 	if cell_alive[cell_idx] == 0:
@@ -1406,11 +1800,19 @@ func _destroy_panel_cell(
 		var mat_key: String = panel["material_key"]
 		var cw: float = float(panel["cell_w"]) * chunk_scale
 		var ch: float = float(panel["cell_h"]) * chunk_scale
-		var ct: float = float(panel["thickness"]) * clampf(chunk_scale, 0.9, 1.35)
+		var ct: float = float(panel["thickness"]) * clampf(chunk_scale, 0.72, 1.45)
 		var size := Vector3(cw, ch, ct)
-		var mass: float = clampf(_get_material_block_mass(mat_key) * chunk_scale * chunk_scale, 6.0, 220.0)
-		var ang := Vector3(_rng.randf_range(-5.5, 5.5), _rng.randf_range(-5.5, 5.5), _rng.randf_range(-5.5, 5.5))
+		var mass: float = clampf(_get_material_block_mass(mat_key) * chunk_scale * chunk_scale, 5.0, 220.0)
+		var ang := Vector3(_rng.randf_range(-6.5, 6.5), _rng.randf_range(-6.5, 6.5), _rng.randf_range(-6.5, 6.5))
 		spawn_debris_chunk(wpos, size, mat_key, mass, launch_vel, ang, attacker_id, attacker_name, attacker_node)
+
+	# Track ground-floor structural wing support loss -> triggers catastrophic multi-story wing collapse!
+	if track_wing_support and not bool(panel["is_glass"]):
+		var pid: int = int(panel["id"])
+		if _panel_to_wing.has(pid):
+			var winfo: Dictionary = _panel_to_wing[pid]
+			if bool(winfo["is_ground"]):
+				_record_wing_support_loss(str(winfo["wing_id"]), 1, attacker_id, attacker_name, attacker_node)
 
 
 ## Weighted Structural Support BFS: detects unsupported overhanging arches, upper columns, or floor spans!
@@ -1609,7 +2011,8 @@ func _damage_prop(
 	attacker_id: String,
 	attacker_name: String,
 	attacker_node: Variant,
-	max_chunks: int = 2
+	max_chunks: int = 2,
+	track_wing_support: bool = true
 ) -> Dictionary:
 	if not bool(prop["alive"]):
 		return {"hit": false, "destroyed": 0}
@@ -1627,6 +2030,7 @@ func _damage_prop(
 		var body: StaticBody3D = _safe_staticbody(prop.get("body", null))
 		var visual: Node3D = _safe_node3d(prop.get("visual", null))
 		var base_pos: Vector3 = body.global_position if body != null else hit_pos
+		var body_iid: int = body.get_instance_id() if body != null else 0
 		if body != null:
 			body.collision_layer = 0
 		if visual != null:
@@ -1642,6 +2046,10 @@ func _damage_prop(
 		if ge != null:
 			ge.blocks_destroyed.emit(building_id, 1, base_pos, surface_tag)
 			ge.sfx_requested.emit("brick_crumble", base_pos, 0.0, _rng.randf_range(0.82, 1.05))
+		if track_wing_support and body_iid > 0 and _prop_to_wing.has(body_iid):
+			var pw: Dictionary = _prop_to_wing[body_iid]
+			if bool(pw["is_ground"]):
+				_record_wing_support_loss(str(pw["wing_id"]), int(pw["weight"]), attacker_id, attacker_name, safe_att)
 		return {"hit": true, "destroyed": 1, "surface": surface_tag}
 
 	return {"hit": true, "destroyed": 0, "surface": surface_tag}
@@ -1670,7 +2078,7 @@ func spawn_debris_chunk(
 	rb.name = "DebrisChunk"
 	rb.collision_layer = GameConfigScript.LAYER_DEBRIS
 	rb.collision_mask = GameConfigScript.LAYER_WORLD | GameConfigScript.LAYER_DESTRUCTIBLE | GameConfigScript.LAYER_DEBRIS | GameConfigScript.LAYER_PLAYER | GameConfigScript.LAYER_BOT
-	rb.mass = clampf(mass, 4.0, 260.0)
+	rb.mass = clampf(mass, 4.0, 550.0)
 	rb.gravity_scale = 1.0
 	rb.linear_damp = 0.10
 	rb.angular_damp = 0.18
@@ -1679,9 +2087,9 @@ func spawn_debris_chunk(
 	rb.can_sleep = true
 
 	var scale_vec := Vector3(
-		clampf(size.x, 0.22, 1.65),
-		clampf(size.y, 0.18, 1.45),
-		clampf(size.z, 0.16, 1.35)
+		clampf(size.x, 0.18, 1.85),
+		clampf(size.y, 0.16, 1.55),
+		clampf(size.z, 0.14, 1.65)
 	)
 
 	var mi := MeshInstance3D.new()
@@ -1908,10 +2316,31 @@ func get_static_shape_count() -> int:
 
 
 func reset() -> void:
+	_pending_wing_cascades.clear()
 	_pending_collapses.clear()
 	_dirty_collider_panels.clear()
 	_collider_flush_queued = false
 	_victim_crush_times.clear()
+
+	# Restore all collapsed structural wings, static slabs/pilasters, and hide rubble mounds
+	for wid in _wings.keys():
+		var wing: Dictionary = _wings[wid]
+		wing["collapsed"] = false
+		wing["destroyed_support"] = 0
+		for sinfo in (wing["static_nodes"] as Array):
+			var vis := _safe_node3d(sinfo.get("visual", null))
+			if vis != null:
+				vis.visible = true
+			var col := _safe_staticbody(sinfo.get("collider", null))
+			if col != null:
+				col.collision_layer = int(sinfo.get("orig_layer", GameConfigScript.LAYER_WORLD))
+		var mound := _safe_node3d(wing.get("rubble_mound", null))
+		if mound != null:
+			mound.visible = false
+			var sb := _safe_staticbody(mound.get_meta("rubble_collider", null))
+			if sb != null:
+				sb.collision_layer = 0
+	_collapsed_wing_count = 0
 
 	# Clear all active dynamic debris safely (disconnecting signals before queue_free!)
 	for entry in _active_debris:

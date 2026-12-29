@@ -1,23 +1,34 @@
 class_name GrappleController
 extends Node3D
-## High-mobility Grappling Hook Controller adapted from DestroHook (MIT).
-## Exclusively bound to Input action "grapple" (E) — NEVER triggered by F (sprint).
-## Features 46m live lock-on targeting, luminous cyan braided 3D cable + 3-prong claw,
-## winch/spring pull, A/D swing control, Space rooftop vault slingshot boost,
-## auto-mantle hop on arrival, and 2.5s fall-damage protection.
+## High-mobility Tactical Grappling Hook Controller adapted from DestroHook (MIT).
+## Exclusively bound to Input action "grapple" (default E, dynamically rebindable via InputBindings).
+## Features:
+##   - Cooldown starts IMMEDIATELY on fire/attach and ticks continuously even during active pull/swing!
+##   - Realistic braided high-tensile gunmetal steel cable shader (launch whip -> taut tension vibration -> whip retract)
+##   - Articulated mechanical 3-prong titanium piton claw (folded in flight -> snaps/flares open on wall bite!)
+##   - Multi-stage SFX & VFX hooks: grapple_fire + wrist puff -> grapple_attach + 2x metal/masonry sparks ->
+##     grapple_zip motorized winch + dynamic speed rumble -> grapple_detach / grapple_vault pneumatic burst!
+##   - 46m lock-on targeting, winch/spring pull, A/D swing, Space rooftop vault slingshot, auto-mantle, 2.5s fall immunity.
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 
 const MAX_RANGE: float = 46.0
-const PULL_SPEED: float = 26.5
-const PULL_ACCEL: float = 64.0
-const SWING_ACCEL: float = 15.0
-const SPRING_STIFFNESS: float = 11.0
+const PULL_SPEED: float = 27.0
+const PULL_ACCEL: float = 66.0
+const SWING_ACCEL: float = 15.5
+const SPRING_STIFFNESS: float = 11.5
 const SPRING_DAMPING: float = 1.15
 const COOLDOWN_TIME: float = 1.6
 const DETACH_DISTANCE: float = 2.5
 const MAX_GRAPPLE_DURATION: float = 3.2
 const FALL_PROTECTION_DURATION: float = 2.5
+const EXTEND_SPEED: float = 195.0
+const RETRACT_DURATION: float = 0.14
+
+const PHASE_IDLE: int = 0
+const PHASE_EXTENDING: int = 1
+const PHASE_PULLING: int = 2
+const PHASE_RETRACTING: int = 3
 
 # Live targeting telemetry (readable by HUD & QA)
 var can_attach: bool = false
@@ -30,26 +41,40 @@ var target_collider: Variant = null
 var is_grappling: bool = false
 var anchor_point: Vector3 = Vector3.ZERO
 var anchor_normal: Vector3 = Vector3.UP
-var cooldown_timer: float = 0.0
+var anchor_surface: String = "concrete"
+var _cooldown_remaining: float = 0.0
+var cooldown_timer: float:
+	get:
+		return _cooldown_remaining
+	set(v):
+		_cooldown_remaining = maxf(0.0, v)
 var fall_protection_timer: float = 0.0
+var pull_speed: float = 0.0
 
 var _player: CharacterBody3D = null
 var _anchor_collider_ref: WeakRef = null
 var _grapple_elapsed: float = 0.0
 var _rest_length: float = 2.0
+var _phase: int = PHASE_IDLE
+var _extend_timer: float = 0.0
+var _extend_duration: float = 0.08
+var _retract_timer: float = 0.0
+var _retract_start_pos: Vector3 = Vector3.ZERO
 var _last_emitted_state: String = ""
 var _last_emit_time: float = 0.0
+var _rumble_accum: float = 0.0
 
-# 3D Rope & Claw Visual Rig
+# Realistic Gunmetal Steel Cable & Articulated 3-Prong Titanium Piton Rig
 var _visual_root: Node3D = null
 var _rope_pivot: Node3D = null
 var _rope_mesh_inst: MeshInstance3D = null
 var _rope_cyl: CylinderMesh = null
 var _rope_shader_mat: ShaderMaterial = null
 var _claw_root: Node3D = null
-var _claw_light: OmniLight3D = null
-var _rope_visual_length: float = 0.0
-var _rope_whip_timer: float = 0.0
+var _claw_prong_pivots: Array[Node3D] = []
+var _claw_flare: float = 0.0 # 0.0 = folded streamlined in flight, 1.0 = flared open biting anchor!
+var _bite_spark_light: OmniLight3D = null
+var _bite_spark_timer: float = 0.0
 
 
 func _events() -> Node:
@@ -75,52 +100,69 @@ func _build_visual_rig() -> void:
 	_visual_root.visible = false
 	add_child(_visual_root)
 
-	# Rope pivot looks from hand mount -> anchor point
+	# Rope pivot looks from wrist launcher -> piton head
 	_rope_pivot = Node3D.new()
 	_rope_pivot.name = "RopePivot"
 	_visual_root.add_child(_rope_pivot)
 
 	_rope_mesh_inst = MeshInstance3D.new()
-	_rope_mesh_inst.name = "RopeCable"
+	_rope_mesh_inst.name = "SteelBraidedCable"
 	_rope_cyl = CylinderMesh.new()
-	_rope_cyl.top_radius = 0.022
-	_rope_cyl.bottom_radius = 0.022
+	_rope_cyl.top_radius = 0.017
+	_rope_cyl.bottom_radius = 0.017
 	_rope_cyl.height = 1.0
-	_rope_cyl.radial_segments = 10
-	_rope_cyl.rings = 24
+	_rope_cyl.radial_segments = 12
+	_rope_cyl.rings = 32
 	_rope_mesh_inst.mesh = _rope_cyl
 	_rope_mesh_inst.rotation.x = PI * 0.5
 	_rope_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Braided metallic + luminous cyan filament cable with DestroHook whip wiggle shader
+	# Realistic Braided High-Tensile Gunmetal Steel Cable Shader:
+	# - Multi-strand helical steel weave + brushed metallic specular sheen (ZERO neon cyan glow!)
+	# - Launch whip S-wave (EXTENDING), high-frequency taut tension micro-vibration (PULLING),
+	#   and snappy whip-recoil curl (RETRACTING)!
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
 render_mode cull_disabled;
 
-uniform float frequency = 12.0;
-uniform float max_amplitude = 0.20;
-uniform float speed = 26.0;
+uniform float cable_length = 12.0;
 uniform float whip_strength : hint_range(0.0, 1.0) = 0.0;
-uniform vec3 base_color : source_color = vec3(0.16, 0.22, 0.28);
-uniform vec3 glow_color : source_color = vec3(0.10, 0.86, 1.0);
+uniform float tension_vib : hint_range(0.0, 1.0) = 0.0;
+uniform float retract_whip : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 steel_dark : source_color = vec3(0.11, 0.13, 0.16);
+uniform vec3 steel_ridge : source_color = vec3(0.56, 0.62, 0.70);
+uniform vec3 tension_glint : source_color = vec3(0.78, 0.85, 0.94);
 
 void vertex() {
 	float t = clamp(UV.y, 0.0, 1.0);
-	float env = sin(t * 3.14159265) * whip_strength;
-	float wave = env * max_amplitude * sin(t * frequency - TIME * speed);
-	VERTEX.x += wave;
-	VERTEX.z += wave * 0.55;
+	float env = sin(t * 3.14159265);
+	// 1. Launch S-curve whip wave during harpoon extension
+	float launch_wave = env * whip_strength * 0.24 * sin(t * 14.0 - TIME * 34.0);
+	// 2. High-frequency taut steel guitar-string micro-vibration under heavy winch load
+	float taut_vib = env * tension_vib * 0.014 * sin(t * 46.0 + TIME * 95.0);
+	// 3. Snappy recoil curl on detach/retract
+	float recoil_wave = env * retract_whip * 0.28 * sin(t * 18.0 + TIME * 42.0);
+	VERTEX.x += launch_wave + taut_vib + recoil_wave;
+	VERTEX.z += (launch_wave * 0.55) - (recoil_wave * 0.45);
 }
 
 void fragment() {
-	float braid = sin(UV.y * 90.0 + UV.x * 18.0) * 0.5 + 0.5;
-	float pulse = sin(UV.y * 28.0 - TIME * 14.0) * 0.5 + 0.5;
-	float core_glow = smoothstep(0.55, 0.95, braid) * (0.65 + 0.35 * pulse);
-	ALBEDO = mix(base_color, glow_color, core_glow * 0.7);
-	METALLIC = 0.72;
-	ROUGHNESS = 0.28;
-	EMISSION = glow_color * (0.6 + core_glow * 2.2);
+	float meters = UV.y * max(cable_length, 1.0);
+	// Interleaved 6-strand helical steel wire rope pattern
+	float helix_a = sin(meters * 48.0 + UV.x * 18.8495) * 0.5 + 0.5;
+	float helix_b = sin(meters * 48.0 - UV.x * 18.8495) * 0.5 + 0.5;
+	float strand_ridge = smoothstep(0.32, 0.88, max(helix_a, helix_b * 0.85));
+	// Subtle anisotropic Fresnel steel sheen so cable reads cleanly against sky & dark brick
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.4);
+	vec3 col = mix(steel_dark, steel_ridge, strand_ridge);
+	col = mix(col, tension_glint, fresnel * (0.28 + 0.22 * tension_vib));
+	ALBEDO = col;
+	METALLIC = 0.88;
+	ROUGHNESS = mix(0.42, 0.22, strand_ridge);
+	SPECULAR = 0.72;
+	// Subtle metallic edge sheen (never a neon tube!)
+	EMISSION = tension_glint * (0.06 + fresnel * 0.16 + tension_vib * 0.08);
 }
 """
 	_rope_shader_mat = ShaderMaterial.new()
@@ -128,69 +170,117 @@ void fragment() {
 	_rope_mesh_inst.material_override = _rope_shader_mat
 	_rope_pivot.add_child(_rope_mesh_inst)
 
-	# Sleek 3-prong metallic grapple claw at anchor point
+	# Detailed Mechanical 3-Prong Titanium Piton Claw
 	_claw_root = Node3D.new()
-	_claw_root.name = "GrappleClaw"
+	_claw_root.name = "TitaniumPitonClaw"
 	_visual_root.add_child(_claw_root)
 
-	var metal_mat := StandardMaterial3D.new()
-	metal_mat.albedo_color = Color(0.24, 0.28, 0.34)
-	metal_mat.metallic = 0.88
-	metal_mat.roughness = 0.24
+	var gunmetal_mat := StandardMaterial3D.new()
+	gunmetal_mat.albedo_color = Color(0.18, 0.20, 0.24)
+	gunmetal_mat.metallic = 0.88
+	gunmetal_mat.roughness = 0.30
 
-	var cyan_mat := StandardMaterial3D.new()
-	cyan_mat.albedo_color = Color(0.15, 0.90, 1.0)
-	cyan_mat.emission_enabled = true
-	cyan_mat.emission = Color(0.12, 0.88, 1.0)
-	cyan_mat.emission_energy_multiplier = 3.2
+	var titanium_mat := StandardMaterial3D.new()
+	titanium_mat.albedo_color = Color(0.62, 0.66, 0.72)
+	titanium_mat.metallic = 0.92
+	titanium_mat.roughness = 0.22
 
-	var hub := MeshInstance3D.new()
-	var hub_mesh := CylinderMesh.new()
-	hub_mesh.top_radius = 0.055
-	hub_mesh.bottom_radius = 0.075
-	hub_mesh.height = 0.16
-	hub.mesh = hub_mesh
-	hub.rotation.x = PI * 0.5
-	hub.material_override = metal_mat
-	_claw_root.add_child(hub)
+	var caution_band_mat := StandardMaterial3D.new()
+	caution_band_mat.albedo_color = Color(0.76, 0.42, 0.12)
+	caution_band_mat.metallic = 0.45
+	caution_band_mat.roughness = 0.38
 
-	var glow_ring := MeshInstance3D.new()
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.06
-	ring_mesh.outer_radius = 0.095
-	glow_ring.mesh = ring_mesh
-	glow_ring.rotation.x = PI * 0.5
-	glow_ring.position.z = -0.02
-	glow_ring.material_override = cyan_mat
-	_claw_root.add_child(glow_ring)
+	# Central machined piton body + tapered hardened steel anchor spike
+	var body := MeshInstance3D.new()
+	var body_mesh := CylinderMesh.new()
+	body_mesh.top_radius = 0.042
+	body_mesh.bottom_radius = 0.056
+	body_mesh.height = 0.18
+	body.mesh = body_mesh
+	body.rotation.x = PI * 0.5
+	body.material_override = gunmetal_mat
+	_claw_root.add_child(body)
 
+	var spike := MeshInstance3D.new()
+	var spike_mesh := CylinderMesh.new()
+	spike_mesh.top_radius = 0.005
+	spike_mesh.bottom_radius = 0.036
+	spike_mesh.height = 0.14
+	spike.mesh = spike_mesh
+	spike.rotation.x = -PI * 0.5
+	spike.position.z = -0.14
+	spike.material_override = titanium_mat
+	_claw_root.add_child(spike)
+
+	# Tactile anodized collar band (matte industrial amber-bronze, realistic military hardware!)
+	var collar := MeshInstance3D.new()
+	var collar_mesh := CylinderMesh.new()
+	collar_mesh.top_radius = 0.058
+	collar_mesh.bottom_radius = 0.058
+	collar_mesh.height = 0.028
+	collar.mesh = collar_mesh
+	collar.rotation.x = PI * 0.5
+	collar.position.z = 0.02
+	collar.material_override = caution_band_mat
+	_claw_root.add_child(collar)
+
+	# 3 Articulated Mechanical Titanium Prongs (hinged at collar: folded -> snap/flare open on bite!)
+	_claw_prong_pivots.clear()
 	for i in range(3):
 		var angle := float(i) * TAU / 3.0
-		var prong_pivot := Node3D.new()
-		prong_pivot.rotation.z = angle
-		_claw_root.add_child(prong_pivot)
+		var radial_mount := Node3D.new()
+		radial_mount.rotation.z = angle
+		_claw_root.add_child(radial_mount)
 
-		var prong := MeshInstance3D.new()
-		var prong_mesh := BoxMesh.new()
-		prong_mesh.size = Vector3(0.032, 0.18, 0.032)
-		prong.mesh = prong_mesh
-		prong.position = Vector3(0.0, 0.10, -0.04)
-		prong.rotation.x = deg_to_rad(32.0)
-		prong.material_override = metal_mat
-		prong_pivot.add_child(prong)
+		var hinge := Node3D.new()
+		hinge.position = Vector3(0.0, 0.046, 0.01)
+		radial_mount.add_child(hinge)
+		_claw_prong_pivots.append(hinge)
 
-	_claw_light = OmniLight3D.new()
-	_claw_light.light_color = Color(0.15, 0.88, 1.0)
-	_claw_light.light_energy = 2.4
-	_claw_light.omni_range = 4.5
-	_claw_light.shadow_enabled = false
-	_claw_root.add_child(_claw_light)
+		var arm := MeshInstance3D.new()
+		var arm_mesh := BoxMesh.new()
+		arm_mesh.size = Vector3(0.024, 0.028, 0.18)
+		arm.mesh = arm_mesh
+		arm.position = Vector3(0.0, 0.012, -0.085)
+		arm.material_override = gunmetal_mat
+		hinge.add_child(arm)
+
+		var barb := MeshInstance3D.new()
+		var barb_mesh := BoxMesh.new()
+		barb_mesh.size = Vector3(0.020, 0.068, 0.026)
+		barb.mesh = barb_mesh
+		barb.position = Vector3(0.0, -0.016, -0.175)
+		barb.rotation.x = deg_to_rad(-28.0)
+		barb.material_override = titanium_mat
+		hinge.add_child(barb)
+
+	# Brief tungsten spark flash light ONLY on exact anchor impact (0.12s decay, OFF otherwise!)
+	_bite_spark_light = OmniLight3D.new()
+	_bite_spark_light.light_color = Color(1.0, 0.74, 0.36)
+	_bite_spark_light.light_energy = 0.0
+	_bite_spark_light.omni_range = 4.2
+	_bite_spark_light.shadow_enabled = false
+	_bite_spark_light.visible = false
+	_claw_root.add_child(_bite_spark_light)
+
+
+func is_active() -> bool:
+	return is_grappling
+
+
+func get_cooldown_remaining() -> float:
+	return _cooldown_remaining
+
+
+func get_pull_speed() -> float:
+	return pull_speed if is_grappling else 0.0
 
 
 func get_cooldown_ratio() -> float:
-	if cooldown_timer <= 0.0:
+	if _cooldown_remaining <= 0.0:
 		return 0.0
-	return clampf(cooldown_timer / COOLDOWN_TIME, 0.0, 1.0)
+	var cd_total: float = maxf(0.1, float(_GameConfig.GRAPPLE.get("cooldown", COOLDOWN_TIME)))
+	return clampf(_cooldown_remaining / cd_total, 0.0, 1.0)
 
 
 func has_fall_protection() -> bool:
@@ -198,10 +288,21 @@ func has_fall_protection() -> bool:
 
 
 func update_targeting(cam: Camera3D, delta: float) -> void:
-	if cooldown_timer > 0.0:
-		cooldown_timer = maxf(0.0, cooldown_timer - delta)
+	# Cooldown ticks continuously EVERY frame — INCLUDING while actively pulling/swinging!
+	var prev_cd: float = _cooldown_remaining
+	if _cooldown_remaining > 0.0:
+		_cooldown_remaining = maxf(0.0, _cooldown_remaining - delta)
+	var cd_just_finished: bool = (prev_cd > 0.0 and _cooldown_remaining <= 0.0)
+
 	if fall_protection_timer > 0.0 and not is_grappling:
 		fall_protection_timer = maxf(0.0, fall_protection_timer - delta)
+
+	if _bite_spark_timer > 0.0:
+		_bite_spark_timer = maxf(0.0, _bite_spark_timer - delta)
+		if _bite_spark_light != null:
+			var frac: float = clampf(_bite_spark_timer / 0.12, 0.0, 1.0)
+			_bite_spark_light.light_energy = frac * 5.2
+			_bite_spark_light.visible = frac > 0.02
 
 	can_attach = false
 	target_collider = null
@@ -232,20 +333,20 @@ func update_targeting(cam: Camera3D, delta: float) -> void:
 					target_distance = dist
 					target_collider = raw_col
 
-	_emit_state_if_needed()
+	_emit_state_if_needed(cd_just_finished)
 
 
 func try_toggle_grapple(cam: Camera3D) -> bool:
-	if is_grappling:
+	if is_active():
 		release_grapple(true)
 		return true
 	return try_fire_grapple(cam)
 
 
 func try_fire_grapple(cam: Camera3D) -> bool:
-	if _player == null or cam == null:
+	if _player == null or not is_instance_valid(_player) or cam == null or not is_instance_valid(cam):
 		return false
-	if is_grappling or cooldown_timer > 0.0:
+	if is_active() or _cooldown_remaining > 0.0:
 		return false
 
 	# Refresh targeting right at trigger moment (critical for QA hooks & flick shots!)
@@ -258,17 +359,25 @@ func try_fire_grapple(cam: Camera3D) -> bool:
 		return false
 
 	is_grappling = true
+	# Start cooldown IMMEDIATELY on launch/attach (ticks continuously even during active pull/swing!)
+	_cooldown_remaining = float(_GameConfig.GRAPPLE.get("cooldown", COOLDOWN_TIME))
 	anchor_point = target_point
 	anchor_normal = target_normal
+	anchor_surface = _detect_anchor_surface(target_collider)
 	# Store WeakRef instead of mutating StaticBody3D children during Jolt physics stepping!
 	_anchor_collider_ref = weakref(target_collider) if is_instance_valid(target_collider) else null
+
 	_grapple_elapsed = 0.0
-	_rope_visual_length = 0.25
-	_rope_whip_timer = 0.22
+	_rumble_accum = 0.0
 	fall_protection_timer = FALL_PROTECTION_DURATION
 
 	var initial_dist: float = _player.global_position.distance_to(anchor_point)
 	_rest_length = maxf(DETACH_DISTANCE, initial_dist * 0.22)
+	_extend_duration = clampf(initial_dist / EXTEND_SPEED, 0.045, 0.13)
+	_extend_timer = 0.0
+	_phase = PHASE_EXTENDING
+	_claw_flare = 0.0
+	_set_prongs_flare(0.0)
 
 	# Crisp takeoff pop so floor friction never snags launch
 	if _player.is_on_floor():
@@ -277,11 +386,14 @@ func try_fire_grapple(cam: Camera3D) -> bool:
 	if _visual_root != null:
 		_visual_root.visible = true
 
+	var muzzle_pos: Vector3 = _player.global_position + Vector3(0.0, 1.32, 0.0) - cam.global_basis.x * 0.26 - cam.global_basis.z * 0.35
+	var launch_dir: Vector3 = (anchor_point - muzzle_pos).normalized()
 	if ev != null:
-		ev.emit_signal("grapple_fired", _player.global_position + Vector3(0.0, 1.35, 0.0), anchor_point, true)
-		ev.emit_signal("sfx_requested", "grapple_fire", _player.global_position, 0.5, randf_range(0.96, 1.06))
-		ev.emit_signal("sfx_requested", "grapple_attach", anchor_point, 0.0, 1.0)
-		ev.emit_signal("camera_shake_requested", 0.18, 0.14, _player.global_position)
+		ev.emit_signal("grapple_fired", muzzle_pos, anchor_point, true)
+		ev.emit_signal("sfx_requested", "grapple_fire", muzzle_pos, 0.8, randf_range(0.96, 1.06))
+		# Compressed-air & steel-wire wrist launch spark puff!
+		ev.emit_signal("impact_vfx_requested", muzzle_pos, launch_dir, "metal", 0.55)
+		ev.emit_signal("camera_shake_requested", 0.10, 0.10, _player.global_position)
 		ev.emit_signal("qa_event_logged", "grapple_attached", {
 			"anchor": anchor_point,
 			"distance": initial_dist,
@@ -290,13 +402,34 @@ func try_fire_grapple(cam: Camera3D) -> bool:
 	return true
 
 
+func _on_anchor_bite() -> void:
+	_phase = PHASE_PULLING
+	_claw_flare = 1.0
+	_set_prongs_flare(1.0)
+	_bite_spark_timer = 0.12
+	if _bite_spark_light != null:
+		_bite_spark_light.visible = true
+		_bite_spark_light.light_energy = 5.2
+
+	var ev := _events()
+	if ev != null:
+		# Hardened steel piton CLANG + 3-prong mechanical CLICK-CLACK + winch reel start!
+		ev.emit_signal("sfx_requested", "grapple_attach", anchor_point, 1.2, randf_range(0.96, 1.05))
+		ev.emit_signal("sfx_requested", "grapple_zip", _player.global_position if is_instance_valid(_player) else anchor_point, -0.5, 1.0)
+		# 2x impact burst at anchor point: bright tungsten metal sparks + masonry/wood chips!
+		ev.emit_signal("impact_vfx_requested", anchor_point, anchor_normal, "metal", 1.15)
+		ev.emit_signal("impact_vfx_requested", anchor_point, anchor_normal, anchor_surface, 0.95)
+		# Crisp tactile piton bite camera jolt!
+		ev.emit_signal("camera_shake_requested", 0.18, 0.14, _player.global_position if is_instance_valid(_player) else anchor_point)
+
+
 func apply_grapple_physics(
 	move_input: Vector2,
 	cam_basis: Basis,
 	hand_source_world_pos: Vector3,
 	delta: float
 ) -> void:
-	if not is_grappling or _player == null:
+	if not is_grappling or _player == null or not is_instance_valid(_player):
 		return
 
 	_grapple_elapsed += delta
@@ -306,6 +439,21 @@ func apply_grapple_physics(
 	if _anchor_collider_ref != null and _anchor_collider_ref.get_ref() == null:
 		release_grapple(true)
 		return
+
+	# Phase 1: Harpoon piton extending at 195 m/s with dramatic steel cable whip!
+	if _phase == PHASE_EXTENDING:
+		_extend_timer += delta
+		var frac: float = clampf(_extend_timer / maxf(0.01, _extend_duration), 0.0, 1.0)
+		var current_tip: Vector3 = hand_source_world_pos.lerp(anchor_point, frac)
+		_update_visual_cable(hand_source_world_pos, current_tip, (anchor_point - hand_source_world_pos).normalized(), 1.0 - frac * 0.65, 0.0, 0.0)
+		if frac >= 1.0:
+			_on_anchor_bite()
+		else:
+			# Slight pre-tension lift while harpoon flies so movement feels instant & crisp
+			_player.velocity.y -= (_GameConfig.GRAVITY * 0.35) * delta
+			pull_speed = _player.velocity.length()
+			_emit_state_if_needed()
+			return
 
 	var player_center: Vector3 = _player.global_position + Vector3(0.0, 0.95, 0.0)
 	var to_anchor: Vector3 = anchor_point - player_center
@@ -324,17 +472,16 @@ func apply_grapple_physics(
 
 	var pull_dir: Vector3 = to_anchor / dist
 
-	# Tighten rest length smoothly (winch reel-in)
-	_rest_length = maxf(1.5, _rest_length - 18.0 * delta)
+	# Tighten rest length smoothly (motorized winch reel-in)
+	_rest_length = maxf(1.5, _rest_length - 19.0 * delta)
 
-	# Spring + winch acceleration toward anchor
+	# Spring + high-torque winch acceleration toward anchor
 	var stretch: float = maxf(0.0, dist - _rest_length)
 	var spring_pull: float = minf(SPRING_STIFFNESS * stretch, 36.0)
 	var radial_vel: float = _player.velocity.dot(pull_dir)
 	var damping_term: float = -SPRING_DAMPING * radial_vel if radial_vel < 0.0 else 0.0
 
 	var desired_vel: Vector3 = pull_dir * PULL_SPEED
-	# Upward ledge-clearance assist when pulling up toward a roof
 	if anchor_point.y > player_center.y + 0.4:
 		desired_vel.y += 2.6
 
@@ -348,16 +495,46 @@ func apply_grapple_physics(
 		var tangent := steer_vec - pull_dir * steer_vec.dot(pull_dir)
 		_player.velocity += tangent * SWING_ACCEL * delta
 
-	# Gentle reduced gravity during active reel so flight trajectory feels crisp & athletic
 	_player.velocity.y -= (_GameConfig.GRAVITY * 0.24) * delta
 
-	_update_visual_rig(hand_source_world_pos, delta)
+	pull_speed = _player.velocity.length()
+	var speed_ratio: float = clampf(pull_speed / PULL_SPEED, 0.2, 1.0)
+
+	# Subtle high-speed winch micro camera rumble
+	_rumble_accum += delta
+	if _rumble_accum >= 0.085 and speed_ratio > 0.45:
+		_rumble_accum = 0.0
+		var ev := _events()
+		if ev != null:
+			ev.emit_signal("camera_shake_requested", 0.045 * speed_ratio, 0.09, _player.global_position)
+
+	# Snap steel cable TAUT with high-frequency tension vibration!
+	_update_visual_cable(hand_source_world_pos, anchor_point, anchor_normal, 0.0, speed_ratio, 0.0)
 	_emit_state_if_needed()
+
+
+## Called every physics tick while NOT grappling so whip-recoil cable retract plays smoothly!
+func update_visual_retract(hand_source_world_pos: Vector3, delta: float) -> void:
+	if _phase != PHASE_RETRACTING:
+		return
+	_retract_timer += delta
+	var frac: float = clampf(_retract_timer / RETRACT_DURATION, 0.0, 1.0)
+	if frac >= 1.0:
+		_phase = PHASE_IDLE
+		if _visual_root != null and is_instance_valid(_visual_root):
+			_visual_root.visible = false
+		return
+
+	# Prongs swiftly fold streamlined while steel cable whips back into the wrist launcher
+	_set_prongs_flare(maxf(0.0, 1.0 - frac * 2.2))
+	var tip_pos: Vector3 = _retract_start_pos.lerp(hand_source_world_pos, frac * frac)
+	var dir: Vector3 = (tip_pos - hand_source_world_pos).normalized() if tip_pos.distance_to(hand_source_world_pos) > 0.05 else Vector3.FORWARD
+	_update_visual_cable(hand_source_world_pos, tip_pos, dir, 0.0, 0.0, 1.0 - frac)
 
 
 ## Space pressed mid-grapple -> Rooftop Vault Slingshot Boost!
 func release_with_vault_boost() -> void:
-	if not is_grappling or _player == null:
+	if not is_grappling or _player == null or not is_instance_valid(_player):
 		return
 	var horiz := Vector3(_player.velocity.x, 0.0, _player.velocity.z)
 	if horiz.length() > 1.0:
@@ -368,8 +545,8 @@ func release_with_vault_boost() -> void:
 	_player.velocity.y = maxf(_player.velocity.y + 8.5, 11.5)
 	var ev := _events()
 	if ev != null:
-		ev.emit_signal("sfx_requested", "grapple_zip", _player.global_position, 0.5, 1.15)
-		ev.emit_signal("camera_shake_requested", 0.20, 0.16, _player.global_position)
+		ev.emit_signal("sfx_requested", "grapple_vault", _player.global_position, 1.2, 1.06)
+		ev.emit_signal("camera_shake_requested", 0.22, 0.16, _player.global_position)
 		ev.emit_signal("qa_event_logged", "grapple_vault_boost", {
 			"velocity": _player.velocity,
 			"pos": _player.global_position,
@@ -381,62 +558,112 @@ func release_grapple(apply_small_boost: bool = true) -> void:
 	if not is_grappling:
 		return
 	is_grappling = false
-	cooldown_timer = COOLDOWN_TIME
+	pull_speed = 0.0
+	# Do NOT reset _cooldown_remaining here — cooldown started immediately on fire and already ticked!
 	fall_protection_timer = FALL_PROTECTION_DURATION
 
-	if apply_small_boost and _player != null:
+	if apply_small_boost and _player != null and is_instance_valid(_player):
 		var release_boost: float = float(_GameConfig.GRAPPLE.get("release_boost", 4.8))
 		_player.velocity.y = maxf(_player.velocity.y, release_boost)
 
 	_anchor_collider_ref = null
-	if _visual_root != null and is_instance_valid(_visual_root):
-		_visual_root.visible = false
+
+	# Begin snappy 0.14s whip-recoil cable retract animation
+	if _visual_root != null and is_instance_valid(_visual_root) and _visual_root.visible:
+		_phase = PHASE_RETRACTING
+		_retract_timer = 0.0
+		_retract_start_pos = _claw_root.global_position if is_instance_valid(_claw_root) else anchor_point
+	else:
+		_phase = PHASE_IDLE
 
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("grapple_released")
-		ev.emit_signal("sfx_requested", "grapple_zip", _player.global_position if _player else Vector3.ZERO, -4.0, 0.9)
+		ev.emit_signal("sfx_requested", "grapple_detach", _player.global_position if is_instance_valid(_player) else Vector3.ZERO, -0.5, randf_range(0.95, 1.06))
 	_emit_state_if_needed(true)
 
 
 func force_reset() -> void:
 	if is_grappling:
 		release_grapple(false)
-	cooldown_timer = 0.0
+	_phase = PHASE_IDLE
+	_cooldown_remaining = 0.0
 	fall_protection_timer = 0.0
+	pull_speed = 0.0
+	_bite_spark_timer = 0.0
+	if _visual_root != null and is_instance_valid(_visual_root):
+		_visual_root.visible = false
 	_emit_state_if_needed(true)
 
 
-func _update_visual_rig(source_pos: Vector3, delta: float) -> void:
-	if _visual_root == null or not _visual_root.visible:
+func _set_prongs_flare(flare_01: float) -> void:
+	# 0.0 -> folded streamlined (+8°), 1.0 -> flared wide gripping wall (+58°)!
+	var angle_rad: float = deg_to_rad(lerpf(8.0, 58.0, clampf(flare_01, 0.0, 1.0)))
+	for p in _claw_prong_pivots:
+		if is_instance_valid(p):
+			p.rotation.x = angle_rad
+
+
+func _update_visual_cable(
+	source_pos: Vector3,
+	tip_pos: Vector3,
+	claw_orient_dir: Vector3,
+	whip: float,
+	tension: float,
+	retract: float
+) -> void:
+	if _visual_root == null or not is_instance_valid(_visual_root):
 		return
+	_visual_root.visible = true
 
-	_claw_root.global_position = anchor_point
-	_align_claw_to_normal(anchor_normal)
+	_claw_root.global_position = tip_pos
+	_align_claw_to_dir(claw_orient_dir)
 
-	var full_dist: float = source_pos.distance_to(anchor_point)
-	_rope_visual_length = lerpf(_rope_visual_length, full_dist, clampf(delta * 26.0, 0.0, 1.0))
-
+	var seg_len: float = source_pos.distance_to(tip_pos)
 	_rope_pivot.global_position = source_pos
-	if full_dist > 0.05:
-		var look_dir: Vector3 = (anchor_point - source_pos) / full_dist
+	if seg_len > 0.04:
+		var look_dir: Vector3 = (tip_pos - source_pos) / seg_len
 		var up_ref := Vector3.UP if absf(look_dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
-		_rope_pivot.look_at(anchor_point, up_ref)
+		_rope_pivot.look_at(tip_pos, up_ref)
 
-	_rope_cyl.height = maxf(0.05, _rope_visual_length)
-	_rope_mesh_inst.position = Vector3(0.0, 0.0, -_rope_visual_length * 0.5)
+	var clamped_len: float = maxf(0.04, seg_len)
+	_rope_cyl.height = clamped_len
+	_rope_mesh_inst.position = Vector3(0.0, 0.0, -clamped_len * 0.5)
 
-	if _rope_whip_timer > 0.0:
-		_rope_whip_timer = maxf(0.0, _rope_whip_timer - delta)
-	var whip: float = clampf(_rope_whip_timer / 0.22, 0.0, 1.0)
 	if _rope_shader_mat != null:
+		_rope_shader_mat.set_shader_parameter("cable_length", clamped_len)
 		_rope_shader_mat.set_shader_parameter("whip_strength", whip)
+		_rope_shader_mat.set_shader_parameter("tension_vib", tension)
+		_rope_shader_mat.set_shader_parameter("retract_whip", retract)
 
 
-func _align_claw_to_normal(nrm: Vector3) -> void:
-	var n := nrm.normalized() if nrm.length_squared() > 0.001 else Vector3.UP
+func _align_claw_to_dir(dir_vec: Vector3) -> void:
+	var n := dir_vec.normalized() if dir_vec.length_squared() > 0.001 else Vector3.UP
 	var up_ref := Vector3.UP if absf(n.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
-	_claw_root.look_at(_claw_root.global_position + n, up_ref)
+	# Point hardened piton spike (-Z) INTO the wall (-nrm) when biting, or along flight dir!
+	var look_target: Vector3 = _claw_root.global_position + (-n if _phase == PHASE_PULLING else n)
+	_claw_root.look_at(look_target, up_ref)
+
+
+func _detect_anchor_surface(collider: Variant) -> String:
+	if not is_instance_valid(collider):
+		return "concrete"
+	if collider is Node:
+		var n := collider as Node
+		if n.has_meta("material_type"):
+			return str(n.get_meta("material_type"))
+		if n.has_meta("surface_type"):
+			return str(n.get_meta("surface_type"))
+		var low := n.name.to_lower()
+		if "brick" in low:
+			return "brick"
+		if "wood" in low or "tree" in low:
+			return "wood"
+		if "glass" in low:
+			return "glass"
+		if "metal" in low or "rail" in low:
+			return "metal"
+	return "concrete"
 
 
 func _emit_state_if_needed(force: bool = false) -> void:
@@ -445,7 +672,7 @@ func _emit_state_if_needed(force: bool = false) -> void:
 	if is_grappling:
 		state_str = "pulling"
 		report_pos = anchor_point
-	elif cooldown_timer > 0.0:
+	elif _cooldown_remaining > 0.0:
 		state_str = "cooldown"
 		report_pos = target_point if can_attach else Vector3.ZERO
 	elif can_attach:
@@ -453,7 +680,8 @@ func _emit_state_if_needed(force: bool = false) -> void:
 		report_pos = target_point
 
 	var now: float = Time.get_ticks_msec() * 0.001
-	if force or state_str != _last_emitted_state or (now - _last_emit_time) >= 0.05:
+	var tick_interval: float = 0.035 if (is_grappling or _cooldown_remaining > 0.0) else 0.05
+	if force or state_str != _last_emitted_state or (now - _last_emit_time) >= tick_interval:
 		_last_emitted_state = state_str
 		_last_emit_time = now
 		var ev := _events()

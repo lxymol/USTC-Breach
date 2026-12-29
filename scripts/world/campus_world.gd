@@ -12,6 +12,7 @@ extends Node3D
 
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 const DestructionSystemScript = preload("res://scripts/world/destruction_system.gd")
+const DestructibleGroundScript = preload("res://scripts/world/destructible_ground.gd")
 const TreeManagerScript = preload("res://scripts/world/tree_manager.gd")
 const FirstTeachingScript = preload("res://scripts/world/ustc_first_teaching.gd")
 const LibraryComplexScript = preload("res://scripts/world/ustc_library_complex.gd")
@@ -20,6 +21,7 @@ const PlazaAndCampusScript = preload("res://scripts/world/ustc_plaza_and_campus.
 const CampusNavScript = preload("res://scripts/world/campus_nav.gd")
 
 var destruction_system: DestructionSystemScript
+var destructible_ground: DestructibleGroundScript
 var tree_manager: TreeManagerScript
 var first_teaching: FirstTeachingScript
 var library_complex: LibraryComplexScript
@@ -42,9 +44,14 @@ func build_world() -> void:
 		return
 	_is_built = true
 
-	# 1. Fine-Grained 2-Tier Structural Destruction Engine
+	# 1. Fine-Grained 2-Tier Structural Destruction Engine (0.42m x 0.34m + Multi-Story Wing Collapse!)
 	destruction_system = DestructionSystemScript.new()
 	add_child(destruction_system)
+
+	# 1B. Physically Deformable Chunked 16m x 16m Ground & 3D Blast Crater System!
+	destructible_ground = DestructibleGroundScript.new()
+	destructible_ground.destruction_system = destruction_system
+	add_child(destructible_ground)
 
 	# 2. Destructible Real Branching USTC Trees (wired directly to DestructionSystem!)
 	tree_manager = TreeManagerScript.new()
@@ -265,12 +272,27 @@ func get_minimap_landmarks() -> Array[Dictionary]:
 	]
 
 
+func get_crater_count() -> int:
+	return destructible_ground.get_crater_count() if destructible_ground != null else 0
+
+
+func get_ground_height_at(x: float, z: float) -> float:
+	return destructible_ground.get_ground_height_at(x, z) if destructible_ground != null else 0.0
+
+
+func get_collapsed_wing_count() -> int:
+	return destruction_system.get_collapsed_wing_count() if destruction_system != null else 0
+
+
 func get_world_stats() -> Dictionary:
 	return {
 		"total_blocks": destruction_system.get_total_block_count() if destruction_system != null else 0,
 		"destroyed_blocks": destruction_system.get_destroyed_block_count() if destruction_system != null else 0,
 		"destructible_panels": destruction_system.get_panel_count() if destruction_system != null else 0,
 		"static_jolt_shapes": destruction_system.get_static_shape_count() if destruction_system != null else 0,
+		"structural_wings": destruction_system.get_wing_ids().size() if destruction_system != null else 0,
+		"collapsed_wings": destruction_system.get_collapsed_wing_count() if destruction_system != null else 0,
+		"crater_count": destructible_ground.get_crater_count() if destructible_ground != null else 0,
 		"active_debris": destruction_system.get_active_debris_count() if destruction_system != null else 0,
 		"total_trees": tree_manager.get_total_tree_count() if tree_manager != null else 0,
 		"playable_trees": tree_manager.get_playable_tree_count() if tree_manager != null else 0,
@@ -284,5 +306,7 @@ func get_world_stats() -> Dictionary:
 func reset_world() -> void:
 	if destruction_system != null:
 		destruction_system.reset()
+	if destructible_ground != null:
+		destructible_ground.reset()
 	if tree_manager != null:
 		tree_manager.reset()

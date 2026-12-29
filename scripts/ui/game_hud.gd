@@ -2,6 +2,7 @@ class_name GameHUD
 extends CanvasLayer
 
 const MinimapScript = preload("res://scripts/ui/minimap_control.gd")
+const KeybindPanelScript = preload("res://scripts/ui/keybind_panel.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 ## Modern Native Godot 4 Tactical HUD & Menu System for USTC Campus Combat
 ## Features: CJK crisp typography via AssetLibrary.get_cjk_font(), frosted glass Title Menu
@@ -45,6 +46,12 @@ class TacticalReticleLayer extends Control:
 	var grapple_locked: bool = false
 	var grapple_pulling: bool = false
 	var grapple_distance: float = 0.0
+	var move_speed: float = 0.0
+	var speedline_intensity: float = 0.0
+	var speedline_time: float = 0.0
+
+	var key_grapple: String = "E"
+	var key_jump: String = "Space"
 
 	var hitmarker_timer: float = 0.0
 	var hitmarker_color: Color = Color.WHITE
@@ -61,6 +68,14 @@ class TacticalReticleLayer extends Control:
 		spread_px = lerpf(spread_px, 0.0, clampf(delta * 10.0, 0.0, 1.0))
 		if hitmarker_timer > 0.0:
 			hitmarker_timer = maxf(hitmarker_timer - delta, 0.0)
+		var target_sl := 0.0
+		if grapple_pulling:
+			target_sl = clampf(0.55 + (move_speed - 8.0) / 22.0, 0.48, 1.0)
+		elif move_speed > 13.5:
+			target_sl = clampf((move_speed - 13.5) / 14.0, 0.0, 0.72)
+		speedline_intensity = lerpf(speedline_intensity, target_sl, clampf(delta * (10.0 if target_sl > speedline_intensity else 5.5), 0.0, 1.0))
+		if speedline_intensity > 0.01:
+			speedline_time += delta * (14.0 + move_speed * 0.45)
 		var i := damage_arcs.size() - 1
 		while i >= 0:
 			damage_arcs[i]["timer"] = float(damage_arcs[i]["timer"]) - delta
@@ -71,6 +86,8 @@ class TacticalReticleLayer extends Control:
 
 	func _draw() -> void:
 		var c := size * 0.5
+		if speedline_intensity > 0.02:
+			_draw_grapple_speedlines(c)
 		_draw_damage_arcs(c)
 		if is_skill_mode:
 			_draw_skill_crosshair(c)
@@ -78,6 +95,33 @@ class TacticalReticleLayer extends Control:
 			_draw_weapon_crosshair(c)
 		_draw_grapple_diamond(c)
 		_draw_hitmarker(c)
+
+	func _draw_grapple_speedlines(c: Vector2) -> void:
+		var max_r := c.length()
+		var edge_a := clampf(speedline_intensity * 0.22, 0.0, 0.24)
+		# Subtle peripheral radial motion vignette at viewport edges
+		var border_t := 28.0 + speedline_intensity * 26.0
+		var vig_col := Color(0.55, 0.86, 1.0, edge_a * 0.55)
+		draw_rect(Rect2(0.0, 0.0, size.x, border_t), vig_col, true)
+		draw_rect(Rect2(0.0, size.y - border_t, size.x, border_t), vig_col, true)
+		draw_rect(Rect2(0.0, border_t, border_t * 1.15, maxf(0.0, size.y - border_t * 2.0)), vig_col, true)
+		draw_rect(Rect2(size.x - border_t * 1.15, border_t, border_t * 1.15, maxf(0.0, size.y - border_t * 2.0)), vig_col, true)
+
+		# 28 crisp peripheral anime/tactical radial wind speed-lines (center 62% kept crystal clear!)
+		var line_count := 28
+		for idx in range(line_count):
+			var base_ang := float(idx) * TAU / float(line_count)
+			var jitter := sin(float(idx) * 19.7 + floor(speedline_time * 0.7)) * 0.032
+			var ang := base_ang + jitter
+			var dir := Vector2(cos(ang), sin(ang))
+			var phase := fmod(speedline_time * 0.45 + float(idx) * 0.37, 1.0)
+			var inner_frac := lerpf(0.60, 0.78, phase) - speedline_intensity * 0.07
+			var outer_frac := clampf(inner_frac + 0.16 + speedline_intensity * 0.14, inner_frac + 0.08, 1.04)
+			var p0 := c + dir * (max_r * inner_frac)
+			var p1 := c + dir * (max_r * outer_frac)
+			var alpha := speedline_intensity * (0.28 + 0.42 * (1.0 - phase))
+			var line_col := Color(0.86, 0.96, 1.0, alpha) if idx % 3 != 0 else Color(0.42, 0.88, 1.0, alpha * 0.85)
+			draw_line(p0, p1, line_col, 1.4 + speedline_intensity * 1.2, true)
 
 	func _draw_weapon_crosshair(c: Vector2) -> void:
 		if is_ads:
@@ -162,7 +206,7 @@ class TacticalReticleLayer extends Control:
 		draw_polyline(pts, Color(0.02, 0.05, 0.08, 0.65), 3.6, true)
 		draw_polyline(pts, col, 1.8, true)
 		if cjk_font != null:
-			var txt := "牵引中 · Space 跃顶" if grapple_pulling else "%.0fm [E]" % grapple_distance
+			var txt := "牵引中 · %s 跃顶" % key_jump if grapple_pulling else "%.0fm [%s]" % [grapple_distance, key_grapple]
 			draw_string(cjk_font, c + Vector2(-75.0, -r - 8.0), txt, HORIZONTAL_ALIGNMENT_CENTER, 150.0, 12, col)
 
 	func _draw_hitmarker(c: Vector2) -> void:
@@ -227,6 +271,7 @@ var _combat_root: Control = null
 var _scoreboard_root: Control = null
 var _pause_root: Control = null
 var _result_root: Control = null
+var _keybind_panel: KeybindPanelScript = null
 
 # Active combat HUD widgets
 var _reticle: TacticalReticleLayer = null
@@ -235,8 +280,15 @@ var _damage_vignette: ColorRect = null
 var _debris_banner: PanelContainer = null
 var _debris_banner_label: Label = null
 var _skill_banner: PanelContainer = null
-var _respawn_banner: PanelContainer = null
-var _respawn_label: Label = null
+var _skill_banner_label: Label = null
+var _death_overlay: Control = null
+var _death_killer_label: Label = null
+var _death_prompt_label: Label = null
+var _death_timer_label: Label = null
+var _death_cd_bar: ProgressBar = null
+
+var _menu_controls_label: Label = null
+var _scoreboard_title_label: Label = null
 
 var _score_label: Label = null
 var _mode_badge_label: Label = null
@@ -250,11 +302,14 @@ var _hp_value_label: Label = null
 var _location_label: Label = null
 var _camera_badge_label: Label = null
 var _sprint_badge: PanelContainer = null
+var _sprint_label: Label = null
 
 var _grapple_card: PanelContainer = null
+var _grapple_head_label: Label = null
 var _grapple_status_label: Label = null
 var _grapple_cd_bar: ProgressBar = null
 var _skill_card: PanelContainer = null
+var _skill_head_label: Label = null
 var _skill_status_label: Label = null
 var _skill_pips_label: Label = null
 var _skill_cd_bar: ProgressBar = null
@@ -285,7 +340,16 @@ var _max_hp: float = 100.0
 var _hp_trail: float = 100.0
 var _vignette_alpha: float = 0.0
 var _debris_banner_timer: float = 0.0
+var _is_player_dead: bool = false
 var _respawn_timer: float = 0.0
+var _death_elapsed: float = 0.0
+var _last_killer_name: String = ""
+var _last_kill_source: String = ""
+var _last_grapple_state: String = "ready"
+var _last_grapple_dist: float = 0.0
+var _last_grapple_locked: bool = false
+var _last_grapple_cd: float = 0.0
+var _respawn_can_instant: bool = false
 var _is_reloading: bool = false
 var _reload_elapsed: float = 0.0
 var _reload_duration: float = 1.85
@@ -319,6 +383,10 @@ func _get_config() -> Node:
 	return get_node_or_null("/root/GameConfig")
 
 
+func _get_input_bindings() -> Node:
+	return get_node_or_null("/root/InputBindings")
+
+
 func _ready() -> void:
 	layer = 20
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -327,6 +395,7 @@ func _ready() -> void:
 	_build_theme()
 	_build_all_ui()
 	_connect_events()
+	_refresh_dynamic_key_labels()
 	show_main_menu()
 
 
@@ -360,13 +429,13 @@ func _process(delta: float) -> void:
 		_reload_elapsed += delta
 		_reload_bar.value = clampf(_reload_elapsed / maxf(0.1, _reload_duration), 0.0, 1.0) * 100.0
 
-	# Respawn countdown banner
-	if _respawn_timer > 0.0:
+	# Death Screen Overlay with pulsing instant Space respawn prompt & countdown bar
+	if _is_player_dead:
+		_death_elapsed += delta
 		_respawn_timer = maxf(_respawn_timer - delta, 0.0)
-		if _respawn_banner != null:
-			_respawn_banner.visible = _respawn_timer > 0.0
-			if _respawn_label != null and _respawn_timer > 0.0:
-				_respawn_label.text = "已阵亡 · %.1f 秒后重返校园战场..." % _respawn_timer
+		_refresh_death_overlay()
+	elif _death_overlay != null and _death_overlay.visible:
+		_death_overlay.visible = false
 
 	# Killfeed fade-out (validate Variant BEFORE casting to Control for Release safety!)
 	var ki := _killfeed_items.size() - 1
@@ -412,26 +481,36 @@ func _process(delta: float) -> void:
 func show_main_menu() -> void:
 	_in_match = false
 	_is_paused = false
+	_is_player_dead = false
 	_menu_root.visible = true
 	_combat_root.visible = false
 	_scoreboard_root.visible = false
 	_pause_root.visible = false
 	_result_root.visible = false
+	if _keybind_panel != null:
+		_keybind_panel.close_panel()
+	if _death_overlay != null:
+		_death_overlay.visible = false
+	_refresh_dynamic_key_labels()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func show_combat_hud() -> void:
 	_in_match = true
 	_is_paused = false
+	_is_player_dead = false
 	_menu_root.visible = false
 	_combat_root.visible = true
 	_scoreboard_root.visible = false
 	_pause_root.visible = false
 	_result_root.visible = false
+	if _keybind_panel != null:
+		_keybind_panel.close_panel()
 	_respawn_timer = 0.0
-	if _respawn_banner != null:
-		_respawn_banner.visible = false
+	if _death_overlay != null:
+		_death_overlay.visible = false
 	_destroyed_blocks_total = 0
+	_refresh_dynamic_key_labels()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -441,7 +520,22 @@ func set_paused(paused: bool) -> void:
 	_is_paused = paused
 	_pause_root.visible = paused
 	_scoreboard_root.visible = false
+	if not paused and _keybind_panel != null:
+		_keybind_panel.close_panel()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
+
+
+func open_keybinds() -> void:
+	if _keybind_panel != null:
+		_keybind_panel.open_panel()
+
+
+func is_keybinds_open() -> bool:
+	return _keybind_panel != null and _keybind_panel.visible
+
+
+func is_capturing_keybind() -> bool:
+	return _keybind_panel != null and _keybind_panel.is_capturing()
 
 
 func show_match_result(winner_team: int, summary: Dictionary) -> void:
@@ -494,7 +588,38 @@ func update_hud_telemetry(data: Dictionary) -> void:
 			_reticle.grapple_distance = float(data["grapple_distance"])
 		if data.has("move_speed"):
 			var spd := float(data["move_speed"])
+			_reticle.move_speed = maxf(spd, float(data.get("grapple_pull_speed", 0.0)))
 			_reticle.spread_px = maxf(_reticle.spread_px, clampf(spd * 0.9, 0.0, 9.0))
+		elif data.has("grapple_pull_speed"):
+			_reticle.move_speed = float(data["grapple_pull_speed"])
+	if data.has("grapple_cooldown_ratio") and _grapple_cd_bar != null:
+		var cd_rem := clampf(float(data["grapple_cooldown_ratio"]), 0.0, 1.0)
+		_last_grapple_cd = cd_rem
+		_grapple_cd_bar.value = (1.0 - cd_rem) * 100.0
+
+	if data.has("is_dead"):
+		var dead_now := bool(data["is_dead"])
+		if dead_now:
+			if not _is_player_dead:
+				_death_elapsed = 0.0
+			_is_player_dead = true
+			if data.has("respawn_remaining"):
+				_respawn_timer = maxf(0.0, float(data["respawn_remaining"]))
+			if data.has("respawn_can_instant"):
+				_respawn_can_instant = bool(data["respawn_can_instant"])
+			else:
+				_respawn_can_instant = _death_elapsed >= 0.25
+			if data.has("last_killer_name"):
+				_last_killer_name = str(data["last_killer_name"])
+			if data.has("last_kill_source"):
+				_last_kill_source = str(data["last_kill_source"])
+			_refresh_death_overlay()
+		else:
+			_is_player_dead = false
+			_respawn_can_instant = false
+			_respawn_timer = 0.0
+			if _death_overlay != null:
+				_death_overlay.visible = false
 
 	if data.has("location_name"):
 		set_location_name(str(data["location_name"]))
@@ -527,7 +652,7 @@ func set_grapple_lock(locked: bool, distance: float, state: String = "ready") ->
 		_reticle.grapple_locked = locked
 		_reticle.grapple_pulling = s in ["pulling", "active", "swinging"]
 		_reticle.grapple_distance = distance
-	_update_grapple_card(s, distance, locked, 1.0)
+	_update_grapple_card(s, distance, locked, _last_grapple_cd)
 
 
 func set_skill_rangefinder(distance: float) -> void:
@@ -578,6 +703,8 @@ func get_hud_state() -> Dictionary:
 	return {
 		"in_match": _in_match,
 		"is_paused": _is_paused,
+		"is_dead": _is_player_dead,
+		"keybinds_open": is_keybinds_open(),
 		"menu_visible": _menu_root.visible if _menu_root != null else false,
 		"combat_visible": _combat_root.visible if _combat_root != null else false,
 		"skill_equipped": _is_skill_equipped,
@@ -673,6 +800,7 @@ func _connect_events() -> void:
 		["actor_killed", _on_actor_killed],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["blocks_destroyed", _on_blocks_destroyed],
+		["keybindings_changed", _on_keybindings_changed],
 	]
 	for pair: Array in pairs:
 		var sig_name: String = pair[0]
@@ -708,6 +836,7 @@ func _disconnect_events() -> void:
 		["actor_killed", _on_actor_killed],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["blocks_destroyed", _on_blocks_destroyed],
+		["keybindings_changed", _on_keybindings_changed],
 	]
 	for pair: Array in pairs:
 		var sig_name: String = pair[0]
@@ -766,18 +895,25 @@ func _on_player_health_changed(current_hp: float, max_hp: float) -> void:
 
 
 func _on_player_died(killer_name: String, weapon_id: String) -> void:
+	_is_player_dead = true
+	_death_elapsed = 0.0
 	_respawn_timer = _GameConfig.RESPAWN_DELAY
-	if _respawn_banner != null:
-		_respawn_banner.visible = true
-	if _respawn_label != null:
-		_respawn_label.text = "被 %s (%s) 击倒 · %.1f 秒后重生" % [killer_name, _format_weapon_tag(weapon_id, false), _respawn_timer]
+	_last_killer_name = killer_name
+	_last_kill_source = weapon_id
+	_refresh_death_overlay()
 
 
 func _on_player_respawned(_player: Variant) -> void:
+	_is_player_dead = false
 	_respawn_timer = 0.0
-	if _respawn_banner != null:
-		_respawn_banner.visible = false
+	_death_elapsed = 0.0
+	if _death_overlay != null:
+		_death_overlay.visible = false
 	_hp_trail = _max_hp
+
+
+func _on_keybindings_changed() -> void:
+	_refresh_dynamic_key_labels()
 
 
 func _on_weapon_changed(weapon_id: String, weapon_name: String, _slot: int) -> void:
@@ -810,7 +946,8 @@ func _on_ads_changed(is_ads: bool, _target_fov: float) -> void:
 func _on_camera_mode_changed(is_third_person: bool) -> void:
 	_is_third_person = is_third_person
 	if _camera_badge_label != null:
-		_camera_badge_label.text = "第三人称 [V]" if is_third_person else "第一人称 [V]"
+		var k_cam := _key_label("camera_toggle", "V")
+		_camera_badge_label.text = ("第三人称 [%s]" if is_third_person else "第一人称 [%s]") % k_cam
 
 
 func _on_sprint_state_changed(is_sprinting: bool) -> void:
@@ -950,6 +1087,11 @@ func _build_all_ui() -> void:
 	_build_pause_overlay()
 	_build_result_overlay()
 
+	_keybind_panel = KeybindPanelScript.new()
+	_keybind_panel.name = "KeybindPanel"
+	_keybind_panel.bindings_updated.connect(_refresh_dynamic_key_labels)
+	_root.add_child(_keybind_panel)
+
 
 func _build_main_menu() -> void:
 	_menu_root = Control.new()
@@ -977,7 +1119,7 @@ func _build_main_menu() -> void:
 	left_panel.add_child(vbox)
 
 	var tag := Label.new()
-	tag.text = "USTC EAST CAMPUS · GODOT 4.8 FORWARD+ VULKAN"
+	tag.text = "USTC EAST CAMPUS · GODOT 4.8 FORWARD+ NATIVE 3D"
 	tag.add_theme_font_size_override("font_size", 11)
 	tag.add_theme_color_override("font_color", COLOR_CYAN)
 	vbox.add_child(tag)
@@ -1040,22 +1182,27 @@ func _build_main_menu() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(spacer)
 
-	# Deploy & Quit primary actions
+	# Deploy, Keybinds & Quit primary actions
 	var action_row := HBoxContainer.new()
-	action_row.add_theme_constant_override("separation", 12)
+	action_row.add_theme_constant_override("separation", 10)
 	vbox.add_child(action_row)
 
-	var deploy_btn := _make_action_button("开始战斗  DEPLOY", COLOR_USTC_BLUE, COLOR_CYAN, 48.0)
+	var deploy_btn := _make_action_button("开始战斗  DEPLOY", COLOR_USTC_BLUE, COLOR_CYAN, 46.0)
 	deploy_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	deploy_btn.pressed.connect(_on_deploy_pressed)
 	action_row.add_child(deploy_btn)
 
-	var quit_btn := _make_action_button("退出软件  QUIT", Color(0.24, 0.08, 0.10, 0.90), COLOR_CRIMSON, 48.0)
-	quit_btn.custom_minimum_size.x = 148.0
+	var keybind_menu_btn := _make_action_button("按键设置", Color(0.08, 0.16, 0.24, 0.92), COLOR_CYAN, 46.0)
+	keybind_menu_btn.custom_minimum_size.x = 104.0
+	keybind_menu_btn.pressed.connect(open_keybinds)
+	action_row.add_child(keybind_menu_btn)
+
+	var quit_btn := _make_action_button("退出", Color(0.24, 0.08, 0.10, 0.90), COLOR_CRIMSON, 46.0)
+	quit_btn.custom_minimum_size.x = 84.0
 	quit_btn.pressed.connect(_on_quit_pressed)
 	action_row.add_child(quit_btn)
 
-	# Crisp Bottom Controls Bar showing the exact user bindings
+	# Crisp Bottom Controls Bar showing the dynamic user bindings
 	var controls_bar := PanelContainer.new()
 	controls_bar.anchor_left = 0.03
 	controls_bar.anchor_right = 0.97
@@ -1069,13 +1216,13 @@ func _build_main_menu() -> void:
 	controls_bar.add_theme_stylebox_override("panel", cb_sb)
 	_menu_root.add_child(controls_bar)
 
-	var ctrl_lbl := Label.new()
-	ctrl_lbl.text = "WASD 移动 · F 疾跑 · Space 跳跃/抓钩跃顶 · E 抓钩飞楼 · Q 切换技能状态(左键直线发射/右键瞄准) · 1/2 切枪 · R 换弹 · V 切换1P/3P · Tab 战绩"
-	ctrl_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ctrl_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	ctrl_lbl.add_theme_font_size_override("font_size", 13)
-	ctrl_lbl.add_theme_color_override("font_color", Color(0.86, 0.94, 1.0, 0.96))
-	controls_bar.add_child(ctrl_lbl)
+	_menu_controls_label = Label.new()
+	_menu_controls_label.text = "WASD 移动 · Shift 疾跑 · Space 跳跃/抓钩跃顶 · E 抓钩飞楼 · Q 切换技能状态(左键直线发射/右键瞄准) · 1/2 切枪 · R 换弹 · V 切换1P/3P · Tab 战绩"
+	_menu_controls_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_menu_controls_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_menu_controls_label.add_theme_font_size_override("font_size", 13)
+	_menu_controls_label.add_theme_color_override("font_color", Color(0.86, 0.94, 1.0, 0.96))
+	controls_bar.add_child(_menu_controls_label)
 
 	# Initialize active pill states
 	_refresh_pill_group(_mode_buttons, _selected_mode)
@@ -1176,11 +1323,11 @@ func _build_combat_hud() -> void:
 	_skill_banner.add_theme_stylebox_override("panel", sk_sb)
 	top_center.add_child(_skill_banner)
 
-	var sk_lbl := Label.new()
-	sk_lbl.text = "[技能状态] 直线爆破发射器 · 左键发射 · 右键瞄准 · Q切回武器"
-	sk_lbl.add_theme_font_size_override("font_size", 14)
-	sk_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.36))
-	_skill_banner.add_child(sk_lbl)
+	_skill_banner_label = Label.new()
+	_skill_banner_label.text = "[技能状态] 直线爆破发射器 · 左键发射 · 右键瞄准 · Q切回武器"
+	_skill_banner_label.add_theme_font_size_override("font_size", 14)
+	_skill_banner_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.36))
+	_skill_banner.add_child(_skill_banner_label)
 
 	# --- TOP-RIGHT: Match Score, Timer, Live FPS & Kill Feed ---
 	var tr_box := VBoxContainer.new()
@@ -1319,11 +1466,11 @@ func _build_combat_hud() -> void:
 	_sprint_badge.add_theme_stylebox_override("panel", spr_sb)
 	_combat_root.add_child(_sprint_badge)
 
-	var spr_lbl := Label.new()
-	spr_lbl.text = "⚡ [F] 疾跑 SPRINT"
-	spr_lbl.add_theme_font_size_override("font_size", 12)
-	spr_lbl.add_theme_color_override("font_color", COLOR_CYAN)
-	_sprint_badge.add_child(spr_lbl)
+	_sprint_label = Label.new()
+	_sprint_label.text = "⚡ [Shift] 疾跑 SPRINT"
+	_sprint_label.add_theme_font_size_override("font_size", 12)
+	_sprint_label.add_theme_color_override("font_color", COLOR_CYAN)
+	_sprint_badge.add_child(_sprint_label)
 
 	# --- BOTTOM-CENTER: [E] Grapple Card + [Q] Straight-Line Demolition Skill Card ---
 	var bc_row := HBoxContainer.new()
@@ -1351,11 +1498,11 @@ func _build_combat_hud() -> void:
 	gc_v.add_theme_constant_override("separation", 4)
 	_grapple_card.add_child(gc_v)
 
-	var gc_head := Label.new()
-	gc_head.text = "[E] 抓钩飞楼"
-	gc_head.add_theme_font_size_override("font_size", 13)
-	gc_head.add_theme_color_override("font_color", COLOR_CYAN)
-	gc_v.add_child(gc_head)
+	_grapple_head_label = Label.new()
+	_grapple_head_label.text = "[E] 抓钩飞楼"
+	_grapple_head_label.add_theme_font_size_override("font_size", 13)
+	_grapple_head_label.add_theme_color_override("font_color", COLOR_CYAN)
+	gc_v.add_child(_grapple_head_label)
 
 	_grapple_status_label = Label.new()
 	_grapple_status_label.text = "就绪 · 46m"
@@ -1390,12 +1537,12 @@ func _build_combat_hud() -> void:
 	var skc_top := HBoxContainer.new()
 	skc_v.add_child(skc_top)
 
-	var skc_head := Label.new()
-	skc_head.text = "[Q] 直线爆破技能"
-	skc_head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	skc_head.add_theme_font_size_override("font_size", 13)
-	skc_head.add_theme_color_override("font_color", COLOR_AMBER)
-	skc_top.add_child(skc_head)
+	_skill_head_label = Label.new()
+	_skill_head_label.text = "[Q] 直线爆破技能"
+	_skill_head_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skill_head_label.add_theme_font_size_override("font_size", 13)
+	_skill_head_label.add_theme_color_override("font_color", COLOR_AMBER)
+	skc_top.add_child(_skill_head_label)
 
 	_skill_pips_label = Label.new()
 	_skill_pips_label.text = "● ●"
@@ -1475,25 +1622,85 @@ func _build_combat_hud() -> void:
 	_reload_bar.add_theme_stylebox_override("fill", _make_flat_bar(COLOR_AMBER, 3))
 	br_v.add_child(_reload_bar)
 
-	# Respawn banner
-	_respawn_banner = PanelContainer.new()
-	_respawn_banner.visible = false
-	_respawn_banner.anchor_left = 0.30
-	_respawn_banner.anchor_right = 0.70
-	_respawn_banner.anchor_top = 0.68
-	_respawn_banner.anchor_bottom = 0.75
-	var rsp_sb := _make_glass_style(Color(0.24, 0.04, 0.06, 0.88), COLOR_CRIMSON, 8, 2)
-	rsp_sb.content_margin_left = 16.0
-	rsp_sb.content_margin_right = 16.0
-	_respawn_banner.add_theme_stylebox_override("panel", rsp_sb)
-	_combat_root.add_child(_respawn_banner)
+	# Death Screen Overlay with instant Space respawn prompt & countdown bar
+	_death_overlay = Control.new()
+	_death_overlay.name = "DeathOverlay"
+	_death_overlay.visible = false
+	_death_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_death_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combat_root.add_child(_death_overlay)
 
-	_respawn_label = Label.new()
-	_respawn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_respawn_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_respawn_label.add_theme_font_size_override("font_size", 16)
-	_respawn_label.add_theme_color_override("font_color", COLOR_TEXT)
-	_respawn_banner.add_child(_respawn_label)
+	var death_tint := ColorRect.new()
+	death_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	death_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	death_tint.color = Color(0.28, 0.02, 0.04, 0.42)
+	_death_overlay.add_child(death_tint)
+
+	var death_card := PanelContainer.new()
+	death_card.anchor_left = 0.28
+	death_card.anchor_right = 0.72
+	death_card.anchor_top = 0.34
+	death_card.anchor_bottom = 0.66
+	death_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var d_sb := _make_glass_style(Color(0.16, 0.03, 0.05, 0.90), COLOR_CRIMSON, 12, 2)
+	d_sb.content_margin_left = 26.0
+	d_sb.content_margin_right = 26.0
+	d_sb.content_margin_top = 20.0
+	d_sb.content_margin_bottom = 18.0
+	death_card.add_theme_stylebox_override("panel", d_sb)
+	_death_overlay.add_child(death_card)
+
+	var d_box := VBoxContainer.new()
+	d_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	d_box.add_theme_constant_override("separation", 10)
+	death_card.add_child(d_box)
+
+	var d_title := Label.new()
+	d_title.text = "已阵亡  ELIMINATED"
+	d_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	d_title.add_theme_font_size_override("font_size", 28)
+	d_title.add_theme_color_override("font_color", COLOR_CRIMSON)
+	d_box.add_child(d_title)
+
+	_death_killer_label = Label.new()
+	_death_killer_label.text = "被 敌方战士 击败"
+	_death_killer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_killer_label.add_theme_font_size_override("font_size", 15)
+	_death_killer_label.add_theme_color_override("font_color", COLOR_TEXT)
+	d_box.add_child(_death_killer_label)
+
+	var prompt_pill := PanelContainer.new()
+	prompt_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var pp_sb := _make_glass_style(Color(0.05, 0.22, 0.34, 0.92), COLOR_CYAN, 8, 2)
+	pp_sb.content_margin_left = 22.0
+	pp_sb.content_margin_right = 22.0
+	pp_sb.content_margin_top = 7.0
+	pp_sb.content_margin_bottom = 7.0
+	prompt_pill.add_theme_stylebox_override("panel", pp_sb)
+	d_box.add_child(prompt_pill)
+
+	_death_prompt_label = Label.new()
+	_death_prompt_label.text = "按 [SPACE] 立即复活"
+	_death_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_prompt_label.add_theme_font_size_override("font_size", 19)
+	_death_prompt_label.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0, 1.0))
+	prompt_pill.add_child(_death_prompt_label)
+
+	_death_cd_bar = ProgressBar.new()
+	_death_cd_bar.custom_minimum_size = Vector2(280.0, 8.0)
+	_death_cd_bar.show_percentage = false
+	_death_cd_bar.max_value = 100.0
+	_death_cd_bar.value = 100.0
+	_death_cd_bar.add_theme_stylebox_override("background", _make_flat_bar(Color(0.10, 0.04, 0.06, 0.90), 4))
+	_death_cd_bar.add_theme_stylebox_override("fill", _make_flat_bar(COLOR_AMBER, 4))
+	d_box.add_child(_death_cd_bar)
+
+	_death_timer_label = Label.new()
+	_death_timer_label.text = "自动复活倒计时: 3.0s"
+	_death_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_timer_label.add_theme_font_size_override("font_size", 12)
+	_death_timer_label.add_theme_color_override("font_color", COLOR_TEXT_DIM)
+	d_box.add_child(_death_timer_label)
 
 
 func _build_scoreboard_overlay() -> void:
@@ -1521,12 +1728,12 @@ func _build_scoreboard_overlay() -> void:
 	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
 
-	var hdr := Label.new()
-	hdr.text = "USTC 校园战境 · 实时战绩榜 (TAB)"
-	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hdr.add_theme_font_size_override("font_size", 20)
-	hdr.add_theme_color_override("font_color", COLOR_CYAN)
-	v.add_child(hdr)
+	_scoreboard_title_label = Label.new()
+	_scoreboard_title_label.text = "USTC 校园战境 · 实时战绩榜 (TAB)"
+	_scoreboard_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_scoreboard_title_label.add_theme_font_size_override("font_size", 20)
+	_scoreboard_title_label.add_theme_color_override("font_color", COLOR_CYAN)
+	v.add_child(_scoreboard_title_label)
 
 	v.add_child(_make_scoreboard_header_row())
 	v.add_child(HSeparator.new())
@@ -1640,6 +1847,10 @@ func _build_pause_overlay() -> void:
 	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(sp)
 
+	var keybinds_pause_btn := _make_action_button("按键设置  KEYBINDS", Color(0.08, 0.17, 0.26, 0.94), COLOR_CYAN, 38.0)
+	keybinds_pause_btn.pressed.connect(open_keybinds)
+	v.add_child(keybinds_pause_btn)
+
 	var resume_btn := _make_action_button("继续战斗  RESUME", COLOR_USTC_BLUE, COLOR_CYAN, 42.0)
 	resume_btn.pressed.connect(func() -> void:
 		set_paused(false)
@@ -1752,11 +1963,91 @@ func _build_result_overlay() -> void:
 # ---------------------------------------------------------------------------
 # UI Helpers & Live Card Updaters
 # ---------------------------------------------------------------------------
+func _key_label(action: String, fallback: String) -> String:
+	var ib := _get_input_bindings()
+	if ib != null and ib.has_method("get_binding_display"):
+		var s := str(ib.call("get_binding_display", action))
+		if s != "" and s != "-":
+			return s
+	var live := KeybindPanelScript.format_action_from_input_map(action, "")
+	return live if live != "" else fallback
+
+
+func _refresh_dynamic_key_labels() -> void:
+	var k_fwd := _key_label("move_forward", "W")
+	var k_left := _key_label("move_left", "A")
+	var k_back := _key_label("move_back", "S")
+	var k_right := _key_label("move_right", "D")
+	var k_sprint := _key_label("sprint", "Shift")
+	var k_jump := _key_label("jump", "Space")
+	var k_grapple := _key_label("grapple", "E")
+	var k_skill := _key_label("skill_toggle", "Q")
+	var k_fire := _key_label("fire", "左键")
+	var k_aim := _key_label("aim", "右键")
+	var k_w1 := _key_label("weapon_1", "1")
+	var k_w2 := _key_label("weapon_2", "2")
+	var k_reload := _key_label("reload", "R")
+	var k_cam := _key_label("camera_toggle", "V")
+	var k_tab := _key_label("scoreboard", "Tab")
+
+	var move_str := "%s%s%s%s" % [k_fwd, k_left, k_back, k_right]
+	if _menu_controls_label != null:
+		_menu_controls_label.text = "%s 移动 · %s 疾跑 · %s 跳跃/抓钩跃顶 · %s 抓钩飞楼 · %s 切换技能状态(%s直线发射/%s瞄准) · %s/%s 切枪 · %s 换弹 · %s 切换1P/3P · %s 战绩" % [
+			move_str, k_sprint, k_jump, k_grapple, k_skill, k_fire, k_aim, k_w1, k_w2, k_reload, k_cam, k_tab
+		]
+	if _sprint_label != null:
+		_sprint_label.text = "⚡ [%s] 疾跑 SPRINT" % k_sprint
+	if _camera_badge_label != null:
+		_camera_badge_label.text = ("第三人称 [%s]" if _is_third_person else "第一人称 [%s]") % k_cam
+	if _grapple_head_label != null:
+		_grapple_head_label.text = "[%s] 抓钩飞楼" % k_grapple
+	if _skill_head_label != null:
+		_skill_head_label.text = "[%s] 直线爆破技能" % k_skill
+	if _skill_banner_label != null:
+		_skill_banner_label.text = "[技能状态] 直线爆破发射器 · %s发射 · %s瞄准 · %s切回武器" % [k_fire, k_aim, k_skill]
+	if _scoreboard_title_label != null:
+		_scoreboard_title_label.text = "USTC 校园战境 · 实时战绩榜 (%s)" % k_tab.to_upper()
+	if _reticle != null:
+		_reticle.key_grapple = k_grapple
+		_reticle.key_jump = k_jump
+	_refresh_weapon_card()
+	_refresh_skill_card()
+	_update_grapple_card(_last_grapple_state, _last_grapple_dist, _last_grapple_locked, _last_grapple_cd)
+	if _is_player_dead:
+		_refresh_death_overlay()
+
+
+func _refresh_death_overlay() -> void:
+	if _death_overlay == null:
+		return
+	_death_overlay.visible = _is_player_dead and _in_match
+	if not _death_overlay.visible:
+		return
+	var killer_txt := _last_killer_name if _last_killer_name != "" else "敌方战士"
+	var src_txt := _format_weapon_tag(_last_kill_source, _last_kill_source.to_lower().contains("debris"))
+	if _death_killer_label != null:
+		_death_killer_label.text = "被 %s (%s) 击败" % [killer_txt, src_txt]
+	var k_jump := _key_label("jump", "Space").to_upper()
+	if _death_prompt_label != null:
+		_death_prompt_label.text = "按 [%s] 立即复活" % k_jump
+		var pulse := 0.72 + 0.28 * sin(Time.get_ticks_msec() * 0.012)
+		var ready_now := _respawn_can_instant or _death_elapsed >= 0.24
+		_death_prompt_label.modulate = Color(1.0, 1.0, 1.0, pulse if ready_now else 0.45)
+	if _death_cd_bar != null:
+		var ratio := clampf(_respawn_timer / maxf(0.1, _GameConfig.RESPAWN_DELAY), 0.0, 1.0)
+		_death_cd_bar.value = ratio * 100.0
+	if _death_timer_label != null:
+		_death_timer_label.text = "自动复活倒计时: %.1fs" % maxf(0.0, _respawn_timer)
+
+
 func _refresh_weapon_card() -> void:
 	if _weapon_name_label == null or _ammo_label == null:
 		return
+	var k_skill := _key_label("skill_toggle", "Q")
+	var k_w1 := _key_label("weapon_1", "1")
+	var k_w2 := _key_label("weapon_2", "2")
 	if _is_skill_equipped:
-		_weapon_name_label.text = "💥 直线爆破发射器 [Q]"
+		_weapon_name_label.text = "💥 直线爆破发射器 [%s]" % k_skill
 		_weapon_name_label.add_theme_color_override("font_color", COLOR_AMBER)
 		_ammo_label.text = "%d / %d 弹" % [_skill_charges, _skill_max_charges]
 		_ammo_label.add_theme_color_override("font_color", COLOR_AMBER if _skill_charges > 0 else COLOR_CRIMSON)
@@ -1767,15 +2058,18 @@ func _refresh_weapon_card() -> void:
 		_ammo_label.add_theme_color_override("font_color", COLOR_CRIMSON if _mag_ammo <= 0 else COLOR_TEXT)
 
 	if _slot_pills_label != null:
-		var s1 := "▶[1]步枪" if (not _is_skill_equipped and _active_weapon_id == "rifle") else "[1]步枪"
-		var s2 := "▶[2]霰弹" if (not _is_skill_equipped and _active_weapon_id == "shotgun") else "[2]霰弹"
-		var sq := "▶[Q]爆破" if _is_skill_equipped else "[Q]爆破"
+		var s1 := ("▶[%s]步枪" if (not _is_skill_equipped and _active_weapon_id == "rifle") else "[%s]步枪") % k_w1
+		var s2 := ("▶[%s]霰弹" if (not _is_skill_equipped and _active_weapon_id == "shotgun") else "[%s]霰弹") % k_w2
+		var sq := ("▶[%s]爆破" if _is_skill_equipped else "[%s]爆破") % k_skill
 		_slot_pills_label.text = "%s   %s   %s" % [s1, s2, sq]
 
 
 func _refresh_skill_card() -> void:
 	if _skill_card == null:
 		return
+	var k_skill := _key_label("skill_toggle", "Q")
+	var k_fire := _key_label("fire", "左键")
+	var k_aim := _key_label("aim", "右键")
 	var sb := _skill_card.get_theme_stylebox("panel") as StyleBoxFlat
 	if sb != null:
 		if _is_skill_equipped:
@@ -1795,10 +2089,10 @@ func _refresh_skill_card() -> void:
 
 	if _skill_status_label != null:
 		if _is_skill_equipped:
-			_skill_status_label.text = "已激活 · 左键发射 / 右键瞄准" if _skill_charges > 0 else "充能中 · 按Q切回主武器"
+			_skill_status_label.text = ("已激活 · %s发射 / %s瞄准" % [k_fire, k_aim]) if _skill_charges > 0 else ("充能中 · 按%s切回主武器" % k_skill)
 			_skill_status_label.add_theme_color_override("font_color", COLOR_AMBER)
 		elif _skill_charges > 0:
-			_skill_status_label.text = "就绪 (%d/%d) · 按Q切换" % [_skill_charges, _skill_max_charges]
+			_skill_status_label.text = "就绪 (%d/%d) · 按%s切换" % [_skill_charges, _skill_max_charges, k_skill]
 			_skill_status_label.add_theme_color_override("font_color", COLOR_TEXT_DIM)
 		else:
 			_skill_status_label.text = "充能中 %d%%" % int(round(_skill_recharge * 100.0))
@@ -1809,28 +2103,38 @@ func _refresh_skill_card() -> void:
 
 
 func _update_grapple_card(state: String, distance: float, locked: bool, cd_ratio: float) -> void:
+	# Note: GrappleController emits cooldown_ratio in [0.0 (ready) .. 1.0 (just fired)].
+	var cd_rem := clampf(cd_ratio, 0.0, 1.0)
+	var ready_ratio := 1.0 - cd_rem
+	_last_grapple_state = state
+	_last_grapple_dist = distance
+	_last_grapple_locked = locked
+	_last_grapple_cd = cd_rem
 	if _grapple_card == null:
 		return
+	var k_grapple := _key_label("grapple", "E")
+	var k_jump := _key_label("jump", "Space")
 	var sb := _grapple_card.get_theme_stylebox("panel") as StyleBoxFlat
 	var active := state in ["pulling", "active", "swinging"]
 	if sb != null:
 		sb.border_color = COLOR_CYAN if (active or locked) else COLOR_BORDER_SUBTLE
 		sb.set_border_width_all(2 if (active or locked) else 1)
 	if _grapple_status_label != null:
+		var pct := int(round(ready_ratio * 100.0))
 		if active:
-			_grapple_status_label.text = "牵引中 · Space跃顶"
+			_grapple_status_label.text = ("牵引中 · %s跃顶 (%d%%)" % [k_jump, pct]) if pct < 100 else ("牵引中 · %s跃顶" % k_jump)
 			_grapple_status_label.add_theme_color_override("font_color", COLOR_CYAN)
-		elif locked:
-			_grapple_status_label.text = "锁定 %.0fm · 按E飞楼" % distance
-			_grapple_status_label.add_theme_color_override("font_color", COLOR_CYAN)
-		elif state == "cooldown":
-			_grapple_status_label.text = "冷却中 %d%%" % int(round(clampf(cd_ratio, 0.0, 1.0) * 100.0))
+		elif state == "cooldown" or cd_rem > 0.01:
+			_grapple_status_label.text = "充能中 %d%%" % pct
 			_grapple_status_label.add_theme_color_override("font_color", COLOR_TEXT_DIM)
+		elif locked:
+			_grapple_status_label.text = "锁定 %.0fm · 按%s飞楼" % [distance, k_grapple]
+			_grapple_status_label.add_theme_color_override("font_color", COLOR_CYAN)
 		else:
 			_grapple_status_label.text = "就绪 · 46m"
 			_grapple_status_label.add_theme_color_override("font_color", COLOR_TEXT_DIM)
 	if _grapple_cd_bar != null:
-		_grapple_cd_bar.value = clampf(cd_ratio, 0.0, 1.0) * 100.0
+		_grapple_cd_bar.value = ready_ratio * 100.0
 
 
 func _add_selector_row(parent: VBoxContainer, label_text: String, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:

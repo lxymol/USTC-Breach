@@ -12,6 +12,10 @@ const POOL_2D_SIZE: int = 10
 var _samples: Dictionary = {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
 var _pool_2d: Array[AudioStreamPlayer] = []
+var _grapple_winch_player: AudioStreamPlayer = null
+var _grapple_winch_active: bool = false
+var _grapple_winch_speed: float = 0.0
+var _grapple_winch_elapsed: float = 0.0
 var _cursor_3d: int = 0
 var _cursor_2d: int = 0
 
@@ -39,7 +43,10 @@ const ALIASES: Dictionary = {
 	"grapple_anchor": "grapple_attach",
 	"grapple_clang": "grapple_attach",
 	"grapple_pull": "grapple_zip",
-	"grapple_release": "grapple_zip",
+	"grapple_release": "grapple_detach",
+	"grapple_retract": "grapple_detach",
+	"grapple_boost": "grapple_vault",
+	"rooftop_vault": "grapple_vault",
 	"rocket_launch": "bomb_launch",
 	"launcher_fire": "bomb_launch",
 	"skill_fire": "bomb_launch",
@@ -53,6 +60,12 @@ const ALIASES: Dictionary = {
 	"wall_collapse": "brick_crumble",
 	"collapse": "brick_crumble",
 	"debris_fall": "brick_crumble",
+	"massive_collapse": "building_collapse",
+	"structural_groan": "building_collapse",
+	"tower_collapse": "building_collapse",
+	"crater": "ground_crater",
+	"ground_blast": "ground_crater",
+	"earth_shatter": "ground_crater",
 	"glass_break": "glass_shatter",
 	"impact_glass": "glass_shatter",
 	"tree_fall": "wood_snap",
@@ -101,6 +114,9 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_disconnect_events()
+	stop_grapple_winch()
+	if is_instance_valid(_grapple_winch_player):
+		_grapple_winch_player.stream = null
 	for p3 in _pool_3d:
 		if is_instance_valid(p3):
 			p3.stop()
@@ -110,6 +126,24 @@ func _exit_tree() -> void:
 			p2.stop()
 			p2.stream = null
 	_samples.clear()
+
+
+func _process(delta: float) -> void:
+	if not _grapple_winch_active or not is_instance_valid(_grapple_winch_player):
+		return
+	if _muted or _master_volume_linear <= 0.001:
+		_grapple_winch_player.volume_db = -80.0
+		return
+	_grapple_winch_elapsed += delta
+	# Smooth pitch & volume modulation proportional to reel-in speed (or rising winch torque)
+	var norm_speed := clampf(_grapple_winch_speed / 28.0, 0.0, 1.25) if _grapple_winch_speed > 0.5 else clampf(0.45 + _grapple_winch_elapsed * 0.55, 0.45, 1.15)
+	var target_pitch := clampf(0.86 + norm_speed * 0.58, 0.80, 1.60)
+	var target_db := clampf(-10.0 + norm_speed * 8.5, -12.0, 1.0)
+	_grapple_winch_player.pitch_scale = lerpf(_grapple_winch_player.pitch_scale, target_pitch, clampf(delta * 9.0, 0.0, 1.0))
+	_grapple_winch_player.volume_db = lerpf(_grapple_winch_player.volume_db, target_db, clampf(delta * 10.0, 0.0, 1.0))
+	# Auto-timeout safety in case release signal was missed
+	if _grapple_winch_elapsed > 4.2:
+		stop_grapple_winch()
 
 
 func _get_events() -> Node:
@@ -127,11 +161,15 @@ func _connect_events() -> void:
 		["bomb_launched", _on_bomb_launched],
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
+		["building_collapsed", _on_building_collapsed],
+		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["hit_marker_triggered", _on_hit_marker],
 		["skill_equip_toggled", _on_skill_toggled],
 		["grapple_fired", _on_grapple_fired],
+		["grapple_state_changed", _on_grapple_state_changed],
+		["grapple_released", _on_grapple_released],
 		["impact_vfx_requested", _on_impact_sfx],
 	]
 	for pair: Array in pairs:
@@ -152,11 +190,15 @@ func _disconnect_events() -> void:
 		["bomb_launched", _on_bomb_launched],
 		["blocks_destroyed", _on_blocks_destroyed],
 		["structural_collapse_triggered", _on_structural_collapse],
+		["building_collapsed", _on_building_collapsed],
+		["ground_crater_requested", _on_ground_crater_requested],
 		["tree_felled", _on_tree_felled],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["hit_marker_triggered", _on_hit_marker],
 		["skill_equip_toggled", _on_skill_toggled],
 		["grapple_fired", _on_grapple_fired],
+		["grapple_state_changed", _on_grapple_state_changed],
+		["grapple_released", _on_grapple_released],
 		["impact_vfx_requested", _on_impact_sfx],
 	]
 	for pair: Array in pairs:
@@ -201,6 +243,32 @@ func get_available_sfx_ids() -> PackedStringArray:
 	return keys
 
 
+func set_grapple_reel_speed(speed_mps: float) -> void:
+	_grapple_winch_speed = maxf(0.0, speed_mps)
+
+
+func start_grapple_winch(initial_speed: float = 14.0) -> void:
+	if _muted or _master_volume_linear <= 0.001:
+		return
+	if not is_instance_valid(_grapple_winch_player):
+		return
+	_grapple_winch_speed = maxf(0.0, initial_speed)
+	_grapple_winch_elapsed = 0.0
+	if not _grapple_winch_active:
+		_grapple_winch_active = true
+		_grapple_winch_player.pitch_scale = 0.92
+		_grapple_winch_player.volume_db = -6.5
+		_grapple_winch_player.play()
+
+
+func stop_grapple_winch() -> void:
+	_grapple_winch_active = false
+	_grapple_winch_speed = 0.0
+	_grapple_winch_elapsed = 0.0
+	if is_instance_valid(_grapple_winch_player) and _grapple_winch_player.playing:
+		_grapple_winch_player.stop()
+
+
 func play_sfx(
 	sfx_id: String,
 	world_pos: Vector3 = Vector3.ZERO,
@@ -211,6 +279,9 @@ func play_sfx(
 	if _muted or _master_volume_linear <= 0.001:
 		return
 	var canonical := _resolve_id(sfx_id)
+	if canonical == "grapple_zip":
+		start_grapple_winch(16.0 * clampf(pitch_scale, 0.7, 1.8))
+		return
 	var stream := _samples.get(canonical) as AudioStreamWAV
 	if stream == null:
 		return
@@ -245,7 +316,10 @@ func play_sfx(
 		p3d.stream = stream
 		p3d.volume_db = clampf(volume_db, -40.0, 14.0)
 		p3d.pitch_scale = jitter_pitch
-		if canonical == "explosion" or canonical == "debris_crush":
+		if canonical == "building_collapse":
+			p3d.unit_size = 38.0
+			p3d.max_distance = 240.0
+		elif canonical == "explosion" or canonical == "debris_crush" or canonical == "ground_crater":
 			p3d.unit_size = 24.0
 			p3d.max_distance = 190.0
 		elif canonical == "rifle_fire" or canonical == "shotgun_fire" or canonical == "bomb_launch":
@@ -300,6 +374,15 @@ func _on_structural_collapse(_bid: String, _count: int, center: Vector3) -> void
 	play_sfx("brick_crumble", center, 3.0, 0.80)
 
 
+func _on_building_collapsed(_bid: String, _wing_id: String, center: Vector3, intensity: float) -> void:
+	var boost := clampf((intensity - 1.0) * 3.0, -1.5, 4.0)
+	play_sfx("building_collapse", center, 5.5 + boost, randf_range(0.90, 1.02))
+
+
+func _on_ground_crater_requested(center: Vector3, _radius: float, _depth: float, _surface_type: String) -> void:
+	play_sfx("ground_crater", center, 3.0, randf_range(0.92, 1.08))
+
+
 func _on_tree_felled(_tid: String, base_pos: Vector3, _dir: Vector3, _attacker: Variant) -> void:
 	play_sfx("wood_snap", base_pos, 2.5, 0.88)
 
@@ -322,9 +405,24 @@ func _on_skill_toggled(is_equipped: bool) -> void:
 
 
 func _on_grapple_fired(origin: Vector3, target: Vector3, attached: bool) -> void:
-	play_sfx("grapple_fire", origin, -0.5, 1.0)
+	play_sfx("grapple_fire", origin, 0.5, 1.0)
 	if attached:
-		play_sfx("grapple_attach", target, 0.5, 1.0)
+		play_sfx("grapple_attach", target, 2.0, 1.0)
+		start_grapple_winch(16.0)
+
+
+func _on_grapple_state_changed(state: String, _anchor_pos: Vector3, _cooldown_ratio: float) -> void:
+	var s := state.to_lower()
+	if s in ["pulling", "active", "swinging", "reeling"]:
+		if not _grapple_winch_active:
+			start_grapple_winch(18.0)
+	elif _grapple_winch_active:
+		stop_grapple_winch()
+
+
+func _on_grapple_released() -> void:
+	stop_grapple_winch()
+	play_sfx("grapple_detach", Vector3.ZERO, -1.5, 1.0, true)
 
 
 func _on_impact_sfx(pos: Vector3, _normal: Vector3, surface_type: String, _scale: float) -> void:
@@ -362,6 +460,13 @@ func _build_player_pools() -> void:
 		add_child(p2)
 		_pool_2d.append(p2)
 
+	# Dedicated controllable looping player for motorized high-torque grapple winch
+	_grapple_winch_player = AudioStreamPlayer.new()
+	_grapple_winch_player.name = "GrappleWinchLoop"
+	_grapple_winch_player.stream = _samples.get("grapple_zip") as AudioStreamWAV
+	_grapple_winch_player.volume_db = -6.0
+	add_child(_grapple_winch_player)
+
 
 func _acquire_3d_player() -> AudioStreamPlayer3D:
 	for i in range(POOL_3D_SIZE):
@@ -396,10 +501,14 @@ func _build_all_samples() -> void:
 	_samples["empty_click"] = _synth_click(0.055, 1950.0)
 	_samples["grapple_fire"] = _synth_grapple_fire()
 	_samples["grapple_attach"] = _synth_grapple_attach()
-	_samples["grapple_zip"] = _synth_grapple_zip()
+	_samples["grapple_zip"] = _synth_grapple_winch_loop()
+	_samples["grapple_detach"] = _synth_grapple_detach()
+	_samples["grapple_vault"] = _synth_grapple_vault()
 	_samples["bomb_launch"] = _synth_bomb_launch()
 	_samples["explosion"] = _synth_explosion()
 	_samples["brick_crumble"] = _synth_brick_crumble()
+	_samples["building_collapse"] = _synth_building_collapse()
+	_samples["ground_crater"] = _synth_ground_crater()
 	_samples["glass_shatter"] = _synth_glass_shatter()
 	_samples["wood_snap"] = _synth_wood_snap()
 	_samples["debris_crush"] = _synth_debris_crush()
@@ -517,64 +626,154 @@ func _synth_click(dur: float, freq: float) -> AudioStreamWAV:
 	return _pack_pcm16(buf)
 
 
+## Punchy compressed-CO2 pneumatic launch thump + spring latch clank + steel wire unspooling whizz
 func _synth_grapple_fire() -> AudioStreamWAV:
-	var dur := 0.34
+	var dur := 0.42
 	var n := int(dur * MIX_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 404
-	var phase := 0.0
+	var phase_thump := 0.0
+	var phase_wire := 0.0
 	var lp := 0.0
+	var lp2 := 0.0
 	for i in range(n):
 		var t := float(i) / float(MIX_RATE)
 		var wn := _rng_noise(rng)
-		lp = lerpf(lp, wn, 0.35)
-		var freq := lerpf(580.0, 1680.0, minf(t * 3.8, 1.0))
-		phase += TAU * freq / float(MIX_RATE)
-		var snap := (wn - lp) * exp(-t * 44.0) * 0.75
-		var whirr := sin(phase) * (0.45 + 0.55 * sin(TAU * 48.0 * t)) * exp(-t * 7.2) * 0.45
-		var air := lp * exp(-t * 9.0) * 0.35
-		buf[i] = tanh((snap + whirr + air) * 1.35) * 0.80
+		lp = lerpf(lp, wn, 0.28)
+		lp2 = lerpf(lp2, lp, 0.12)
+		# 1. Compressed CO2 chamber kick + tight pneumatic air jet
+		var f_thump := lerpf(165.0, 44.0, minf(t * 11.0, 1.0))
+		phase_thump += TAU * f_thump / float(MIX_RATE)
+		var co2_kick := sin(phase_thump) * exp(-t * 24.0) * 0.85
+		var co2_hiss := (wn - lp2) * exp(-t * 16.0) * 0.62
+		# 2. Crisp steel spring-latch release clank at t=0.014s
+		var latch := (sin(TAU * 1420.0 * t) * 0.55 + sin(TAU * 2540.0 * t) * 0.40) * exp(-absf(t - 0.014) * 140.0) * 0.65
+		# 3. High-speed braided steel wire unspooling whizz (AM gear tooth ripple)
+		var f_wire := lerpf(820.0, 2450.0, minf(t * 2.8, 1.0))
+		phase_wire += TAU * f_wire / float(MIX_RATE)
+		var spool_env := clampf((t - 0.015) / 0.025, 0.0, 1.0) * exp(-maxf(t - 0.04, 0.0) * 6.4)
+		var whizz := (sin(phase_wire) * 0.35 + (wn - lp) * 0.45) * (0.55 + 0.45 * sin(TAU * 68.0 * t)) * spool_env * 0.58
+		buf[i] = tanh((co2_kick + co2_hiss + latch + whizz) * 1.45) * 0.90
 	return _pack_pcm16(buf)
 
 
+## Hardened-steel piton biting masonry CLANG + concrete crack + sharp 3-prong lock CLICK-CLACK
 func _synth_grapple_attach() -> AudioStreamWAV:
-	var dur := 0.24
+	var dur := 0.38
 	var n := int(dur * MIX_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 405
+	var lp := 0.0
 	for i in range(n):
 		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.24)
+		# 1. Heavy steel-on-masonry impact CLANG (rich inharmonic metallic partials)
 		var clang := (
-			sin(TAU * 920.0 * t) * 0.45
-			+ sin(TAU * 1510.0 * t) * 0.35
-			+ sin(TAU * 2460.0 * t) * 0.25
-		) * exp(-t * 18.0)
-		var hit := _rng_noise(rng) * exp(-t * 85.0) * 0.65
-		buf[i] = tanh((clang + hit) * 1.4) * 0.82
+			sin(TAU * 790.0 * t) * 0.48
+			+ sin(TAU * 1315.0 * t) * 0.40
+			+ sin(TAU * 2120.0 * t) * 0.32
+			+ sin(TAU * 3290.0 * t) * 0.20
+		) * exp(-t * 15.5)
+		# 2. Masonry piton bite crunch
+		var bite := (wn * 0.6 + lp * 0.7) * exp(-t * 48.0) * 0.85
+		# 3. Sharp 3-prong mechanical lock CLICK (0.062s) - CLACK (0.112s)
+		var click1 := (sin(TAU * 1950.0 * t) * 0.55 + sin(TAU * 3420.0 * t) * 0.35 + (wn - lp) * 0.45) * exp(-absf(t - 0.062) * 150.0) * 0.62
+		var click2 := (sin(TAU * 1620.0 * t) * 0.55 + sin(TAU * 2890.0 * t) * 0.35 + (wn - lp) * 0.45) * exp(-absf(t - 0.112) * 130.0) * 0.72
+		buf[i] = tanh((clang + bite + click1 + click2) * 1.50) * 0.92
 	return _pack_pcm16(buf)
 
 
-func _synth_grapple_zip() -> AudioStreamWAV:
-	var dur := 0.36
+## Seamless loopable motorized high-torque winch reel-in (gear whine + steel tension creak + wind rush)
+func _synth_grapple_winch_loop() -> AudioStreamWAV:
+	var dur := 0.80
 	var n := int(dur * MIX_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 406
-	var phase := 0.0
 	var lp := 0.0
+	var lp2 := 0.0
+	# Exact integer cycles across dur=0.80s so loop boundary has ZERO clicks!
+	var f_motor := 240.0 # 192 cycles in 0.8s
+	var f_gear := 35.0   # 28 cycles in 0.8s
+	var f_cable := 880.0 # 704 cycles in 0.8s
 	for i in range(n):
 		var t := float(i) / float(MIX_RATE)
 		var wn := _rng_noise(rng)
-		lp = lerpf(lp, wn, 0.22)
-		var freq := lerpf(320.0, 940.0, t / dur)
-		phase += TAU * freq / float(MIX_RATE)
-		var env := sin(PI * clampf(t / dur, 0.0, 1.0))
-		buf[i] = (sin(phase) * 0.28 + (wn - lp) * 0.32 + lp * 0.38) * env * 0.68
+		lp = lerpf(lp, wn, 0.18)
+		lp2 = lerpf(lp2, lp, 0.08)
+		var tooth_mod := 0.72 + 0.28 * sin(TAU * f_gear * t)
+		var motor := (
+			sin(TAU * f_motor * t) * 0.34
+			+ sin(TAU * f_motor * 2.0 * t) * 0.22
+			+ sin(TAU * f_motor * 3.0 * t) * 0.12
+		) * tooth_mod
+		var tension := sin(TAU * f_cable * t) * (0.12 + 0.08 * sin(TAU * 5.0 * t))
+		var wind := (lp * 0.45 + lp2 * 0.65) * (0.85 + 0.15 * sin(TAU * 2.5 * t))
+		buf[i] = tanh((motor + tension + wind) * 1.25) * 0.72
+	# Short crossfade smoothing at loop ends for guaranteed click-free noise wrap
+	var xf := mini(400, n / 8)
+	for k in range(xf):
+		var w := float(k) / float(xf)
+		buf[k] = lerpf(buf[n - xf + k], buf[k], w)
+	var wav := _pack_pcm16(buf)
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav
+
+
+## Crisp mechanical clutch release CHK-TSSH + quick braided cable retract
+func _synth_grapple_detach() -> AudioStreamWAV:
+	var dur := 0.26
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 407
+	var lp := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.25)
+		var chk := (sin(TAU * 1720.0 * t) * 0.5 + sin(TAU * 3100.0 * t) * 0.35 + wn * 0.4) * exp(-absf(t - 0.015) * 160.0) * 0.72
+		var tssh := (wn - lp) * clampf((t - 0.02) / 0.02, 0.0, 1.0) * exp(-maxf(t - 0.04, 0.0) * 15.0) * 0.62
+		var f_ret := lerpf(1650.0, 520.0, clampf(t / dur, 0.0, 1.0))
+		phase += TAU * f_ret / float(MIX_RATE)
+		var retract := sin(phase) * exp(-t * 14.0) * 0.22
+		buf[i] = tanh((chk + tssh + retract) * 1.4) * 0.82
+	return _pack_pcm16(buf)
+
+
+## Punchy pneumatic rooftop vault air-burst when slingshotting with Space
+func _synth_grapple_vault() -> AudioStreamWAV:
+	var dur := 0.38
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 408
+	var lp := 0.0
+	var phase_sub := 0.0
+	var phase_up := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.20)
+		var f_sub := lerpf(130.0, 36.0, minf(t * 9.0, 1.0))
+		phase_sub += TAU * f_sub / float(MIX_RATE)
+		var kick := sin(phase_sub) * exp(-t * 15.0) * 0.92
+		var f_up := lerpf(340.0, 1280.0, clampf(t / 0.28, 0.0, 1.0))
+		phase_up += TAU * f_up / float(MIX_RATE)
+		var boost := sin(phase_up) * exp(-t * 8.5) * 0.36
+		var air := (wn * 0.45 + lp * 0.75) * clampf(t / 0.02, 0.0, 1.0) * exp(-t * 7.8) * 0.85
+		buf[i] = tanh((kick + boost + air) * 1.45) * 0.90
 	return _pack_pcm16(buf)
 
 
@@ -833,4 +1032,69 @@ func _synth_skill_toggle() -> AudioStreamWAV:
 		var t := float(i) / float(MIX_RATE)
 		var freq := lerpf(780.0, 1340.0, clampf(t / dur, 0.0, 1.0))
 		buf[i] = sin(TAU * freq * t) * exp(-t * 36.0) * 0.48
+	return _pack_pcm16(buf)
+
+
+## Deep haunting structural concrete/rebar groan building into cataclysmic building collapse thunder
+func _synth_building_collapse() -> AudioStreamWAV:
+	var dur := 2.20
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1958
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var sub_phase := 0.0
+	var groan_phase := 0.0
+	var grain := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp1 = lerpf(lp1, wn, 0.12)
+		lp2 = lerpf(lp2, lp1, 0.042)
+		# Phase 1 (0.0..0.55s): Rebar & concrete structural groan/shear
+		var groan_freq := lerpf(118.0, 44.0, clampf(t / 0.85, 0.0, 1.0))
+		groan_phase += TAU * groan_freq / float(MIX_RATE)
+		var groan_env := clampf(t / 0.08, 0.0, 1.0) * exp(-maxf(t - 0.15, 0.0) * 2.8)
+		var groan := (sin(groan_phase) * 0.55 + sin(groan_phase * 2.38) * 0.30) * groan_env
+		# Phase 2 (0.18..2.2s): Massive seismic sub-bass avalanche & cascading masonry thunder
+		var sub_freq := lerpf(64.0, 19.0, clampf(t / dur, 0.0, 1.0))
+		sub_phase += TAU * sub_freq / float(MIX_RATE)
+		var main_env := clampf(t / 0.18, 0.0, 1.0) * exp(-maxf(t - 0.35, 0.0) * 1.45)
+		var sub := sin(sub_phase) * main_env * 1.15
+		if rng.randf() > 0.986:
+			grain = rng.randf_range(0.45, 1.0)
+		grain *= 0.992
+		var avalanche := (lp2 * 1.25 + lp1 * 0.65 + wn * grain * 0.55) * main_env
+		buf[i] = tanh((groan + sub + avalanche) * 1.55) * 0.96
+	return _pack_pcm16(buf)
+
+
+## Compressed ground blast thump + asphalt/granite fracture crack + falling clod rain
+func _synth_ground_crater() -> AudioStreamWAV:
+	var dur := 0.82
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2018
+	var lp := 0.0
+	var lp2 := 0.0
+	var phase := 0.0
+	var clod := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.18)
+		lp2 = lerpf(lp2, lp, 0.07)
+		var freq := lerpf(108.0, 26.0, minf(t * 4.5, 1.0))
+		phase += TAU * freq / float(MIX_RATE)
+		var thump := sin(phase) * exp(-t * 5.6) * 1.15
+		var crack := (wn - lp) * exp(-t * 32.0) * 0.85
+		if t > 0.16 and rng.randf() > 0.988:
+			clod = rng.randf_range(0.4, 0.95)
+		clod *= 0.986
+		var ejecta := (lp2 * 0.85 + lp * clod * 0.65) * exp(-t * 3.2)
+		buf[i] = tanh((thump + crack + ejecta) * 1.55) * 0.92
 	return _pack_pcm16(buf)

@@ -158,16 +158,17 @@ func _build_plaza_and_road_nodes() -> void:
 
 
 # ---------------------------------------------------------------------------
-# 2. USTC 1958 东区咖啡馆 (Interior + Patio + Rooftop Grapple Point)
+# 2. USTC 1958 东区咖啡馆 (Outdoor Wooden Patio Deck + Rooftop Grapple Point)
 # ---------------------------------------------------------------------------
 func _build_cafe_1958_nodes() -> void:
-	_add("cafe_patio", Vector3(-31.8, 0.30, 3.3), 0, "cafe_1958", "cover")
-	_add("cafe_in_e", Vector3(-39.0, 0.30, 3.3), 0, "cafe_1958", "room")
-	_add("cafe_in_w", Vector3(-48.5, 0.30, 4.5), 0, "cafe_1958", "room")
-	_add("cafe_south", Vector3(-44.5, 0.10, 11.2), 0, "cafe_1958", "cover")
-	_add("cafe_roof", Vector3(-44.5, 5.0, 3.3), 1, "cafe_1958", "roof", true)
+	_add("cafe_patio", Vector3(-31.5, 0.12, 3.3), 0, "cafe_1958", "cover")
+	_add("cafe_in_e", Vector3(-37.8, 0.28, 10.2), 0, "cafe_1958", "cover")
+	_add("cafe_in_w", Vector3(-49.2, 0.28, 10.2), 0, "cafe_1958", "cover")
+	_add("cafe_south", Vector3(-44.5, 0.12, 13.0), 0, "cafe_1958", "cover")
+	_add("cafe_roof", Vector3(-44.5, 4.90, 2.8), 1, "cafe_1958", "roof", true)
 	_chain(["walk_w1", "cafe_patio", "cafe_in_e", "cafe_in_w"])
 	_link("cafe_in_e", "cafe_south")
+	_link("cafe_in_w", "cafe_south")
 	_link("cafe_south", "walk_w1")
 	_link("cafe_patio", "qf_w1")
 	_link("cafe_patio", "cafe_roof")

@@ -38,10 +38,16 @@ var player_crush_kills: int = 0
 var team_scores: Dictionary = {0: 0, 1: 0, "blue": 0, "red": 0, "player": 0}
 
 var _has_started_once: bool = false
+var _player_dead: bool = false
+var _death_elapsed: float = 0.0
 var _player_respawn_timer: float = -1.0
+var _last_killer_name: String = ""
+var _last_kill_source: String = ""
 var _menu_orbit_time: float = 0.0
 var _scoreboard_refresh_accum: float = 0.0
 var _qa_mode: bool = false
+
+const INSTANT_RESPAWN_GRACE_SEC: float = 0.25
 
 
 func _ready() -> void:
@@ -58,10 +64,11 @@ func _ready() -> void:
 	_connect_signals()
 	_enter_title_menu_state(false)
 
-	print("[USTC Campus Combat] Integrated Native Desktop Ready | Godot %s | Fine Blocks: %d | Trees: %d" % [
+	print("[USTC Campus Combat] Integrated Native Desktop Ready | Godot %s | Fine Blocks: %d | Wings: %d | Trees: %d" % [
 		Engine.get_version_info().get("string", "4.8"),
-		campus_world.destruction_system.get_total_block_count() if campus_world != null and campus_world.destruction_system != null else 0,
-		campus_world.get_world_stats().get("total_trees", 0) if campus_world != null else 0,
+		campus_world.destruction_system.get_total_block_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) else 0,
+		campus_world.destruction_system.get_wing_ids().size() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) and campus_world.destruction_system.has_method("get_wing_ids") else 0,
+		campus_world.get_world_stats().get("total_trees", 0) if is_instance_valid(campus_world) else 0,
 	])
 
 	_check_and_launch_qa_driver()
@@ -179,6 +186,8 @@ func _connect_signals() -> void:
 			ev.actor_killed.connect(_on_actor_killed)
 		if not ev.player_died.is_connected(_on_player_died):
 			ev.player_died.connect(_on_player_died)
+		if ev.has_signal("player_instant_respawn_requested") and not ev.player_instant_respawn_requested.is_connected(_on_player_instant_respawn_requested):
+			ev.player_instant_respawn_requested.connect(_on_player_instant_respawn_requested)
 
 
 func _disconnect_signals() -> void:
@@ -190,6 +199,8 @@ func _disconnect_signals() -> void:
 			ev.actor_killed.disconnect(_on_actor_killed)
 		if ev.player_died.is_connected(_on_player_died):
 			ev.player_died.disconnect(_on_player_died)
+		if ev.has_signal("player_instant_respawn_requested") and ev.player_instant_respawn_requested.is_connected(_on_player_instant_respawn_requested):
+			ev.player_instant_respawn_requested.disconnect(_on_player_instant_respawn_requested)
 
 
 # ---------------------------------------------------------------------------
@@ -197,8 +208,19 @@ func _disconnect_signals() -> void:
 # ---------------------------------------------------------------------------
 func _unhandled_input(event: InputEvent) -> void:
 	if in_match and not match_ended_flag and event.is_action_pressed("pause"):
+		if is_instance_valid(game_hud) and game_hud.has_method("is_keybinds_open") and bool(game_hud.call("is_keybinds_open")):
+			return
 		set_match_paused(not is_match_paused)
 		get_viewport().set_input_as_handled()
+		return
+
+	# Instant respawn on Space (or Jump action) while dead after short 0.25s grace delay
+	if in_match and not is_match_paused and not match_ended_flag and _player_dead and _death_elapsed >= INSTANT_RESPAWN_GRACE_SEC:
+		var is_space_press := (event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and ((event as InputEventKey).physical_keycode == KEY_SPACE or (event as InputEventKey).keycode == KEY_SPACE))
+		if is_space_press or event.is_action_pressed("jump"):
+			get_viewport().set_input_as_handled()
+			_respawn_player_now()
+			return
 
 
 func _process(delta: float) -> void:
@@ -215,11 +237,15 @@ func _process(delta: float) -> void:
 		_finish_match_by_score()
 		return
 
-	# Player auto-respawn countdown after death
-	if _player_respawn_timer > 0.0:
-		_player_respawn_timer -= delta
-		if _player_respawn_timer <= 0.0:
-			_respawn_player_safely()
+	# Player death grace / instant-Space / auto-respawn countdown
+	if _player_dead:
+		_death_elapsed += delta
+		if _death_elapsed >= INSTANT_RESPAWN_GRACE_SEC and Input.is_action_just_pressed("jump"):
+			_respawn_player_now()
+		elif _player_respawn_timer > 0.0:
+			_player_respawn_timer -= delta
+			if _player_respawn_timer <= 0.0:
+				_respawn_player_now()
 
 	_push_live_hud_telemetry(delta)
 
@@ -250,7 +276,7 @@ func _update_menu_panoramic_camera(delta: float) -> void:
 
 
 func _push_live_hud_telemetry(delta: float) -> void:
-	if player == null or game_hud == null:
+	if not is_instance_valid(player) or not is_instance_valid(game_hud):
 		return
 	var pstate: Dictionary = player.get_qa_state()
 	var p_pos: Vector3 = pstate.get("pos", player.global_position)
@@ -258,9 +284,17 @@ func _push_live_hud_telemetry(delta: float) -> void:
 	var p_vel: Vector3 = pstate.get("vel", player.velocity)
 	var move_spd: float = Vector2(p_vel.x, p_vel.z).length()
 
-	var loc_name: String = campus_world.get_location_name(p_pos) if campus_world != null else "郭沫若广场"
-	var entities: Array = bot_manager.get_minimap_entities() if bot_manager != null else []
-	var destroyed_cnt: int = campus_world.destruction_system.get_destroyed_block_count() if campus_world != null and campus_world.destruction_system != null else 0
+	var loc_name: String = campus_world.get_location_name(p_pos) if is_instance_valid(campus_world) else "郭沫若广场"
+	var entities: Array = bot_manager.get_minimap_entities() if is_instance_valid(bot_manager) else []
+	var destroyed_cnt: int = campus_world.destruction_system.get_destroyed_block_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) else 0
+	var crater_cnt: int = campus_world.get_crater_count() if is_instance_valid(campus_world) and campus_world.has_method("get_crater_count") else 0
+	var collapsed_cnt: int = campus_world.destruction_system.get_collapsed_wing_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) and campus_world.destruction_system.has_method("get_collapsed_wing_count") else 0
+
+	var pull_spd: float = float(pstate.get("grapple_pull_speed", 0.0))
+	if is_instance_valid(player.grapple_controller) and player.grapple_controller.has_method("get_pull_speed"):
+		pull_spd = maxf(pull_spd, float(player.grapple_controller.call("get_pull_speed")))
+	if is_instance_valid(audio_manager) and audio_manager.has_method("set_grapple_reel_speed"):
+		audio_manager.set_grapple_reel_speed(pull_spd)
 
 	var payload: Dictionary = {
 		"player_pos": p_pos,
@@ -273,7 +307,16 @@ func _push_live_hud_telemetry(delta: float) -> void:
 		"grapple_locked": bool(pstate.get("grapple_can_attach", false)),
 		"grapple_pulling": bool(pstate.get("is_grappling", false)),
 		"grapple_distance": float(pstate.get("grapple_target_dist", 0.0)),
+		"grapple_pull_speed": pull_spd,
+		"grapple_cooldown_ratio": float(pstate.get("grapple_cooldown_ratio", 0.0)),
 		"blocks_destroyed": destroyed_cnt,
+		"crater_count": crater_cnt,
+		"collapsed_wings": collapsed_cnt,
+		"is_dead": _player_dead,
+		"respawn_remaining": maxf(0.0, _player_respawn_timer) if _player_dead else 0.0,
+		"respawn_can_instant": _player_dead and _death_elapsed >= INSTANT_RESPAWN_GRACE_SEC,
+		"last_killer_name": _last_killer_name,
+		"last_kill_source": _last_kill_source,
 	}
 
 	_scoreboard_refresh_accum += delta
@@ -291,7 +334,11 @@ func start_match(settings: Dictionary = {}) -> void:
 	get_tree().paused = false
 	is_match_paused = false
 	match_ended_flag = false
+	_player_dead = false
+	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
+	_last_killer_name = ""
+	_last_kill_source = ""
 
 	var merged: Dictionary = _GameConfig.DEFAULT_MATCH_SETTINGS.duplicate(true)
 	if game_hud != null:
@@ -411,6 +458,8 @@ func _enter_title_menu_state(reset_world_if_dirty: bool) -> void:
 	in_match = false
 	is_match_paused = false
 	match_ended_flag = false
+	_player_dead = false
+	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
 
 	if player != null:
@@ -440,9 +489,27 @@ func _enter_title_menu_state(reset_world_if_dirty: bool) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
-func _respawn_player_safely() -> void:
-	if player == null or not in_match or match_ended_flag:
+func _respawn_player_now() -> void:
+	if not _player_dead and is_instance_valid(player) and player.is_alive():
 		return
+	_player_dead = false
+	_death_elapsed = 0.0
+	_player_respawn_timer = -1.0
+	_respawn_player_safely()
+	_push_live_hud_telemetry(0.0)
+
+
+func _on_player_instant_respawn_requested() -> void:
+	if in_match and not is_match_paused and not match_ended_flag and _player_dead:
+		_respawn_player_now()
+
+
+func _respawn_player_safely() -> void:
+	if not is_instance_valid(player) or not in_match or match_ended_flag:
+		return
+	_player_dead = false
+	_death_elapsed = 0.0
+	_player_respawn_timer = -1.0
 	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
 	var pool: Array[Vector3] = campus_world.get_spawn_points("all" if mode_str == "ffa" else "blue") if campus_world != null else _GameConfig.SPAWN_POINTS_DEFENDERS
 	var best_pos: Vector3 = pool[0] if not pool.is_empty() else Vector3(0.0, 0.2, -32.0)
@@ -627,10 +694,15 @@ func _on_camera_mode_changed(_is_third_person: bool) -> void:
 func _on_player_died(killer_name: String, weapon_id: String) -> void:
 	if not in_match or match_ended_flag:
 		return
+	_player_dead = true
+	_death_elapsed = 0.0
 	_player_respawn_timer = _GameConfig.RESPAWN_DELAY
+	_last_killer_name = killer_name
+	_last_kill_source = weapon_id
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
-		ev.emit_signal("killfeed_entry", killer_name, player.actor_name if player != null else "科大战士", weapon_id, false, weapon_id == "debris")
+		ev.emit_signal("killfeed_entry", killer_name, player.actor_name if is_instance_valid(player) else "科大战士", weapon_id, false, weapon_id == "debris")
+	_push_live_hud_telemetry(0.0)
 
 
 func _on_actor_killed(
@@ -672,8 +744,9 @@ func _on_actor_killed(
 
 
 # ---------------------------------------------------------------------------
-# Automated Native RTX 5060 Forward+ Vulkan QA Driver Hook
-# Supports: --qa-capture (qa_runner.gd), --qa-stress (stress_and_ads_qa.gd), --qa-script <res://...>
+# Automated Native RTX 5060 Forward+ QA Driver Hook
+# Supports: --qa-capture (qa_runner.gd), --qa-stress (stress_and_ads_qa.gd),
+#           --qa-v2 (upgrade_v2_qa.gd), --qa-script <res:// or absolute .gd path>
 # ---------------------------------------------------------------------------
 func _check_and_launch_qa_driver() -> void:
 	var combined_args: PackedStringArray = PackedStringArray()
@@ -685,6 +758,9 @@ func _check_and_launch_qa_driver() -> void:
 		var a := combined_args[i]
 		if a == "--qa-script" and i + 1 < combined_args.size():
 			qa_path = combined_args[i + 1]
+			break
+		elif a == "--qa-v2":
+			qa_path = "res://scripts/qa/upgrade_v2_qa.gd" if ResourceLoader.exists("res://scripts/qa/upgrade_v2_qa.gd") else "res://scripts/qa/upgrade_qa.gd"
 			break
 		elif a == "--qa-stress":
 			qa_path = "res://scripts/qa/stress_and_ads_qa.gd"
@@ -699,12 +775,16 @@ func _check_and_launch_qa_driver() -> void:
 	if is_instance_valid(game_hud):
 		game_hud.auto_quit_on_button = false
 
-	if not ResourceLoader.exists(qa_path):
-		push_warning("[Main] QA flag requested, but %s was not found." % qa_path)
-		return
-	var qa_script := load(qa_path) as GDScript
+	var qa_script: GDScript = null
+	if ResourceLoader.exists(qa_path):
+		qa_script = load(qa_path) as GDScript
+	elif FileAccess.file_exists(qa_path):
+		var dyn := GDScript.new()
+		dyn.source_code = FileAccess.get_file_as_string(qa_path)
+		if dyn.reload() == OK:
+			qa_script = dyn
 	if qa_script == null:
-		push_error("[Main] Failed to load %s" % qa_path)
+		push_warning("[Main] QA flag requested, but %s could not be loaded." % qa_path)
 		return
 	var qa_node: Node = qa_script.new()
 	qa_node.name = "QARunner"

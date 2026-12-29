@@ -1057,11 +1057,16 @@ func _apply_world_hit(
 		rb.apply_impulse(ray_dir * (9.5 if current_weapon_id == "shotgun" else 5.5), hit_pos - rb.global_position)
 		return
 
-	var is_destructible: bool = false
+	# Forward hits on BOTH destructible structures (LAYER_DESTRUCTIBLE) AND destructible ground/world
+	# surfaces (LAYER_WORLD or meta "destructible") to DestructionSystem (O(1) lookup if static).
+	var can_damage_world: bool = false
 	if collider is CollisionObject3D:
-		is_destructible = ((collider as CollisionObject3D).collision_layer & _GameConfig.LAYER_DESTRUCTIBLE) != 0
+		var clayer: int = (collider as CollisionObject3D).collision_layer
+		can_damage_world = (clayer & (_GameConfig.LAYER_DESTRUCTIBLE | _GameConfig.LAYER_WORLD)) != 0
+	if not can_damage_world and collider is Node and bool((collider as Node).get_meta("destructible", false)):
+		can_damage_world = true
 
-	if is_destructible:
+	if can_damage_world:
 		var aid: String = str(_player.get("actor_id")) if is_instance_valid(_player) else "player"
 		var aname: String = str(_player.get("actor_name")) if is_instance_valid(_player) else "科大战士"
 		if _destruction_damage_cb.is_valid():

@@ -28,6 +28,11 @@ All Poly Haven models (`assets/models/`) and HDRI skies (`assets/hdri/`) are lic
 - Models: `jacaranda_tree`, `tree_small_02`, `pine_tree_01`, `shrub_01`, `street_lamp_01`, `painted_wooden_bench`, `concrete_road_barrier`, `SchoolDesk_01`, `SchoolChair_01`, `standing_chalkboard_01`, `wooden_bookshelf_worn`
 - HDRI: `kloofendal_48d_partly_cloudy_puresky_2k.hdr`
 
+## USTC East Campus Architectural 3D Models (`assets/models/ustc_ext/`)
+- **USTC East Campus 3D Model v6.0.0** (`williamjoe-hub/USTC`, https://github.com/williamjoe-hub/USTC) — Extracted architectural landmarks (`ustc_guo_statue`, `ustc_first_teaching`, `ustc_old_library`, `ustc_new_library`, `ustc_h2o_auditorium`, `ustc_cafe_1958`, `ustc_sgy`, `ustc_second_teaching`, `ustc_activity_center`, `ustc_old_north_gate`, `ustc_west_gate`, `ustc_yijian_pavilion`) for non-commercial virtual campus reference & visualization.
+  - Underlying map footprints & roads: © OpenStreetMap contributors, **ODbL 1.0** (https://opendatacommons.org/licenses/odbl/1-0/).
+  - Water Auditorium (`水上报告厅`) lettering reference: derived from photo by 德川裕 on Wikimedia Commons, **CC-BY 4.0** (https://creativecommons.org/licenses/by/4.0/).
+
 ## Photographic PBR Texture Sets (AmbientCG — CC0 1.0)
 All AmbientCG 1K PBR texture sets (`assets/textures/`) are licensed under **CC0 1.0 Universal (Public Domain)** via https://ambientcg.com:
 - `Bricks059`, `Bricks075A`, `Plaster001`, `Concrete034`, `PavingStones138`, `Asphalt031`, `RoofingTiles010`, `Terrazzo013`, `Grass004`, `Wood096`, `Marble012`, `Bark014`

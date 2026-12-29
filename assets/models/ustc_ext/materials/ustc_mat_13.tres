@@ -1,0 +1,14 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/models/ustc_ext/textures/ustc_tex_18.png" id="1_uujqm"]
+
+[resource]
+resource_name = "leaves"
+transparency = 2
+alpha_scissor_threshold = 0.37
+alpha_antialiasing_mode = 0
+cull_mode = 2
+vertex_color_use_as_albedo = true
+albedo_texture = ExtResource("1_uujqm")
+roughness = 0.83
+metadata/_gltf_primary_texture_coord = 0

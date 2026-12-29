@@ -170,30 +170,57 @@ void fragment() {
 # Cantilevered Rust-Brown Terracotta/Wood Slats (Y=4.0..11.5m) Over Concrete Colonnade Piers!
 # ---------------------------------------------------------------------------
 func _build_west_cantilevered_auditorium() -> void:
-	# Chamfered smooth architectural grey concrete colonnade piers standing over the pond!
+	# Register collapsible cantilevered auditorium volume (destroy >=45% of its 8 piers -> full collapse!)
+	_destruction.register_structural_wing("h2o_cantilever", BUILDING_ID, Vector3(97.35, 7.6, 21.6), Vector3(18.6, 11.5, 19.2), 0.45)
+
+	# 8 Heavy Destructible Reinforced-Concrete Colonnade Piers supporting the cantilevered auditorium!
 	var pier_coords: Array[Vector2] = [
 		Vector2(89.6, 13.4), Vector2(89.6, 19.2), Vector2(89.6, 25.0), Vector2(89.6, 29.8),
 		Vector2(95.4, 13.4), Vector2(95.4, 29.8),
 		Vector2(101.2, 13.4), Vector2(101.2, 29.8),
 	]
+	var pier_h: float = CANTILEVER_Y - POND_FLOOR_Y
+	var pier_cy: float = (CANTILEVER_Y + POND_FLOOR_Y) * 0.5
 	for p in pier_coords:
-		_add_static_box(Vector3(p.x, (CANTILEVER_Y + POND_FLOOR_Y) * 0.5, p.y), Vector3(0.88, CANTILEVER_Y - POND_FLOOR_Y, 0.88), "concrete", true)
+		var p_mi := MeshInstance3D.new()
+		var p_bm := BoxMesh.new()
+		p_bm.size = Vector3(0.88, pier_h, 0.88)
+		p_mi.mesh = p_bm
+		p_mi.material_override = _al.call("get_material", "concrete")
+		p_mi.position = Vector3(p.x, pier_cy, p.y)
+		_static_root.add_child(p_mi)
 
-	# Recessed ground-level auditorium enclosure walls (Y = DECK_Y..CANTILEVER_Y)
-	_add_static_box(Vector3(98.5, DECK_Y + 0.5, 21.6), Vector3(14.5, 1.0, 14.0), "concrete", true) # Under-auditorium plinth
-	# Lower side concrete colonnade fascia beam
-	_add_static_box(Vector3(97.35, CANTILEVER_Y - 0.22, 21.6), Vector3(18.5, 0.44, 19.0), "concrete", true)
+		var p_sb := StaticBody3D.new()
+		p_sb.collision_mask = 0
+		p_sb.position = Vector3(p.x, pier_cy, p.y)
+		var p_cs := CollisionShape3D.new()
+		var p_sh := BoxShape3D.new()
+		p_sh.size = Vector3(0.88, pier_h, 0.88)
+		p_cs.shape = p_sh
+		p_sb.add_child(p_cs)
+		_static_root.add_child(p_sb)
+
+		_destruction.register_destructible_prop(BUILDING_ID, p_sb, p_mi, 155.0, "concrete", Vector3(0.85, 1.1, 0.85), 140.0)
+		_destruction.register_wing_prop("h2o_cantilever", p_sb, 0, true, 100)
+
+	# Recessed ground-level auditorium enclosure plinth (Y = DECK_Y..DECK_Y+1.0)
+	_add_static_box(Vector3(98.5, DECK_Y + 0.5, 21.6), Vector3(14.5, 1.0, 14.0), "concrete", true)
+	# Lower side concrete colonnade fascia beam (collapses with h2o_cantilever!)
+	_add_wing_box("h2o_cantilever", 1, Vector3(97.35, CANTILEVER_Y - 0.22, 21.6), Vector3(18.5, 0.44, 19.0), "concrete", true)
 
 	# Bold Cantilevered Upper Volume (Y = 4.0..11.5m, H = 7.5m):
-	# Fine-grained 0.55m x 0.45m destructible warm rust-brown terracotta/wood slat facades!
+	# Fine-grained 0.42m x 0.34m destructible warm rust-brown terracotta/wood slat facades!
 	var upper_h: float = MAIN_ROOF_Y - CANTILEVER_Y # 7.5m
 	var upper_cy: float = CANTILEVER_Y + upper_h * 0.5
 
 	# West Facade facing 天使路 & 郭沫若广场 (X = +88.2, Z[+12.2..+31.0]) — Hero Destructible Slat Wall!
-	var west_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(88.2, upper_cy, 21.6), Vector3(18.8, upper_h, 0.42), "h2o_slats", -PI * 0.5, 0.62, 0.50)
+	var west_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(88.2, upper_cy, 21.6), Vector3(18.8, upper_h, 0.42), "h2o_slats", -PI * 0.5, 0.46, 0.38)
 	# North & South Cantilevered Slat Walls (Z = +12.2 & Z = +31.0)
-	var north_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 12.2), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
-	var south_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 31.0), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.62, 0.50)
+	var north_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 12.2), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.46, 0.38)
+	var south_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, upper_cy, 31.0), Vector3(18.3, upper_h, 0.42), "h2o_slats", 0.0, 0.46, 0.38)
+	_destruction.register_wing_panel("h2o_cantilever", west_pid, false, 1)
+	_destruction.register_wing_panel("h2o_cantilever", north_pid, false, 1)
+	_destruction.register_wing_panel("h2o_cantilever", south_pid, false, 1)
 
 	# Segmented destructible horizontal rust-brown louver accent ribs bound to each slat wall (zero floating ribs!)
 	_add_destructible_louver_ribs(Vector3(87.92, CANTILEVER_Y, 21.6), 18.8, upper_h, -PI * 0.5, west_pid)
@@ -201,10 +228,13 @@ func _build_west_cantilevered_auditorium() -> void:
 	_add_destructible_louver_ribs(Vector3(97.35, CANTILEVER_Y, 31.28), 18.3, upper_h, 0.0, south_pid)
 
 	# Main Auditorium Flat Roof Slab (Y = 11.5m) + Destructible Concrete Parapet (Y = 11.5..12.35m)
-	_add_static_box(Vector3(97.35, MAIN_ROOF_Y - 0.18, 21.6), Vector3(18.6, 0.36, 19.2), "concrete", true)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(88.25, MAIN_ROOF_Y + 0.42, 21.6), Vector3(18.6, 0.85, 0.32), "concrete", -PI * 0.5, 0.65, 0.42)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 12.25), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.65, 0.42)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 30.95), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.65, 0.42)
+	_add_wing_box("h2o_cantilever", 2, Vector3(97.35, MAIN_ROOF_Y - 0.18, 21.6), Vector3(18.6, 0.36, 19.2), "concrete", true)
+	var rp1: int = _destruction.register_wall_box(BUILDING_ID, Vector3(88.25, MAIN_ROOF_Y + 0.42, 21.6), Vector3(18.6, 0.85, 0.32), "concrete", -PI * 0.5, 0.48, 0.38)
+	var rp2: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 12.25), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.48, 0.38)
+	var rp3: int = _destruction.register_wall_box(BUILDING_ID, Vector3(97.35, MAIN_ROOF_Y + 0.42, 30.95), Vector3(18.2, 0.85, 0.32), "concrete", 0.0, 0.48, 0.38)
+	_destruction.register_wing_panel("h2o_cantilever", rp1, false, 2)
+	_destruction.register_wing_panel("h2o_cantilever", rp2, false, 2)
+	_destruction.register_wing_panel("h2o_cantilever", rp3, false, 2)
 
 	# Prominent Bilingual Facade Sign facing 天使路 on the West Colonnade Beam!
 	var west_sign: Node3D = _al.call("create_sign_node",
@@ -218,6 +248,7 @@ func _build_west_cantilevered_auditorium() -> void:
 	west_sign.position = Vector3(87.85, 3.85, 21.6)
 	west_sign.rotation.y = -PI * 0.5
 	_decor_root.add_child(west_sign)
+	_destruction.register_wing_static_node("h2o_cantilever", west_sign, null, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -241,9 +272,9 @@ func _build_east_lobby_and_curtain_wall() -> void:
 	var lobby_h: float = LOBBY_ROOF_Y - LOBBY_Y # 8.25m
 	var lobby_cy: float = LOBBY_Y + lobby_h * 0.5
 
-	# Smooth grey concrete East, North, South Lobby enclosure walls (with fine-grained destructible center bays!)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 7.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.65, 0.50)
-	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 36.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.65, 0.50)
+	# Smooth grey concrete East, North, South Lobby enclosure walls (with fine-grained 0.46m x 0.38m bays!)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 7.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.46, 0.38)
+	_destruction.register_wall_box(BUILDING_ID, Vector3(113.5, lobby_cy, 36.3), Vector3(14.6, lobby_h, 0.38), "concrete", 0.0, 0.46, 0.38)
 	_add_static_box(Vector3(120.8, lobby_cy, 21.8), Vector3(0.42, lobby_h, 29.0), "concrete", true)
 
 	# Full-Height Black-Mullion Glass Curtain Wall along West Lobby Face (X = +106.2, Z[+7.3..+12.2] & Z[+31.0..+36.3])
@@ -426,6 +457,32 @@ func _add_child_box(parent: Node3D, local_pos: Vector3, size: Vector3, mat_key: 
 	mi.position = local_pos
 	parent.add_child(mi)
 	return mi
+
+
+func _add_wing_box(wing_id: String, floor_idx: int, center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _al.call("get_material", mat_key)
+	mi.position = center
+	_static_root.add_child(mi)
+
+	var sb: StaticBody3D = null
+	if with_collider:
+		sb = StaticBody3D.new()
+		sb.collision_layer = GameConfigScript.LAYER_WORLD
+		sb.collision_mask = 0
+		sb.position = center
+		var cs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = size
+		cs.shape = bsh
+		sb.add_child(cs)
+		_static_root.add_child(sb)
+
+	if wing_id != "":
+		_destruction.register_wing_static_node(wing_id, mi, sb, floor_idx)
 
 
 func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:

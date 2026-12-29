@@ -27,7 +27,7 @@ const CAPSULE_RADIUS: float = 0.34
 const CAPSULE_HEIGHT: float = 1.75
 const HEAD_SPHERE_RADIUS: float = 0.20
 const RESPAWN_CORPSE_DURATION: float = 4.5
-const STAIR_STEP_HEIGHT: float = 0.44
+const STAIR_STEP_HEIGHT: float = 0.56
 const GRAPPLE_MAX_RANGE: float = 42.0
 const BOMB_MIN_RANGE: float = 10.0
 const BOMB_MAX_RANGE: float = 35.0
@@ -175,8 +175,8 @@ func _ready() -> void:
 
 	collision_layer = _GameConfig.LAYER_BOT
 	collision_mask = _GameConfig.MASK_BOT_COLLISION
-	floor_max_angle = deg_to_rad(52.0)
-	floor_snap_length = 0.32
+	floor_max_angle = deg_to_rad(62.0)
+	floor_snap_length = 0.48
 	wall_min_slide_angle = deg_to_rad(12.0)
 
 	_build_colliders()
@@ -913,7 +913,8 @@ func _follow_path(delta: float, speed: float) -> Vector3:
 		wp = _path_nodes[_path_index]["pos"]
 		var horiz_dist := Vector2(wp.x - global_position.x, wp.z - global_position.z).length()
 		var vert_dist := absf(wp.y - global_position.y)
-		if horiz_dist < 1.35 and vert_dist < 2.2:
+		# Allow up to 3.0m vertical delta so bots walking across a -1.35m deep crater still clear plaza waypoints
+		if horiz_dist < 1.45 and vert_dist < 3.0:
 			_path_index += 1
 			if not _has_active_path():
 				return Vector3.ZERO
@@ -939,9 +940,9 @@ func _follow_path(delta: float, speed: float) -> Vector3:
 	_turn_toward(wp, delta, 8.5)
 	_aim_pitch = lerpf(_aim_pitch, 0.0, clampf(delta * 6.0, 0.0, 1.0))
 
-	# Hop cleanly onto small curbs/ledges or low stairs if waypoint is slightly elevated
-	if is_on_floor() and to_wp.y > 0.45 and to_wp.y < 1.65 and horiz.length() < 2.8 and is_on_wall():
-		velocity.y = _GameConfig.JUMP_VELOCITY * 0.86
+	# Hop cleanly onto crater rims, rubble mounds, curbs, or ledges when waypoint sits higher ahead
+	if is_on_floor() and to_wp.y > 0.35 and to_wp.y < 1.85 and horiz.length() < 3.4 and is_on_wall():
+		velocity.y = _GameConfig.JUMP_VELOCITY * 0.90
 
 	return dir * speed
 
@@ -954,10 +955,12 @@ func _apply_locomotion_physics(delta: float, desired_horiz_vel: Vector3) -> void
 	if not is_on_floor():
 		velocity.y -= _GameConfig.GRAVITY * delta
 	elif velocity.y < 0.0:
-		velocity.y = -0.2
+		velocity.y = -0.25
 
-	# Smooth multi-story stair step-up helper (only runs when actually contacting a wall/riser!)
-	if is_on_floor() and is_on_wall() and desired_horiz_vel.length_squared() > 0.25:
+	# Smooth multi-story stair / crater-rim / collapsed-rubble step-up helper
+	var desired_speed_sq := desired_horiz_vel.length_squared()
+	var actual_horiz_speed_sq := velocity.x * velocity.x + velocity.z * velocity.z
+	if is_on_floor() and desired_speed_sq > 0.25 and (is_on_wall() or actual_horiz_speed_sq < desired_speed_sq * 0.20):
 		_try_step_up_stair(desired_horiz_vel.normalized(), delta)
 
 	_last_vertical_vel = velocity.y
@@ -969,22 +972,25 @@ func _apply_locomotion_physics(delta: float, desired_horiz_vel: Vector3) -> void
 		global_position.x = clamped.x
 		global_position.z = clamped.z
 
-	# Periodic stuck detection & recovery
+	# Periodic stuck detection & crater/rubble recovery (stuck-jump + repath if horiz displacement < 0.15m over 0.9s)
 	_stuck_check_timer += delta
 	if _stuck_check_timer >= 0.9:
 		_stuck_check_timer = 0.0
-		if desired_horiz_vel.length_squared() > 1.2:
+		if desired_speed_sq > 0.25:
 			var moved := Vector2(global_position.x - _stuck_last_pos.x, global_position.z - _stuck_last_pos.z).length()
-			if moved < 0.35:
+			var stuck_threshold := 0.28 if desired_speed_sq > 9.0 else 0.15
+			if moved < stuck_threshold:
 				_stuck_strikes += 1
 				_unstuck_strafe_dir = -_unstuck_strafe_dir
-				_unstuck_strafe_timer = 0.65
+				_unstuck_strafe_timer = 0.72
 				if is_on_floor():
-					velocity.y = _GameConfig.JUMP_VELOCITY * 0.82
+					velocity.y = _GameConfig.JUMP_VELOCITY * 0.92
 				if _stuck_strikes >= 2:
 					_stuck_strikes = 0
 					_clear_path()
-					if _state != AIState.ENGAGE:
+					if _state == AIState.ENGAGE:
+						_strafe_dir = -_strafe_dir
+					else:
 						_pick_patrol_destination()
 			else:
 				_stuck_strikes = 0
@@ -1031,10 +1037,15 @@ func _handle_fall_and_landing(_delta: float) -> void:
 	elif not _was_on_floor:
 		var fall_dist := _air_peak_y - global_position.y
 		var impact_speed := absf(_last_vertical_vel)
-		if _rig != null:
+		if is_instance_valid(_rig):
 			_rig.notify_landed(impact_speed)
-		if fall_dist > 9.5 and _grapple_fall_protection <= 0.0:
-			var fall_dmg := clampf((fall_dist - 8.5) * 9.5, 10.0, 85.0)
+		# If a floor/wing collapsed underneath the bot (>2.5m drop), discard stale upper-floor waypoints immediately
+		if fall_dist > 2.5 and _state != AIState.GRAPPLE_ROOF:
+			_clear_path()
+			if _state == AIState.CLIMB_HIGH_GROUND:
+				_enter_state(AIState.PATROL)
+		if fall_dist > 10.5 and _grapple_fall_protection <= 0.0:
+			var fall_dmg := clampf((fall_dist - 9.0) * 9.0, 10.0, 85.0)
 			take_damage(fall_dmg, "fall", "", "高空坠落", global_position, Vector3.ZERO, false)
 	_was_on_floor = on_floor_now
 
@@ -1043,8 +1054,9 @@ func _has_ground_ahead(dir: Vector3, probe_dist: float) -> bool:
 	var space := get_world_3d().direct_space_state
 	if space == null:
 		return true
-	var from_pt := global_position + dir * probe_dist + Vector3(0.0, 0.6, 0.0)
-	var to_pt := from_pt - Vector3(0.0, 3.8, 0.0)
+	var from_pt := global_position + dir * probe_dist + Vector3(0.0, 0.75, 0.0)
+	# Probe 4.2m down so bots walk smoothly down into 0.5-1.35m craters while still avoiding 4.5m+ rooftop ledges
+	var to_pt := from_pt - Vector3(0.0, 4.2, 0.0)
 	var q := PhysicsRayQueryParameters3D.create(from_pt, to_pt, _GameConfig.MASK_SOLID_WORLD)
 	q.exclude = _get_self_exclude_rids()
 	return not space.intersect_ray(q).is_empty()

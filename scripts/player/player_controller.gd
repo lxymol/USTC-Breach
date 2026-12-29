@@ -1,16 +1,16 @@
 class_name PlayerController
 extends CharacterBody3D
 ## Native Godot 4.8 Forward+ Player Movement, Weapons, Grapple & Skill-State Controller.
-## EXACT USER CONTROLS (Zero deviations from project.godot InputMap):
-##   - WASD          : Crisp state-machine walk (5.6 m/s) & crouch (3.0 m/s)
-##   - F (sprint)    : Sprint / 疾跑 (9.4 m/s), +6° FOV boost, low-ready pose — NEVER triggers grapple!
-##   - E (grapple)   : Grappling Hook ONLY (46m lock-on, braided cyan cable, winch + swing + Space vault)
-##   - Q (skill_toggle): Toggle Demolition Launcher Skill State ON/OFF (NEVER instant fire!)
-##                       * LMB launches STRAIGHT-LINE ZERO-DROP Demolition Bomb (38 m/s, gravity = 0)
-##                       * RMB ALSO aims / ADS (FOV 75° -> 50°) + 3D precision laser sight!
-##   - Space         : Jump (coyote 0.12s, buffer 0.12s), smooth 0.42m stair step-up, mid-grapple vault boost!
-##   - C / Ctrl      : Smooth crouch (1.75m -> 1.15m) with ceiling clearance check
-##   - V             : Smooth toggle 1st-Person View <-> 3rd-Person View (real rigged animated TPS Hero!)
+## All inputs go strictly through Godot InputMap actions (100% compatible with custom keybinds!):
+##   - move_* (WASD)  : Crisp state-machine walk (5.6 m/s) & crouch (3.0 m/s)
+##   - sprint (Shift) : Sprint / 疾跑 (9.4 m/s), +6° FOV boost, low-ready pose — NEVER triggers grapple!
+##   - grapple (E)    : Grappling Hook ONLY (46m lock-on, cooldown starts immediately on fire!)
+##   - skill_toggle (Q): Toggle Demolition Launcher Skill State ON/OFF (NEVER instant fire!)
+##                       * LMB (fire) launches STRAIGHT-LINE ZERO-DROP Demolition Bomb (38 m/s, gravity = 0)
+##                       * RMB (aim) ALSO aims / ADS (FOV 75° -> 50°) + 3D precision laser sight!
+##   - jump (Space)   : Jump (coyote 0.12s, buffer 0.12s), smooth 0.42m stair step-up, mid-grapple vault boost!
+##   - crouch (C/Ctrl): Smooth crouch (1.75m -> 1.15m) with ceiling clearance check
+##   - camera_toggle (V): Smooth toggle 1st-Person View <-> 3rd-Person View (real rigged Soldier.glb!)
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const WeaponManagerScript := preload("res://scripts/player/weapon_manager.gd")
@@ -427,8 +427,12 @@ func _physics_process(delta: float) -> void:
 	else:
 		_update_ads_state(_qa_ads_override)
 
+	# Update locomotion state & velocity
 	_process_crouch(delta)
 	_process_movement(delta, move_input, active_cam)
+	# Drive smooth 0.14s whip-recoil cable retract when detached
+	if grapple_controller != null and not bool(grapple_controller.get("is_grappling")):
+		grapple_controller.call("update_visual_retract", _get_grapple_source_pos(), delta)
 	_move_with_stair_step(delta)
 	_process_landing_and_footsteps(delta)
 
@@ -586,7 +590,7 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 		grapple_controller.call("apply_grapple_physics", move_input, cam_basis, hand_pos, delta)
 		return
 
-	# 2. Sprint State (F ONLY — works cleanly moving forward or diagonally!)
+	# 2. Sprint State (InputMap "sprint" — default Shift, dynamically rebindable!)
 	var sprint_key: bool = (input_enabled and Input.is_action_pressed("sprint")) or _qa_sprint_override
 	var moving_fwd_or_diag: bool = (move_input.y > 0.15) or _qa_sprint_override
 	var next_sprint: bool = sprint_key and moving_fwd_or_diag and not is_crouching and not is_ads
@@ -736,10 +740,12 @@ func _compute_target_fov() -> float:
 		if weapon_manager != null:
 			return float(weapon_manager.call("get_target_ads_fov"))
 		return _GameConfig.FOV_ADS
+	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
+		var p_spd: float = float(grapple_controller.call("get_pull_speed"))
+		var speed_frac: float = clampf(p_spd / 25.0, 0.35, 1.0)
+		return FOV_NORMAL + 9.0 * speed_frac # Exhilarating +9° grapple high-speed FOV boost!
 	if is_sprinting:
 		return FOV_SPRINT
-	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
-		return FOV_SPRINT + 3.0
 	return FOV_NORMAL
 
 
@@ -1000,6 +1006,9 @@ func take_damage(
 func _on_death(source: String, attacker_id: String, attacker_name: String, is_headshot: bool) -> void:
 	_set_sprinting(false)
 	_update_ads_state(false)
+	velocity = Vector3.ZERO
+	# Stop incoming bullets/debris from colliding with corpse until instant/auto respawn restores layer
+	collision_layer = 0
 	if grapple_controller != null:
 		grapple_controller.call("release_grapple", false)
 	if skill_manager != null:
@@ -1023,11 +1032,30 @@ func _on_death(source: String, attacker_id: String, attacker_name: String, is_he
 func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	hp = max_hp
 	velocity = Vector3.ZERO
+	collision_layer = _GameConfig.LAYER_PLAYER
+	collision_mask = _GameConfig.MASK_PLAYER_COLLISION
 	_fall_peak_vy = 0.0
+	_was_on_floor = true
 	_spawn_invuln_timer = 1.0
 	_coyote_timer = 0.0
 	_jump_buffer_timer = 0.0
+	_step_cam_offset = 0.0
+	_headbob_phase = 0.0
+	_headbob_y = 0.0
+	_strafe_roll_deg = 0.0
+	_recoil_target = Vector3.ZERO
+	_recoil_current = Vector3.ZERO
+	_shake_trauma = 0.0
+	_tps_flinch_timer = 0.0
+	movement_state = "IDLE"
+
 	is_crouching = false
+	_current_height = STAND_HEIGHT
+	_current_eye_y = STAND_EYE
+	if _capsule_shape != null and _collision_shape != null:
+		_capsule_shape.height = STAND_HEIGHT
+		_collision_shape.position.y = STAND_HEIGHT * 0.5
+
 	_qa_sprint_override = false
 	_qa_ads_override = false
 	_set_sprinting(false)
@@ -1037,7 +1065,19 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	rotation = Vector3(0.0, spawn_yaw, 0.0)
 	_pitch_rad = 0.0
 	if _head_pivot != null:
+		_head_pivot.position.y = STAND_EYE
 		_head_pivot.rotation = Vector3.ZERO
+	if _recoil_shake_pivot != null:
+		_recoil_shake_pivot.rotation = Vector3.ZERO
+	if _fps_camera != null:
+		_fps_camera.fov = FOV_NORMAL
+	if _tps_camera != null:
+		_tps_camera.fov = FOV_NORMAL
+	if _tps_rig_root != null:
+		_tps_rig_root.scale = Vector3.ONE
+		_tps_rig_root.rotation = Vector3.ZERO
+	_tps_current_anim = ""
+	_play_tps_anim("Idle", 0.0)
 
 	if grapple_controller != null:
 		grapple_controller.call("force_reset")
@@ -1045,6 +1085,7 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 		skill_manager.call("reset_charges")
 	if weapon_manager != null:
 		weapon_manager.call("reset_weapons")
+	_apply_camera_mode_visuals()
 
 	var ev := _events()
 	if ev != null:
@@ -1143,6 +1184,8 @@ func get_qa_state() -> Dictionary:
 		"is_grappling": bool(grapple_controller.get("is_grappling")) if grapple_controller != null else false,
 		"grapple_can_attach": bool(grapple_controller.get("can_attach")) if grapple_controller != null else false,
 		"grapple_target_dist": float(grapple_controller.get("target_distance")) if grapple_controller != null else 0.0,
-		"grapple_cooldown": float(grapple_controller.get("cooldown_timer")) if grapple_controller != null else 0.0,
+		"grapple_cooldown": float(grapple_controller.call("get_cooldown_remaining")) if grapple_controller != null else 0.0,
+		"grapple_cooldown_ratio": float(grapple_controller.call("get_cooldown_ratio")) if grapple_controller != null else 0.0,
+		"grapple_pull_speed": float(grapple_controller.call("get_pull_speed")) if grapple_controller != null else 0.0,
 		"tps_anim": _tps_current_anim,
 	}
