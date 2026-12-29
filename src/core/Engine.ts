@@ -77,6 +77,7 @@ export class Engine {
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, CAMERA_NEAR, CAMERA_FAR);
     this.camera.position.set(0, 8, 24);
     this.camera.lookAt(0, 3, 0);
+    this.scene.add(this.camera);
 
     // Golden afternoon sun DirectionalLight tightly fitted to campus bounds [-70, 70]
     this.sunLight = new THREE.DirectionalLight(0xfff0d4, 2.55);
@@ -188,6 +189,17 @@ export class Engine {
       this.shakeDuration = duration;
       this.shakeTimeRemaining = duration;
     }
+  }
+
+  /** Alias for triggerScreenShake for ergonomic cross-module integration. */
+  addScreenShake(intensity: number, duration: number): void {
+    this.triggerScreenShake(intensity, duration);
+  }
+
+  /** Immediately renders a single frame (helpful for deterministic stepping / screenshots). */
+  renderOnce(): void {
+    this.skyDome.position.copy(this.camera.position);
+    this.renderer.render(this.scene, this.camera);
   }
 
   getFps(): number {

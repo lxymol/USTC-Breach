@@ -454,8 +454,29 @@ export interface USTCGameDebugHandle {
   ready: boolean;
   phase: GamePhase;
   getState(): Record<string, unknown>;
-  startMatch?(config?: Partial<MatchConfig>): void;
+  startMatch?(config?: Partial<MatchConfig & { difficulty?: 'normal' | 'tactical' | 'elite' }>): void;
   resetMatch?(): void;
+  pauseMatch?(): void;
+  resumeMatch?(): void;
+  returnToMenu?(): void;
   toggleCameraMode?(): void;
+  setCameraMode?(mode: CameraMode): void;
   setPhase?(phase: GamePhase): void;
+  teleportPlayer?(pos: Vec3, yaw?: number, pitch?: number): void;
+  selectWeapon?(id: WeaponId): void;
+  fireWeapon?(shots?: number): number;
+  triggerGrapple?(): boolean;
+  launchBomb?(): boolean;
+  damageBuildingAt?(pos: Vec3, radius: number, damage: number): number;
+  fellNearestTree?(): boolean;
+  stepSimulation?(frames?: number): void;
+  setInputOverride?(
+    override: {
+      forward?: number;
+      right?: number;
+      jump?: boolean;
+      sprint?: boolean;
+      crouch?: boolean;
+    } | null
+  ): void;
 }
