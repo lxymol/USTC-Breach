@@ -3,6 +3,7 @@ extends CanvasLayer
 
 const MinimapScript = preload("res://scripts/ui/minimap_control.gd")
 const KeybindPanelScript = preload("res://scripts/ui/keybind_panel.gd")
+const LobbyPanelScript = preload("res://scripts/ui/lobby_panel.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 ## PvZ: Garden Warfare (GW2 / BFN) Inspired Multi-Skill Hero Shooter HUD & Menu System
 ## Designed for USTC Campus Combat with:
@@ -23,6 +24,9 @@ signal sensitivity_changed(value: float)
 signal volume_changed(linear: float)
 signal mute_toggled(muted: bool)
 signal graphics_preset_changed(preset: String)
+signal multiplayer_match_start_requested(settings: Dictionary)
+signal multiplayer_leave_requested()
+signal window_mode_toggled(is_windowed: bool)
 
 const MAX_DAMAGE_NUMBERS: int = 16
 
@@ -720,6 +724,16 @@ var _scoreboard_root: Control = null
 var _pause_root: Control = null
 var _result_root: Control = null
 var _keybind_panel: KeybindPanelScript = null
+var _lobby_panel: LobbyPanelScript = null
+var _singleplayer_view: VBoxContainer = null
+var _menu_tab_buttons: Dictionary = {}
+var _active_menu_tab: String = "single" # "single" | "host" | "join"
+var _quick_window_btn: Button = null
+var _quick_mute_btn: Button = null
+var _pause_window_btn: Button = null
+var _pause_menu_btn: Button = null
+var _is_windowed_mode: bool = true
+var _is_muted_state: bool = false
 
 # Active combat HUD widgets
 var _reticle: TacticalReticleLayer = null
@@ -761,6 +775,7 @@ var _score_right_label: Label = null
 var _score_target_label: Label = null
 var _timer_label: Label = null
 var _fps_label: Label = null
+var _ping_label: Label = null
 var _killfeed_box: VBoxContainer = null
 
 # Bottom-Left PvZ:GW Shield + Slanted Health Cluster
@@ -852,6 +867,10 @@ func _get_config() -> Node:
 
 func _get_input_bindings() -> Node:
 	return get_node_or_null("/root/InputBindings")
+
+
+func _get_net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
 
 
 func _ready() -> void:
@@ -952,12 +971,13 @@ func _process(delta: float) -> void:
 			_killfeed_items.remove_at(ki)
 		ki -= 1
 
-	# Live FPS counter (4 Hz)
+	# Live FPS & Multiplayer Ping counter (4 Hz)
 	_fps_accum_time += delta
 	if _fps_accum_time >= 0.25:
 		_fps_accum_time = 0.0
 		if _fps_label != null:
 			_fps_label.text = "%d FPS" % Engine.get_frames_per_second()
+		_refresh_ping_badge()
 
 	# Tab Scoreboard visibility (rebuilds rows only while visible)
 	if _scoreboard_root != null:
@@ -989,8 +1009,57 @@ func show_main_menu() -> void:
 	if _death_overlay != null:
 		_death_overlay.visible = false
 	_hide_all_damage_numbers()
+	var nm := _get_net()
+	if nm != null and bool(nm.call("is_multiplayer")):
+		select_menu_tab("host" if bool(nm.call("is_host")) else "join")
+	else:
+		select_menu_tab(_active_menu_tab)
 	_refresh_dynamic_key_labels()
+	_refresh_quick_toggles()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func show_multiplayer_lobby() -> void:
+	var nm := _get_net()
+	if nm != null and bool(nm.call("is_client")):
+		_active_menu_tab = "join"
+	else:
+		_active_menu_tab = "host"
+	show_main_menu()
+
+
+func select_menu_tab(tab_key: String) -> void:
+	var normalized := tab_key if tab_key in ["single", "host", "join"] else "single"
+	_active_menu_tab = normalized
+	_refresh_tab_group(_menu_tab_buttons, normalized)
+	if _singleplayer_view != null:
+		_singleplayer_view.visible = (normalized == "single")
+	if _lobby_panel != null:
+		_lobby_panel.visible = (normalized != "single")
+		if normalized == "single":
+			_lobby_panel.stop_discovery_if_running()
+		else:
+			_lobby_panel.set_active_tab(normalized)
+
+
+func get_lobby_panel() -> LobbyPanelScript:
+	return _lobby_panel
+
+
+func set_windowed_mode(windowed: bool) -> void:
+	_is_windowed_mode = windowed
+	if DisplayServer.get_name() != "headless":
+		if windowed:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			DisplayServer.window_set_size(Vector2i(1280, 720))
+		else:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	_refresh_quick_toggles()
+	window_mode_toggled.emit(windowed)
+
+
+func is_windowed_mode() -> bool:
+	return _is_windowed_mode
 
 
 func show_combat_hud() -> void:
@@ -1004,6 +1073,8 @@ func show_combat_hud() -> void:
 	_result_root.visible = false
 	if _keybind_panel != null:
 		_keybind_panel.close_panel()
+	if _lobby_panel != null:
+		_lobby_panel.stop_discovery_if_running()
 	_respawn_timer = 0.0
 	if _death_overlay != null:
 		_death_overlay.visible = false
@@ -1013,6 +1084,12 @@ func show_combat_hud() -> void:
 	_hide_all_damage_numbers()
 	_destroyed_blocks_total = 0
 	_refresh_dynamic_key_labels()
+	_refresh_ping_badge()
+	var vp := get_viewport()
+	if vp != null:
+		var fo := vp.gui_get_focus_owner()
+		if fo != null:
+			fo.release_focus()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -1024,6 +1101,12 @@ func set_paused(paused: bool) -> void:
 	_scoreboard_root.visible = false
 	if not paused and _keybind_panel != null:
 		_keybind_panel.close_panel()
+	if paused:
+		_refresh_quick_toggles()
+		if _pause_menu_btn != null:
+			var nm := _get_net()
+			var is_mp := nm != null and bool(nm.call("is_multiplayer"))
+			_pause_menu_btn.text = "断开返回大厅" if is_mp else "返回主菜单"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
 
 
@@ -1221,6 +1304,10 @@ func update_hud_telemetry(data: Dictionary) -> void:
 		set_match_timer(float(data["time_remaining"]))
 	if data.has("blocks_destroyed"):
 		_destroyed_blocks_total = int(data["blocks_destroyed"])
+	if data.has("ping_ms") and _ping_label != null and _ping_label.visible:
+		var p_ms := int(data["ping_ms"])
+		_ping_label.text = "Ping: %d ms" % p_ms
+		_ping_label.add_theme_color_override("font_color", COL_EMERALD if p_ms < 60 else (COL_GOLD if p_ms < 140 else COL_CRIMSON))
 	if data.has("scoreboard_rows"):
 		update_scoreboard(data["scoreboard_rows"] as Array)
 
@@ -1291,12 +1378,16 @@ func get_minimap() -> MinimapScript:
 
 
 func get_hud_state() -> Dictionary:
+	var nm := _get_net()
+	var net_role := str(nm.call("get_role_name")) if (nm != null and nm.has_method("get_role_name")) else "offline"
+	var ping_ms := int(nm.get("local_ping_ms")) if nm != null else 0
 	return {
 		"in_match": _in_match,
 		"is_paused": _is_paused,
 		"is_dead": _is_player_dead,
 		"keybinds_open": is_keybinds_open(),
 		"menu_visible": _menu_root.visible if _menu_root != null else false,
+		"menu_tab": _active_menu_tab,
 		"combat_visible": _combat_root.visible if _combat_root != null else false,
 		"skill_equipped": _is_skill_equipped,
 		"skill_charges": _skill_charges,
@@ -1304,6 +1395,10 @@ func get_hud_state() -> Dictionary:
 		"damage_pool_size": _damage_num_pool.size(),
 		"is_third_person": _is_third_person,
 		"is_sprinting": _is_sprinting,
+		"is_windowed": _is_windowed_mode,
+		"is_muted": _is_muted_state,
+		"net_role": net_role,
+		"ping_ms": ping_ms,
 		"hp": _current_hp,
 		"weapon_id": _active_weapon_id,
 		"graphics_preset": _selected_graphics,
@@ -1907,33 +2002,77 @@ func _build_main_menu() -> void:
 	col.anchor_right = 0.0
 	col.anchor_top = 0.0
 	col.anchor_bottom = 1.0
-	col.offset_left = 52.0
-	col.offset_right = 468.0
-	col.offset_top = 44.0
-	col.offset_bottom = -58.0
-	col.add_theme_constant_override("separation", 11)
+	col.offset_left = 48.0
+	col.offset_right = 516.0
+	col.offset_top = 34.0
+	col.offset_bottom = -52.0
+	col.add_theme_constant_override("separation", 10)
 	_menu_root.add_child(col)
+
+	# Subtle Top-Right Dual-Window Testing Quick Controls (Window/Fullscreen & Quick Mute)
+	var quick_bar := HBoxContainer.new()
+	quick_bar.anchor_left = 1.0
+	quick_bar.anchor_right = 1.0
+	quick_bar.anchor_top = 0.0
+	quick_bar.offset_left = -236.0
+	quick_bar.offset_right = -24.0
+	quick_bar.offset_top = 18.0
+	quick_bar.offset_bottom = 48.0
+	quick_bar.alignment = BoxContainer.ALIGNMENT_END
+	quick_bar.add_theme_constant_override("separation", 8)
+	_menu_root.add_child(quick_bar)
+
+	_quick_window_btn = _make_secondary_button("窗口模式", 28.0)
+	_quick_window_btn.custom_minimum_size.x = 96.0
+	_quick_window_btn.add_theme_font_size_override("font_size", 11)
+	_quick_window_btn.pressed.connect(func() -> void: set_windowed_mode(not _is_windowed_mode))
+	quick_bar.add_child(_quick_window_btn)
+
+	_quick_mute_btn = _make_secondary_button("声音: 开", 28.0)
+	_quick_mute_btn.custom_minimum_size.x = 92.0
+	_quick_mute_btn.add_theme_font_size_override("font_size", 11)
+	_quick_mute_btn.pressed.connect(_on_quick_mute_pressed)
+	quick_bar.add_child(_quick_mute_btn)
 
 	# Vibrant USTC Hero Lockup
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 12)
 	col.add_child(title_row)
 
-	var brand := _make_shadow_label("USTC", 44, COL_WHITE)
+	var brand := _make_shadow_label("USTC", 40, COL_WHITE)
 	title_row.add_child(brand)
 
 	var rule_v := ColorRect.new()
-	rule_v.custom_minimum_size = Vector2(4.0, 38.0)
+	rule_v.custom_minimum_size = Vector2(4.0, 34.0)
 	rule_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rule_v.color = COL_GOLD
 	title_row.add_child(rule_v)
 
-	var title_cn := _make_shadow_label("校园战境", 31, COL_WHITE)
+	var title_cn := _make_shadow_label("校园战境", 28, COL_WHITE)
 	title_cn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	title_row.add_child(title_cn)
 
-	var subtitle := _make_shadow_label("中国科学技术大学东区 · 多技能物理破坏对战", 13, Color(0.84, 0.90, 0.98, 0.88))
+	var subtitle := _make_shadow_label("中国科学技术大学东区 · 多技能物理破坏与联机对战", 12, Color(0.84, 0.90, 0.98, 0.88))
 	col.add_child(subtitle)
+
+	# 3 Crisp Mode Tabs: 单人模式 | 创建联机房间 | 加入联机房间
+	var mode_tab_row := HBoxContainer.new()
+	mode_tab_row.add_theme_constant_override("separation", 6)
+	col.add_child(mode_tab_row)
+	for tab_opt: Dictionary in [
+		{"key": "single", "label": "单人模式"},
+		{"key": "host", "label": "创建联机房间"},
+		{"key": "join", "label": "加入联机房间"},
+	]:
+		var tk := str(tab_opt["key"])
+		var tbtn := Button.new()
+		tbtn.text = str(tab_opt["label"])
+		tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tbtn.custom_minimum_size.y = 32.0
+		tbtn.add_theme_font_size_override("font_size", 13)
+		tbtn.pressed.connect(func() -> void: select_menu_tab(tk))
+		mode_tab_row.add_child(tbtn)
+		_menu_tab_buttons[tk] = tbtn
 
 	# Gold + Cobalt accent divider
 	var rule_row := HBoxContainer.new()
@@ -1954,20 +2093,26 @@ func _build_main_menu() -> void:
 	r_rest.color = COL_BORDER
 	rule_row.add_child(r_rest)
 
+	# --- SINGLEPLAYER VIEW (100% Preserved!) ---
+	_singleplayer_view = VBoxContainer.new()
+	_singleplayer_view.name = "SingleplayerView"
+	_singleplayer_view.add_theme_constant_override("separation", 9)
+	col.add_child(_singleplayer_view)
+
 	# Primary Energetic CTA Button
-	var deploy_btn := _make_primary_button("开始战斗", 46.0)
+	var deploy_btn := _make_primary_button("开始战斗", 44.0)
 	deploy_btn.pressed.connect(_on_deploy_pressed)
-	col.add_child(deploy_btn)
+	_singleplayer_view.add_child(deploy_btn)
 
 	# Compact Match Selectors
-	_add_flat_selector_row(col, "对战模式", [
+	_add_flat_selector_row(_singleplayer_view, "对战模式", [
 		{"key": "ffa", "label": "单人混战"},
 		{"key": "tdm", "label": "小队攻防"},
 	], _mode_buttons, func(k: String) -> void:
 		_selected_mode = k
 		_refresh_tab_group(_mode_buttons, k)
 	)
-	_add_flat_selector_row(col, "AI 数量", [
+	_add_flat_selector_row(_singleplayer_view, "AI 数量", [
 		{"key": "3", "label": "3"},
 		{"key": "5", "label": "5"},
 		{"key": "7", "label": "7"},
@@ -1975,7 +2120,7 @@ func _build_main_menu() -> void:
 		_selected_bots = int(k)
 		_refresh_tab_group(_bot_buttons, k)
 	)
-	_add_flat_selector_row(col, "战术难度", [
+	_add_flat_selector_row(_singleplayer_view, "战术难度", [
 		{"key": "easy", "label": "普通"},
 		{"key": "normal", "label": "战术"},
 		{"key": "hard", "label": "精英"},
@@ -1983,14 +2128,14 @@ func _build_main_menu() -> void:
 		_selected_difficulty = k
 		_refresh_tab_group(_diff_buttons, k)
 	)
-	_add_flat_selector_row(col, "目标击杀", [
+	_add_flat_selector_row(_singleplayer_view, "目标击杀", [
 		{"key": "15", "label": "15 击杀"},
 		{"key": "25", "label": "25 击杀"},
 	], _kills_buttons, func(k: String) -> void:
 		_selected_target_kills = int(k)
 		_refresh_tab_group(_kills_buttons, k)
 	)
-	_add_flat_selector_row(col, "画质预设", [
+	_add_flat_selector_row(_singleplayer_view, "画质预设", [
 		{"key": "ultra", "label": "极致"},
 		{"key": "high", "label": "高画质"},
 		{"key": "performance", "label": "流畅"},
@@ -2001,7 +2146,7 @@ func _build_main_menu() -> void:
 	# --- PvZ:GW-Style「技能装配」Extensible Multi-Skill Loadout Strip ---
 	var loadout_hdr := HBoxContainer.new()
 	loadout_hdr.add_theme_constant_override("separation", 8)
-	col.add_child(loadout_hdr)
+	_singleplayer_view.add_child(loadout_hdr)
 	var l_bar := ColorRect.new()
 	l_bar.custom_minimum_size = Vector2(3.0, 14.0)
 	l_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2016,20 +2161,32 @@ func _build_main_menu() -> void:
 
 	_menu_loadout_box = HBoxContainer.new()
 	_menu_loadout_box.add_theme_constant_override("separation", 8)
-	col.add_child(_menu_loadout_box)
+	_singleplayer_view.add_child(_menu_loadout_box)
 	_rebuild_menu_loadout_strip()
 
-	# Secondary Nav Row (Keybinds & Quit side-by-side so everything stays airy!)
+	# --- MULTIPLAYER LOBBY PANEL (Host Create / Join LAN Browser / Live Lobby) ---
+	_lobby_panel = LobbyPanelScript.new()
+	_lobby_panel.name = "MultiplayerLobbyPanel"
+	_lobby_panel.visible = false
+	_lobby_panel.multiplayer_match_start_requested.connect(func(s: Dictionary) -> void:
+		multiplayer_match_start_requested.emit(s)
+	)
+	_lobby_panel.multiplayer_leave_requested.connect(func() -> void:
+		multiplayer_leave_requested.emit()
+	)
+	col.add_child(_lobby_panel)
+
+	# Secondary Nav Row (Keybinds & Quit always accessible at bottom of left column)
 	var nav_row := HBoxContainer.new()
 	nav_row.add_theme_constant_override("separation", 10)
 	col.add_child(nav_row)
 
-	var keybind_menu_btn := _make_secondary_button("按键设置", 36.0)
+	var keybind_menu_btn := _make_secondary_button("按键设置", 34.0)
 	keybind_menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	keybind_menu_btn.pressed.connect(open_keybinds)
 	nav_row.add_child(keybind_menu_btn)
 
-	var quit_btn := _make_secondary_button("退出游戏", 36.0, true)
+	var quit_btn := _make_secondary_button("退出游戏", 34.0, true)
 	quit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	quit_btn.pressed.connect(_on_quit_pressed)
 	nav_row.add_child(quit_btn)
@@ -2048,6 +2205,7 @@ func _build_main_menu() -> void:
 	_menu_controls_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_menu_root.add_child(_menu_controls_box)
 
+	_refresh_tab_group(_menu_tab_buttons, _active_menu_tab)
 	_refresh_tab_group(_mode_buttons, _selected_mode)
 	_refresh_tab_group(_bot_buttons, str(_selected_bots))
 	_refresh_tab_group(_diff_buttons, _selected_difficulty)
@@ -2298,7 +2456,7 @@ func _build_combat_hud() -> void:
 	_skill_banner_label.add_theme_color_override("font_color", COL_WHITE)
 	_skill_banner.add_child(_skill_banner_label)
 
-	# --- TOP-RIGHT: Subtle FPS Readout & Clean Kill Feed ---
+	# --- TOP-RIGHT: Subtle FPS + Multiplayer Ping Pill & Clean Kill Feed ---
 	var tr_box := VBoxContainer.new()
 	tr_box.anchor_left = 0.68
 	tr_box.anchor_right = 1.0
@@ -2309,9 +2467,18 @@ func _build_combat_hud() -> void:
 	tr_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.add_child(tr_box)
 
+	var perf_row := HBoxContainer.new()
+	perf_row.alignment = BoxContainer.ALIGNMENT_END
+	perf_row.add_theme_constant_override("separation", 10)
+	perf_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr_box.add_child(perf_row)
+
+	_ping_label = _make_shadow_label("Ping: 0 ms", 11, COL_EMERALD)
+	_ping_label.visible = false
+	perf_row.add_child(_ping_label)
+
 	_fps_label = _make_shadow_label("60 FPS", 11, Color(0.80, 0.86, 0.94, 0.72))
-	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	tr_box.add_child(_fps_label)
+	perf_row.add_child(_fps_label)
 
 	_killfeed_box = VBoxContainer.new()
 	_killfeed_box.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -2838,12 +3005,27 @@ func _build_pause_overlay() -> void:
 	_vol_val_label.add_theme_color_override("font_color", COL_WHITE)
 	vol_row.add_child(_vol_val_label)
 
+	var toggle_row := HBoxContainer.new()
+	toggle_row.add_theme_constant_override("separation", 10)
+	v.add_child(toggle_row)
+
 	_mute_check = CheckButton.new()
-	_mute_check.text = "静音"
+	_mute_check.text = "快速静音"
+	_mute_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mute_check.add_theme_font_size_override("font_size", 13)
 	_mute_check.add_theme_color_override("font_color", COL_WHITE)
-	_mute_check.toggled.connect(func(pressed: bool) -> void: mute_toggled.emit(pressed))
-	v.add_child(_mute_check)
+	_mute_check.toggled.connect(func(pressed: bool) -> void:
+		_is_muted_state = pressed
+		_refresh_quick_toggles()
+		mute_toggled.emit(pressed)
+	)
+	toggle_row.add_child(_mute_check)
+
+	_pause_window_btn = _make_secondary_button("窗口模式", 30.0)
+	_pause_window_btn.custom_minimum_size.x = 128.0
+	_pause_window_btn.add_theme_font_size_override("font_size", 12)
+	_pause_window_btn.pressed.connect(func() -> void: set_windowed_mode(not _is_windowed_mode))
+	toggle_row.add_child(_pause_window_btn)
 
 	_add_flat_selector_row(v, "画质预设", [
 		{"key": "ultra", "label": "极致"},
@@ -2880,13 +3062,17 @@ func _build_pause_overlay() -> void:
 	restart_btn.pressed.connect(func() -> void: restart_match_requested.emit())
 	row_mid.add_child(restart_btn)
 
-	var menu_btn := _make_secondary_button("返回主菜单", 38.0)
-	menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	menu_btn.pressed.connect(func() -> void:
+	_pause_menu_btn = _make_secondary_button("返回主菜单", 38.0)
+	_pause_menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pause_menu_btn.pressed.connect(func() -> void:
+		var nm := _get_net()
+		if nm != null and bool(nm.call("is_multiplayer")):
+			nm.call("leave_room", true, "left")
+			multiplayer_leave_requested.emit()
 		show_main_menu()
 		return_to_menu_requested.emit()
 	)
-	row_mid.add_child(menu_btn)
+	row_mid.add_child(_pause_menu_btn)
 
 	var quit_btn := _make_secondary_button("退出桌面", 38.0, true)
 	quit_btn.pressed.connect(_on_quit_pressed)
@@ -3516,3 +3702,43 @@ func _on_volume_slider_changed(val: float) -> void:
 	if _vol_val_label != null:
 		_vol_val_label.text = "%d%%" % int(round(val * 100.0))
 	volume_changed.emit(val)
+
+
+func _on_quick_mute_pressed() -> void:
+	_is_muted_state = not _is_muted_state
+	if _mute_check != null and _mute_check.button_pressed != _is_muted_state:
+		_mute_check.set_pressed_no_signal(_is_muted_state)
+	_refresh_quick_toggles()
+	mute_toggled.emit(_is_muted_state)
+
+
+func _refresh_quick_toggles() -> void:
+	if DisplayServer.get_name() != "headless":
+		_is_windowed_mode = (DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN and DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+	var win_txt := "窗口模式" if _is_windowed_mode else "全屏模式"
+	if _quick_window_btn != null:
+		_quick_window_btn.text = win_txt
+	if _pause_window_btn != null:
+		_pause_window_btn.text = "切换全屏" if _is_windowed_mode else "切换窗口"
+	if _quick_mute_btn != null:
+		_quick_mute_btn.text = "已静音" if _is_muted_state else "声音: 开"
+		_quick_mute_btn.add_theme_color_override("font_color", COL_GOLD if _is_muted_state else COL_WHITE)
+
+
+func _refresh_ping_badge() -> void:
+	if _ping_label == null:
+		return
+	var nm := _get_net()
+	var is_mp := nm != null and bool(nm.call("is_multiplayer"))
+	_ping_label.visible = is_mp
+	if not is_mp:
+		return
+	var is_host := bool(nm.call("is_host"))
+	var ping_ms := int(nm.get("local_ping_ms"))
+	if is_host:
+		_ping_label.text = "房主 · 0 ms"
+		_ping_label.add_theme_color_override("font_color", COL_AZURE)
+	else:
+		_ping_label.text = "Ping: %d ms" % ping_ms
+		var p_col := COL_EMERALD if ping_ms < 60 else (COL_GOLD if ping_ms < 140 else COL_CRIMSON)
+		_ping_label.add_theme_color_override("font_color", p_col)

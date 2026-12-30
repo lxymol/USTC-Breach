@@ -33,12 +33,62 @@ var campus_nav: CampusNavScript
 var nav_graph: Array[Dictionary] = []
 
 var _is_built: bool = false
+var _net_signals_connected: bool = false
+var auto_bind_network_signals: bool = true
 
 
 func _ready() -> void:
 	name = "CampusWorld"
 	if not _is_built:
 		build_world()
+	if auto_bind_network_signals:
+		_connect_network_signals()
+
+
+func _exit_tree() -> void:
+	_disconnect_network_signals()
+
+
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _connect_network_signals() -> void:
+	if _net_signals_connected:
+		return
+	var nm := _net()
+	if nm == null:
+		return
+	_net_signals_connected = true
+	if nm.has_signal("net_block_chip_received") and not nm.net_block_chip_received.is_connected(_on_net_block_chip_received):
+		nm.net_block_chip_received.connect(_on_net_block_chip_received)
+	if nm.has_signal("net_explosion_received") and not nm.net_explosion_received.is_connected(_on_net_explosion_received):
+		nm.net_explosion_received.connect(_on_net_explosion_received)
+	if nm.has_signal("net_wing_collapse_received") and not nm.net_wing_collapse_received.is_connected(_on_net_wing_collapse_received):
+		nm.net_wing_collapse_received.connect(_on_net_wing_collapse_received)
+	if nm.has_signal("net_tree_fell_received") and not nm.net_tree_fell_received.is_connected(_on_net_tree_fell_received):
+		nm.net_tree_fell_received.connect(_on_net_tree_fell_received)
+	if nm.has_signal("net_destruction_replay_received") and not nm.net_destruction_replay_received.is_connected(_on_net_destruction_replay_received):
+		nm.net_destruction_replay_received.connect(_on_net_destruction_replay_received)
+
+
+func _disconnect_network_signals() -> void:
+	if not _net_signals_connected:
+		return
+	_net_signals_connected = false
+	var nm := _net()
+	if nm == null:
+		return
+	if nm.has_signal("net_block_chip_received") and nm.net_block_chip_received.is_connected(_on_net_block_chip_received):
+		nm.net_block_chip_received.disconnect(_on_net_block_chip_received)
+	if nm.has_signal("net_explosion_received") and nm.net_explosion_received.is_connected(_on_net_explosion_received):
+		nm.net_explosion_received.disconnect(_on_net_explosion_received)
+	if nm.has_signal("net_wing_collapse_received") and nm.net_wing_collapse_received.is_connected(_on_net_wing_collapse_received):
+		nm.net_wing_collapse_received.disconnect(_on_net_wing_collapse_received)
+	if nm.has_signal("net_tree_fell_received") and nm.net_tree_fell_received.is_connected(_on_net_tree_fell_received):
+		nm.net_tree_fell_received.disconnect(_on_net_tree_fell_received)
+	if nm.has_signal("net_destruction_replay_received") and nm.net_destruction_replay_received.is_connected(_on_net_destruction_replay_received):
+		nm.net_destruction_replay_received.disconnect(_on_net_destruction_replay_received)
 
 
 func build_world() -> void:
@@ -54,6 +104,7 @@ func build_world() -> void:
 	destructible_ground = DestructibleGroundScript.new()
 	destructible_ground.destruction_system = destruction_system
 	add_child(destructible_ground)
+	destruction_system.destructible_ground = destructible_ground
 
 	# 2. Destructible Real Branching USTC Trees (wired directly to DestructionSystem!)
 	tree_manager = TreeManagerScript.new()
@@ -362,6 +413,142 @@ func get_world_stats() -> Dictionary:
 		"nav_connected": campus_nav.is_fully_connected() if campus_nav != null else false,
 		"minimap_landmarks": get_minimap_landmarks().size(),
 	}
+
+
+# ---------------------------------------------------------------------------
+# Multiplayer Deterministic Destruction & Late-Join Silent Replay Handlers
+# ---------------------------------------------------------------------------
+func _on_net_block_chip_received(
+	panel_id: String,
+	col: int,
+	row: int,
+	hit_pos: Vector3,
+	hit_dir: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	source: String
+) -> void:
+	if is_instance_valid(destruction_system):
+		destruction_system.apply_network_block_chip(panel_id, col, row, hit_pos, hit_dir, attacker_id, attacker_name, source, false)
+
+
+func _on_net_explosion_received(
+	center: Vector3,
+	radius: float,
+	structural_dmg: float,
+	attacker_id: String,
+	attacker_name: String,
+	rng_seed: int
+) -> void:
+	apply_network_explosion(center, radius, structural_dmg, attacker_id, attacker_name, rng_seed, false)
+
+
+func _on_net_wing_collapse_received(
+	wing_id: String,
+	collapse_dir: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	rng_seed: int
+) -> void:
+	if is_instance_valid(destruction_system):
+		destruction_system.apply_network_wing_collapse(wing_id, collapse_dir, attacker_id, attacker_name, rng_seed, false)
+
+
+func _on_net_tree_fell_received(
+	tree_id: String,
+	hit_dir: Vector3,
+	attacker_id: String,
+	attacker_name: String
+) -> void:
+	if is_instance_valid(tree_manager):
+		tree_manager.apply_network_tree_fell(tree_id, hit_dir, attacker_id, attacker_name, false)
+
+
+func _on_net_destruction_replay_received(events: Array) -> void:
+	apply_network_replay_events(events)
+
+
+func apply_network_explosion(
+	center: Vector3,
+	radius: float,
+	structural_dmg: float,
+	attacker_id: String = "",
+	attacker_name: String = "",
+	rng_seed: int = 0,
+	silent_replay: bool = false
+) -> Dictionary:
+	if not is_instance_valid(destruction_system):
+		return {}
+	return destruction_system.apply_network_explosion(center, radius, structural_dmg, attacker_id, attacker_name, rng_seed, silent_replay)
+
+
+## Replays a Host _destruction_log batch ("chip", "explosion", "collapse", "tree") silently
+## so late-joining clients catch up 100% of broken bricks, ground craters, fallen trees,
+## and collapsed building wings with ZERO debris spam or audio bursts (~30ms)!
+func apply_network_replay_events(events: Array) -> int:
+	if events.is_empty():
+		return 0
+	var applied: int = 0
+	for raw_evt in events:
+		if not (raw_evt is Dictionary):
+			continue
+		var evt: Dictionary = raw_evt as Dictionary
+		var etype: String = str(evt.get("type", ""))
+		match etype:
+			"chip":
+				if is_instance_valid(destruction_system):
+					destruction_system.apply_network_block_chip(
+						str(evt.get("panel_id", "")),
+						int(evt.get("col", 0)),
+						int(evt.get("row", 0)),
+						evt.get("hit_pos", Vector3.ZERO) as Vector3,
+						evt.get("hit_dir", Vector3.FORWARD) as Vector3,
+						str(evt.get("attacker_id", "")),
+						str(evt.get("attacker_name", "")),
+						str(evt.get("source", "weapon")),
+						true
+					)
+					applied += 1
+			"explosion":
+				if is_instance_valid(destruction_system):
+					destruction_system.apply_network_explosion(
+						evt.get("center", Vector3.ZERO) as Vector3,
+						float(evt.get("radius", 3.8)),
+						float(evt.get("structural_dmg", 135.0)),
+						str(evt.get("attacker_id", "")),
+						str(evt.get("attacker_name", "")),
+						int(evt.get("rng_seed", 0)),
+						true
+					)
+					applied += 1
+			"collapse":
+				if is_instance_valid(destruction_system):
+					destruction_system.apply_network_wing_collapse(
+						str(evt.get("wing_id", "")),
+						evt.get("collapse_dir", Vector3.ZERO) as Vector3,
+						str(evt.get("attacker_id", "")),
+						str(evt.get("attacker_name", "")),
+						int(evt.get("rng_seed", 0)),
+						true
+					)
+					applied += 1
+			"tree":
+				if is_instance_valid(tree_manager):
+					tree_manager.apply_network_tree_fell(
+						str(evt.get("tree_id", "")),
+						evt.get("hit_dir", Vector3.RIGHT) as Vector3,
+						str(evt.get("attacker_id", "")),
+						str(evt.get("attacker_name", "")),
+						true
+					)
+					applied += 1
+
+	# Flush all rebuilt Jolt panel strip colliders & carved ground tile colliders immediately!
+	if is_instance_valid(destruction_system):
+		destruction_system.flush_dirty_colliders_now()
+	if is_instance_valid(destructible_ground):
+		destructible_ground.flush_dirty_tiles_now()
+	return applied
 
 
 func reset_world() -> void:

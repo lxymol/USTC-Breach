@@ -21,6 +21,7 @@ GameEvents="*res://scripts/core/game_events.gd"
 GameConfig="*res://scripts/core/game_config.gd"
 AssetLibrary="*res://scripts/core/asset_library.gd"
 InputBindings="*res://scripts/core/input_bindings.gd"
+NetworkManager="*res://scripts/net/network_manager.gd"
 
 [display]
 

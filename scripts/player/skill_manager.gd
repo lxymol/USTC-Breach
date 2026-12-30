@@ -49,6 +49,10 @@ func _events() -> Node:
 	return get_node_or_null("/root/GameEvents")
 
 
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
 func setup(player: CharacterBody3D, weapon_manager: Node3D) -> void:
 	_player = player
 	_weapon_manager = weapon_manager
@@ -269,6 +273,9 @@ func try_launch_bomb(cam: Camera3D, cast_origin_world_pos: Vector3) -> bool:
 	var actor_name: String = str(_player.get("actor_name"))
 	var team_str: String = str(_player.get("team"))
 	var exclude_list: Array = [_player.get_rid()]
+	var orb_seed: int = int((Time.get_ticks_usec() ^ randi()) & 0x7FFFFFFF)
+	if orb_seed == 0:
+		orb_seed = 1958
 
 	var orb: Node3D = StraightBombScript.spawn_straight_bomb(
 		world_parent,
@@ -278,10 +285,19 @@ func try_launch_bomb(cam: Camera3D, cast_origin_world_pos: Vector3) -> bool:
 		actor_name,
 		team_str,
 		exclude_list,
-		_player
+		_player,
+		orb_seed,
+		false
 	)
 	if orb == null:
 		return false
+
+	if _player.has_method("notify_local_fired"):
+		_player.call("notify_local_fired")
+
+	var net := _net()
+	if is_instance_valid(net) and bool(net.call("is_multiplayer")):
+		net.call("broadcast_magic_orb", spawn_origin, straight_dir, actor_id, actor_name, team_str, orb_seed)
 
 	charges = maxi(0, charges - 1)
 	_fire_cooldown = SHOT_INTERVAL
@@ -311,7 +327,7 @@ func try_launch_bomb(cam: Camera3D, cast_origin_world_pos: Vector3) -> bool:
 	return true
 
 
-## Public helper callable by AI BotManager/BotAgent via launch_bomb_cb!
+## Public helper callable by AI BotManager/BotAgent & Multiplayer main.gd!
 func spawn_straight_bomb(
 	world_parent: Variant,
 	origin: Vector3,
@@ -320,7 +336,9 @@ func spawn_straight_bomb(
 	owner_name: String,
 	team: String = "red",
 	exclude_rids: Array = [],
-	owner_node: Variant = null
+	owner_node: Variant = null,
+	orb_seed: int = 0,
+	is_cosmetic_only: bool = false
 ) -> Node3D:
 	var target_parent: Variant = world_parent if is_instance_valid(world_parent) else null
 	if target_parent == null and is_instance_valid(_player):
@@ -329,7 +347,7 @@ func spawn_straight_bomb(
 		target_parent = get_tree().current_scene
 	var safe_owner: Variant = owner_node if is_instance_valid(owner_node) else null
 	return StraightBombScript.spawn_straight_bomb(
-		target_parent, origin, dir, owner_id, owner_name, team, exclude_rids, safe_owner
+		target_parent, origin, dir, owner_id, owner_name, team, exclude_rids, safe_owner, orb_seed, is_cosmetic_only
 	)
 
 

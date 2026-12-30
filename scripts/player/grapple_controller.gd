@@ -279,6 +279,10 @@ func is_active() -> bool:
 	return is_grappling
 
 
+func get_anchor_point() -> Vector3:
+	return anchor_point if is_grappling else Vector3.ZERO
+
+
 func get_cooldown_remaining() -> float:
 	return _cooldown_remaining
 

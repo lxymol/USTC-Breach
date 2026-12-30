@@ -9,6 +9,7 @@ const BotNavClass := preload("res://scripts/ai/bot_nav.gd")
 const BotAgentClass := preload("res://scripts/ai/bot_agent.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const _GameEvents := preload("res://scripts/core/game_events.gd")
+const _NetworkManager := preload("res://scripts/net/network_manager.gd")
 
 const USTC_CALLSIGNS: Array[String] = [
 	"墨子号",
@@ -30,12 +31,14 @@ const GLOBAL_BOMB_COOLDOWN_SEC: float = 3.6
 var _nav: BotNavClass = BotNavClass.new()
 # Untyped Array prevents Release-mode Object::is_class on any freed element before is_instance_valid()!
 var _bots: Array = []
+var _bots_by_id: Dictionary = {}
 var _spawn_points_blue: Array[Vector3] = []
 var _spawn_points_red: Array[Vector3] = []
 var _spawn_points_all: Array[Vector3] = []
 
 var _destruction_damage_cb: Callable = Callable()
 var _launch_bomb_cb: Callable = Callable()
+var _host_damage_cb: Callable = Callable()
 var _current_config: Dictionary = {}
 var _combat_enabled: bool = true
 var _global_bomb_cooldown: float = 2.0
@@ -55,6 +58,8 @@ func _exit_tree() -> void:
 		ev.actor_killed.disconnect(_on_global_actor_killed)
 	_destruction_damage_cb = Callable()
 	_launch_bomb_cb = Callable()
+	_host_damage_cb = Callable()
+	_bots_by_id.clear()
 
 
 func _physics_process(delta: float) -> void:
@@ -93,6 +98,7 @@ func setup(
 				"nav": _nav,
 				"destruction_damage_cb": _destruction_damage_cb,
 				"launch_bomb_cb": _launch_bomb_cb,
+				"host_damage_cb": _host_damage_cb,
 				"respawn_provider_cb": Callable(self, "pick_respawn_transform"),
 				"can_launch_bomb_cb": Callable(self, "_try_consume_global_bomb_slot"),
 			})
@@ -141,6 +147,13 @@ func set_launch_bomb_cb(cb: Callable) -> void:
 	_launch_bomb_cb = cb
 
 
+func set_host_damage_cb(cb: Callable) -> void:
+	_host_damage_cb = cb
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			(raw_bot as BotAgentClass).configure({"host_damage_cb": _host_damage_cb})
+
+
 func set_combat_enabled(enabled: bool) -> void:
 	_combat_enabled = enabled
 	for raw_bot in _bots:
@@ -152,6 +165,11 @@ func spawn_bots(config: Dictionary = {}) -> void:
 	clear_bots()
 	_current_config = config.duplicate(true)
 
+	# In Client multiplayer mode, Host owns AI simulation & streams proxy snapshots via apply_network_snapshots()!
+	var net := _net()
+	if net != null and net.is_client():
+		return
+
 	var cfg_settings: Dictionary = _get_match_settings()
 	var mode := str(config.get("mode", cfg_settings.get("mode", "tdm"))).to_lower()
 	var bot_count := clampi(int(config.get("bot_count", cfg_settings.get("bot_count", 5))), 0, 16)
@@ -160,11 +178,24 @@ func spawn_bots(config: Dictionary = {}) -> void:
 	if _spawn_points_all.is_empty():
 		_load_default_spawn_points()
 
-	# Team balance: in TDM/Domination player is on "blue", so assign floor(bot_count / 2) blue allies
-	# and ceil(bot_count / 2) red enemies (e.g. 5 bots -> 2 Blue + 3 Red = balanced 3v3!).
+	# Team balance:
+	# - Offline TDM: player is on "blue", so assign floor(bot_count / 2) blue allies & ceil(bot_count / 2) red enemies.
+	# - Host Multiplayer TDM: balance blue vs red bots accounting for connected human peers in NetworkManager.peers!
 	var blue_ally_count: int = 0
 	if mode != "ffa":
-		blue_ally_count = int(bot_count / 2)
+		if net != null and net.is_host() and net.peers.size() > 1:
+			var human_blue := 0
+			var human_red := 0
+			for pid in net.peers.keys():
+				var pt := BotAgentClass.normalize_team((net.peers[pid] as Dictionary).get("team", "blue"))
+				if pt == "red":
+					human_red += 1
+				else:
+					human_blue += 1
+			var total_blue_target := int((human_blue + human_red + bot_count) / 2)
+			blue_ally_count = clampi(total_blue_target - human_blue, 0, bot_count)
+		else:
+			blue_ally_count = int(bot_count / 2)
 
 	var used_spawns: Array[Vector3] = []
 	for i in range(bot_count):
@@ -187,9 +218,11 @@ func spawn_bots(config: Dictionary = {}) -> void:
 			"rig_variant": rig_variant,
 			"difficulty": difficulty,
 			"max_hp": _GameConfig.BOT_MAX_HP,
+			"is_network_proxy": false,
 			"nav": _nav,
 			"destruction_damage_cb": _destruction_damage_cb,
 			"launch_bomb_cb": _launch_bomb_cb,
+			"host_damage_cb": _host_damage_cb,
 			"respawn_provider_cb": Callable(self, "pick_respawn_transform"),
 			"can_launch_bomb_cb": Callable(self, "_try_consume_global_bomb_slot"),
 		})
@@ -205,6 +238,7 @@ func spawn_bots(config: Dictionary = {}) -> void:
 		if is_inside_tree():
 			bot.global_position = spawn_pos
 		_bots.append(bot)
+		_bots_by_id[bot.actor_id] = bot
 
 
 func reset_bots(config: Dictionary = {}) -> void:
@@ -224,7 +258,150 @@ func clear_bots() -> void:
 			bot.remove_from_group("bots")
 			bot.queue_free()
 	_bots.clear()
+	_bots_by_id.clear()
 	_global_bomb_cooldown = 2.0
+
+
+func find_bot_by_actor_id(actor_id: String) -> BotAgentClass:
+	if actor_id == "":
+		return null
+	if _bots_by_id.has(actor_id):
+		var cached: Variant = _bots_by_id[actor_id]
+		if is_instance_valid(cached) and cached is BotAgentClass:
+			return cached as BotAgentClass
+		_bots_by_id.erase(actor_id)
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			var bot := raw_bot as BotAgentClass
+			if bot.actor_id == actor_id:
+				_bots_by_id[actor_id] = bot
+				return bot
+	return null
+
+
+# ---------------------------------------------------------------------------
+# Multiplayer Host Snapshot Broadcast & Client Proxy Synchronization
+# ---------------------------------------------------------------------------
+func get_network_snapshots() -> Array:
+	var snaps: Array = []
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			snaps.append((raw_bot as BotAgentClass).get_network_snapshot())
+	return snaps
+
+
+func apply_network_snapshots(snapshots: Array) -> void:
+	var seen_ids: Dictionary = {}
+	for raw_snap in snapshots:
+		if not (raw_snap is Dictionary):
+			continue
+		var snap := raw_snap as Dictionary
+		var bid := str(snap.get("id", ""))
+		if bid == "":
+			continue
+		seen_ids[bid] = true
+		var snap_team := str(snap.get("team", "red"))
+		var snap_name := str(snap.get("name", "AI"))
+		var bot := find_bot_by_actor_id(bid)
+		if bot != null and (bot.team != snap_team or bot.actor_name != snap_name):
+			# Mode/team changed across match restart: cleanly recreate proxy with updated team PBR materials & callsign
+			_bots_by_id.erase(bid)
+			_bots.erase(bot)
+			bot.set_physics_process(false)
+			bot.set_process(false)
+			bot.remove_from_group("combatants")
+			bot.remove_from_group("bots")
+			bot.queue_free()
+			bot = null
+		if bot == null:
+			bot = _spawn_client_proxy_bot(snap)
+		elif not bot.is_network_proxy:
+			bot.is_network_proxy = true
+		if is_instance_valid(bot):
+			bot.apply_network_snapshot(snap)
+
+	# Remove stale proxy bots that no longer exist on Host (e.g. Host restarted or lowered bot count)
+	var kept: Array = []
+	for raw_bot in _bots:
+		if not is_instance_valid(raw_bot) or not (raw_bot is BotAgentClass):
+			continue
+		var bot := raw_bot as BotAgentClass
+		if bot.is_network_proxy and not seen_ids.has(bot.actor_id):
+			_bots_by_id.erase(bot.actor_id)
+			bot.set_physics_process(false)
+			bot.set_process(false)
+			bot.remove_from_group("combatants")
+			bot.remove_from_group("bots")
+			bot.queue_free()
+		else:
+			kept.append(bot)
+	_bots = kept
+
+
+func _spawn_client_proxy_bot(snap: Dictionary) -> BotAgentClass:
+	var bid := str(snap.get("id", "bot_proxy"))
+	var bname := str(snap.get("name", "AI"))
+	var bteam := str(snap.get("team", "red"))
+	var bpos: Vector3 = snap.get("pos", Vector3.ZERO) as Vector3
+	var byaw: float = float(snap.get("yaw", 0.0))
+	var bmax_hp: float = maxf(1.0, float(snap.get("max_hp", _GameConfig.BOT_MAX_HP)))
+
+	var proxy := BotAgentClass.new()
+	proxy.configure({
+		"actor_id": bid,
+		"actor_name": bname,
+		"team": bteam,
+		"rig_variant": "soldier",
+		"max_hp": bmax_hp,
+		"is_network_proxy": true,
+	})
+	proxy.position = bpos
+	proxy.rotation = Vector3(0.0, byaw, 0.0)
+	add_child(proxy)
+	if is_inside_tree():
+		proxy.global_position = bpos
+	_bots.append(proxy)
+	_bots_by_id[bid] = proxy
+	return proxy
+
+
+func apply_network_bot_damage(
+	victim_actor_id: String,
+	amount: float,
+	new_hp: float,
+	max_hp: float,
+	hit_pos: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	weapon_id: String,
+	is_headshot: bool
+) -> bool:
+	var bot := find_bot_by_actor_id(victim_actor_id)
+	if not is_instance_valid(bot):
+		return false
+	bot.apply_network_damage(amount, new_hp, max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
+	return true
+
+
+func apply_network_bot_kill(
+	victim_actor_id: String,
+	killer_id: String,
+	killer_name: String,
+	killer_team: int,
+	weapon_id: String,
+	is_headshot: bool,
+	is_debris_crush: bool
+) -> bool:
+	var bot := find_bot_by_actor_id(victim_actor_id)
+	if not is_instance_valid(bot):
+		return false
+	bot.apply_network_kill(killer_id, killer_name, killer_team, weapon_id, is_headshot, is_debris_crush)
+	# Keep local scoreboard kill count aligned when another bot scores a kill
+	if killer_id != "" and killer_id != victim_actor_id:
+		var killer_bot := find_bot_by_actor_id(killer_id)
+		if is_instance_valid(killer_bot):
+			killer_bot.kills += 1
+	return true
 
 
 func get_all_bots() -> Array[BotAgentClass]:
@@ -379,6 +556,17 @@ func _load_default_spawn_points() -> void:
 func _events() -> _GameEvents:
 	if is_inside_tree():
 		return get_node_or_null("/root/GameEvents") as _GameEvents
+	return null
+
+
+func _net() -> _NetworkManager:
+	if is_inside_tree():
+		return get_node_or_null("/root/NetworkManager") as _NetworkManager
+	var ml := Engine.get_main_loop()
+	if ml is SceneTree:
+		var r := (ml as SceneTree).root
+		if is_instance_valid(r):
+			return r.get_node_or_null("NetworkManager") as _NetworkManager
 	return null
 
 

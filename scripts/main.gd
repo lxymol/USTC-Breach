@@ -1,8 +1,8 @@
 extends Node3D
 ## Master Game Integration & Match Loop Orchestrator for USTC Campus Combat (Godot 4.8 Forward+ / Jolt)
-## Mounts AtmosphereController, CampusWorld, VFXManager, AudioManager, PlayerController, BotManager, and GameHUD.
-## Handles Title Screen panoramic orbit, FFA/TDM match lifecycle, Esc pause, Tab scoreboard,
-## kinetic debris crush tracking, and automated --qa-capture verification driver hook.
+## Supports BOTH 100%-identical OFFLINE singleplayer AND Listen-Server Multiplayer (Host / Client via ENet).
+## Mounts AtmosphereController, CampusWorld, VFXManager, AudioManager, PlayerController, BotManager,
+## RemotePlayers, and GameHUD. Handles CLI dual-window self-test flags and automated QA driver hooks.
 
 const AtmosphereControllerScript := preload("res://scripts/effects/atmosphere_controller.gd")
 const CampusWorldScript := preload("res://scripts/world/campus_world.gd")
@@ -11,6 +11,7 @@ const AudioManagerScript := preload("res://scripts/effects/audio_manager.gd")
 const BotManagerScript := preload("res://scripts/ai/bot_manager.gd")
 const GameHUDScript := preload("res://scripts/ui/game_hud.gd")
 const PlayerControllerScript := preload("res://scripts/player/player_controller.gd")
+const RemotePlayerScript := preload("res://scripts/player/remote_player.gd")
 const PlayerScene := preload("res://scenes/player/player.tscn")
 const StraightBombScript := preload("res://scripts/player/straight_bomb_projectile.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
@@ -37,6 +38,15 @@ var player_deaths: int = 0
 var player_crush_kills: int = 0
 var team_scores: Dictionary = {0: 0, 1: 0, "blue": 0, "red": 0, "player": 0}
 
+# Multiplayer Orchestration State (untyped Dict values for Release-safe is_instance_valid checks!)
+var _remote_players_root: Node3D = null
+var _remote_players: Dictionary = {} # peer_id: int -> RemotePlayer
+var _bot_sync_accum: float = 0.0
+var _score_sync_accum: float = 0.0
+var _cli_opts: Dictionary = {}
+var _auto_started_mp: bool = false
+var _mp_orb_seq: int = 1
+
 var _has_started_once: bool = false
 var _player_dead: bool = false
 var _death_elapsed: float = 0.0
@@ -48,10 +58,15 @@ var _scoreboard_refresh_accum: float = 0.0
 var _qa_mode: bool = false
 
 const INSTANT_RESPAWN_GRACE_SEC: float = 0.25
+const BOT_SYNC_INTERVAL: float = 0.05   # 20Hz Host -> Client bot snapshot sync
+const SCORE_SYNC_INTERVAL: float = 1.0  # 1Hz Host -> Client clock & scoreboard sync
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_parse_cli_flags()
+	_apply_window_cli_flags()
+
 	menu_camera = get_node_or_null("MenuCamera") as Camera3D
 	if menu_camera == null:
 		menu_camera = Camera3D.new()
@@ -63,6 +78,7 @@ func _ready() -> void:
 	_mount_subsystems()
 	_connect_signals()
 	_enter_title_menu_state(false)
+	_apply_post_mount_cli_flags()
 
 	print("[USTC Campus Combat] Integrated Native Desktop Ready | Godot %s | Fine Blocks: %d | Wings: %d | Trees: %d" % [
 		Engine.get_version_info().get("string", "4.8"),
@@ -76,6 +92,143 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_disconnect_signals()
+	_clear_remote_players()
+
+
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _is_mp() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_multiplayer"))
+
+
+func _is_host() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_host"))
+
+
+func _is_client() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_client"))
+
+
+func get_remote_players() -> Dictionary:
+	return _remote_players
+
+
+# ---------------------------------------------------------------------------
+# Dual-Window Same-PC Testing CLI Flags
+# Supports: --windowed, --win-rect x,y,w,h, --mute, --nick <name>, --port <p>,
+#           --auto-host, --auto-join <addr[:port]>, --auto-start
+# ---------------------------------------------------------------------------
+func _parse_cli_flags() -> void:
+	_cli_opts = {
+		"windowed": false,
+		"win_rect": [],
+		"mute": false,
+		"nick": "",
+		"port": 7777,
+		"auto_host": false,
+		"auto_join": "",
+		"auto_start": false,
+	}
+	var combined: PackedStringArray = PackedStringArray()
+	combined.append_array(OS.get_cmdline_args())
+	combined.append_array(OS.get_cmdline_user_args())
+
+	var i := 0
+	while i < combined.size():
+		var a := str(combined[i])
+		match a:
+			"--windowed":
+				_cli_opts["windowed"] = true
+			"--mute":
+				_cli_opts["mute"] = true
+			"--auto-host":
+				_cli_opts["auto_host"] = true
+			"--auto-start":
+				_cli_opts["auto_start"] = true
+			"--win-rect":
+				if i + 1 < combined.size():
+					var parts := str(combined[i + 1]).split(",")
+					if parts.size() == 4:
+						_cli_opts["win_rect"] = [parts[0].to_int(), parts[1].to_int(), parts[2].to_int(), parts[3].to_int()]
+						_cli_opts["windowed"] = true
+					i += 1
+			"--nick":
+				if i + 1 < combined.size():
+					_cli_opts["nick"] = str(combined[i + 1]).strip_edges()
+					i += 1
+			"--port":
+				if i + 1 < combined.size():
+					var p := str(combined[i + 1]).to_int()
+					if p >= 1024 and p <= 65535:
+						_cli_opts["port"] = p
+					i += 1
+			"--auto-join":
+				if i + 1 < combined.size():
+					_cli_opts["auto_join"] = str(combined[i + 1]).strip_edges()
+					i += 1
+		i += 1
+
+
+func _apply_window_cli_flags() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var nick := str(_cli_opts.get("nick", ""))
+	if nick != "":
+		DisplayServer.window_set_title("USTC 校园战境 — %s" % nick)
+	if bool(_cli_opts.get("windowed", false)):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	var rect: Array = _cli_opts.get("win_rect", [])
+	if rect.size() == 4:
+		var rx := int(rect[0])
+		var ry := int(rect[1])
+		var rw := maxi(640, int(rect[2]))
+		var rh := maxi(360, int(rect[3]))
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_size(Vector2i(rw, rh))
+		DisplayServer.window_set_position(Vector2i(rx, ry))
+
+
+func _apply_post_mount_cli_flags() -> void:
+	var nick := str(_cli_opts.get("nick", ""))
+	var nm := _net()
+	if nm != null and nick != "":
+		nm.set("local_nickname", nick)
+
+	if bool(_cli_opts.get("mute", false)):
+		if is_instance_valid(audio_manager):
+			audio_manager.set_muted(true)
+		if is_instance_valid(game_hud):
+			game_hud.set("_is_muted_state", true)
+			if game_hud.has_method("_refresh_quick_toggles"):
+				game_hud.call("_refresh_quick_toggles")
+
+	var port := int(_cli_opts.get("port", 7777))
+	if bool(_cli_opts.get("auto_host", false)) and nm != null:
+		var host_nick := nick if nick != "" else "房主_科大1号"
+		if is_instance_valid(game_hud):
+			game_hud.select_menu_tab("host")
+		var err: Error = nm.call("host_room", {
+			"host_name": host_nick,
+			"room_name": "%s的房间" % host_nick,
+			"port": port,
+			"mode": "tdm",
+			"max_players": 8,
+			"bot_count": 4,
+			"target_score": 25,
+		})
+		if err == OK and is_instance_valid(game_hud):
+			game_hud.show_multiplayer_lobby()
+	elif str(_cli_opts.get("auto_join", "")) != "" and nm != null:
+		var target := str(_cli_opts.get("auto_join", ""))
+		var join_nick := nick if nick != "" else "校友_科大2号"
+		if is_instance_valid(game_hud):
+			game_hud.select_menu_tab("join")
+		nm.call("join_room", target, port, join_nick)
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +273,12 @@ func _mount_subsystems() -> void:
 	player.set_input_enabled(false)
 	player.visible = false
 
+	# 5b. Remote Multiplayer Players Container
+	_remote_players_root = Node3D.new()
+	_remote_players_root.name = "RemotePlayers"
+	_remote_players_root.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(_remote_players_root)
+
 	# 6. Rigged Animated Tactical AI Squad Manager
 	bot_manager = BotManagerScript.new()
 	bot_manager.name = "BotManager"
@@ -135,9 +294,10 @@ func _mount_subsystems() -> void:
 		campus_world.destruction_system.damage_collider,
 		Callable(self, "_spawn_bot_straight_bomb")
 	)
+	bot_manager.set_host_damage_cb(Callable(self, "_on_host_bot_damaged_actor"))
 	bot_manager.set_combat_enabled(false)
 
-	# 7. Modern Tactical CJK HUD, Title Menu, Circular USTC Radar, Pause & Scoreboard
+	# 7. PvZ:GW Tactical CJK HUD, Multiplayer Lobby, Circular USTC Radar, Pause & Scoreboard
 	game_hud = GameHUDScript.new()
 	game_hud.name = "GameHUD"
 	game_hud.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -163,7 +323,16 @@ func _spawn_bot_straight_bomb(
 	for r in exclude_rids:
 		if r is RID and (r as RID).is_valid():
 			valid_rids.append(r)
-	return StraightBombScript.spawn_straight_bomb(self, origin, dir, owner_id, owner_name, team, valid_rids)
+
+	var orb_seed := 0
+	var nm := _net()
+	if nm != null and bool(nm.call("is_host")):
+		_mp_orb_seq += 1
+		orb_seed = ((Time.get_ticks_msec() * 31) ^ (_mp_orb_seq * 7919)) & 0x7FFFFFFF
+		if orb_seed == 0:
+			orb_seed = 1958
+		nm.call("broadcast_magic_orb", origin, dir, owner_id, owner_name, team, orb_seed)
+	return StraightBombScript.spawn_straight_bomb(self, origin, dir, owner_id, owner_name, team, valid_rids, null, orb_seed, false)
 
 
 func _connect_signals() -> void:
@@ -177,6 +346,10 @@ func _connect_signals() -> void:
 		game_hud.volume_changed.connect(_on_hud_volume_changed)
 		game_hud.mute_toggled.connect(_on_hud_mute_toggled)
 		game_hud.graphics_preset_changed.connect(_on_hud_graphics_preset_changed)
+		if game_hud.has_signal("multiplayer_match_start_requested"):
+			game_hud.connect("multiplayer_match_start_requested", _on_hud_multiplayer_match_start_requested)
+		if game_hud.has_signal("multiplayer_leave_requested"):
+			game_hud.connect("multiplayer_leave_requested", _on_hud_multiplayer_leave_requested)
 
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
@@ -188,6 +361,28 @@ func _connect_signals() -> void:
 			ev.player_died.connect(_on_player_died)
 		if ev.has_signal("player_instant_respawn_requested") and not ev.player_instant_respawn_requested.is_connected(_on_player_instant_respawn_requested):
 			ev.player_instant_respawn_requested.connect(_on_player_instant_respawn_requested)
+
+	# Connect NetworkManager orchestration signals (CampusWorld owns the 5 destruction signals directly!)
+	var nm := _net()
+	if nm != null:
+		nm.call("set_late_join_spawn_provider", Callable(self, "_provide_late_join_spawn"))
+		_safe_connect(nm, "net_match_started", _on_net_match_started)
+		_safe_connect(nm, "net_returned_to_lobby", _on_net_returned_to_lobby)
+		_safe_connect(nm, "peer_joined", _on_net_peer_joined)
+		_safe_connect(nm, "peer_left", _on_net_peer_left)
+		_safe_connect(nm, "disconnected_from_network", _on_net_disconnected_from_network)
+		_safe_connect(nm, "remote_player_state_received", _on_net_remote_player_state_received)
+		_safe_connect(nm, "remote_bot_snapshots_received", _on_net_remote_bot_snapshots_received)
+		_safe_connect(nm, "net_damage_requested", _on_net_damage_requested)
+		_safe_connect(nm, "net_debris_crush_requested", _on_net_debris_crush_requested)
+		_safe_connect(nm, "net_respawn_requested", _on_net_respawn_requested)
+		_safe_connect(nm, "net_actor_damaged_received", _on_net_actor_damaged_received)
+		_safe_connect(nm, "net_actor_killed_received", _on_net_actor_killed_received)
+		_safe_connect(nm, "net_score_updated", _on_net_score_updated)
+		_safe_connect(nm, "net_player_respawned", _on_net_player_respawned)
+		_safe_connect(nm, "net_bullet_vfx_received", _on_net_bullet_vfx_received)
+		_safe_connect(nm, "net_magic_orb_received", _on_net_magic_orb_received)
+		_safe_connect(nm, "net_match_ended", _on_net_match_ended)
 
 
 func _disconnect_signals() -> void:
@@ -201,6 +396,36 @@ func _disconnect_signals() -> void:
 			ev.player_died.disconnect(_on_player_died)
 		if ev.has_signal("player_instant_respawn_requested") and ev.player_instant_respawn_requested.is_connected(_on_player_instant_respawn_requested):
 			ev.player_instant_respawn_requested.disconnect(_on_player_instant_respawn_requested)
+
+	var nm := _net()
+	if nm != null:
+		_safe_disconnect(nm, "net_match_started", _on_net_match_started)
+		_safe_disconnect(nm, "net_returned_to_lobby", _on_net_returned_to_lobby)
+		_safe_disconnect(nm, "peer_joined", _on_net_peer_joined)
+		_safe_disconnect(nm, "peer_left", _on_net_peer_left)
+		_safe_disconnect(nm, "disconnected_from_network", _on_net_disconnected_from_network)
+		_safe_disconnect(nm, "remote_player_state_received", _on_net_remote_player_state_received)
+		_safe_disconnect(nm, "remote_bot_snapshots_received", _on_net_remote_bot_snapshots_received)
+		_safe_disconnect(nm, "net_damage_requested", _on_net_damage_requested)
+		_safe_disconnect(nm, "net_debris_crush_requested", _on_net_debris_crush_requested)
+		_safe_disconnect(nm, "net_respawn_requested", _on_net_respawn_requested)
+		_safe_disconnect(nm, "net_actor_damaged_received", _on_net_actor_damaged_received)
+		_safe_disconnect(nm, "net_actor_killed_received", _on_net_actor_killed_received)
+		_safe_disconnect(nm, "net_score_updated", _on_net_score_updated)
+		_safe_disconnect(nm, "net_player_respawned", _on_net_player_respawned)
+		_safe_disconnect(nm, "net_bullet_vfx_received", _on_net_bullet_vfx_received)
+		_safe_disconnect(nm, "net_magic_orb_received", _on_net_magic_orb_received)
+		_safe_disconnect(nm, "net_match_ended", _on_net_match_ended)
+
+
+func _safe_connect(obj: Object, sig: String, cb: Callable) -> void:
+	if obj != null and obj.has_signal(sig) and not obj.is_connected(sig, cb):
+		obj.connect(sig, cb)
+
+
+func _safe_disconnect(obj: Object, sig: String, cb: Callable) -> void:
+	if obj != null and obj.has_signal(sig) and obj.is_connected(sig, cb):
+		obj.disconnect(sig, cb)
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +444,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var is_space_press := (event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and ((event as InputEventKey).physical_keycode == KEY_SPACE or (event as InputEventKey).keycode == KEY_SPACE))
 		if is_space_press or event.is_action_pressed("jump"):
 			get_viewport().set_input_as_handled()
-			_respawn_player_now()
+			_request_or_perform_local_respawn()
 			return
 
 
@@ -228,24 +453,40 @@ func _process(delta: float) -> void:
 		_update_menu_panoramic_camera(delta)
 		return
 
-	if is_match_paused or match_ended_flag:
+	var mp := _is_mp()
+	# In OFFLINE mode pause freezes match logic; in MULTIPLAYER simulation & network sync continue!
+	if (is_match_paused and not mp) or match_ended_flag:
 		return
 
-	# Match countdown timer
+	# Match countdown timer (authoritative on Host/Offline; smooth client estimate synced every 1s)
 	match_time_remaining = maxf(0.0, match_time_remaining - delta)
-	if match_time_remaining <= 0.0:
+	if match_time_remaining <= 0.0 and not _is_client():
 		_finish_match_by_score()
 		return
 
 	# Player death grace / instant-Space / auto-respawn countdown
 	if _player_dead:
 		_death_elapsed += delta
-		if _death_elapsed >= INSTANT_RESPAWN_GRACE_SEC and Input.is_action_just_pressed("jump"):
-			_respawn_player_now()
+		if not is_match_paused and _death_elapsed >= INSTANT_RESPAWN_GRACE_SEC and Input.is_action_just_pressed("jump"):
+			_request_or_perform_local_respawn()
 		elif _player_respawn_timer > 0.0:
 			_player_respawn_timer -= delta
 			if _player_respawn_timer <= 0.0:
-				_respawn_player_now()
+				_request_or_perform_local_respawn()
+
+	# Host 20Hz Bot Snapshots + 1Hz Score/Clock Sync
+	if _is_host():
+		var nm := _net()
+		if nm != null:
+			_bot_sync_accum += delta
+			if _bot_sync_accum >= BOT_SYNC_INTERVAL:
+				_bot_sync_accum = 0.0
+				if is_instance_valid(bot_manager):
+					nm.call("broadcast_bot_snapshots", bot_manager.get_network_snapshots())
+			_score_sync_accum += delta
+			if _score_sync_accum >= SCORE_SYNC_INTERVAL:
+				_score_sync_accum = 0.0
+				nm.call("broadcast_score_update", team_scores, _build_leaderboard_rows(), match_time_remaining)
 
 	_push_live_hud_telemetry(delta)
 
@@ -254,9 +495,6 @@ func _update_menu_panoramic_camera(delta: float) -> void:
 	if menu_camera == null:
 		return
 	_menu_orbit_time += delta
-	# Frame 0 starts at SE Guo Moruo Plaza framing 第一教学楼 201# + 郭沫若像 + 水上报告厅
-	# prominently in the open right 65% of the screen (unobstructed by the left Title Card),
-	# then glides smoothly across 老图书馆 + 6F 新馆, 水上报告厅, and 樱花大道!
 	var angle: float = 0.62 + _menu_orbit_time * 0.085
 	var center := Vector3(4.0, 5.5, 16.0)
 	var radius_x: float = 54.0
@@ -286,6 +524,26 @@ func _push_live_hud_telemetry(delta: float) -> void:
 
 	var loc_name: String = campus_world.get_location_name(p_pos) if is_instance_valid(campus_world) else "郭沫若广场"
 	var entities: Array = bot_manager.get_minimap_entities() if is_instance_valid(bot_manager) else []
+
+	# Append remote human players onto the circular USTC radar!
+	for pid in _remote_players.keys():
+		var raw_rp: Variant = _remote_players[pid]
+		if not is_instance_valid(raw_rp) or not (raw_rp is RemotePlayerScript):
+			continue
+		var rp := raw_rp as RemotePlayerScript
+		entities.append({
+			"id": rp.actor_id,
+			"name": rp.actor_name,
+			"team": rp.team,
+			"team_id": rp.team_id,
+			"pos": rp.global_position,
+			"yaw": rp.rotation.y,
+			"alive": rp.alive,
+			"hp_ratio": rp.hp / maxf(rp.max_hp, 1.0),
+			"state": "remote",
+			"is_bot": false,
+		})
+
 	var destroyed_cnt: int = campus_world.destruction_system.get_destroyed_block_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) else 0
 	var crater_cnt: int = campus_world.get_crater_count() if is_instance_valid(campus_world) and campus_world.has_method("get_crater_count") else 0
 	var collapsed_cnt: int = campus_world.destruction_system.get_collapsed_wing_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) and campus_world.destruction_system.has_method("get_collapsed_wing_count") else 0
@@ -295,6 +553,9 @@ func _push_live_hud_telemetry(delta: float) -> void:
 		pull_spd = maxf(pull_spd, float(player.grapple_controller.call("get_pull_speed")))
 	if is_instance_valid(audio_manager) and audio_manager.has_method("set_grapple_reel_speed"):
 		audio_manager.set_grapple_reel_speed(pull_spd)
+
+	var nm := _net()
+	var ping_ms: int = int(nm.call("get_ping_ms")) if nm != null else 0
 
 	var payload: Dictionary = {
 		"player_pos": p_pos,
@@ -312,6 +573,7 @@ func _push_live_hud_telemetry(delta: float) -> void:
 		"blocks_destroyed": destroyed_cnt,
 		"crater_count": crater_cnt,
 		"collapsed_wings": collapsed_cnt,
+		"ping_ms": ping_ms,
 		"is_dead": _player_dead,
 		"respawn_remaining": maxf(0.0, _player_respawn_timer) if _player_dead else 0.0,
 		"respawn_can_instant": _player_dead and _death_elapsed >= INSTANT_RESPAWN_GRACE_SEC,
@@ -328,9 +590,18 @@ func _push_live_hud_telemetry(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Full Match Lifecycle API (Callable by Title Menu UI & qa_runner.gd)
+# Full Match Lifecycle API (OFFLINE Singleplayer 100% Preserved + Multiplayer!)
 # ---------------------------------------------------------------------------
 func start_match(settings: Dictionary = {}) -> void:
+	# Starting a singleplayer match guarantees clean OFFLINE state
+	var nm := _net()
+	if nm != null and bool(nm.call("is_multiplayer")):
+		nm.call("leave_room", false)
+
+	_begin_match_internal(settings, {}, 0, false)
+
+
+func _begin_match_internal(settings: Dictionary, spawn_map: Dictionary, _match_seed: int, is_net_match: bool) -> void:
 	get_tree().paused = false
 	is_match_paused = false
 	match_ended_flag = false
@@ -339,9 +610,13 @@ func start_match(settings: Dictionary = {}) -> void:
 	_player_respawn_timer = -1.0
 	_last_killer_name = ""
 	_last_kill_source = ""
+	_bot_sync_accum = 0.0
+	_score_sync_accum = 0.0
+
+	_clear_remote_players()
 
 	var merged: Dictionary = _GameConfig.DEFAULT_MATCH_SETTINGS.duplicate(true)
-	if game_hud != null:
+	if not is_net_match and game_hud != null:
 		for k in game_hud.get_selected_settings().keys():
 			merged[k] = game_hud.get_selected_settings()[k]
 	for k in settings.keys():
@@ -391,18 +666,53 @@ func start_match(settings: Dictionary = {}) -> void:
 	}
 	match_time_remaining = float(current_settings.get("match_duration", 480.0))
 
-	# Spawn player on 一教 Forecourt facing South toward 郭沫若像 & 东区老图书馆
 	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
+	var nm := _net()
 	var spawn_pos: Vector3 = Vector3(0.0, 0.2, -32.0)
-	var blue_spawns: Array[Vector3] = campus_world.get_spawn_points("blue") if campus_world != null else _GameConfig.SPAWN_POINTS_DEFENDERS
-	if not blue_spawns.is_empty():
-		spawn_pos = blue_spawns[0]
-	var spawn_yaw: float = PI # Faces +Z (South down grand axis toward Guo Moruo Statue & Old Library)
+	var spawn_yaw: float = PI
 
-	player.set_team("ffa" if mode_str == "ffa" else "blue")
-	player.visible = true
-	player.set_input_enabled(true)
-	player.respawn(spawn_pos, spawn_yaw)
+	if is_net_match and nm != null:
+		var my_id: int = int(nm.call("get_local_peer_id"))
+		var my_info: Dictionary = nm.call("get_peer_info", my_id)
+		var my_nick: String = str(my_info.get("name", nm.get("local_nickname")))
+		var my_team: String = str(my_info.get("team", "ffa" if mode_str == "ffa" else "blue"))
+		if spawn_map.has(my_id) and spawn_map[my_id] is Dictionary:
+			var sp: Dictionary = spawn_map[my_id]
+			spawn_pos = sp.get("pos", spawn_pos)
+			spawn_yaw = float(sp.get("yaw", spawn_yaw))
+		else:
+			var fb := _pick_peer_spawn(my_team, [])
+			spawn_pos = fb["pos"]
+			spawn_yaw = float(fb["yaw"])
+
+		player.configure_network_identity(my_id, my_nick, my_team)
+		player.visible = true
+		player.set_input_enabled(true)
+		player.respawn(spawn_pos, spawn_yaw)
+
+		# Spawn RemotePlayers for all other peers already in the room
+		var peers_dict: Dictionary = nm.get("peers")
+		for raw_pid in peers_dict.keys():
+			var pid: int = int(raw_pid)
+			if pid == my_id or pid <= 0:
+				continue
+			var pinfo: Dictionary = peers_dict[raw_pid]
+			var r_pos := Vector3(0.0, 0.2, 104.0)
+			var r_yaw := 0.0
+			if spawn_map.has(pid) and spawn_map[pid] is Dictionary:
+				r_pos = (spawn_map[pid] as Dictionary).get("pos", r_pos)
+				r_yaw = float((spawn_map[pid] as Dictionary).get("yaw", r_yaw))
+			_ensure_remote_player(pid, pinfo, r_pos, r_yaw)
+	else:
+		var blue_spawns: Array[Vector3] = campus_world.get_spawn_points("blue") if campus_world != null else _GameConfig.SPAWN_POINTS_DEFENDERS
+		if not blue_spawns.is_empty():
+			spawn_pos = blue_spawns[0]
+		player.actor_id = "player"
+		player.actor_name = "科大战士"
+		player.set_team("ffa" if mode_str == "ffa" else "blue")
+		player.visible = true
+		player.set_input_enabled(true)
+		player.respawn(spawn_pos, spawn_yaw)
 
 	# Activate player camera & attach VFX noise shake
 	if menu_camera != null:
@@ -413,10 +723,14 @@ func start_match(settings: Dictionary = {}) -> void:
 	if vfx_manager != null:
 		vfx_manager.attach_shake_camera(active_cam)
 
-	# Spawn rigged animated AI bots
+	# Spawn AI bots (Offline or Host runs real AI; Client runs proxy mode driven by 20Hz snapshots!)
 	if bot_manager != null:
-		bot_manager.set_combat_enabled(true)
-		bot_manager.reset_bots(current_settings)
+		if is_net_match and _is_client():
+			bot_manager.clear_bots()
+			bot_manager.set_combat_enabled(false)
+		else:
+			bot_manager.set_combat_enabled(true)
+			bot_manager.reset_bots(current_settings)
 
 	in_match = true
 	var ev := get_node_or_null("/root/GameEvents")
@@ -435,7 +749,8 @@ func set_match_paused(paused: bool) -> void:
 	if not in_match or match_ended_flag:
 		return
 	is_match_paused = paused
-	get_tree().paused = paused
+	# Never freeze SceneTree in multiplayer so ENet keeps ticking & peers stay synced!
+	get_tree().paused = paused and not _is_mp()
 	if player != null:
 		player.set_input_enabled(not paused)
 	if game_hud != null:
@@ -446,14 +761,23 @@ func set_match_paused(paused: bool) -> void:
 
 
 func restart_match() -> void:
-	start_match(current_settings)
+	if _is_host():
+		_on_hud_multiplayer_match_start_requested(current_settings)
+	elif not _is_client():
+		start_match(current_settings)
 
 
 func return_to_menu() -> void:
+	var nm := _net()
+	if nm != null and bool(nm.call("is_host")):
+		nm.call("host_return_to_lobby")
+		return
+	if nm != null and bool(nm.call("is_client")):
+		nm.call("leave_room", false)
 	_enter_title_menu_state(true)
 
 
-func _enter_title_menu_state(reset_world_if_dirty: bool) -> void:
+func _enter_title_menu_state(reset_world_if_dirty: bool, show_lobby: bool = false) -> void:
 	get_tree().paused = false
 	in_match = false
 	is_match_paused = false
@@ -461,6 +785,8 @@ func _enter_title_menu_state(reset_world_if_dirty: bool) -> void:
 	_player_dead = false
 	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
+
+	_clear_remote_players()
 
 	if player != null:
 		player.set_input_enabled(false)
@@ -485,7 +811,10 @@ func _enter_title_menu_state(reset_world_if_dirty: bool) -> void:
 		_update_menu_panoramic_camera(0.0)
 
 	if game_hud != null:
-		game_hud.show_main_menu()
+		if show_lobby and game_hud.has_method("show_multiplayer_lobby"):
+			game_hud.show_multiplayer_lobby()
+		else:
+			game_hud.show_main_menu()
 	var ev_menu := get_node_or_null("/root/GameEvents")
 	if ev_menu != null:
 		if ev_menu.has_signal("magic_channel_changed"):
@@ -493,6 +822,115 @@ func _enter_title_menu_state(reset_world_if_dirty: bool) -> void:
 		if ev_menu.has_signal("skill_equip_toggled"):
 			ev_menu.emit_signal("skill_equip_toggled", false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+# ---------------------------------------------------------------------------
+# RemotePlayer Lifecycle & Spawn Helpers
+# ---------------------------------------------------------------------------
+func _clear_remote_players() -> void:
+	for pid in _remote_players.keys():
+		var raw_rp: Variant = _remote_players[pid]
+		if is_instance_valid(raw_rp) and raw_rp is Node:
+			(raw_rp as Node).queue_free()
+	_remote_players.clear()
+
+
+func _ensure_remote_player(peer_id: int, peer_info: Dictionary, spawn_pos: Vector3 = Vector3(0.0, 0.2, 40.0), spawn_yaw: float = 0.0) -> RemotePlayerScript:
+	if peer_id <= 0:
+		return null
+	if _remote_players.has(peer_id):
+		var existing: Variant = _remote_players[peer_id]
+		if is_instance_valid(existing) and existing is RemotePlayerScript:
+			return existing as RemotePlayerScript
+		_remote_players.erase(peer_id)
+
+	var rp := RemotePlayerScript.new()
+	var nick := str(peer_info.get("name", "玩家_%d" % peer_id))
+	var team := str(peer_info.get("team", "red"))
+	rp.setup(peer_id, nick, team, spawn_pos, spawn_yaw)
+	if is_instance_valid(_remote_players_root):
+		_remote_players_root.add_child(rp)
+	else:
+		add_child(rp)
+	_remote_players[peer_id] = rp
+	return rp
+
+
+func _pick_peer_spawn(team_str: String, used_positions: Array[Vector3]) -> Dictionary:
+	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
+	var team_key := "all" if mode_str == "ffa" else ("red" if team_str == "red" else "blue")
+	var pool: Array[Vector3] = campus_world.get_spawn_points(team_key) if campus_world != null else (
+		_GameConfig.SPAWN_POINTS_RAIDERS if team_key == "red" else _GameConfig.SPAWN_POINTS_DEFENDERS
+	)
+	if pool.is_empty():
+		return {"pos": Vector3(0.0, 0.2, -32.0), "yaw": PI}
+
+	var best_pos: Vector3 = pool[0]
+	var best_dist: float = -1.0
+	for candidate in pool:
+		var nearest := 999.0
+		for u in used_positions:
+			nearest = minf(nearest, candidate.distance_to(u))
+		if nearest > best_dist:
+			best_dist = nearest
+			best_pos = candidate
+
+	var to_center := Vector3(0.0, best_pos.y, 12.0) - best_pos
+	var yaw := atan2(-to_center.x, -to_center.z) if to_center.length_squared() > 1.0 else PI
+	return {"pos": best_pos, "yaw": yaw}
+
+
+func _pick_safe_respawn_for_team(team_str: String) -> Dictionary:
+	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
+	var pool_key := "all" if mode_str == "ffa" else ("red" if team_str == "red" else "blue")
+	var pool: Array[Vector3] = campus_world.get_spawn_points(pool_key) if campus_world != null else _GameConfig.SPAWN_POINTS_DEFENDERS
+	var best_pos: Vector3 = pool[0] if not pool.is_empty() else Vector3(0.0, 0.2, -32.0)
+	var best_dist: float = -1.0
+
+	var enemies: Array[Vector3] = []
+	if bot_manager != null:
+		for b in bot_manager.get_all_bots():
+			if is_instance_valid(b) and b.is_alive():
+				if mode_str == "ffa" or str(b.team) != team_str:
+					enemies.append(b.global_position)
+	for pid in _remote_players.keys():
+		var raw_rp: Variant = _remote_players[pid]
+		if is_instance_valid(raw_rp) and raw_rp is RemotePlayerScript:
+			var rp := raw_rp as RemotePlayerScript
+			if rp.alive and (mode_str == "ffa" or rp.team != team_str):
+				enemies.append(rp.global_position)
+	if is_instance_valid(player) and player.is_alive() and (mode_str == "ffa" or player.team != team_str):
+		enemies.append(player.global_position)
+
+	for candidate in pool:
+		var nearest := 999.0
+		for ep in enemies:
+			nearest = minf(nearest, candidate.distance_to(ep))
+		if nearest > best_dist:
+			best_dist = nearest
+			best_pos = candidate
+
+	var to_center := Vector3(0.0, best_pos.y, 12.0) - best_pos
+	var yaw := atan2(-to_center.x, -to_center.z) if to_center.length_squared() > 1.0 else PI
+	return {"pos": best_pos, "yaw": yaw}
+
+
+func _provide_late_join_spawn(_peer_id: int, team_str: String) -> Dictionary:
+	return _pick_safe_respawn_for_team(team_str)
+
+
+# ---------------------------------------------------------------------------
+# Respawn Handling (Offline Direct vs Multiplayer Host-Authoritative)
+# ---------------------------------------------------------------------------
+func _request_or_perform_local_respawn() -> void:
+	if not _player_dead and is_instance_valid(player) and player.is_alive():
+		return
+	var nm := _net()
+	if nm != null and bool(nm.call("is_multiplayer")):
+		_player_respawn_timer = -1.0 # Prevent repeated requests while waiting for Host RPC
+		nm.call("request_respawn")
+		return
+	_respawn_player_now()
 
 
 func _respawn_player_now() -> void:
@@ -507,7 +945,7 @@ func _respawn_player_now() -> void:
 
 func _on_player_instant_respawn_requested() -> void:
 	if in_match and not is_match_paused and not match_ended_flag and _player_dead:
-		_respawn_player_now()
+		_request_or_perform_local_respawn()
 
 
 func _respawn_player_safely() -> void:
@@ -516,42 +954,559 @@ func _respawn_player_safely() -> void:
 	_player_dead = false
 	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
+	var sp := _pick_safe_respawn_for_team(player.team)
+	player.respawn(sp["pos"], float(sp["yaw"]))
+
+
+# ---------------------------------------------------------------------------
+# Multiplayer NetworkManager Signal Handlers
+# ---------------------------------------------------------------------------
+func _on_hud_multiplayer_match_start_requested(settings: Dictionary) -> void:
+	var nm := _net()
+	if nm == null or not bool(nm.call("is_host")):
+		return
+	nm.call("update_room_settings", settings)
+	var active_settings: Dictionary = (nm.get("room_settings") as Dictionary).duplicate(true)
+	current_settings = active_settings
+
+	# Build distinct spawn map for all connected human peers
+	var spawn_map: Dictionary = {}
+	var used_positions: Array[Vector3] = []
+	var peers_dict: Dictionary = nm.get("peers")
+	var sorted_ids: Array = peers_dict.keys()
+	sorted_ids.sort()
+	for raw_pid in sorted_ids:
+		var pid: int = int(raw_pid)
+		var pinfo: Dictionary = peers_dict[raw_pid]
+		var sp := _pick_peer_spawn(str(pinfo.get("team", "blue")), used_positions)
+		used_positions.append(sp["pos"])
+		spawn_map[pid] = sp
+
+	var seed_val: int = (int(Time.get_unix_time_from_system()) ^ int(Time.get_ticks_msec())) & 0x7FFFFFFF
+	if seed_val == 0:
+		seed_val = 19580922
+	nm.call("host_start_match", spawn_map, seed_val)
+
+
+func _on_hud_multiplayer_leave_requested() -> void:
+	var nm := _net()
+	if nm != null:
+		nm.call("leave_room", false)
+	_enter_title_menu_state(true, false)
+
+
+func _on_net_match_started(settings: Dictionary, spawn_map: Dictionary, match_seed: int) -> void:
+	_begin_match_internal(settings, spawn_map, match_seed, true)
+	var nm := _net()
+	print("[Main] Multiplayer match started | role=%s | peer_id=%d | remote_players=%d | bots=%d | seed=%d" % [
+		str(nm.call("get_role_name")) if nm != null else "?",
+		int(nm.call("get_local_peer_id")) if nm != null else 0,
+		_remote_players.size(),
+		bot_manager.get_all_bots().size() if is_instance_valid(bot_manager) else 0,
+		match_seed,
+	])
+
+
+func _on_net_returned_to_lobby() -> void:
+	_enter_title_menu_state(true, true)
+
+
+func _on_net_peer_joined(peer_id: int, peer_info: Dictionary) -> void:
+	var nm := _net()
+	if nm == null:
+		return
+	if peer_id == int(nm.call("get_local_peer_id")):
+		return
+
+	# Dual-window QA helper: --auto-start starts match automatically once first client joins!
+	if _is_host() and not in_match and bool(_cli_opts.get("auto_start", false)) and not _auto_started_mp:
+		_auto_started_mp = true
+		call_deferred("_on_hud_multiplayer_match_start_requested", (nm.get("room_settings") as Dictionary).duplicate(true))
+		return
+
+	if in_match:
+		var sp := _pick_safe_respawn_for_team(str(peer_info.get("team", "red")))
+		_ensure_remote_player(peer_id, peer_info, sp["pos"], float(sp["yaw"]))
+
+
+func _on_net_peer_left(peer_id: int) -> void:
+	if _remote_players.has(peer_id):
+		var raw_rp: Variant = _remote_players[peer_id]
+		if is_instance_valid(raw_rp) and raw_rp is Node:
+			(raw_rp as Node).queue_free()
+		_remote_players.erase(peer_id)
+
+
+func _on_net_disconnected_from_network(_reason: String) -> void:
+	_auto_started_mp = false
+	if in_match:
+		_enter_title_menu_state(true, false)
+
+
+func _on_net_remote_player_state_received(peer_id: int, state: Dictionary) -> void:
+	if not in_match:
+		return
+	var nm := _net()
+	if nm != null and peer_id == int(nm.call("get_local_peer_id")):
+		return
+	var rp: RemotePlayerScript = null
+	if _remote_players.has(peer_id) and is_instance_valid(_remote_players[peer_id]):
+		rp = _remote_players[peer_id] as RemotePlayerScript
+	else:
+		var pinfo: Dictionary = nm.call("get_peer_info", peer_id) if nm != null else {}
+		var pos: Vector3 = state.get("pos", Vector3(0.0, 0.2, 40.0))
+		var yaw: float = float(state.get("yaw", 0.0))
+		rp = _ensure_remote_player(peer_id, pinfo, pos, yaw)
+	if is_instance_valid(rp):
+		rp.apply_network_state(state)
+
+
+func _on_net_remote_bot_snapshots_received(snapshots: Array) -> void:
+	if not in_match or not _is_client():
+		return
+	if is_instance_valid(bot_manager):
+		bot_manager.apply_network_snapshots(snapshots)
+
+
+# ---------------------------------------------------------------------------
+# Host-Authoritative Combat Arbitration
+# ---------------------------------------------------------------------------
+func _on_net_damage_requested(
+	attacker_peer_id: int,
+	victim_actor_id: String,
+	amount: float,
+	weapon_id: String,
+	hit_pos: Vector3,
+	impulse: Vector3,
+	is_headshot: bool
+) -> void:
+	if not _is_host() or not in_match or match_ended_flag:
+		return
+	var nm := _net()
+	if nm == null:
+		return
+	var a_info: Dictionary = nm.call("get_peer_info", attacker_peer_id)
+	var attacker_id: String = "peer_%d" % attacker_peer_id
+	var attacker_name: String = str(a_info.get("name", "玩家_%d" % attacker_peer_id))
+	var attacker_team: String = str(a_info.get("team", "blue"))
+	_host_apply_authoritative_damage(
+		victim_actor_id, amount, weapon_id,
+		attacker_id, attacker_name, attacker_team,
+		hit_pos, impulse, is_headshot, false
+	)
+
+
+func _on_net_debris_crush_requested(
+	_victim_peer_id: int,
+	victim_actor_id: String,
+	amount: float,
+	attacker_id: String,
+	attacker_name: String,
+	hit_pos: Vector3,
+	impulse: Vector3
+) -> void:
+	if not _is_host() or not in_match or match_ended_flag:
+		return
+	var attacker_team := _resolve_actor_team(attacker_id)
+	_host_apply_authoritative_damage(
+		victim_actor_id, amount, "debris",
+		attacker_id, attacker_name if attacker_name != "" else "倒塌碎块", attacker_team,
+		hit_pos, impulse, false, true
+	)
+
+
+func _on_host_bot_damaged_actor(
+	victim_actor_id: String,
+	amount: float,
+	weapon_id: String,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_team: String,
+	hit_pos: Vector3,
+	impulse: Vector3,
+	is_headshot: bool
+) -> void:
+	if not _is_host() or not in_match or match_ended_flag:
+		return
+	_host_apply_authoritative_damage(
+		victim_actor_id, amount, weapon_id,
+		attacker_id, attacker_name, attacker_team,
+		hit_pos, impulse, is_headshot, weapon_id == "debris"
+	)
+
+
+func _resolve_actor_team(actor_id: String) -> String:
+	if actor_id == "":
+		return "ffa"
+	var nm := _net()
+	if nm != null:
+		var pinfo: Dictionary = nm.call("get_peer_by_actor_id", actor_id)
+		if not pinfo.is_empty():
+			return str(pinfo.get("team", "blue"))
+	if is_instance_valid(bot_manager):
+		var b := bot_manager.find_bot_by_actor_id(actor_id)
+		if is_instance_valid(b):
+			return str(b.team)
+	return "ffa"
+
+
+func _is_friendly_fire_blocked(attacker_id: String, attacker_team: String, victim_id: String, victim_team: String, weapon_id: String) -> bool:
+	if weapon_id == "debris" or weapon_id == "explosion" or weapon_id == "demolition_bomb":
+		if attacker_id == victim_id:
+			return false # Allow self blast damage
+	if attacker_id == victim_id:
+		return true
 	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
-	var pool: Array[Vector3] = campus_world.get_spawn_points("all" if mode_str == "ffa" else "blue") if campus_world != null else _GameConfig.SPAWN_POINTS_DEFENDERS
-	var best_pos: Vector3 = pool[0] if not pool.is_empty() else Vector3(0.0, 0.2, -32.0)
-	var best_dist: float = -1.0
-	var bots: Array = bot_manager.get_all_bots() if bot_manager != null else []
-
-	for candidate in pool:
-		var nearest_enemy: float = 999.0
-		for b in bots:
-			if is_instance_valid(b) and b.is_alive():
-				var same_team := (mode_str != "ffa" and str(b.team) == "blue")
-				if not same_team:
-					nearest_enemy = minf(nearest_enemy, candidate.distance_to(b.global_position))
-		if nearest_enemy > best_dist:
-			best_dist = nearest_enemy
-			best_pos = candidate
-
-	var to_center := Vector3(0.0, best_pos.y, 12.0) - best_pos
-	var yaw := atan2(-to_center.x, -to_center.z) if to_center.length_squared() > 1.0 else PI
-	player.respawn(best_pos, yaw)
+	if mode_str == "ffa":
+		return false
+	if attacker_team == "" or victim_team == "" or attacker_team == "ffa" or victim_team == "ffa":
+		return false
+	return attacker_team == victim_team
 
 
+func _host_apply_authoritative_damage(
+	victim_actor_id: String,
+	amount: float,
+	weapon_id: String,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_team: String,
+	hit_pos: Vector3,
+	impulse: Vector3,
+	is_headshot: bool,
+	is_crush: bool
+) -> void:
+	if amount <= 0.0 or victim_actor_id == "":
+		return
+	var nm := _net()
+	if nm == null:
+		return
+
+	# Case 1: Victim is Host local player ("peer_1" or "player")
+	if is_instance_valid(player) and (victim_actor_id == player.actor_id or victim_actor_id == "peer_1"):
+		if not player.is_alive():
+			return
+		if _is_friendly_fire_blocked(attacker_id, attacker_team, player.actor_id, player.team, weapon_id):
+			return
+		var new_hp := maxf(0.0, player.hp - amount)
+		player.apply_authoritative_damage(amount, new_hp, player.max_hp, weapon_id, attacker_id, attacker_name, hit_pos, impulse, is_headshot)
+		nm.call("broadcast_actor_damaged", player.actor_id, amount, new_hp, player.max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
+		if new_hp <= 0.0:
+			_host_finalize_actor_kill(player.actor_id, player.actor_name, player.team, attacker_id, attacker_name, attacker_team, weapon_id, is_headshot, is_crush)
+		return
+
+	# Case 2: Victim is a Remote Human Client ("peer_<id>")
+	var vpid := _peer_id_from_actor(victim_actor_id)
+	if vpid > 1:
+		var peers_dict: Dictionary = nm.get("peers")
+		if not peers_dict.has(vpid):
+			return
+		var vp: Dictionary = peers_dict[vpid]
+		if not bool(vp.get("alive", true)):
+			return
+		var v_team: String = str(vp.get("team", "red"))
+		var v_name: String = str(vp.get("name", "玩家_%d" % vpid))
+		if _is_friendly_fire_blocked(attacker_id, attacker_team, victim_actor_id, v_team, weapon_id):
+			return
+
+		var cur_hp := float(vp.get("hp", 100.0))
+		var max_hp_v := float(vp.get("max_hp", 100.0))
+		var new_hp := maxf(0.0, cur_hp - amount)
+		vp["hp"] = new_hp
+		vp["alive"] = new_hp > 0.0
+
+		var rp_node: Node = null
+		if _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]):
+			var rp := _remote_players[vpid] as RemotePlayerScript
+			rp.apply_network_damage(amount, new_hp, max_hp_v, hit_pos, is_headshot)
+			rp_node = rp
+
+		nm.call("broadcast_actor_damaged", victim_actor_id, amount, new_hp, max_hp_v, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
+
+		# Give Host floating damage number & hitmarker feedback when Host scored the hit
+		if attacker_id == "peer_1":
+			var ev := get_node_or_null("/root/GameEvents")
+			if ev != null:
+				ev.emit_signal("actor_damaged", rp_node, amount, hit_pos, player, weapon_id, is_headshot)
+				if is_crush or weapon_id == "explosion" or weapon_id == "demolition_bomb":
+					ev.emit_signal("hit_marker_triggered", is_headshot, new_hp <= 0.0, amount)
+
+		if new_hp <= 0.0:
+			_host_finalize_actor_kill(victim_actor_id, v_name, v_team, attacker_id, attacker_name, attacker_team, weapon_id, is_headshot, is_crush)
+		return
+
+	# Case 3: Victim is a Host-Authoritative AI Bot
+	if is_instance_valid(bot_manager):
+		var bot := bot_manager.find_bot_by_actor_id(victim_actor_id)
+		if is_instance_valid(bot) and bot.is_alive():
+			if _is_friendly_fire_blocked(attacker_id, attacker_team, bot.actor_id, bot.team, weapon_id):
+				return
+			bot.take_damage(amount, weapon_id, attacker_id, attacker_name, hit_pos, impulse, is_headshot)
+
+
+func _host_finalize_actor_kill(
+	victim_actor_id: String,
+	victim_name: String,
+	victim_team_str: String,
+	killer_id: String,
+	killer_name: String,
+	killer_team_str: String,
+	weapon_id: String,
+	is_headshot: bool,
+	is_crush: bool
+) -> void:
+	var nm := _net()
+	if nm == null:
+		return
+	var v_tid: int = _GameConfig.TEAM_DEFENDERS if victim_team_str == "blue" else _GameConfig.TEAM_RAIDERS
+	var k_tid: int = _GameConfig.TEAM_DEFENDERS if killer_team_str == "blue" else _GameConfig.TEAM_RAIDERS
+
+	# Broadcast kill (also increments peer kills/deaths inside NetworkManager.peers!)
+	nm.call("broadcast_actor_killed", victim_actor_id, victim_name, v_tid, killer_id, killer_name, k_tid, weapon_id, is_headshot, is_crush)
+
+	var ev := get_node_or_null("/root/GameEvents")
+	if ev != null:
+		ev.emit_signal("actor_killed", victim_name, v_tid, killer_name, k_tid, weapon_id, is_headshot, is_crush)
+		# Avoid duplicate killfeed if victim is local Host player (_on_player_died emits killfeed)
+		if not (is_instance_valid(player) and victim_actor_id == player.actor_id):
+			ev.emit_signal("killfeed_entry", killer_name, victim_name, weapon_id, is_headshot, is_crush)
+
+	nm.call("broadcast_score_update", team_scores, _build_leaderboard_rows(), match_time_remaining)
+
+
+func _on_net_actor_damaged_received(
+	victim_actor_id: String,
+	amount: float,
+	new_hp: float,
+	max_hp: float,
+	hit_pos: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	weapon_id: String,
+	is_headshot: bool
+) -> void:
+	if not in_match or not _is_client():
+		return
+	var nm := _net()
+	if nm == null:
+		return
+	var local_aid: String = str(nm.call("get_local_actor_id"))
+	var victim_node: Variant = null
+
+	if victim_actor_id == local_aid and is_instance_valid(player):
+		player.apply_authoritative_damage(amount, new_hp, max_hp, weapon_id, attacker_id, attacker_name, hit_pos, Vector3.ZERO, is_headshot)
+		victim_node = player
+	else:
+		var vpid := _peer_id_from_actor(victim_actor_id)
+		if vpid > 0 and _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]):
+			var rp := _remote_players[vpid] as RemotePlayerScript
+			rp.apply_network_damage(amount, new_hp, max_hp, hit_pos, is_headshot)
+			victim_node = rp
+		elif is_instance_valid(bot_manager):
+			bot_manager.apply_network_bot_damage(victim_actor_id, amount, new_hp, max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
+			victim_node = bot_manager.find_bot_by_actor_id(victim_actor_id)
+
+	# Show floating damage numbers & hitmarker on Client when local Client dealt the damage!
+	if attacker_id == local_aid and victim_actor_id != local_aid:
+		var ev := get_node_or_null("/root/GameEvents")
+		if ev != null:
+			ev.emit_signal("actor_damaged", victim_node, amount, hit_pos, player, weapon_id, is_headshot)
+			if new_hp <= 0.0 or weapon_id == "debris" or weapon_id == "explosion" or weapon_id == "demolition_bomb":
+				ev.emit_signal("hit_marker_triggered", is_headshot, new_hp <= 0.0, amount)
+
+
+func _on_net_actor_killed_received(
+	victim_actor_id: String,
+	victim_name: String,
+	victim_team: int,
+	killer_id: String,
+	killer_name: String,
+	killer_team: int,
+	weapon_id: String,
+	is_headshot: bool,
+	is_debris_crush: bool
+) -> void:
+	if not in_match or not _is_client():
+		return
+	var nm := _net()
+	if nm == null:
+		return
+	var local_aid: String = str(nm.call("get_local_actor_id"))
+
+	if victim_actor_id == local_aid:
+		if is_instance_valid(player) and player.is_alive():
+			player.apply_authoritative_damage(player.hp, 0.0, player.max_hp, weapon_id, killer_id, killer_name, player.global_position, Vector3.ZERO, is_headshot)
+		if not _player_dead:
+			_on_player_died(killer_name, weapon_id)
+	else:
+		var vpid := _peer_id_from_actor(victim_actor_id)
+		if vpid > 0 and _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]):
+			(_remote_players[vpid] as RemotePlayerScript).set_network_health(0.0, false)
+		elif is_instance_valid(bot_manager):
+			bot_manager.apply_network_bot_kill(victim_actor_id, killer_id, killer_name, killer_team, weapon_id, is_headshot, is_debris_crush)
+
+	var ev := get_node_or_null("/root/GameEvents")
+	if ev != null:
+		ev.emit_signal("actor_killed", victim_name, victim_team, killer_name, killer_team, weapon_id, is_headshot, is_debris_crush)
+		if victim_actor_id != local_aid:
+			ev.emit_signal("killfeed_entry", killer_name, victim_name, weapon_id, is_headshot, is_debris_crush)
+
+
+func _on_net_score_updated(synced_scores: Dictionary, leaderboard: Array, time_rem: float) -> void:
+	if not in_match or not _is_client():
+		return
+	team_scores = synced_scores.duplicate(true)
+	match_time_remaining = time_rem
+	var ev := get_node_or_null("/root/GameEvents")
+	if ev != null:
+		ev.emit_signal("score_updated", team_scores, leaderboard)
+
+
+func _on_net_respawn_requested(peer_id: int) -> void:
+	if not _is_host() or not in_match or match_ended_flag:
+		return
+	var nm := _net()
+	if nm == null:
+		return
+	var pinfo: Dictionary = nm.call("get_peer_info", peer_id)
+	var team_str := str(pinfo.get("team", "blue"))
+	var sp := _pick_safe_respawn_for_team(team_str)
+	nm.call("broadcast_player_respawn", peer_id, sp["pos"], float(sp["yaw"]))
+
+
+func _on_net_player_respawned(peer_id: int, pos: Vector3, yaw: float) -> void:
+	if not in_match:
+		return
+	var nm := _net()
+	if nm == null:
+		return
+	if peer_id == int(nm.call("get_local_peer_id")):
+		_player_dead = false
+		_death_elapsed = 0.0
+		_player_respawn_timer = -1.0
+		if is_instance_valid(player):
+			player.respawn(pos, yaw)
+		_push_live_hud_telemetry(0.0)
+	elif _remote_players.has(peer_id) and is_instance_valid(_remote_players[peer_id]):
+		(_remote_players[peer_id] as RemotePlayerScript).respawn_at(pos, yaw)
+
+
+func _on_net_bullet_vfx_received(
+	shooter_id: String,
+	muzzle: Vector3,
+	hit_pos: Vector3,
+	normal: Vector3,
+	surface: String,
+	weapon_id: String
+) -> void:
+	if not in_match:
+		return
+	if is_instance_valid(vfx_manager):
+		vfx_manager.spawn_bullet_tracer(muzzle, hit_pos, weapon_id == "shotgun")
+		if surface != "sky":
+			vfx_manager.spawn_impact(hit_pos, normal, surface, 0.9, false)
+	var ev := get_node_or_null("/root/GameEvents")
+	if ev != null:
+		var sfx_id := "shotgun_fire" if weapon_id == "shotgun" else "rifle_fire"
+		ev.emit_signal("sfx_requested", sfx_id, muzzle, -5.0, randf_range(0.95, 1.06))
+
+	var spid := _peer_id_from_actor(shooter_id)
+	if spid > 0 and _remote_players.has(spid) and is_instance_valid(_remote_players[spid]):
+		(_remote_players[spid] as RemotePlayerScript).trigger_muzzle_flash()
+	elif is_instance_valid(bot_manager):
+		var b := bot_manager.find_bot_by_actor_id(shooter_id)
+		if is_instance_valid(b) and b.has_method("trigger_network_muzzle_flash"):
+			b.call("trigger_network_muzzle_flash")
+
+
+func _on_net_magic_orb_received(
+	origin: Vector3,
+	dir: Vector3,
+	owner_id: String,
+	owner_name: String,
+	team: String,
+	orb_seed: int
+) -> void:
+	if not in_match:
+		return
+	# Spawn purely cosmetic straight-line orb so remote peers see it without double-exploding!
+	StraightBombScript.spawn_straight_bomb(self, origin, dir, owner_id, owner_name, team, [], null, orb_seed, true)
+	var ev := get_node_or_null("/root/GameEvents")
+	if ev != null:
+		ev.emit_signal("sfx_requested", "magic_cast", origin, -4.0, 1.0)
+
+
+func _on_net_match_ended(winner_team_str: String, summary: Dictionary) -> void:
+	if not _is_client() or match_ended_flag:
+		return
+	var w_tid: int = _GameConfig.TEAM_DEFENDERS if winner_team_str == "blue" else _GameConfig.TEAM_RAIDERS
+	var client_summary: Dictionary = summary.duplicate(true)
+	var mode_str := str(client_summary.get("mode", current_settings.get("mode", "tdm"))).to_lower()
+	if is_instance_valid(player):
+		if mode_str == "tdm":
+			var my_tid: int = _GameConfig.TEAM_DEFENDERS if player.team == "blue" else _GameConfig.TEAM_RAIDERS
+			client_summary["player_won"] = (my_tid == w_tid)
+		else:
+			var lb: Array = client_summary.get("leaderboard", [])
+			client_summary["player_won"] = (not lb.is_empty() and str((lb[0] as Dictionary).get("id", "")) == player.actor_id)
+		var nm := _net()
+		if nm != null:
+			var my_info: Dictionary = nm.call("get_peer_info", int(nm.call("get_local_peer_id")))
+			client_summary["player_kills"] = int(my_info.get("kills", player_kills))
+			client_summary["player_deaths"] = int(my_info.get("deaths", player_deaths))
+	_finalize_local_match_end(w_tid, client_summary)
+
+
+static func _peer_id_from_actor(actor_id: String) -> int:
+	if actor_id.begins_with("peer_"):
+		var s := actor_id.substr(5)
+		if s.is_valid_int():
+			return s.to_int()
+	return 0
+
+
+# ---------------------------------------------------------------------------
+# Leaderboard & Victory Conditions
+# ---------------------------------------------------------------------------
 func _build_leaderboard_rows() -> Array:
 	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
 	var rows: Array = []
-	rows.append({
-		"id": "player",
-		"name": player.actor_name if player != null else "科大战士",
-		"team": "ffa" if mode_str == "ffa" else "blue",
-		"team_id": _GameConfig.TEAM_DEFENDERS,
-		"kills": player_kills,
-		"deaths": player_deaths,
-		"crush_kills": player_crush_kills,
-		"score": player_kills * 100 + player_crush_kills * 50,
-		"is_player": true,
-	})
+	var nm := _net()
+
+	if nm != null and bool(nm.call("is_multiplayer")):
+		var my_id: int = int(nm.call("get_local_peer_id"))
+		var peers_dict: Dictionary = nm.get("peers")
+		for raw_pid in peers_dict.keys():
+			var pid: int = int(raw_pid)
+			var p: Dictionary = peers_dict[raw_pid]
+			var p_team: String = str(p.get("team", "ffa" if mode_str == "ffa" else "blue"))
+			var k_cnt: int = int(p.get("kills", 0))
+			var d_cnt: int = int(p.get("deaths", 0))
+			rows.append({
+				"id": str(p.get("actor_id", "peer_%d" % pid)),
+				"name": str(p.get("name", "玩家_%d" % pid)),
+				"team": p_team,
+				"team_id": _GameConfig.TEAM_DEFENDERS if p_team == "blue" else _GameConfig.TEAM_RAIDERS,
+				"kills": k_cnt,
+				"deaths": d_cnt,
+				"crush_kills": player_crush_kills if pid == my_id else 0,
+				"ping_ms": int(p.get("ping_ms", 0)),
+				"score": k_cnt * 100,
+				"is_player": (pid == my_id),
+			})
+	else:
+		rows.append({
+			"id": "player",
+			"name": player.actor_name if player != null else "科大战士",
+			"team": "ffa" if mode_str == "ffa" else "blue",
+			"team_id": _GameConfig.TEAM_DEFENDERS,
+			"kills": player_kills,
+			"deaths": player_deaths,
+			"crush_kills": player_crush_kills,
+			"score": player_kills * 100 + player_crush_kills * 50,
+			"is_player": true,
+		})
+
 	if bot_manager != null:
 		for b_row in bot_manager.get_score_rows():
 			var row_copy: Dictionary = (b_row as Dictionary).duplicate()
@@ -569,7 +1524,7 @@ func _build_leaderboard_rows() -> Array:
 
 
 func _check_victory_condition() -> void:
-	if not in_match or match_ended_flag:
+	if not in_match or match_ended_flag or _is_client():
 		return
 	var target: int = maxi(1, int(current_settings.get("target_score", current_settings.get("target_kills", 25))))
 	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
@@ -593,6 +1548,8 @@ func _check_victory_condition() -> void:
 
 
 func _finish_match_by_score() -> void:
+	if _is_client():
+		return
 	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
 	if mode_str == "tdm":
 		var b := int(team_scores.get(_GameConfig.TEAM_DEFENDERS, 0))
@@ -615,15 +1572,6 @@ func _finish_match_by_score() -> void:
 func _end_match(winner_team: int, player_won: bool, score_text: String) -> void:
 	if match_ended_flag:
 		return
-	match_ended_flag = true
-	in_match = false
-	is_match_paused = false
-	get_tree().paused = false
-	if player != null:
-		player.set_input_enabled(false)
-	if bot_manager != null:
-		bot_manager.set_combat_enabled(false)
-
 	var destroyed_cnt: int = campus_world.destruction_system.get_destroyed_block_count() if campus_world != null and campus_world.destruction_system != null else 0
 	var summary: Dictionary = {
 		"mode": str(current_settings.get("mode", "tdm")),
@@ -635,6 +1583,25 @@ func _end_match(winner_team: int, player_won: bool, score_text: String) -> void:
 		"blocks_destroyed": destroyed_cnt,
 		"leaderboard": _build_leaderboard_rows(),
 	}
+	var nm := _net()
+	if nm != null and bool(nm.call("is_host")):
+		var w_str := "blue" if winner_team == _GameConfig.TEAM_DEFENDERS else "red"
+		nm.call("broadcast_match_ended", w_str, summary)
+	_finalize_local_match_end(winner_team, summary)
+
+
+func _finalize_local_match_end(winner_team: int, summary: Dictionary) -> void:
+	if match_ended_flag:
+		return
+	match_ended_flag = true
+	in_match = false
+	is_match_paused = false
+	get_tree().paused = false
+	if player != null:
+		player.set_input_enabled(false)
+	if bot_manager != null:
+		bot_manager.set_combat_enabled(false)
+
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
 		ev.emit_signal("match_ended", winner_team, summary)
@@ -662,6 +1629,9 @@ func _on_hud_return_to_menu_requested() -> void:
 
 
 func _on_hud_quit_requested() -> void:
+	var nm := _net()
+	if nm != null:
+		nm.call("leave_room", false)
 	get_tree().quit(0)
 
 
@@ -733,26 +1703,31 @@ func _on_actor_killed(
 		if is_debris_crush:
 			player_crush_kills += 1
 
-	if mode_str == "tdm":
-		if killer_team == _GameConfig.TEAM_DEFENDERS:
-			team_scores[_GameConfig.TEAM_DEFENDERS] = int(team_scores[_GameConfig.TEAM_DEFENDERS]) + 1
-			team_scores["blue"] = team_scores[_GameConfig.TEAM_DEFENDERS]
-		elif killer_team == _GameConfig.TEAM_RAIDERS:
-			team_scores[_GameConfig.TEAM_RAIDERS] = int(team_scores[_GameConfig.TEAM_RAIDERS]) + 1
-			team_scores["red"] = team_scores[_GameConfig.TEAM_RAIDERS]
-	team_scores["player"] = player_kills
+	# Clients receive authoritative team_scores via _on_net_score_updated
+	if not _is_client():
+		if mode_str == "tdm":
+			if killer_team == _GameConfig.TEAM_DEFENDERS:
+				team_scores[_GameConfig.TEAM_DEFENDERS] = int(team_scores[_GameConfig.TEAM_DEFENDERS]) + 1
+				team_scores["blue"] = team_scores[_GameConfig.TEAM_DEFENDERS]
+			elif killer_team == _GameConfig.TEAM_RAIDERS:
+				team_scores[_GameConfig.TEAM_RAIDERS] = int(team_scores[_GameConfig.TEAM_RAIDERS]) + 1
+				team_scores["red"] = team_scores[_GameConfig.TEAM_RAIDERS]
+		team_scores["player"] = player_kills
 
-	var ev := get_node_or_null("/root/GameEvents")
-	if ev != null:
-		ev.emit_signal("score_updated", team_scores, _build_leaderboard_rows())
+		var ev := get_node_or_null("/root/GameEvents")
+		if ev != null:
+			ev.emit_signal("score_updated", team_scores, _build_leaderboard_rows())
+		if _is_host():
+			var nm := _net()
+			if nm != null:
+				nm.call("broadcast_score_update", team_scores, _build_leaderboard_rows(), match_time_remaining)
 
-	_check_victory_condition()
+		_check_victory_condition()
 
 
 # ---------------------------------------------------------------------------
 # Automated Native RTX 5060 Forward+ QA Driver Hook
-# Supports: --qa-capture (qa_runner.gd), --qa-stress (stress_and_ads_qa.gd),
-#           --qa-v2 (upgrade_v2_qa.gd), --qa-script <res:// or absolute .gd path>
+# Supports: --qa-capture, --qa-stress, --qa-v2, --qa-v3, --qa-script <res:// or abs path>
 # ---------------------------------------------------------------------------
 func _check_and_launch_qa_driver() -> void:
 	var combined_args: PackedStringArray = PackedStringArray()

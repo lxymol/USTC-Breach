@@ -11,6 +11,7 @@ const BotRigClass := preload("res://scripts/ai/bot_rig.gd")
 const BotNavClass := preload("res://scripts/ai/bot_nav.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const _GameEvents := preload("res://scripts/core/game_events.gd")
+const _NetworkManager := preload("res://scripts/net/network_manager.gd")
 
 signal bot_died(bot: BotAgent, attacker_id: String, attacker_name: String, weapon_id: String, is_headshot: bool, is_debris_crush: bool)
 
@@ -45,6 +46,7 @@ var deaths: int = 0
 var assists: int = 0
 var rig_variant: String = "soldier"
 var combat_enabled: bool = true
+var is_network_proxy: bool = false
 
 # Injected Dependencies (Zero cross-module hard imports!)
 var _nav: BotNavClass = null
@@ -52,6 +54,19 @@ var _destruction_damage_cb: Callable = Callable()
 var _launch_bomb_cb: Callable = Callable()
 var _respawn_provider_cb: Callable = Callable()
 var _can_launch_bomb_cb: Callable = Callable()
+var _host_damage_cb: Callable = Callable()
+
+# Client-side network proxy interpolation targets (used ONLY when is_network_proxy == true)
+var _net_target_pos: Vector3 = Vector3.ZERO
+var _net_target_yaw: float = 0.0
+var _net_target_pitch: float = 0.0
+var _net_vel: Vector3 = Vector3.ZERO
+var _net_speed: float = 0.0
+var _net_grounded: bool = true
+var _net_aiming: bool = false
+var _net_grappling: bool = false
+var _net_grapple_target: Vector3 = Vector3.ZERO
+var _net_has_snapshot: bool = false
 
 # Difficulty Profile Parameters
 var _difficulty_key: String = "normal"
@@ -123,11 +138,13 @@ func configure(params: Dictionary) -> void:
 	rig_variant = str(params.get("rig_variant", "soldier"))
 	max_hp = float(params.get("max_hp", _GameConfig.BOT_MAX_HP))
 	hp = max_hp
+	is_network_proxy = bool(params.get("is_network_proxy", is_network_proxy))
 	_nav = params.get("nav", _nav) as BotNavClass
 	_destruction_damage_cb = params.get("destruction_damage_cb", _destruction_damage_cb)
 	_launch_bomb_cb = params.get("launch_bomb_cb", _launch_bomb_cb)
 	_respawn_provider_cb = params.get("respawn_provider_cb", _respawn_provider_cb)
 	_can_launch_bomb_cb = params.get("can_launch_bomb_cb", _can_launch_bomb_cb)
+	_host_damage_cb = params.get("host_damage_cb", _host_damage_cb)
 	apply_difficulty(str(params.get("difficulty", "normal")))
 
 
@@ -199,6 +216,7 @@ func _exit_tree() -> void:
 	_launch_bomb_cb = Callable()
 	_respawn_provider_cb = Callable()
 	_can_launch_bomb_cb = Callable()
+	_host_damage_cb = Callable()
 	_path_nodes.clear()
 	if is_instance_valid(_rig):
 		_rig.clear_grapple_line()
@@ -242,6 +260,11 @@ func _build_rig() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Client proxy bots skip ALL local AI FSM/pathfinding and interpolate Host snapshots smoothly
+	if is_network_proxy:
+		_tick_network_proxy(delta)
+		return
+
 	if not _alive:
 		_respawn_timer -= delta
 		if _rig != null:
@@ -634,6 +657,9 @@ func _fire_rifle_shot(target_world_pos: Vector3) -> void:
 	if ev != null:
 		ev.weapon_fired.emit(self, "rifle", muzzle, hit_pos, hit_normal, hit_surface)
 		ev.sfx_requested.emit("rifle_fire", muzzle, -4.5, randf_range(0.93, 1.07))
+	var net := _net()
+	if net != null and net.is_host():
+		net.broadcast_bullet_vfx(actor_id, muzzle, hit_pos, hit_normal, hit_surface, "rifle")
 
 
 func _resolve_hit_and_apply_damage(
@@ -665,10 +691,21 @@ func _resolve_hit_and_apply_damage(
 			hit_actor = cnode as Node3D
 
 	if is_instance_valid(hit_actor) and hit_actor != self:
-		if _is_enemy(hit_actor) and hit_actor.has_method("take_damage"):
+		if _is_enemy(hit_actor):
 			var base_dmg := 10.5 * _damage_mult
 			var final_dmg := base_dmg * (1.55 if is_head else 1.0)
-			hit_actor.take_damage(final_dmg, "rifle", actor_id, actor_name, hit_pos, shot_dir * 4.5, is_head)
+			var net := _net()
+			var is_remote_human := (net != null and net.is_host() and not hit_actor.is_in_group("bots") and not hit_actor.is_in_group("player"))
+			if is_remote_human:
+				var vic_id := str(hit_actor.get("actor_id")) if hit_actor.get("actor_id") != null else ""
+				if _host_damage_cb.is_valid() and vic_id != "":
+					_host_damage_cb.call(vic_id, final_dmg, "rifle", actor_id, actor_name, team, hit_pos, shot_dir * 4.5, is_head)
+				elif hit_actor.has_method("apply_authoritative_damage"):
+					hit_actor.call("apply_authoritative_damage", final_dmg, "rifle", actor_id, actor_name, hit_pos, shot_dir * 4.5, is_head)
+				elif vic_id != "":
+					net.request_damage(vic_id, final_dmg, "rifle", hit_pos, shot_dir * 4.5, is_head)
+			elif hit_actor.has_method("take_damage"):
+				hit_actor.take_damage(final_dmg, "rifle", actor_id, actor_name, hit_pos, shot_dir * 4.5, is_head)
 			var ev_hit := _events()
 			if ev_hit != null:
 				ev_hit.impact_vfx_requested.emit(hit_pos, hit_normal, "armor", 0.9)
@@ -1195,11 +1232,41 @@ func take_damage(
 	if weapon_id == "fall":
 		return false
 
+	# Client proxy bots NEVER mutate HP unilaterally — forward combat requests to Host authority!
+	if is_network_proxy:
+		var net_proxy := _net()
+		if net_proxy != null and net_proxy.is_client():
+			var proxy_debris := weapon_id in ["debris", "crush", "falling_debris"]
+			if is_instance_valid(source_node) and source_node != self and not proxy_debris:
+				if not _is_enemy(source_node):
+					return false
+			var proxy_hit_pos := hit_pos if hit_pos != Vector3.ZERO else (get_head_world_pos() if is_headshot else global_position + Vector3(0.0, 1.1, 0.0))
+			if proxy_debris:
+				net_proxy.request_debris_crush(actor_id, amount, atk_id_str, atk_name_str, proxy_hit_pos, impulse)
+			else:
+				net_proxy.request_damage(actor_id, amount, weapon_id, proxy_hit_pos, impulse, is_headshot)
+		return false
+
+	# Resolve peer metadata on Host if source_node wasn't passed or disconnected mid-flight
+	var net_host := _net()
+	var atk_peer_info: Dictionary = {}
+	if net_host != null and net_host.is_host() and atk_id_str != "":
+		atk_peer_info = net_host.get_peer_by_actor_id(atk_id_str)
+		if atk_name_str == "" or atk_name_str == atk_id_str:
+			if atk_peer_info.has("name"):
+				atk_name_str = str(atk_peer_info["name"])
+
 	# Prevent friendly fire in team modes (except self-explosion/debris crush!)
 	var is_debris_crush := weapon_id in ["debris", "crush", "falling_debris"]
-	if is_instance_valid(source_node) and source_node != self and not is_debris_crush:
-		if not _is_enemy(source_node):
-			return false
+	if not is_debris_crush:
+		if is_instance_valid(source_node) and source_node != self:
+			if not _is_enemy(source_node):
+				return false
+		elif not atk_peer_info.is_empty():
+			var my_norm := normalize_team(team)
+			var peer_norm := normalize_team(atk_peer_info.get("team", "ffa"))
+			if my_norm != "ffa" and peer_norm != "ffa" and my_norm == peer_norm:
+				return false
 
 	var actual_hit_pos := hit_pos if hit_pos != Vector3.ZERO else (get_head_world_pos() if is_headshot else global_position + Vector3(0.0, 1.1, 0.0))
 	hp = maxf(0.0, hp - amount)
@@ -1217,6 +1284,8 @@ func take_damage(
 	var ev := _events()
 	if ev != null:
 		ev.actor_damaged.emit(self, amount, actual_hit_pos, source_node, weapon_id, is_headshot)
+	if net_host != null and net_host.is_host():
+		net_host.broadcast_actor_damaged(actor_id, amount, hp, max_hp, actual_hit_pos, atk_id_str, atk_name_str, weapon_id, is_headshot)
 
 	# Alert AI immediately toward attacker when damaged!
 	if is_instance_valid(source_node) and source_node != self and _is_enemy(source_node) and _is_actor_alive(source_node):
@@ -1262,6 +1331,12 @@ func _die(
 	var killer_team_int := -1
 	if is_instance_valid(source_node) and source_node.get("team") != null:
 		killer_team_int = team_to_int(source_node.get("team"))
+	elif atk_id != "":
+		var net_lookup := _net()
+		if net_lookup != null:
+			var pinfo := net_lookup.get_peer_by_actor_id(atk_id)
+			if not pinfo.is_empty():
+				killer_team_int = team_to_int(pinfo.get("team", "ffa"))
 
 	var weapon_label := _weapon_id_to_label(weapon_id, is_debris_crush)
 	var ev := _events()
@@ -1269,6 +1344,9 @@ func _die(
 		ev.actor_killed.emit(actor_name, team_id, atk_name, killer_team_int, weapon_id, is_headshot, is_debris_crush)
 		ev.killfeed_entry.emit(atk_name, actor_name, weapon_label, is_headshot, is_debris_crush)
 		ev.sfx_requested.emit("debris_crush" if is_debris_crush else "actor_death", global_position, -2.0, randf_range(0.92, 1.08))
+	var net_host := _net()
+	if net_host != null and net_host.is_host():
+		net_host.broadcast_actor_killed(actor_id, actor_name, team_id, atk_id, atk_name, killer_team_int, weapon_id, is_headshot, is_debris_crush)
 	bot_died.emit(self, atk_id, atk_name, weapon_id, is_headshot, is_debris_crush)
 
 
@@ -1410,6 +1488,209 @@ func _events() -> _GameEvents:
 	if is_inside_tree():
 		return get_node_or_null("/root/GameEvents") as _GameEvents
 	return null
+
+
+func _net() -> _NetworkManager:
+	if is_inside_tree():
+		return get_node_or_null("/root/NetworkManager") as _NetworkManager
+	var ml := Engine.get_main_loop()
+	if ml is SceneTree:
+		var r := (ml as SceneTree).root
+		if is_instance_valid(r):
+			return r.get_node_or_null("NetworkManager") as _NetworkManager
+	return null
+
+
+# ---------------------------------------------------------------------------
+# Multiplayer Host Snapshot Export & Client Proxy Interpolation
+# ---------------------------------------------------------------------------
+func get_network_snapshot() -> Dictionary:
+	var is_grap := (_state == AIState.GRAPPLE_ROOF)
+	var cur_pos := global_position if is_inside_tree() else position
+	return {
+		"id": actor_id,
+		"name": actor_name,
+		"team": team,
+		"pos": cur_pos,
+		"yaw": rotation.y,
+		"pitch": _aim_pitch,
+		"speed": Vector2(velocity.x, velocity.z).length(),
+		"vel": velocity,
+		"grounded": is_on_floor(),
+		"aiming": _state == AIState.ENGAGE or (_state == AIState.ADVANCE and _time_since_saw_target < 1.2),
+		"alive": _alive,
+		"hp": hp,
+		"max_hp": max_hp,
+		"kills": kills,
+		"deaths": deaths,
+		"grappling": is_grap,
+		"grapple_target": _grapple_anchor if is_grap else Vector3.ZERO,
+	}
+
+
+func apply_network_snapshot(snap: Dictionary) -> void:
+	var fallback_pos := global_position if is_inside_tree() else position
+	var snap_pos: Vector3 = snap.get("pos", fallback_pos) as Vector3
+	var snap_yaw: float = float(snap.get("yaw", rotation.y))
+	var snap_pitch: float = float(snap.get("pitch", 0.0))
+	var snap_alive: bool = bool(snap.get("alive", true))
+	var snap_hp: float = float(snap.get("hp", hp))
+	var snap_max_hp: float = maxf(1.0, float(snap.get("max_hp", max_hp)))
+
+	_net_target_pos = snap_pos
+	_net_target_yaw = snap_yaw
+	_net_target_pitch = snap_pitch
+	_net_speed = float(snap.get("speed", 0.0))
+	_net_grounded = bool(snap.get("grounded", true))
+	_net_aiming = bool(snap.get("aiming", false))
+	_net_grappling = bool(snap.get("grappling", false))
+	_net_grapple_target = snap.get("grapple_target", Vector3.ZERO) as Vector3
+	if snap.has("vel") and snap["vel"] is Vector3:
+		_net_vel = snap["vel"] as Vector3
+	else:
+		# Reconstruct horizontal forward velocity from yaw + speed for crisp animation selection
+		var fwd := Vector3(-sin(snap_yaw), 0.0, -cos(snap_yaw))
+		_net_vel = fwd * _net_speed
+
+	max_hp = snap_max_hp
+	if snap.has("kills"):
+		kills = int(snap["kills"])
+	if snap.has("deaths"):
+		deaths = int(snap["deaths"])
+
+	# First snapshot snaps cleanly into place without flying across the campus from (0,0,0)
+	if not _net_has_snapshot:
+		_net_has_snapshot = true
+		if is_inside_tree():
+			global_position = snap_pos
+		else:
+			position = snap_pos
+		rotation.y = snap_yaw
+		_aim_pitch = snap_pitch
+		hp = clampf(snap_hp, 0.0, max_hp)
+		_alive = snap_alive
+		if not _alive:
+			if is_instance_valid(_body_shape):
+				_body_shape.set_deferred("disabled", true)
+			if is_instance_valid(_head_shape):
+				_head_shape.set_deferred("disabled", true)
+			if is_instance_valid(_rig):
+				_rig.set_dead(true)
+		elif is_instance_valid(_rig):
+			_rig.update_health_bar(hp / max_hp, false)
+		return
+
+	var prev_alive := _alive
+	var prev_hp := hp
+	hp = clampf(snap_hp, 0.0, max_hp)
+
+	if prev_alive and not snap_alive:
+		_alive = false
+		if is_instance_valid(_body_shape):
+			_body_shape.set_deferred("disabled", true)
+		if is_instance_valid(_head_shape):
+			_head_shape.set_deferred("disabled", true)
+		if is_instance_valid(_rig):
+			_rig.set_dead(true)
+	elif not prev_alive and snap_alive:
+		# Host respawned this bot: snap cleanly to new spawn & re-enable hitboxes!
+		_alive = true
+		if is_inside_tree():
+			global_position = snap_pos
+		else:
+			position = snap_pos
+		rotation.y = snap_yaw
+		_aim_pitch = snap_pitch
+		if is_instance_valid(_body_shape):
+			_body_shape.set_deferred("disabled", false)
+		if is_instance_valid(_head_shape):
+			_head_shape.set_deferred("disabled", false)
+		if is_instance_valid(_rig):
+			_rig.reset_pose()
+			_rig.update_health_bar(hp / max_hp, false)
+		_sync_head_hitbox()
+	elif _alive and is_instance_valid(_rig):
+		if absf(hp - prev_hp) > 0.1:
+			_rig.update_health_bar(hp / max_hp, hp < prev_hp)
+
+
+func _tick_network_proxy(delta: float) -> void:
+	if not _alive:
+		if is_instance_valid(_rig):
+			_rig.update_animation(delta, Vector3.ZERO, true, false, false, true, 0.0)
+		return
+
+	if _net_has_snapshot:
+		var dist_sq := global_position.distance_squared_to(_net_target_pos)
+		if dist_sq > 100.0:
+			global_position = _net_target_pos
+		else:
+			global_position = global_position.lerp(_net_target_pos, clampf(delta * 16.0, 0.0, 1.0))
+		rotation.y = lerp_angle(rotation.y, _net_target_yaw, clampf(delta * 16.0, 0.0, 1.0))
+		_aim_pitch = lerpf(_aim_pitch, _net_target_pitch, clampf(delta * 14.0, 0.0, 1.0))
+		velocity = _net_vel
+
+	if is_instance_valid(_rig):
+		if _net_grappling and _net_grapple_target != Vector3.ZERO:
+			_rig.set_grapple_line(_rig.get_muzzle_world_pos(), _net_grapple_target)
+		else:
+			_rig.clear_grapple_line()
+		var local_vel := global_transform.basis.inverse() * _net_vel
+		_rig.update_animation(delta, local_vel, _net_grounded, _net_aiming, _net_grappling, false, _aim_pitch)
+
+	_sync_head_hitbox()
+
+
+func apply_network_damage(
+	amount: float,
+	new_hp: float,
+	new_max_hp: float,
+	hit_pos: Vector3,
+	attacker_id: String,
+	_attacker_name: String,
+	weapon_id: String,
+	is_headshot: bool
+) -> void:
+	max_hp = maxf(1.0, new_max_hp)
+	hp = clampf(new_hp, 0.0, max_hp)
+	var is_debris := weapon_id in ["debris", "crush", "falling_debris"]
+	if is_instance_valid(_rig):
+		_rig.update_health_bar(hp / max_hp, true)
+		_rig.play_flinch(is_headshot or is_debris or amount >= 34.0)
+	var src_node: Node3D = _find_combatant_by_id(attacker_id) if attacker_id != "" else null
+	var actual_hit_pos := hit_pos if hit_pos != Vector3.ZERO else (get_head_world_pos() if is_headshot else global_position + Vector3(0.0, 1.1, 0.0))
+	var ev := _events()
+	if ev != null:
+		ev.actor_damaged.emit(self, amount, actual_hit_pos, src_node, weapon_id, is_headshot)
+
+
+func apply_network_kill(
+	_killer_id: String,
+	_killer_name: String,
+	_killer_team: int,
+	_weapon_id: String,
+	_is_headshot: bool,
+	is_debris_crush: bool
+) -> void:
+	hp = 0.0
+	if _alive:
+		_alive = false
+		deaths += 1
+	if is_instance_valid(_body_shape):
+		_body_shape.set_deferred("disabled", true)
+	if is_instance_valid(_head_shape):
+		_head_shape.set_deferred("disabled", true)
+	if is_instance_valid(_rig):
+		_rig.update_health_bar(0.0, true)
+		_rig.set_dead(true)
+	var ev := _events()
+	if ev != null:
+		ev.sfx_requested.emit("debris_crush" if is_debris_crush else "actor_death", global_position, -2.0, randf_range(0.92, 1.08))
+
+
+func trigger_network_muzzle_flash() -> void:
+	if is_instance_valid(_rig):
+		_rig.trigger_muzzle_flash()
 
 
 static func normalize_team(val: Variant) -> String:

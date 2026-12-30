@@ -76,6 +76,7 @@ signal impact_vfx_requested(position: Vector3, normal: Vector3, surface_type: St
 signal sfx_requested(sfx_id: String, world_pos: Vector3, volume_db: float, pitch_scale: float)
 
 # ---------------------------------------------------------------------------
-# QA & Telemetry Hooks
+# QA, Telemetry & Multiplayer Status Hooks
 # ---------------------------------------------------------------------------
 signal qa_event_logged(tag: String, payload: Dictionary)
+signal network_status_changed(role_name: String, peer_count: int)

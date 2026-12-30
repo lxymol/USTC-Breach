@@ -38,6 +38,8 @@ var owner_name: String = "科大战士"
 var team: String = "blue"
 var owner_node: Node3D = null
 var exclude_rids: Array[RID] = []
+var orb_seed: int = 0
+var is_cosmetic_only: bool = false
 
 var _elapsed: float = 0.0
 var _detonated: bool = false
@@ -171,7 +173,7 @@ void fragment() {
 		_shared_spark_mesh.material = spark_mat
 
 
-## Public static spawner usable by BOTH Player SkillManager and AI BotManager/BotAgent.
+## Public static spawner usable by BOTH Player SkillManager, AI BotManager/BotAgent, and Multiplayer main.gd.
 static func spawn_straight_bomb(
 	world_parent: Variant,
 	origin: Vector3,
@@ -180,7 +182,9 @@ static func spawn_straight_bomb(
 	p_owner_name: String,
 	p_team: String = "blue",
 	p_exclude_rids: Array = [],
-	p_owner_node: Variant = null
+	p_owner_node: Variant = null,
+	p_orb_seed: int = 0,
+	p_is_cosmetic_only: bool = false
 ) -> Node3D:
 	if not is_instance_valid(world_parent) or not (world_parent is Node):
 		return null
@@ -202,6 +206,8 @@ static func spawn_straight_bomb(
 	proj.set("owner_id", p_owner_id)
 	proj.set("owner_name", p_owner_name)
 	proj.set("team", p_team)
+	proj.set("orb_seed", p_orb_seed)
+	proj.set("is_cosmetic_only", p_is_cosmetic_only)
 	var valid_owner: Node3D = (p_owner_node as Node3D) if (is_instance_valid(p_owner_node) and p_owner_node is Node3D) else null
 	proj.set("owner_node", valid_owner)
 	var clean_dir: Vector3 = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
@@ -222,6 +228,34 @@ static func spawn_straight_bomb(
 
 func _events() -> Node:
 	return get_node_or_null("/root/GameEvents")
+
+
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _local_actor_id() -> String:
+	var net := _net()
+	if is_instance_valid(net) and net.has_method("get_local_actor_id"):
+		return str(net.call("get_local_actor_id"))
+	return "player"
+
+
+func _find_network_explosion_target() -> Variant:
+	if get_tree() == null:
+		return null
+	var ds: Variant = get_tree().get_first_node_in_group("destruction_system")
+	if is_instance_valid(ds) and ds.has_method("apply_network_explosion"):
+		return ds
+	var cur: Node = get_tree().current_scene
+	if is_instance_valid(cur):
+		var cw: Variant = cur.get("campus_world")
+		if is_instance_valid(cw) and cw.has_method("apply_network_explosion"):
+			return cw
+		var child_ds: Variant = cur.find_child("DestructionSystem", true, false)
+		if is_instance_valid(child_ds) and child_ds.has_method("apply_network_explosion"):
+			return child_ds
+	return null
 
 
 func _sync_config_tuning() -> void:
@@ -298,7 +332,7 @@ func _build_visuals() -> void:
 	_orb_pivot.add_child(_ring_inner)
 
 	# Bounded dynamic arcane glow light
-	if owner_id == "player" or _active_bombs.size() <= 3:
+	if owner_id == "player" or owner_id == _local_actor_id() or _active_bombs.size() <= 3:
 		_orb_light = OmniLight3D.new()
 		_orb_light.light_color = Color(0.36, 0.86, 1.0)
 		_orb_light.light_energy = 3.6
@@ -398,28 +432,71 @@ func detonate(det_pos: Vector3, det_normal: Vector3 = Vector3.UP) -> void:
 
 	var nrm: Vector3 = det_normal.normalized() if det_normal.length_squared() > 0.001 else Vector3.UP
 	var safe_owner: Node3D = owner_node if is_instance_valid(owner_node) else null
-
 	var ev := _events()
-	if ev != null:
-		ev.emit_signal("bomb_detonated", det_pos, nrm, blast_radius, safe_owner)
-		ev.emit_signal(
-			"explosion_requested",
-			det_pos,
-			blast_radius,
-			structural_damage,
-			impulse_strength,
-			safe_owner,
-			"demolition_bomb"
-		)
-		ev.emit_signal("camera_shake_requested", 0.68, 0.36, det_pos)
-		ev.emit_signal("sfx_requested", "explosion", det_pos, 2.5, randf_range(0.95, 1.08))
-		ev.emit_signal("qa_event_logged", "bomb_detonated", {
-			"pos": det_pos,
-			"owner_id": owner_id,
-			"radius": blast_radius,
-		})
+	var net := _net()
+	var is_mp: bool = is_instance_valid(net) and bool(net.call("is_multiplayer"))
 
-	_apply_entity_blast_damage(det_pos)
+	if is_mp:
+		if is_cosmetic_only:
+			# Remote peer's cosmetic visual orb: NEVER broadcasts explosion or deals duplicate damage!
+			if ev != null:
+				ev.emit_signal("bomb_detonated", det_pos, nrm, blast_radius, safe_owner)
+				ev.emit_signal("camera_shake_requested", 0.52, 0.30, det_pos)
+				ev.emit_signal("sfx_requested", "explosion", det_pos, 1.5, randf_range(0.95, 1.08))
+		else:
+			# Owner/Host authoritative orb: broadcast deterministic seeded explosion + apply locally ONCE!
+			var eff_seed: int = orb_seed if orb_seed != 0 else int((Time.get_ticks_usec() ^ randi()) & 0x7FFFFFFF)
+			if eff_seed == 0:
+				eff_seed = 1958
+			net.call("broadcast_explosion", det_pos, blast_radius, structural_damage, owner_id, owner_name, eff_seed)
+
+			var local_target: Variant = _find_network_explosion_target()
+			if is_instance_valid(local_target) and local_target.has_method("apply_network_explosion"):
+				local_target.call("apply_network_explosion", det_pos, blast_radius, structural_damage, owner_id, owner_name, eff_seed, false)
+
+			if ev != null:
+				ev.emit_signal("bomb_detonated", det_pos, nrm, blast_radius, safe_owner)
+				# Safe to emit in MP: DestructionSystem & DestructibleGround skip _on_explosion_requested
+				# when is_multiplayer(), while VFXManager uses it for explosion visuals & scorch decals!
+				ev.emit_signal(
+					"explosion_requested",
+					det_pos,
+					blast_radius,
+					structural_damage,
+					impulse_strength,
+					safe_owner,
+					"demolition_bomb"
+				)
+				ev.emit_signal("camera_shake_requested", 0.68, 0.36, det_pos)
+				ev.emit_signal("sfx_requested", "explosion", det_pos, 2.5, randf_range(0.95, 1.08))
+				ev.emit_signal("qa_event_logged", "bomb_detonated", {
+					"pos": det_pos,
+					"owner_id": owner_id,
+					"radius": blast_radius,
+					"orb_seed": eff_seed,
+				})
+			_apply_entity_blast_damage(det_pos)
+	else:
+		# OFFLINE single-player: 100% original direct explosion & damage pipeline!
+		if ev != null:
+			ev.emit_signal("bomb_detonated", det_pos, nrm, blast_radius, safe_owner)
+			ev.emit_signal(
+				"explosion_requested",
+				det_pos,
+				blast_radius,
+				structural_damage,
+				impulse_strength,
+				safe_owner,
+				"demolition_bomb"
+			)
+			ev.emit_signal("camera_shake_requested", 0.68, 0.36, det_pos)
+			ev.emit_signal("sfx_requested", "explosion", det_pos, 2.5, randf_range(0.95, 1.08))
+			ev.emit_signal("qa_event_logged", "bomb_detonated", {
+				"pos": det_pos,
+				"owner_id": owner_id,
+				"radius": blast_radius,
+			})
+		_apply_entity_blast_damage(det_pos)
 
 	if _orb_pivot != null and is_instance_valid(_orb_pivot):
 		_orb_pivot.queue_free()
@@ -439,6 +516,9 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 	if get_tree() == null or not is_inside_tree():
 		return
 	var ev := _events()
+	var net := _net()
+	var is_mp: bool = is_instance_valid(net) and bool(net.call("is_multiplayer"))
+	var local_id: String = _local_actor_id()
 	var world3d := get_world_3d()
 	var space_state: PhysicsDirectSpaceState3D = world3d.direct_space_state if world3d != null else null
 	var combatants := get_tree().get_nodes_in_group("combatants")
@@ -488,21 +568,40 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 		if actor.has_method("is_alive"):
 			was_alive = bool(actor.call("is_alive"))
 
-		actor.call(
-			"take_damage",
-			final_dmg,
-			"demolition_bomb",
-			owner_id,
-			owner_name,
-			target_center,
-			knock_impulse,
-			false
-		)
+		if is_mp:
+			if owner_id == local_id:
+				net.call("request_damage", target_id, final_dmg, "demolition_bomb", target_center, knock_impulse, false)
+				if not is_self and ev != null and is_instance_valid(actor):
+					var mp_killed: bool = was_alive and actor.has_method("is_alive") and not bool(actor.call("is_alive"))
+					ev.emit_signal("hit_marker_triggered", false, mp_killed, final_dmg)
+					ev.emit_signal("sfx_requested", "kill_confirm" if mp_killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)
+			elif bool(net.call("is_host")):
+				actor.call(
+					"take_damage",
+					final_dmg,
+					"demolition_bomb",
+					owner_id,
+					owner_name,
+					target_center,
+					knock_impulse,
+					false
+				)
+		else:
+			actor.call(
+				"take_damage",
+				final_dmg,
+				"demolition_bomb",
+				owner_id,
+				owner_name,
+				target_center,
+				knock_impulse,
+				false
+			)
 
-		if owner_id == "player" and not is_self and ev != null and is_instance_valid(actor):
-			var killed: bool = was_alive and actor.has_method("is_alive") and not bool(actor.call("is_alive"))
-			ev.emit_signal("hit_marker_triggered", false, killed, final_dmg)
-			ev.emit_signal("sfx_requested", "kill_confirm" if killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)
+			if owner_id == "player" and not is_self and ev != null and is_instance_valid(actor):
+				var killed: bool = was_alive and actor.has_method("is_alive") and not bool(actor.call("is_alive"))
+				ev.emit_signal("hit_marker_triggered", false, killed, final_dmg)
+				ev.emit_signal("sfx_requested", "kill_confirm" if killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)
 
 
 func _is_friendly_team(team_a: String, team_b: String) -> bool:

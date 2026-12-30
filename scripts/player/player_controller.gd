@@ -41,7 +41,18 @@ const FOV_SPRINT: float = 81.0 # +6° crisp sprint FOV widen
 const TPS_SPRING_NORMAL: float = 3.45
 const TPS_SPRING_ADS: float = 1.85
 
+# Multiplayer 30Hz state bitmask (matches RemotePlayer.FLAG_*)
+const NET_FLAG_GROUNDED: int = 1
+const NET_FLAG_SPRINTING: int = 2
+const NET_FLAG_CROUCHING: int = 4
+const NET_FLAG_ADS: int = 8
+const NET_FLAG_SKILL_ACTIVE: int = 16
+const NET_FLAG_ALIVE: int = 32
+const NET_FLAG_FIRING: int = 64
+const NET_STATE_SEND_INTERVAL: float = 1.0 / 30.0
+
 # Combatant Contract
+var peer_id: int = 1
 var actor_id: String = "player"
 var actor_name: String = "科大战士"
 var team: String = "blue"
@@ -49,6 +60,10 @@ var team_id: int = _GameConfig.TEAM_DEFENDERS
 var hp: float = _GameConfig.PLAYER_MAX_HP
 var max_hp: float = _GameConfig.PLAYER_MAX_HP
 var input_enabled: bool = true
+
+# Multiplayer state sync accumulators (inactive when NetworkManager.is_offline())
+var _net_send_accum: float = 0.0
+var _net_firing_timer: float = 0.0
 
 # Locomotion & View State
 var is_third_person: bool = false
@@ -108,7 +123,8 @@ var _tps_skeleton: Skeleton3D = null
 var _tps_hand_r_idx: int = -1
 var _tps_hand_l_idx: int = -1
 var _tps_anim_player: AnimationPlayer = null
-var _tps_meshes: Array[GeometryInstance3D] = []
+var _tps_meshes: Array = []
+var _tps_soldier_mats: Array = [] # Array of { "mat": StandardMaterial3D, "is_visor": bool }
 var _tps_weapon_mount: Node3D = null
 var _tps_rifle_prop: Node3D = null
 var _tps_shotgun_prop: Node3D = null
@@ -129,6 +145,20 @@ func _config_node() -> Node:
 
 func _assets() -> Node:
 	return get_node_or_null("/root/AssetLibrary")
+
+
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _is_mp() -> bool:
+	var net := _net()
+	return is_instance_valid(net) and bool(net.call("is_multiplayer"))
+
+
+func _is_mp_client() -> bool:
+	var net := _net()
+	return is_instance_valid(net) and bool(net.call("is_client"))
 
 
 func _ready() -> void:
@@ -164,6 +194,8 @@ func _connect_events() -> void:
 
 
 func _exit_tree() -> void:
+	_tps_meshes.clear()
+	_tps_soldier_mats.clear()
 	var ev := _events()
 	if ev != null and ev.has_signal("camera_shake_requested"):
 		if ev.is_connected("camera_shake_requested", Callable(self, "_on_camera_shake_requested")):
@@ -259,7 +291,9 @@ func _build_tps_hero_rig() -> void:
 	_tps_rig_root.add_child(hero)
 
 	_tps_meshes.clear()
+	_tps_soldier_mats.clear()
 	_collect_and_tint_tps_meshes(hero)
+	_apply_tps_team_tint()
 
 	_tps_skeleton = _find_skeleton(hero)
 	if _tps_skeleton != null:
@@ -399,19 +433,40 @@ func _collect_and_tint_tps_meshes(node: Node) -> void:
 				if base_mat is StandardMaterial3D:
 					var dup := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 					var mname := dup.resource_name.to_lower()
-					if is_visor_mesh or "visor" in mname or "eye" in mname:
-						dup.albedo_color = Color(0.14, 0.74, 1.0)
-						dup.metallic = 0.85
-						dup.roughness = 0.14
-						dup.emission_enabled = true
-						dup.emission = Color(0.10, 0.78, 1.0)
-						dup.emission_energy_multiplier = 2.2
-					else:
-						# Tactical USTC Navy Blue accent preserving VanguardBodyMat PBR normal/metallic maps!
-						dup.albedo_color = dup.albedo_color.lerp(Color(0.22, 0.48, 0.86), 0.36)
+					var is_visor: bool = is_visor_mesh or "visor" in mname or "eye" in mname
+					_tps_soldier_mats.append({
+						"mat": dup,
+						"is_visor": is_visor,
+						"base_albedo": dup.albedo_color,
+					})
 					mi.set_surface_override_material(s, dup)
 	for child in node.get_children():
 		_collect_and_tint_tps_meshes(child)
+
+
+func _apply_tps_team_tint() -> void:
+	var is_red: bool = (team.to_lower() == "red")
+	for entry in _tps_soldier_mats:
+		var raw_mat: Variant = entry.get("mat", null)
+		if not is_instance_valid(raw_mat) or not (raw_mat is StandardMaterial3D):
+			continue
+		var mat := raw_mat as StandardMaterial3D
+		if bool(entry.get("is_visor", false)):
+			mat.albedo_texture = null
+			mat.metallic = 0.85
+			mat.roughness = 0.14
+			mat.emission_enabled = true
+			mat.emission_energy_multiplier = 2.2
+			if is_red:
+				mat.albedo_color = Color(0.92, 0.36, 0.10)
+				mat.emission = Color(1.0, 0.44, 0.12)
+			else:
+				mat.albedo_color = Color(0.14, 0.74, 1.0)
+				mat.emission = Color(0.10, 0.78, 1.0)
+		else:
+			var base_col: Color = entry.get("base_albedo", Color.WHITE)
+			var accent: Color = Color(0.56, 0.22, 0.22) if is_red else Color(0.22, 0.48, 0.86)
+			mat.albedo_color = base_col.lerp(accent, 0.38)
 
 
 func _find_skeleton(node: Node) -> Skeleton3D:
@@ -424,9 +479,9 @@ func _find_skeleton(node: Node) -> Skeleton3D:
 	return null
 
 
-func _collect_geometry_nodes(node: Node, out: Array[GeometryInstance3D]) -> void:
+func _collect_geometry_nodes(node: Node, out: Array) -> void:
 	if node is GeometryInstance3D:
-		out.append(node as GeometryInstance3D)
+		out.append(node)
 	for child in node.get_children():
 		_collect_geometry_nodes(child, out)
 
@@ -473,6 +528,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if _spawn_invuln_timer > 0.0:
 		_spawn_invuln_timer = maxf(0.0, _spawn_invuln_timer - delta)
+	if _net_firing_timer > 0.0:
+		_net_firing_timer = maxf(0.0, _net_firing_timer - delta)
 
 	var active_cam: Camera3D = get_active_camera()
 
@@ -483,6 +540,7 @@ func _physics_process(delta: float) -> void:
 		_update_camera_effects(delta, Vector2.ZERO, 0.0)
 		if skill_manager != null:
 			skill_manager.call("update_skill", delta, active_cam, false, false)
+		_tick_network_state_sync(delta)
 		return
 
 	var move_input := Vector2.ZERO
@@ -515,6 +573,7 @@ func _physics_process(delta: float) -> void:
 
 	_update_camera_effects(delta, move_input, horiz_speed)
 	_update_tps_character(delta, horiz_speed)
+	_tick_network_state_sync(delta)
 
 
 func _read_move_input() -> Vector2:
@@ -975,9 +1034,9 @@ func _apply_camera_mode_visuals() -> void:
 	if weapon_manager != null:
 		weapon_manager.call("set_third_person_hidden", is_third_person)
 
-	for gi in _tps_meshes:
-		if is_instance_valid(gi):
-			gi.cast_shadow = (
+	for raw_gi in _tps_meshes:
+		if is_instance_valid(raw_gi) and raw_gi is GeometryInstance3D:
+			(raw_gi as GeometryInstance3D).cast_shadow = (
 				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 				if is_third_person
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
@@ -1039,6 +1098,66 @@ func set_destruction_damage_callback(cb: Callable) -> void:
 func set_team(new_team: String) -> void:
 	team = new_team
 	team_id = _GameConfig.TEAM_RAIDERS if new_team.to_lower() == "red" else _GameConfig.TEAM_DEFENDERS
+	_apply_tps_team_tint()
+
+
+func configure_network_identity(p_peer_id: int, nickname: String = "", p_team: String = "") -> void:
+	peer_id = p_peer_id
+	actor_id = ("peer_%d" % p_peer_id) if p_peer_id > 0 else "player"
+	if nickname.strip_edges() != "":
+		actor_name = nickname.strip_edges()
+	if p_team != "":
+		set_team(p_team)
+
+
+func notify_local_fired() -> void:
+	_net_firing_timer = 0.12
+
+
+func build_network_flags() -> int:
+	var flags: int = 0
+	if is_on_floor():
+		flags |= NET_FLAG_GROUNDED
+	if is_sprinting:
+		flags |= NET_FLAG_SPRINTING
+	if is_crouching:
+		flags |= NET_FLAG_CROUCHING
+	if is_ads:
+		flags |= NET_FLAG_ADS
+	if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
+		flags |= NET_FLAG_SKILL_ACTIVE
+	if is_alive():
+		flags |= NET_FLAG_ALIVE
+	if _net_firing_timer > 0.0:
+		flags |= NET_FLAG_FIRING
+	return flags
+
+
+func _tick_network_state_sync(delta: float) -> void:
+	var net := _net()
+	if not is_instance_valid(net) or not bool(net.call("is_multiplayer")):
+		return
+	_net_send_accum += delta
+	if _net_send_accum < NET_STATE_SEND_INTERVAL:
+		return
+	_net_send_accum = fmod(_net_send_accum, NET_STATE_SEND_INTERVAL)
+
+	var weapon_idx: int = int(weapon_manager.call("get_weapon_index")) if (weapon_manager != null and weapon_manager.has_method("get_weapon_index")) else 0
+	var grapple_active: bool = grapple_controller != null and bool(grapple_controller.get("is_grappling"))
+	var grapple_target: Vector3 = Vector3.ZERO
+	if grapple_active and grapple_controller.has_method("get_anchor_point"):
+		grapple_target = grapple_controller.call("get_anchor_point") as Vector3
+	net.call(
+		"send_local_player_state",
+		global_position,
+		rotation.y,
+		_pitch_rad,
+		velocity,
+		build_network_flags(),
+		weapon_idx,
+		grapple_active,
+		grapple_target
+	)
 
 
 func take_damage(
@@ -1051,6 +1170,10 @@ func take_damage(
 	is_headshot: bool = false
 ) -> void:
 	if not is_alive() or amount <= 0.0 or source == "fall":
+		return
+	# In multiplayer Client mode, Host is strictly authoritative for local HP & death!
+	# (main.gd calls apply_authoritative_damage / set_authoritative_health upon Host RPC.)
+	if _is_mp_client():
 		return
 	if _spawn_invuln_timer > 0.0:
 		return
@@ -1076,6 +1199,57 @@ func take_damage(
 		_on_death(source, attacker_id, attacker_name, is_headshot)
 
 
+## Called by main.gd when Host confirms authoritative damage to the local player (Client OR Host).
+func apply_authoritative_damage(
+	amount: float,
+	new_hp: float,
+	new_max_hp: float = -1.0,
+	source: String = "bullet",
+	attacker_id: String = "",
+	attacker_name: String = "",
+	hit_pos: Vector3 = Vector3.ZERO,
+	impulse: Vector3 = Vector3.ZERO,
+	is_headshot: bool = false
+) -> void:
+	if new_max_hp > 0.0:
+		max_hp = new_max_hp
+	var was_alive: bool = is_alive()
+	hp = clampf(new_hp, 0.0, max_hp)
+
+	if impulse.length_squared() > 0.001:
+		velocity += impulse.limit_length(16.0)
+
+	if amount > 0.0:
+		_trigger_tps_override("flinch1", 0.28)
+		var dmg_origin: Vector3 = hit_pos if hit_pos != Vector3.ZERO else global_position
+		var ev := _events()
+		if ev != null:
+			ev.emit_signal("player_health_changed", hp, max_hp)
+			ev.emit_signal("damage_indicator_triggered", dmg_origin, amount)
+			ev.emit_signal("camera_shake_requested", clampf(amount * 0.016, 0.14, 0.65), 0.22, Vector3.ZERO)
+			ev.emit_signal("sfx_requested", "debris_crush" if source == "debris" else "impact_flesh", Vector3.ZERO, -2.0, 0.92)
+	else:
+		var ev2 := _events()
+		if ev2 != null:
+			ev2.emit_signal("player_health_changed", hp, max_hp)
+
+	if was_alive and hp <= 0.0:
+		_on_death(source, attacker_id, attacker_name, is_headshot)
+
+
+## Quiet authoritative health sync from Host (Client health reconciliation without duplicate hit SFX).
+func set_authoritative_health(new_hp: float, new_max_hp: float = -1.0) -> void:
+	if new_max_hp > 0.0:
+		max_hp = new_max_hp
+	var was_alive: bool = is_alive()
+	hp = clampf(new_hp, 0.0, max_hp)
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("player_health_changed", hp, max_hp)
+	if was_alive and hp <= 0.0:
+		_on_death("bullet", "", "", false)
+
+
 func _on_death(source: String, attacker_id: String, attacker_name: String, is_headshot: bool) -> void:
 	_set_sprinting(false)
 	_update_ads_state(false)
@@ -1086,6 +1260,8 @@ func _on_death(source: String, attacker_id: String, attacker_name: String, is_he
 		grapple_controller.call("release_grapple", false)
 	if skill_manager != null:
 		skill_manager.call("force_unequip")
+	_net_firing_timer = 0.0
+	_net_send_accum = NET_STATE_SEND_INTERVAL
 
 	var killer_label: String = attacker_name if attacker_name != "" else (attacker_id if attacker_id != "" else "未知目标")
 	var killer_team_id: int = _GameConfig.TEAM_RAIDERS if team_id == _GameConfig.TEAM_DEFENDERS else _GameConfig.TEAM_DEFENDERS
@@ -1120,6 +1296,8 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_recoil_current = Vector3.ZERO
 	_shake_trauma = 0.0
 	_tps_flinch_timer = 0.0
+	_net_firing_timer = 0.0
+	_net_send_accum = NET_STATE_SEND_INTERVAL
 	movement_state = "IDLE"
 
 	is_crouching = false

@@ -61,6 +61,20 @@ func _assets() -> Node:
 	return get_node_or_null("/root/AssetLibrary")
 
 
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _is_multiplayer() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_multiplayer"))
+
+
+func _is_host() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_host"))
+
+
 func _safe_node3d(raw: Variant) -> Node3D:
 	if is_instance_valid(raw) and raw is Node3D:
 		return raw as Node3D
@@ -482,7 +496,7 @@ func _build_splintered_stump(radius: float, whitewash_band: bool) -> Node3D:
 
 
 # ---------------------------------------------------------------------------
-# Public Damage, Explosion & Reset API
+# Public Damage, Network Sync, Explosion & Reset API
 # ---------------------------------------------------------------------------
 func damage_tree(
 	tree_id: String,
@@ -491,7 +505,9 @@ func damage_tree(
 	hit_dir: Vector3,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	attacker_node: Variant = null
+	attacker_node: Variant = null,
+	from_network: bool = false,
+	silent_replay: bool = false
 ) -> bool:
 	if not _trees.has(tree_id):
 		return false
@@ -500,14 +516,37 @@ func damage_tree(
 		return false
 
 	tree["hp"] = float(tree["hp"]) - damage
-	var ge := _events()
-	if ge != null:
-		ge.block_damaged.emit("campus_trees", hit_pos, damage, "wood")
+	if not silent_replay:
+		var ge := _events()
+		if ge != null:
+			ge.block_damaged.emit("campus_trees", hit_pos, damage, "wood")
 
 	if float(tree["hp"]) <= 0.0:
-		_fell_tree(tree, hit_dir, attacker_id, attacker_name, _safe_node3d(attacker_node))
+		if not from_network and not silent_replay and _is_multiplayer():
+			var nm := _net()
+			if nm != null and nm.has_method("broadcast_tree_fell"):
+				nm.call("broadcast_tree_fell", tree_id, hit_dir, attacker_id, attacker_name)
+		_fell_tree(tree, hit_dir, attacker_id, attacker_name, _safe_node3d(attacker_node), silent_replay)
 		return true
 	return false
+
+
+## Direct RPC / late-join replay handler (NEVER re-broadcasts!).
+func apply_network_tree_fell(
+	tree_id: String,
+	hit_dir: Vector3,
+	attacker_id: String = "",
+	attacker_name: String = "",
+	silent_replay: bool = false
+) -> bool:
+	if not _trees.has(tree_id):
+		return false
+	var tree: Dictionary = _trees[tree_id]
+	if not bool(tree["alive"]):
+		return false
+	tree["hp"] = 0.0
+	_fell_tree(tree, hit_dir, attacker_id, attacker_name, null, silent_replay)
+	return true
 
 
 func apply_explosion(
@@ -516,7 +555,9 @@ func apply_explosion(
 	max_damage: float,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	attacker_node: Variant = null
+	attacker_node: Variant = null,
+	from_network: bool = false,
+	silent_replay: bool = false
 ) -> int:
 	var safe_att: Node3D = _safe_node3d(attacker_node)
 	var felled: int = 0
@@ -534,7 +575,7 @@ func apply_explosion(
 		var out_dir := Vector3(base_pos.x - center.x, 0.0, base_pos.z - center.z)
 		if out_dir.length_squared() < 0.01:
 			out_dir = Vector3(1.0, 0.0, 0.0)
-		if damage_tree(tid, max_damage * falloff, trunk_mid, out_dir.normalized(), attacker_id, attacker_name, safe_att):
+		if damage_tree(tid, max_damage * falloff, trunk_mid, out_dir.normalized(), attacker_id, attacker_name, safe_att, from_network, silent_replay):
 			felled += 1
 	return felled
 
@@ -544,7 +585,8 @@ func _fell_tree(
 	hit_dir: Vector3,
 	attacker_id: String,
 	attacker_name: String,
-	attacker_node: Variant
+	attacker_node: Variant,
+	silent_replay: bool = false
 ) -> void:
 	tree["alive"] = false
 	_felled_tree_count += 1
@@ -558,6 +600,10 @@ func _fell_tree(
 		stump.visible = true
 	if col != null:
 		col.collision_layer = 0
+
+	# Late-join silent replay: leave clean splintered stump immediately with zero falling RigidBody3D / audio!
+	if silent_replay:
+		return
 
 	var base_pos: Vector3 = tree["base_pos"]
 	var fall_dir := Vector3(hit_dir.x, 0.0, hit_dir.z)
@@ -706,6 +752,20 @@ func _apply_deferred_tree_crush(
 		return
 	var safe_rb: RigidBody3D = _safe_rigidbody_from_id(rb_id)
 	var safe_att: Node3D = _safe_node3d_from_id(att_obj_id)
+
+	if _is_multiplayer():
+		var nm := _net()
+		var victim_actor_id: String = str(victim.get("actor_id")) if victim.get("actor_id") != null else ""
+		var local_actor_id: String = str(nm.call("get_local_actor_id")) if nm != null else ""
+		var is_local_player: bool = (victim_actor_id != "" and victim_actor_id == local_actor_id)
+		var is_host_ai_bot: bool = (_is_host() and victim_actor_id != "" and not victim_actor_id.begins_with("peer_"))
+		if (is_local_player or is_host_ai_bot) and nm != null and nm.has_method("request_debris_crush"):
+			nm.call("request_debris_crush", victim_actor_id, dmg, att_id, att_name, contact_pos, impulse)
+			var ge_mp := _events()
+			if ge_mp != null:
+				ge_mp.sfx_requested.emit("debris_crush", contact_pos, 2.0, 0.85)
+		return
+
 	if victim.has_method("take_damage"):
 		victim.call("take_damage", dmg, "debris", att_id, att_name, contact_pos, impulse, false)
 	var ge := _events()

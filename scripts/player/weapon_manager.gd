@@ -139,6 +139,10 @@ func _assets() -> Node:
 	return get_node_or_null("/root/AssetLibrary")
 
 
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
 func setup(
 	player: CharacterBody3D,
 	camera_recoil_cb: Callable = Callable(),
@@ -808,6 +812,10 @@ func get_active_visual_key() -> String:
 	return "magic" if _is_skill_equipped else current_weapon_id
 
 
+func get_weapon_index() -> int:
+	return 1 if current_weapon_id == "shotgun" else 0
+
+
 func get_current_weapon_config() -> Dictionary:
 	return _GameConfig.WEAPONS.get(current_weapon_id, _GameConfig.WEAPONS["rifle"])
 
@@ -975,6 +983,11 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 	var hit_any_headshot: bool = false
 	var hit_any_kill: bool = false
 	var total_actor_dmg: float = 0.0
+	var net := _net()
+	var is_mp: bool = is_instance_valid(net) and bool(net.call("is_multiplayer"))
+	var shooter_id: String = str(_player.get("actor_id"))
+	if _player.has_method("notify_local_fired"):
+		_player.call("notify_local_fired")
 
 	for p in range(pellets):
 		var spread_x: float = randf_range(-total_spread, total_spread)
@@ -989,8 +1002,11 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 		var hit: Dictionary = space_state.intersect_ray(query)
 
 		if hit.is_empty():
-			if p == 0 and ev != null:
-				ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, ray_end, -ray_dir, "air")
+			if p == 0:
+				if ev != null:
+					ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, ray_end, -ray_dir, "air")
+				if is_mp:
+					net.call("broadcast_bullet_vfx", shooter_id, muzzle_world, ray_end, -ray_dir, "air", current_weapon_id)
 			continue
 
 		var hit_pos: Vector3 = hit["position"]
@@ -1000,8 +1016,11 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 		var shape_idx: int = int(hit.get("shape", 0))
 		var surface: String = _detect_surface_type(collider)
 
-		if (p == 0 or (p % 2 == 0)) and ev != null:
-			ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, hit_pos, hit_normal, surface)
+		if p == 0 or (p % 2 == 0):
+			if ev != null:
+				ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, hit_pos, hit_normal, surface)
+			if is_mp:
+				net.call("broadcast_bullet_vfx", shooter_id, muzzle_world, hit_pos, hit_normal, surface, current_weapon_id)
 
 		var victim_info := _resolve_victim(collider, hit_pos)
 		var raw_victim: Variant = victim_info.get("victim", null)
@@ -1010,16 +1029,20 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 			var is_hs: bool = bool(victim_info["is_headshot"])
 			if victim != _player and not _is_friendly(victim):
 				var dmg: float = base_dmg * (hs_mult if is_hs else 1.0)
+				var impulse_vec: Vector3 = ray_dir * (3.2 if current_weapon_id == "shotgun" else 1.4)
 				var was_alive: bool = not victim.has_method("is_alive") or bool(victim.call("is_alive"))
-				if victim.has_method("take_damage"):
+				if is_mp:
+					# Multiplayer: Host is authoritative for HP/kills; route via NetworkManager.request_damage!
+					net.call("request_damage", str(victim.get("actor_id")), dmg, current_weapon_id, hit_pos, impulse_vec, is_hs)
+				elif victim.has_method("take_damage"):
 					victim.call(
 						"take_damage",
 						dmg,
 						current_weapon_id,
-						str(_player.get("actor_id")),
+						shooter_id,
 						str(_player.get("actor_name")),
 						hit_pos,
-						ray_dir * (3.2 if current_weapon_id == "shotgun" else 1.4),
+						impulse_vec,
 						is_hs
 					)
 				var killed: bool = was_alive and is_instance_valid(victim) and victim.has_method("is_alive") and not bool(victim.call("is_alive"))
@@ -1238,9 +1261,10 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 
 	# 6 Orbiting Energy Motes on 3 tilted orbital rings
 	for i in range(_magic_motes.size()):
-		var m: MeshInstance3D = _magic_motes[i]
-		if not is_instance_valid(m):
+		var raw_m: Variant = _magic_motes[i]
+		if not is_instance_valid(raw_m) or not (raw_m is MeshInstance3D):
 			continue
+		var m := raw_m as MeshInstance3D
 		m.visible = has_charge
 		if has_charge:
 			var ang: float = _magic_time * (2.8 + float(i % 3) * 0.65) * spin_mult + float(i) * (TAU / 6.0)
@@ -1297,9 +1321,9 @@ func _finish_reload() -> void:
 func _apply_active_weapon_visibility() -> void:
 	var active_key: String = get_active_visual_key()
 	for k in _weapon_nodes.keys():
-		var wn: Node3D = _weapon_nodes[k] as Node3D
-		if wn != null:
-			wn.visible = (k == active_key)
+		var raw_wn: Variant = _weapon_nodes[k]
+		if is_instance_valid(raw_wn) and raw_wn is Node3D:
+			(raw_wn as Node3D).visible = (k == active_key)
 
 
 func _emit_weapon_and_ammo() -> void:

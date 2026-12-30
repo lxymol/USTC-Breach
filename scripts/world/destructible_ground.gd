@@ -89,6 +89,15 @@ func _assets() -> Node:
 	return get_node_or_null("/root/AssetLibrary")
 
 
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _is_offline() -> bool:
+	var nm := _net()
+	return nm == null or bool(nm.call("is_offline"))
+
+
 # ---------------------------------------------------------------------------
 # Protected Building Plinth / Monument Footprints (prevent holes under interior 1F slabs!)
 # ---------------------------------------------------------------------------
@@ -1057,21 +1066,40 @@ func _rebuild_tile(tile: Dictionary, use_concave_collider: bool) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Public Physical 3D Ground Crater Carving API
+# Public Physical 3D Ground Crater Carving API (Deterministic + Silent Replay Ready!)
+# Supports BOTH legacy signature:
+#   carve_crater(center, radius, depth, emit_event: bool, spawn_debris: bool, ...)
+# AND multiplayer signature:
+#   carve_crater(center, radius, depth, surface_hint: String, silent_replay: bool, ...)
 # ---------------------------------------------------------------------------
 func carve_crater(
 	center: Vector3,
 	radius: float,
 	max_depth: float = 0.95,
-	emit_event: bool = true,
-	spawn_debris: bool = true,
+	emit_or_surface: Variant = true,
+	spawn_or_silent: bool = true,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	attacker_node: Variant = null
+	attacker_node: Variant = null,
+	silent_replay: bool = false,
+	rng_seed: int = 0
 ) -> Dictionary:
 	# Only carve when explosion reaches ground plane within radius + 1.8m
 	if center.y > radius + 1.8 or center.y < -4.0:
 		return {"carved": false, "depth": 0.0, "tiles_touched": 0}
+
+	var is_silent: bool = silent_replay
+	var do_emit: bool = true
+	var do_debris: bool = true
+	var surface_override: String = ""
+	if emit_or_surface is String:
+		surface_override = str(emit_or_surface)
+		is_silent = spawn_or_silent or silent_replay
+		do_emit = not is_silent
+		do_debris = not is_silent
+	else:
+		do_emit = bool(emit_or_surface) and not is_silent
+		do_debris = spawn_or_silent and not is_silent
 
 	var eff_radius: float = clampf(radius * 0.88, 1.8, 7.5)
 	var height_atten: float = clampf(1.0 - maxf(0.0, center.y) / (radius + 1.8), 0.32, 1.0)
@@ -1099,7 +1127,7 @@ func carve_crater(
 				continue
 			var dx: float = wx - center.x
 			var dist: float = sqrt(dx * dx + dz * dz)
-			# Organic jagged multi-harmonic crater profile (no sterile circular bowl!)
+			# Organic jagged multi-harmonic crater profile (100% deterministic math across all peers!)
 			var angle: float = atan2(dz, dx)
 			var jag: float = 0.86 + 0.16 * sin(angle * 3.0 + center.x * 0.7) + 0.10 * cos(angle * 5.0 - center.z * 0.9)
 			var local_r: float = eff_radius * jag
@@ -1152,23 +1180,27 @@ func carve_crater(
 		_flush_queued = true
 		call_deferred("_flush_dirty_tiles")
 
-	var surface_type: String = get_surface_type_at(center.x, center.z)
+	var surface_type: String = surface_override if surface_override != "" else get_surface_type_at(center.x, center.z)
 	var achieved_depth: float = absf(deepest_y)
 
-	# Spawn 4-6 upward-blasting fractured granite/asphalt/dirt slab chunks!
-	if spawn_debris and is_instance_valid(destruction_system) and destruction_system.has_method("spawn_debris_chunk"):
+	# Spawn 4-6 upward-blasting fractured granite/asphalt/dirt slab chunks (skipped on silent_replay!)
+	if do_debris and not is_silent and is_instance_valid(destruction_system) and destruction_system.has_method("spawn_debris_chunk"):
+		var lrng: RandomNumberGenerator = _rng
+		if rng_seed != 0:
+			lrng = RandomNumberGenerator.new()
+			lrng.seed = rng_seed ^ 0x51A7B3
 		var mat_key: String = "concrete_dark" if surface_type == "asphalt" else ("granite_plaza" if surface_type == "granite" else "concrete")
 		var chunk_count: int = clampi(int(round(eff_radius * 1.15)), 4, 6)
 		for k in range(chunk_count):
-			var ang: float = float(k) * (TAU / float(chunk_count)) + _rng.randf_range(-0.3, 0.3)
-			var rad_off: float = _rng.randf_range(0.3, eff_radius * 0.65)
+			var ang: float = float(k) * (TAU / float(chunk_count)) + lrng.randf_range(-0.3, 0.3)
+			var rad_off: float = lrng.randf_range(0.3, eff_radius * 0.65)
 			var spawn_p := Vector3(center.x + cos(ang) * rad_off, 0.28, center.z + sin(ang) * rad_off)
-			var vel := Vector3(cos(ang) * _rng.randf_range(3.5, 8.5), _rng.randf_range(7.0, 13.5), sin(ang) * _rng.randf_range(3.5, 8.5))
-			var ang_v := Vector3(_rng.randf_range(-6.0, 6.0), _rng.randf_range(-6.0, 6.0), _rng.randf_range(-6.0, 6.0))
-			var csz := Vector3(_rng.randf_range(0.36, 0.68), _rng.randf_range(0.14, 0.26), _rng.randf_range(0.32, 0.60))
-			destruction_system.call("spawn_debris_chunk", spawn_p, csz, mat_key, _rng.randf_range(24.0, 52.0), vel, ang_v, attacker_id, attacker_name, attacker_node)
+			var vel := Vector3(cos(ang) * lrng.randf_range(3.5, 8.5), lrng.randf_range(7.0, 13.5), sin(ang) * lrng.randf_range(3.5, 8.5))
+			var ang_v := Vector3(lrng.randf_range(-6.0, 6.0), lrng.randf_range(-6.0, 6.0), lrng.randf_range(-6.0, 6.0))
+			var csz := Vector3(lrng.randf_range(0.36, 0.68), lrng.randf_range(0.14, 0.26), lrng.randf_range(0.32, 0.60))
+			destruction_system.call("spawn_debris_chunk", spawn_p, csz, mat_key, lrng.randf_range(24.0, 52.0), vel, ang_v, attacker_id, attacker_name, attacker_node)
 
-	if emit_event:
+	if do_emit and not is_silent:
 		var ge := _events()
 		if ge != null and ge.has_signal("ground_crater_requested"):
 			ge.ground_crater_requested.emit(Vector3(center.x, 0.0, center.z), eff_radius, achieved_depth, surface_type)
@@ -1180,6 +1212,24 @@ func carve_crater(
 		"surface": surface_type,
 		"tiles_touched": touched_tiles.size(),
 	}
+
+
+func carve_crater_for_explosion(
+	center: Vector3,
+	radius: float,
+	attacker_id: String = "",
+	attacker_name: String = "",
+	attacker_node: Variant = null,
+	silent_replay: bool = false,
+	rng_seed: int = 0
+) -> Dictionary:
+	var crater_r: float = clampf(radius * 0.84, 1.8, 5.2)
+	var depth: float = clampf(radius * 0.17, 0.45, 1.20)
+	return carve_crater(center, crater_r, depth, not silent_replay, not silent_replay, attacker_id, attacker_name, attacker_node, silent_replay, rng_seed)
+
+
+func flush_dirty_tiles_now() -> void:
+	_flush_dirty_tiles()
 
 
 func _flush_dirty_tiles() -> void:
@@ -1202,6 +1252,9 @@ func _on_explosion_requested(
 	source: Variant,
 	_weapon_id: String
 ) -> void:
+	# In multiplayer, NetworkManager.net_explosion_received -> DestructionSystem.apply_network_explosion drives ground craters!
+	if not _is_offline():
+		return
 	var att_id: String = ""
 	var att_name: String = ""
 	var safe_src: Node3D = source as Node3D if (is_instance_valid(source) and source is Node3D) else null
@@ -1214,9 +1267,7 @@ func _on_explosion_requested(
 			att_name = str(safe_src.get("actor_name"))
 		else:
 			att_name = att_id
-	var crater_r: float = clampf(radius * 0.84, 1.8, 5.2)
-	var depth: float = clampf(radius * 0.17, 0.45, 1.20)
-	carve_crater(position, crater_r, depth, true, true, att_id, att_name, safe_src)
+	carve_crater_for_explosion(position, radius, att_id, att_name, safe_src, false, 0)
 
 
 func _on_building_collapsed_directional(_building_id: String, _wing_id: String, center: Vector3, collapse_dir: Vector3, intensity: float) -> void:

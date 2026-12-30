@@ -33,10 +33,12 @@ const SUPPORT_COST_DOWN: int = 5
 const SUPPORT_COST_SLAB: int = 2
 
 var tree_manager: Node = null
+var destructible_ground: Node = null
 
 var _panels: Array[Dictionary] = []
 var _body_to_panel: Dictionary = {}        # int(instance_id) -> int(panel_idx)
 var _props: Dictionary = {}               # int(body_instance_id) -> Dictionary
+var _prop_id_to_body_iid: Dictionary = {} # int(deterministic prop id) -> int(body_instance_id)
 var _wings: Dictionary = {}               # String(wing_id) -> Dictionary
 var _panel_to_wing: Dictionary = {}       # int(panel_idx) -> Dictionary {wing_id, is_ground_support, floor_index}
 var _panel_to_column: Dictionary = {}     # int(panel_idx) -> Dictionary {wing_id, col_id, world_pos, floor, is_ground, severed}
@@ -64,6 +66,7 @@ var _fracture_materials: Dictionary = {}  # material_key -> StandardMaterial3D (
 var _chunk_meshes: Array[ArrayMesh] = []
 var _chunk_shapes: Array[ConvexPolygonShape3D] = []
 var _rng := RandomNumberGenerator.new()
+var _active_rng: RandomNumberGenerator = null
 
 
 func _ready() -> void:
@@ -114,6 +117,34 @@ func _events() -> Node:
 
 func _assets() -> Node:
 	return get_node_or_null("/root/AssetLibrary")
+
+
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _is_multiplayer() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_multiplayer"))
+
+
+func _is_host() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_host"))
+
+
+func _is_client() -> bool:
+	var nm := _net()
+	return nm != null and bool(nm.call("is_client"))
+
+
+func _is_offline() -> bool:
+	var nm := _net()
+	return nm == null or bool(nm.call("is_offline"))
+
+
+func _get_rng() -> RandomNumberGenerator:
+	return _active_rng if _active_rng != null else _rng
 
 
 func _safe_node3d(raw: Variant) -> Node3D:
@@ -887,6 +918,7 @@ func register_destructible_prop(
 		"support_panel_id": support_panel_id,
 		"ring_cells": ring_cells,
 	}
+	_prop_id_to_body_iid[pid] = body_iid
 	_total_block_count += 1
 	return pid
 
@@ -1141,7 +1173,17 @@ func _record_wing_support_loss(
 	var col_sev: int = int(wing["ground_columns_severed"])
 	var col_ratio: float = (float(col_sev) / float(col_tot)) if col_tot > 0 else 0.0
 	if (col_tot > 0 and col_sev >= 2 and col_ratio >= 0.495) or lost_ratio >= float(wing["threshold"]):
-		_collapse_structural_wing(wing_id, attacker_id, attacker_name, _obj_id(attacker_node))
+		# In multiplayer, ONLY Host triggers & broadcasts structural wing collapses (Clients wait for Host RPC)!
+		if _is_client():
+			return
+		var collapse_dir: Vector3 = _compute_wing_collapse_dir(wing)
+		var collapse_seed: int = 0
+		if _is_host():
+			collapse_seed = maxi(1, int(Time.get_ticks_usec() & 0x7FFFFFFF))
+			var nm := _net()
+			if nm != null and nm.has_method("broadcast_wing_collapse"):
+				nm.call("broadcast_wing_collapse", wing_id, collapse_dir, attacker_id, attacker_name, collapse_seed)
+		_collapse_structural_wing(wing_id, attacker_id, attacker_name, _obj_id(attacker_node), collapse_dir, collapse_seed, false)
 
 
 func _check_column_severed(
@@ -1249,7 +1291,9 @@ func _collapse_structural_wing(
 	attacker_id: String,
 	attacker_name: String,
 	attacker_obj_id: int,
-	override_dir: Vector3 = Vector3.ZERO
+	override_dir: Vector3 = Vector3.ZERO,
+	rng_seed: int = 0,
+	silent_replay: bool = false
 ) -> void:
 	if not _wings.has(wing_id):
 		return
@@ -1278,6 +1322,18 @@ func _collapse_structural_wing(
 	for sinfo in (wing["static_nodes"] as Array):
 		max_floor = maxi(max_floor, int(sinfo["floor"]))
 
+	# Late-join silent replay: instantly clear all floors, reveal walkable rubble mound & carve silent collapse crater!
+	if silent_replay:
+		for fl in range(0, max_floor + 1):
+			_execute_wing_floor_collapse(wing, fl, attacker_id, attacker_name, attacker_obj_id, rng_seed, true)
+		_reveal_wing_rubble_mound(wing)
+		if is_instance_valid(destructible_ground) and destructible_ground.has_method("carve_crater"):
+			var shift := collapse_dir * 3.5
+			var cr: float = clampf(4.6 + intensity * 2.2, 4.6, 7.2)
+			var cd: float = clampf(0.80 + intensity * 0.36, 0.80, 1.25)
+			destructible_ground.call("carve_crater", Vector3(center.x + shift.x, 0.1, center.z + shift.z), cr, cd, false, false, attacker_id, attacker_name, null, true, rng_seed)
+		return
+
 	# Queue directional cascade (lower floors buckle -> upper stories lean, tip, and roll toward collapse_dir!)
 	var step_idx: int = 0
 	for fl in range(0, max_floor + 1):
@@ -1289,6 +1345,7 @@ func _collapse_structural_wing(
 			"attacker_id": attacker_id,
 			"attacker_name": attacker_name,
 			"attacker_obj_id": attacker_obj_id,
+			"rng_seed": rng_seed,
 		})
 		step_idx += 1
 
@@ -1300,6 +1357,7 @@ func _collapse_structural_wing(
 		"attacker_id": attacker_id,
 		"attacker_name": attacker_name,
 		"attacker_obj_id": attacker_obj_id,
+		"rng_seed": rng_seed,
 	})
 
 	var ge := _events()
@@ -1309,7 +1367,7 @@ func _collapse_structural_wing(
 		if ge.has_signal("building_collapsed"):
 			ge.building_collapsed.emit(building_id, wing_id, center, intensity)
 		ge.structural_collapse_triggered.emit(building_id, maxi(40, int(wing["total_support"])), center + collapse_dir * 3.0)
-		ge.sfx_requested.emit("building_collapse", center, 3.0, _rng.randf_range(0.92, 1.04))
+		ge.sfx_requested.emit("building_collapse", center, 3.0, _get_rng().randf_range(0.92, 1.04))
 
 
 func _process_pending_wing_cascades(delta: float) -> void:
@@ -1324,16 +1382,32 @@ func _process_pending_wing_cascades(delta: float) -> void:
 			var att_id: String = str(step["attacker_id"])
 			var att_name: String = str(step["attacker_name"])
 			var att_obj_id: int = int(step["attacker_obj_id"])
+			var rseed: int = int(step.get("rng_seed", 0))
 			_pending_wing_cascades.remove_at(i)
 			if _wings.has(wing_id):
 				if kind == "floor":
-					_execute_wing_floor_collapse(_wings[wing_id], fl, att_id, att_name, att_obj_id)
+					_execute_wing_floor_collapse(_wings[wing_id], fl, att_id, att_name, att_obj_id, rseed, false)
 				elif kind == "rubble_mound":
 					_reveal_wing_rubble_mound(_wings[wing_id])
 		i -= 1
 
 
-func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id: String, attacker_name: String, attacker_obj_id: int) -> void:
+func _execute_wing_floor_collapse(
+	wing: Dictionary,
+	floor_idx: int,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_obj_id: int,
+	rng_seed: int = 0,
+	silent_replay: bool = false
+) -> void:
+	var prev_rng: RandomNumberGenerator = _active_rng
+	if rng_seed != 0:
+		var seeded := RandomNumberGenerator.new()
+		seeded.seed = rng_seed + floor_idx * 7919
+		_active_rng = seeded
+	var rng := _get_rng()
+
 	var att_node: Node3D = _safe_node3d_from_id(attacker_obj_id)
 	var center: Vector3 = wing["center"]
 	var fp: Vector3 = wing["footprint"]
@@ -1350,7 +1424,7 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 	var tip_speed: float = lerpf(4.2, 8.6, floor_ratio)
 
 	# 1. Shatter all remaining fine blocks in panels on this floor, sweeping bricks toward collapse_dir!
-	var fine_budget: int = 4
+	var fine_budget: int = 0 if silent_replay else 4
 	for pinfo in (wing["panels"] as Array):
 		if int(pinfo["floor"]) != floor_idx:
 			continue
@@ -1366,17 +1440,17 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 		var seen: int = 0
 		for ci in range(cell_alive.size()):
 			if cell_alive[ci] == 1:
-				var do_chunk: bool = (fine_budget > 0) and (seen % stride == 0)
+				var do_chunk: bool = (not silent_replay) and (fine_budget > 0) and (seen % stride == 0)
 				if do_chunk:
 					fine_budget -= 1
-				var v := collapse_dir * (tip_speed * _rng.randf_range(0.65, 1.15)) + Vector3(
-					_rng.randf_range(-1.8, 1.8),
-					_rng.randf_range(-2.6, 0.8),
-					_rng.randf_range(-1.8, 1.8)
+				var v := collapse_dir * (tip_speed * rng.randf_range(0.65, 1.15)) + Vector3(
+					rng.randf_range(-1.8, 1.8),
+					rng.randf_range(-2.6, 0.8),
+					rng.randf_range(-1.8, 1.8)
 				)
-				_destroy_panel_cell(panel, ci, v, attacker_id, attacker_name, att_node, do_chunk, _rng.randf_range(0.85, 1.45), false)
+				_destroy_panel_cell(panel, ci, v, attacker_id, attacker_name, att_node, do_chunk, rng.randf_range(0.85, 1.45), false)
 				seen += 1
-		_check_attached_props_support(panel, attacker_id, attacker_name, att_node)
+		_check_attached_props_support(panel, attacker_id, attacker_name, att_node, silent_replay)
 
 	# 2. Shatter props belonging to this floor (window frames, AC units, pilasters!)
 	for pr_info in (wing["props"] as Array):
@@ -1388,7 +1462,7 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 			if bool(prop["alive"]):
 				var b := _safe_staticbody(prop.get("body", null))
 				var bp: Vector3 = b.global_position if b != null else Vector3(center.x, floor_y, center.z)
-				_damage_prop(prop, float(prop["hp"]) + 10.0, bp, (collapse_dir + Vector3(0.0, -0.5, 0.0)).normalized(), attacker_id, attacker_name, att_node, 0, false)
+				_damage_prop(prop, float(prop["hp"]) + 10.0, bp, (collapse_dir + Vector3(0.0, -0.5, 0.0)).normalized(), attacker_id, attacker_name, att_node, 0, false, silent_replay)
 
 	# 3. Collapse all static floor slabs, ceilings, pilasters, and parapets registered on this floor!
 	for sinfo in (wing["static_nodes"] as Array):
@@ -1401,28 +1475,30 @@ func _execute_wing_floor_collapse(wing: Dictionary, floor_idx: int, attacker_id:
 		if col != null:
 			col.collision_layer = 0
 
-	# 4. Launch 3-4 MASSIVE directional toppling concrete/brick upper-story slab assemblies (380-650 kg)!
-	#    Higher floors carry greater forward lateral velocity + rolling topple torque around roll_axis!
-	var slab_chunks: int = 4 if floor_idx >= 2 else 3
-	for k in range(slab_chunks):
-		var ox: float = _rng.randf_range(-fp.x * 0.34, fp.x * 0.34)
-		var oz: float = _rng.randf_range(-fp.z * 0.34, fp.z * 0.34)
-		var forward_bias: float = floor_ratio * _rng.randf_range(0.6, 2.2)
-		var spos := Vector3(center.x + ox, clampf(floor_y + _rng.randf_range(0.4, 1.8), 2.2, fp.y + 1.5), center.z + oz) + collapse_dir * forward_bias
-		var ssz := Vector3(_rng.randf_range(1.35, 2.15), _rng.randf_range(0.38, 0.65), _rng.randf_range(1.15, 1.85))
-		var mass_kg: float = _rng.randf_range(380.0, 650.0)
-		var vel := collapse_dir * (tip_speed * _rng.randf_range(0.85, 1.25)) + Vector3(
-			_rng.randf_range(-1.4, 1.4),
-			_rng.randf_range(-3.6, -0.8) - floor_ratio * 1.4,
-			_rng.randf_range(-1.4, 1.4)
-		)
-		var ang := roll_axis * _rng.randf_range(1.4, 2.8) + Vector3(
-			_rng.randf_range(-0.6, 0.6),
-			_rng.randf_range(-0.5, 0.5),
-			_rng.randf_range(-0.6, 0.6)
-		)
-		var mat_k: String = "concrete" if (k % 2 == 0) else "red_brick"
-		spawn_debris_chunk(spos, ssz, mat_k, mass_kg, vel, ang, attacker_id, attacker_name, att_node)
+	# 4. Launch 3-4 MASSIVE directional toppling concrete/brick upper-story slab assemblies (skipped on silent_replay!)
+	if not silent_replay:
+		var slab_chunks: int = 4 if floor_idx >= 2 else 3
+		for k in range(slab_chunks):
+			var ox: float = rng.randf_range(-fp.x * 0.34, fp.x * 0.34)
+			var oz: float = rng.randf_range(-fp.z * 0.34, fp.z * 0.34)
+			var forward_bias: float = floor_ratio * rng.randf_range(0.6, 2.2)
+			var spos := Vector3(center.x + ox, clampf(floor_y + rng.randf_range(0.4, 1.8), 2.2, fp.y + 1.5), center.z + oz) + collapse_dir * forward_bias
+			var ssz := Vector3(rng.randf_range(1.35, 2.15), rng.randf_range(0.38, 0.65), rng.randf_range(1.15, 1.85))
+			var mass_kg: float = rng.randf_range(380.0, 650.0)
+			var vel := collapse_dir * (tip_speed * rng.randf_range(0.85, 1.25)) + Vector3(
+				rng.randf_range(-1.4, 1.4),
+				rng.randf_range(-3.6, -0.8) - floor_ratio * 1.4,
+				rng.randf_range(-1.4, 1.4)
+			)
+			var ang := roll_axis * rng.randf_range(1.4, 2.8) + Vector3(
+				rng.randf_range(-0.6, 0.6),
+				rng.randf_range(-0.5, 0.5),
+				rng.randf_range(-0.6, 0.6)
+			)
+			var mat_k: String = "concrete" if (k % 2 == 0) else "red_brick"
+			spawn_debris_chunk(spos, ssz, mat_k, mass_kg, vel, ang, attacker_id, attacker_name, att_node)
+
+	_active_rng = prev_rng
 
 
 func _reveal_wing_rubble_mound(wing: Dictionary) -> void:
@@ -1610,12 +1686,22 @@ func damage_collider(
 		if ge_s != null:
 			ge_s.impact_vfx_requested.emit(hit_pos, out_n, s_tag, 1.1)
 			ge_s.sfx_requested.emit("brick_crumble", hit_pos, -4.0, _rng.randf_range(0.92, 1.16))
+		if _is_multiplayer():
+			var nm_r := _net()
+			if nm_r != null and nm_r.has_method("broadcast_block_chip"):
+				nm_r.call("broadcast_block_chip", "reactive:%s" % m_key, 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
 		return {"hit": true, "destroyed": 0, "surface": s_tag, "spall": true}
 
 	# 2. Check standalone destructible prop
 	var cid: int = (collider as Object).get_instance_id()
 	if _props.has(cid):
-		return _damage_prop(_props[cid], damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att)
+		var prop_d: Dictionary = _props[cid]
+		var pres: Dictionary = _damage_prop(prop_d, damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att)
+		if int(pres.get("destroyed", 0)) > 0 and _is_multiplayer():
+			var nm_p := _net()
+			if nm_p != null and nm_p.has_method("broadcast_block_chip"):
+				nm_p.call("broadcast_block_chip", "prop:%d" % int(prop_d["id"]), 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
+		return pres
 
 	# 3. Check fine-grained destructible wall/slab grid panel
 	if not _body_to_panel.has(cid):
@@ -1643,18 +1729,25 @@ func damage_collider(
 
 	var destroyed_count: int = 0
 	if cell_hp[cell_idx] <= 0.0:
+		var cell_col: int = (panel["cell_cols"] as PackedInt32Array)[cell_idx]
+		var cell_row: int = (panel["cell_rows"] as PackedInt32Array)[cell_idx]
+		# Broadcast broken fine brick to all remote peers & Host's late-join _destruction_log!
+		if _is_multiplayer():
+			var nm_c := _net()
+			if nm_c != null and nm_c.has_method("broadcast_block_chip"):
+				nm_c.call("broadcast_block_chip", "p_%d" % panel_idx, cell_col, cell_row, cell_wpos, hit_dir, attacker_id, attacker_name, source)
 		# Crisp small 0.18-0.36m fractured bricks/shards for gunfire chipping!
 		var chip_scale: float = _rng.randf_range(0.52, 0.84)
 		_destroy_panel_cell(panel, cell_idx, hit_dir.normalized() * clampf(damage * 0.14, 3.5, 11.0), attacker_id, attacker_name, safe_att, true, chip_scale)
 		destroyed_count = 1
 		# Glass panes sympathetically shatter immediate adjacent glass cells for realistic window bursts!
 		if bool(panel["is_glass"]) and damage >= 10.0:
-			destroyed_count += _shatter_neighbor_glass(panel, cell_idx, hit_dir, attacker_id, attacker_name, safe_att)
+			destroyed_count += _shatter_neighbor_glass(panel, cell_idx, hit_dir, attacker_id, attacker_name, safe_att, false)
 		# Shotgun / heavy caliber splash chips 20% damage to immediate neighbors for organic chipped peepholes
 		elif source == "shotgun" or damage >= 48.0:
 			_chip_neighbor_cells(panel, cell_idx, damage * 0.32)
 
-		_check_panel_structural_support(panel, cell_wpos, attacker_id, attacker_name, safe_att)
+		_check_panel_structural_support(panel, cell_wpos, attacker_id, attacker_name, safe_att, false)
 
 		if ge != null:
 			ge.blocks_destroyed.emit(building_id, destroyed_count, cell_wpos, surface_tag)
@@ -1672,16 +1765,170 @@ func damage_collider(
 	}
 
 
+# ---------------------------------------------------------------------------
+# Direct RPC & Late-Join Silent Replay APIs (NEVER re-broadcast!)
+# ---------------------------------------------------------------------------
+func apply_network_block_chip(
+	panel_id: String,
+	col: int,
+	row: int,
+	hit_pos: Vector3,
+	hit_dir: Vector3,
+	attacker_id: String = "",
+	attacker_name: String = "",
+	source: String = "weapon",
+	silent_replay: bool = false
+) -> Dictionary:
+	# Case A: Reactive surrounding USTC-East.glb building facade spall
+	if panel_id.begins_with("reactive:"):
+		if silent_replay:
+			return {"hit": true, "destroyed": 0, "spall": true}
+		var m_key: String = panel_id.substr(9)
+		if m_key == "":
+			m_key = "red_brick"
+		var s_tag: String = _get_material_surface_tag(m_key)
+		var out_n: Vector3 = -hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector3.UP
+		var spall_vel := (out_n + Vector3(_rng.randf_range(-0.4, 0.4), _rng.randf_range(0.2, 0.6), _rng.randf_range(-0.4, 0.4))).normalized() * _rng.randf_range(2.8, 6.2)
+		var spall_sz := Vector3(_rng.randf_range(0.18, 0.30), _rng.randf_range(0.16, 0.26), _rng.randf_range(0.14, 0.24))
+		spawn_debris_chunk(hit_pos + out_n * 0.14, spall_sz, m_key, 12.0, spall_vel, Vector3(_rng.randf_range(-7, 7), _rng.randf_range(-7, 7), _rng.randf_range(-7, 7)), attacker_id, attacker_name, null)
+		var ge_s := _events()
+		if ge_s != null:
+			ge_s.impact_vfx_requested.emit(hit_pos, out_n, s_tag, 1.1)
+			ge_s.sfx_requested.emit("brick_crumble", hit_pos, -4.0, _rng.randf_range(0.92, 1.16))
+		return {"hit": true, "destroyed": 0, "spall": true}
+
+	# Case B: Deterministic standalone destructible prop (window frame, parasol, chalkboard, AC unit)
+	if panel_id.begins_with("prop:"):
+		var pid_str: String = panel_id.substr(5)
+		if pid_str.is_valid_int():
+			var pid_i: int = pid_str.to_int()
+			if _prop_id_to_body_iid.has(pid_i):
+				var biid: int = int(_prop_id_to_body_iid[pid_i])
+				if _props.has(biid):
+					var prop: Dictionary = _props[biid]
+					if bool(prop["alive"]):
+						return _damage_prop(prop, float(prop["hp"]) + 10.0, hit_pos, hit_dir, attacker_id, attacker_name, null, 0 if silent_replay else 2, true, silent_replay)
+		return {"hit": false, "destroyed": 0}
+
+	# Case C: Fine-grained destructible wall/slab grid panel ("p_42" or "42")
+	var num_str: String = panel_id.substr(2) if panel_id.begins_with("p_") else panel_id
+	if not num_str.is_valid_int():
+		return {"hit": false, "destroyed": 0}
+	var panel_idx: int = num_str.to_int()
+	if panel_idx < 0 or panel_idx >= _panels.size():
+		return {"hit": false, "destroyed": 0}
+
+	var panel: Dictionary = _panels[panel_idx]
+	var cols: int = int(panel["cols"])
+	var rows: int = int(panel["rows"])
+	var grid_to_cell: PackedInt32Array = panel["grid_to_cell"]
+	var cell_alive: PackedByteArray = panel["cell_alive"]
+	var cell_idx: int = -1
+	if col >= 0 and col < cols and row >= 0 and row < rows:
+		cell_idx = grid_to_cell[row * cols + col]
+	if cell_idx < 0 or cell_alive[cell_idx] == 0:
+		cell_idx = _resolve_cell_index(panel, hit_pos, hit_dir)
+	if cell_idx < 0 or cell_alive[cell_idx] == 0:
+		return {"hit": false, "destroyed": 0}
+
+	var cell_wpos: Vector3 = (panel["cell_world_pos"] as Array[Vector3])[cell_idx]
+	var surface_tag: String = str(panel["surface_tag"])
+	var building_id: String = str(panel["building_id"])
+	var launch_v: Vector3 = (hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector3.UP) * 6.5
+	_destroy_panel_cell(panel, cell_idx, launch_v, attacker_id, attacker_name, null, not silent_replay, 0.70, not silent_replay)
+	var destroyed_count: int = 1
+	if bool(panel["is_glass"]):
+		destroyed_count += _shatter_neighbor_glass(panel, cell_idx, hit_dir, attacker_id, attacker_name, null, silent_replay)
+	elif source == "shotgun":
+		_chip_neighbor_cells(panel, cell_idx, 12.0)
+
+	_check_panel_structural_support(panel, cell_wpos, attacker_id, attacker_name, null, silent_replay)
+	if not silent_replay:
+		var ge := _events()
+		if ge != null:
+			ge.blocks_destroyed.emit(building_id, destroyed_count, cell_wpos, surface_tag)
+			var sfx_id := "glass_shatter" if bool(panel["is_glass"]) else "brick_crumble"
+			ge.sfx_requested.emit(sfx_id, cell_wpos, -2.0, _rng.randf_range(0.88, 1.15))
+
+	return {
+		"hit": true,
+		"destroyed": destroyed_count,
+		"surface": surface_tag,
+		"building_id": building_id,
+		"world_pos": cell_wpos,
+	}
+
+
+func apply_network_explosion(
+	center: Vector3,
+	radius: float,
+	structural_dmg: float,
+	attacker_id: String = "",
+	attacker_name: String = "",
+	rng_seed: int = 0,
+	silent_replay: bool = false
+) -> Dictionary:
+	var res: Dictionary = apply_explosion(center, radius, structural_dmg, attacker_id, attacker_name, null, 24.0, rng_seed, silent_replay, true)
+	if is_instance_valid(destructible_ground) and destructible_ground.has_method("carve_crater_for_explosion"):
+		var cres: Variant = destructible_ground.call("carve_crater_for_explosion", center, radius, attacker_id, attacker_name, null, silent_replay, rng_seed)
+		if cres is Dictionary:
+			res["crater"] = cres
+	return res
+
+
+func apply_network_wing_collapse(
+	wing_id: String,
+	collapse_dir: Vector3,
+	attacker_id: String = "",
+	attacker_name: String = "",
+	rng_seed: int = 0,
+	silent_replay: bool = false
+) -> bool:
+	if not _wings.has(wing_id):
+		return false
+	if bool(_wings[wing_id]["collapsed"]):
+		return false
+	_collapse_structural_wing(wing_id, attacker_id, attacker_name, 0, collapse_dir, rng_seed, silent_replay)
+	return true
+
+
+func flush_dirty_colliders_now() -> void:
+	_flush_dirty_panel_colliders()
+
+
 func apply_explosion(
 	center: Vector3,
 	radius: float,
 	max_damage: float,
 	attacker_id: String = "",
 	attacker_name: String = "",
-	source_node: Variant = null,
-	impulse_strength: float = 24.0
+	source_or_seed: Variant = null,
+	impulse_or_silent: Variant = 24.0,
+	rng_seed: int = 0,
+	silent_replay: bool = false,
+	from_network: bool = false
 ) -> Dictionary:
-	var safe_source: Node3D = _safe_node3d(source_node)
+	# Support BOTH legacy (..., source_node, impulse_strength) AND deterministic (..., rng_seed, silent_replay)!
+	var safe_source: Node3D = null
+	var impulse_strength: float = 24.0
+	var eff_seed: int = rng_seed
+	var eff_silent: bool = silent_replay
+	if source_or_seed is int:
+		eff_seed = int(source_or_seed)
+	else:
+		safe_source = _safe_node3d(source_or_seed)
+	if impulse_or_silent is bool:
+		eff_silent = bool(impulse_or_silent) or silent_replay
+	elif impulse_or_silent is float or impulse_or_silent is int:
+		impulse_strength = float(impulse_or_silent)
+
+	var prev_rng: RandomNumberGenerator = _active_rng
+	if eff_seed != 0:
+		var seeded := RandomNumberGenerator.new()
+		seeded.seed = eff_seed
+		_active_rng = seeded
+	var rng := _get_rng()
+
 	var safe_source_id: int = _obj_id(safe_source)
 	var total_destroyed: int = 0
 	var total_collapsed: int = 0
@@ -1713,8 +1960,7 @@ func apply_explosion(
 			if dist_sq > blast_radius_sq:
 				continue
 			var dist: float = sqrt(dist_sq)
-			# Surgical organic jagged crater boundary (tuned so a 3.8m / 135 dmg Magic Blast breaks ~45-95 bricks
-			# and severs 1-2 columns cleanly while leaving darkened cracked rim bricks instead of wiping 3 floors!)
+			# Surgical organic jagged crater boundary (100% deterministic math across every peer!)
 			var jagged_mult: float = 0.82 + 0.26 * absf(sin(cpos.x * 3.7 + cpos.y * 5.3 + cpos.z * 4.1))
 			var eff_radius: float = radius * jagged_mult
 			if dist > eff_radius:
@@ -1732,7 +1978,7 @@ func apply_explosion(
 			hit_batches.append({"panel": panel, "cells": panel_destroyed_cells})
 			total_panel_cells_hit += panel_destroyed_cells.size()
 
-	var explosion_debris_budget: int = MAX_DEBRIS_PER_EXPLOSION
+	var explosion_debris_budget: int = 0 if eff_silent else MAX_DEBRIS_PER_EXPLOSION
 	var panel_budget: int = mini(explosion_debris_budget, maxi(1, total_panel_cells_hit))
 	var global_stride: int = maxi(1, int(ceil(float(maxi(1, total_panel_cells_hit)) / float(maxi(1, panel_budget)))))
 	var global_cell_counter: int = 0
@@ -1747,19 +1993,19 @@ func apply_explosion(
 			var out_dir: Vector3 = (cpos - center)
 			var d: float = maxf(out_dir.length(), 0.25)
 			out_dir = (out_dir / d) + Vector3(0.0, 0.32, 0.0)
-			var speed: float = clampf(impulse_strength * (1.0 - d / (radius * 1.35)) * _rng.randf_range(0.55, 1.05), 4.5, 22.0)
-			var spawn_chunk: bool = (explosion_debris_budget > 0) and (global_cell_counter % global_stride == 0)
+			var speed: float = clampf(impulse_strength * (1.0 - d / (radius * 1.35)) * rng.randf_range(0.55, 1.05), 4.5, 22.0)
+			var spawn_chunk: bool = (not eff_silent) and (explosion_debris_budget > 0) and (global_cell_counter % global_stride == 0)
 			if spawn_chunk:
 				explosion_debris_budget -= 1
 			# Multi-scale jagged blast debris: chunky 0.45-0.85m reinforced-concrete/masonry fragments!
-			var chunk_scale: float = _rng.randf_range(1.15, 1.95)
-			_destroy_panel_cell(panel, cidx, out_dir.normalized() * speed, attacker_id, attacker_name, safe_source, spawn_chunk, chunk_scale)
+			var chunk_scale: float = rng.randf_range(1.15, 1.95)
+			_destroy_panel_cell(panel, cidx, out_dir.normalized() * speed, attacker_id, attacker_name, safe_source, spawn_chunk, chunk_scale, not eff_silent)
 			global_cell_counter += 1
 
 		total_destroyed += panel_destroyed_cells.size()
 		var b_id: String = panel["building_id"]
 		affected_buildings[b_id] = int(affected_buildings.get(b_id, 0)) + panel_destroyed_cells.size()
-		total_collapsed += _check_panel_structural_support(panel, center, attacker_id, attacker_name, safe_source)
+		total_collapsed += _check_panel_structural_support(panel, center, attacker_id, attacker_name, safe_source, eff_silent)
 
 	# 2. Damage standalone destructible props inside blast radius (accounting for prop extent & debris budget!)
 	for pid_key in _props.keys():
@@ -1778,70 +2024,74 @@ func apply_explosion(
 		var falloff: float = clampf(1.0 - eff_dist / (radius * 1.15), 0.15, 1.0)
 		var out_dir: Vector3 = (ppos - center)
 		out_dir = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3.UP
-		var prop_chunk_cap: int = mini(1, explosion_debris_budget)
-		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, safe_source, prop_chunk_cap)
+		var prop_chunk_cap: int = 0 if eff_silent else mini(1, explosion_debris_budget)
+		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, safe_source, prop_chunk_cap, true, eff_silent)
 		if int(res.get("destroyed", 0)) > 0:
 			total_destroyed += int(res.get("destroyed", 0))
 			explosion_debris_budget = maxi(0, explosion_debris_budget - prop_chunk_cap)
 
-	# 3. Blast nearby active unfrozen RigidBody3D debris outward (skip frozen settled rubble to save solver cost!)
-	for entry in _active_debris:
-		if bool(entry.get("settled", false)):
-			continue
-		var rb: RigidBody3D = _safe_rigidbody(entry.get("body", null))
-		if rb == null:
-			continue
-		var diff: Vector3 = rb.global_position - center
-		var dist: float = diff.length()
-		if dist < radius * 1.4 and dist > 0.05:
-			var falloff: float = 1.0 - dist / (radius * 1.4)
-			var push_dir: Vector3 = (diff / dist + Vector3(0.0, 0.45, 0.0)).normalized()
-			rb.apply_central_impulse(push_dir * rb.mass * impulse_strength * 0.45 * falloff)
-			entry["attacker_id"] = attacker_id
-			entry["attacker_name"] = attacker_name
-			entry["attacker_obj_id"] = safe_source_id
+	# 3. Blast nearby active unfrozen RigidBody3D debris outward (skipped on silent_replay!)
+	if not eff_silent:
+		for entry in _active_debris:
+			if bool(entry.get("settled", false)):
+				continue
+			var rb: RigidBody3D = _safe_rigidbody(entry.get("body", null))
+			if rb == null:
+				continue
+			var diff: Vector3 = rb.global_position - center
+			var dist: float = diff.length()
+			if dist < radius * 1.4 and dist > 0.05:
+				var falloff: float = 1.0 - dist / (radius * 1.4)
+				var push_dir: Vector3 = (diff / dist + Vector3(0.0, 0.45, 0.0)).normalized()
+				rb.apply_central_impulse(push_dir * rb.mass * impulse_strength * 0.45 * falloff)
+				entry["attacker_id"] = attacker_id
+				entry["attacker_name"] = attacker_name
+				entry["attacker_obj_id"] = safe_source_id
 
-	# 4. Fell/damage destructible USTC trees inside blast radius
+	# 4. Fell/damage destructible USTC trees inside blast radius (never re-broadcasts per-tree inside synced blast!)
 	var trees_felled: int = 0
 	if is_instance_valid(tree_manager) and tree_manager.has_method("apply_explosion"):
-		trees_felled = int(tree_manager.apply_explosion(center, radius, max_damage, attacker_id, attacker_name, safe_source))
+		trees_felled = int(tree_manager.apply_explosion(center, radius, max_damage, attacker_id, attacker_name, safe_source, from_network or _is_multiplayer(), eff_silent))
 
-	# 5. Reactive facade concrete/brick spall bursts on any surrounding USTC-East.glb campus buildings within blast!
-	var spall_budget: int = mini(6, maxi(4, explosion_debris_budget))
-	var ge_r := _events()
-	for rb_info in _reactive_buildings:
-		if spall_budget <= 0:
-			break
-		var r_aabb: AABB = rb_info["aabb"] as AABB
-		var expanded := r_aabb.grow(radius + 1.4)
-		if not expanded.has_point(center):
-			continue
-		var closest := Vector3(
-			clampf(center.x, r_aabb.position.x, r_aabb.end.x),
-			clampf(center.y, r_aabb.position.y, r_aabb.end.y),
-			clampf(center.z, r_aabb.position.z, r_aabb.end.z)
-		)
-		var out_n: Vector3 = center - closest
-		out_n = out_n.normalized() if out_n.length_squared() > 0.001 else Vector3.UP
-		var mat_k: String = str(rb_info["mat_key"])
-		var s_tag: String = str(rb_info["surface_tag"])
-		var chunks_here: int = mini(4, spall_budget)
-		spall_budget -= chunks_here
-		for _sc in range(chunks_here):
-			var jitter := Vector3(_rng.randf_range(-1.1, 1.1), _rng.randf_range(-0.6, 1.1), _rng.randf_range(-1.1, 1.1))
-			var sp_pos := closest + out_n * 0.22 + jitter * 0.5
-			var sp_vel := (out_n + Vector3(_rng.randf_range(-0.5, 0.5), _rng.randf_range(0.25, 0.75), _rng.randf_range(-0.5, 0.5))).normalized() * _rng.randf_range(4.5, 11.5)
-			var sp_sz := Vector3(_rng.randf_range(0.32, 0.62), _rng.randf_range(0.26, 0.48), _rng.randf_range(0.24, 0.45))
-			spawn_debris_chunk(sp_pos, sp_sz, mat_k, _rng.randf_range(22.0, 48.0), sp_vel, Vector3(_rng.randf_range(-6, 6), _rng.randf_range(-6, 6), _rng.randf_range(-6, 6)), attacker_id, attacker_name, safe_source)
-		if ge_r != null:
-			ge_r.impact_vfx_requested.emit(closest + out_n * 0.12, out_n, s_tag, 1.45)
-			ge_r.sfx_requested.emit("brick_crumble", closest, -1.0, _rng.randf_range(0.84, 1.06))
+	# 5. Reactive facade concrete/brick spall bursts on surrounding USTC-East.glb buildings (skipped on silent_replay!)
+	if not eff_silent:
+		var spall_budget: int = mini(6, maxi(4, explosion_debris_budget))
+		var ge_r := _events()
+		for rb_info in _reactive_buildings:
+			if spall_budget <= 0:
+				break
+			var r_aabb: AABB = rb_info["aabb"] as AABB
+			var expanded := r_aabb.grow(radius + 1.4)
+			if not expanded.has_point(center):
+				continue
+			var closest := Vector3(
+				clampf(center.x, r_aabb.position.x, r_aabb.end.x),
+				clampf(center.y, r_aabb.position.y, r_aabb.end.y),
+				clampf(center.z, r_aabb.position.z, r_aabb.end.z)
+			)
+			var out_n: Vector3 = center - closest
+			out_n = out_n.normalized() if out_n.length_squared() > 0.001 else Vector3.UP
+			var mat_k: String = str(rb_info["mat_key"])
+			var s_tag: String = str(rb_info["surface_tag"])
+			var chunks_here: int = mini(4, spall_budget)
+			spall_budget -= chunks_here
+			for _sc in range(chunks_here):
+				var jitter := Vector3(rng.randf_range(-1.1, 1.1), rng.randf_range(-0.6, 1.1), rng.randf_range(-1.1, 1.1))
+				var sp_pos := closest + out_n * 0.22 + jitter * 0.5
+				var sp_vel := (out_n + Vector3(rng.randf_range(-0.5, 0.5), rng.randf_range(0.25, 0.75), rng.randf_range(-0.5, 0.5))).normalized() * rng.randf_range(4.5, 11.5)
+				var sp_sz := Vector3(rng.randf_range(0.32, 0.62), rng.randf_range(0.26, 0.48), rng.randf_range(0.24, 0.45))
+				spawn_debris_chunk(sp_pos, sp_sz, mat_k, rng.randf_range(22.0, 48.0), sp_vel, Vector3(rng.randf_range(-6, 6), rng.randf_range(-6, 6), rng.randf_range(-6, 6)), attacker_id, attacker_name, safe_source)
+			if ge_r != null:
+				ge_r.impact_vfx_requested.emit(closest + out_n * 0.12, out_n, s_tag, 1.45)
+				ge_r.sfx_requested.emit("brick_crumble", closest, -1.0, rng.randf_range(0.84, 1.06))
 
-	var ge := _events()
-	if total_destroyed > 0 and ge != null:
-		for b_id in affected_buildings.keys():
-			ge.blocks_destroyed.emit(str(b_id), int(affected_buildings[b_id]), center, "brick")
+	if not eff_silent:
+		var ge := _events()
+		if total_destroyed > 0 and ge != null:
+			for b_id in affected_buildings.keys():
+				ge.blocks_destroyed.emit(str(b_id), int(affected_buildings[b_id]), center, "brick")
 
+	_active_rng = prev_rng
 	return {
 		"destroyed": total_destroyed,
 		"collapsed_queued": total_collapsed,
@@ -1857,6 +2107,10 @@ func _on_explosion_requested(
 	source: Variant,
 	_weapon_id: String
 ) -> void:
+	# ONLY execute direct local explosion on GameEvents.explosion_requested in OFFLINE mode!
+	# In multiplayer, NetworkManager.net_explosion_received -> apply_network_explosion drives all blasts (ZERO double-explosion!).
+	if not _is_offline():
+		return
 	var att_id: String = ""
 	var att_name: String = ""
 	var safe_src: Node3D = _safe_node3d(source)
@@ -2062,13 +2316,14 @@ func _mark_cell_cracked_visual(panel: Dictionary, cell_idx: int) -> void:
 	mm.set_instance_color(cell_idx, Color(base_col.r * dark, base_col.g * dark * 0.96, base_col.b * dark * 0.92, base_col.a))
 	# Slight structural shift/tilt on heavily cracked blocks
 	if ratio < 0.65 and not bool(panel["is_glass"]):
+		var rng := _get_rng()
 		var lp: Vector3 = (panel["cell_local_pos"] as Array[Vector3])[cell_idx]
 		var jitter_rot := Basis.from_euler(Vector3(
-			_rng.randf_range(-0.045, 0.045),
-			_rng.randf_range(-0.045, 0.045),
-			_rng.randf_range(-0.055, 0.055)
+			rng.randf_range(-0.045, 0.045),
+			rng.randf_range(-0.045, 0.045),
+			rng.randf_range(-0.055, 0.055)
 		))
-		var jitter_pos := lp + Vector3(_rng.randf_range(-0.015, 0.015), _rng.randf_range(-0.018, 0.008), _rng.randf_range(-0.02, 0.02))
+		var jitter_pos := lp + Vector3(rng.randf_range(-0.015, 0.015), rng.randf_range(-0.018, 0.008), rng.randf_range(-0.02, 0.02))
 		mm.set_instance_transform(cell_idx, Transform3D(jitter_rot, jitter_pos))
 
 
@@ -2097,7 +2352,8 @@ func _shatter_neighbor_glass(
 	hit_dir: Vector3,
 	attacker_id: String,
 	attacker_name: String,
-	attacker_node: Node3D
+	attacker_node: Node3D,
+	silent_replay: bool = false
 ) -> int:
 	var cols: int = int(panel["cols"])
 	var rows: int = int(panel["rows"])
@@ -2106,6 +2362,7 @@ func _shatter_neighbor_glass(
 	var grid_to_cell: PackedInt32Array = panel["grid_to_cell"]
 	var cell_alive: PackedByteArray = panel["cell_alive"]
 	var count: int = 0
+	var rng := _get_rng()
 	for dr in range(-1, 2):
 		for dc in range(-1, 2):
 			if dc == 0 and dr == 0:
@@ -2115,7 +2372,7 @@ func _shatter_neighbor_glass(
 			if nc >= 0 and nc < cols and nr >= 0 and nr < rows:
 				var nidx: int = grid_to_cell[nr * cols + nc]
 				if nidx >= 0 and cell_alive[nidx] == 1:
-					_destroy_panel_cell(panel, nidx, hit_dir.normalized() * _rng.randf_range(2.5, 6.0), attacker_id, attacker_name, attacker_node, (count < 2), 0.75)
+					_destroy_panel_cell(panel, nidx, hit_dir.normalized() * rng.randf_range(2.5, 6.0), attacker_id, attacker_name, attacker_node, (not silent_replay) and (count < 2), 0.75)
 					count += 1
 	return count
 
@@ -2147,6 +2404,7 @@ func _destroy_panel_cell(
 	_mark_panel_collider_dirty(panel)
 
 	if spawn_chunk:
+		var rng := _get_rng()
 		var wpos: Vector3 = (panel["cell_world_pos"] as Array[Vector3])[cell_idx]
 		var mat_key: String = panel["material_key"]
 		var cw: float = float(panel["cell_w"]) * chunk_scale
@@ -2154,7 +2412,7 @@ func _destroy_panel_cell(
 		var ct: float = float(panel["thickness"]) * clampf(chunk_scale, 0.72, 1.45)
 		var size := Vector3(cw, ch, ct)
 		var mass: float = clampf(_get_material_block_mass(mat_key) * chunk_scale * chunk_scale, 5.0, 220.0)
-		var ang := Vector3(_rng.randf_range(-6.5, 6.5), _rng.randf_range(-6.5, 6.5), _rng.randf_range(-6.5, 6.5))
+		var ang := Vector3(rng.randf_range(-6.5, 6.5), rng.randf_range(-6.5, 6.5), rng.randf_range(-6.5, 6.5))
 		spawn_debris_chunk(wpos, size, mat_key, mass, launch_vel, ang, attacker_id, attacker_name, attacker_node)
 
 	# Track structural column severing & ground-floor wing support loss -> directional building collapse!
@@ -2175,11 +2433,12 @@ func _check_panel_structural_support(
 	epicenter: Vector3,
 	attacker_id: String,
 	attacker_name: String,
-	attacker_node: Node3D
+	attacker_node: Node3D,
+	silent_replay: bool = false
 ) -> int:
 	var alive_count: int = int(panel["alive_count"])
 	if alive_count <= 0:
-		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node)
+		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node, silent_replay)
 		return 0
 	var is_slab: bool = bool(panel["is_horizontal_slab"])
 	var anchored_bottom: bool = bool(panel["anchored_bottom"])
@@ -2263,9 +2522,17 @@ func _check_panel_structural_support(
 			center_acc += cell_wpos_arr[i]
 
 	if unsupported.is_empty():
-		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node)
+		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node, silent_replay)
 		return 0
 
+	# Late-join silent replay: instantly clear unsupported BFS blocks without staggered queue, debris or SFX!
+	if silent_replay:
+		for cidx in unsupported:
+			_destroy_panel_cell(panel, cidx, Vector3.ZERO, attacker_id, attacker_name, attacker_node, false, 1.0, false)
+		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node, true)
+		return unsupported.size()
+
+	var rng := _get_rng()
 	var collapse_center: Vector3 = center_acc / float(unsupported.size())
 	var stride: int = maxi(1, int(ceil(float(unsupported.size()) / 6.0)))
 	var safe_att_id: int = _obj_id(attacker_node)
@@ -2273,7 +2540,7 @@ func _check_panel_structural_support(
 		var cidx: int = unsupported[k]
 		var wpos: Vector3 = cell_wpos_arr[cidx]
 		var dist_epicenter: float = wpos.distance_to(epicenter)
-		var delay: float = clampf(0.05 + dist_epicenter * 0.035 + _rng.randf_range(0.0, 0.08), 0.04, 0.42)
+		var delay: float = clampf(0.05 + dist_epicenter * 0.035 + rng.randf_range(0.0, 0.08), 0.04, 0.42)
 		_pending_collapses.append({
 			"panel_id": int(panel["id"]),
 			"cell_idx": cidx,
@@ -2285,11 +2552,11 @@ func _check_panel_structural_support(
 			"attacker_obj_id": safe_att_id,
 		})
 
-	_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node)
+	_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node, false)
 	var ge := _events()
 	if ge != null:
 		ge.structural_collapse_triggered.emit(str(panel["building_id"]), unsupported.size(), collapse_center)
-		ge.sfx_requested.emit("brick_crumble", collapse_center, 1.5, _rng.randf_range(0.82, 0.98))
+		ge.sfx_requested.emit("brick_crumble", collapse_center, 1.5, rng.randf_range(0.82, 0.98))
 	return unsupported.size()
 
 
@@ -2297,7 +2564,8 @@ func _check_attached_props_support(
 	panel: Dictionary,
 	attacker_id: String,
 	attacker_name: String,
-	attacker_node: Node3D
+	attacker_node: Node3D,
+	silent_replay: bool = false
 ) -> void:
 	var attached: Array[int] = panel.get("attached_props", [])
 	if attached.is_empty():
@@ -2319,7 +2587,7 @@ func _check_attached_props_support(
 		if float(alive_ring) / float(ring_cells.size()) < 0.45:
 			var body: StaticBody3D = _safe_staticbody(prop.get("body", null))
 			var bpos: Vector3 = body.global_position if body != null else (panel["center"] as Vector3)
-			_damage_prop(prop, float(prop["hp"]) + 10.0, bpos, Vector3(0.0, -0.4, 0.0), attacker_id, attacker_name, attacker_node, 1)
+			_damage_prop(prop, float(prop["hp"]) + 10.0, bpos, Vector3(0.0, -0.4, 0.0), attacker_id, attacker_name, attacker_node, 0 if silent_replay else 1, true, silent_replay)
 
 
 func _process_pending_collapses(delta: float) -> void:
@@ -2366,7 +2634,8 @@ func _damage_prop(
 	attacker_name: String,
 	attacker_node: Variant,
 	max_chunks: int = 2,
-	track_wing_support: bool = true
+	track_wing_support: bool = true,
+	silent_replay: bool = false
 ) -> Dictionary:
 	if not bool(prop["alive"]):
 		return {"hit": false, "destroyed": 0}
@@ -2375,7 +2644,7 @@ func _damage_prop(
 	var surface_tag: String = prop["surface_tag"]
 	var building_id: String = prop["building_id"]
 	var ge := _events()
-	if ge != null:
+	if not silent_replay and ge != null:
 		ge.block_damaged.emit(building_id, hit_pos, damage, surface_tag)
 
 	if float(prop["hp"]) <= 0.0:
@@ -2392,15 +2661,17 @@ func _damage_prop(
 		var csize: Vector3 = prop["chunk_size"]
 		var total_mass: float = float(prop["mass"])
 		var safe_att: Node3D = _safe_node3d(attacker_node)
-		for k in range(maxi(0, max_chunks)):
-			var off := Vector3(_rng.randf_range(-0.35, 0.35), _rng.randf_range(0.1, 0.65), _rng.randf_range(-0.35, 0.35))
-			var v := (hit_dir.normalized() + Vector3(_rng.randf_range(-0.5, 0.5), 0.45, _rng.randf_range(-0.5, 0.5))).normalized() * _rng.randf_range(4.0, 10.5)
-			var ang := Vector3(_rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0), _rng.randf_range(-5.0, 5.0))
-			spawn_debris_chunk(base_pos + off, csize * _rng.randf_range(0.65, 0.95), str(prop["material_key"]), total_mass * 0.45, v, ang, attacker_id, attacker_name, safe_att)
-		if ge != null:
-			ge.blocks_destroyed.emit(building_id, 1, base_pos, surface_tag)
-			ge.sfx_requested.emit("brick_crumble", base_pos, 0.0, _rng.randf_range(0.82, 1.05))
-		if track_wing_support and body_iid > 0 and _prop_to_wing.has(body_iid):
+		var rng := _get_rng()
+		if not silent_replay:
+			for k in range(maxi(0, max_chunks)):
+				var off := Vector3(rng.randf_range(-0.35, 0.35), rng.randf_range(0.1, 0.65), rng.randf_range(-0.35, 0.35))
+				var v := (hit_dir.normalized() + Vector3(rng.randf_range(-0.5, 0.5), 0.45, rng.randf_range(-0.5, 0.5))).normalized() * rng.randf_range(4.0, 10.5)
+				var ang := Vector3(rng.randf_range(-5.0, 5.0), rng.randf_range(-5.0, 5.0), rng.randf_range(-5.0, 5.0))
+				spawn_debris_chunk(base_pos + off, csize * rng.randf_range(0.65, 0.95), str(prop["material_key"]), total_mass * 0.45, v, ang, attacker_id, attacker_name, safe_att)
+			if ge != null:
+				ge.blocks_destroyed.emit(building_id, 1, base_pos, surface_tag)
+				ge.sfx_requested.emit("brick_crumble", base_pos, 0.0, rng.randf_range(0.82, 1.05))
+		if track_wing_support and not silent_replay and body_iid > 0 and _prop_to_wing.has(body_iid):
 			var pw: Dictionary = _prop_to_wing[body_iid]
 			if bool(pw["is_ground"]):
 				_record_wing_support_loss(str(pw["wing_id"]), int(pw["weight"]), attacker_id, attacker_name, safe_att, base_pos)
@@ -2427,7 +2698,8 @@ func spawn_debris_chunk(
 	while _active_debris.size() >= _max_active_debris:
 		_retire_oldest_debris()
 
-	var variant: int = _rng.randi_range(0, _chunk_meshes.size() - 1)
+	var rng := _get_rng()
+	var variant: int = rng.randi_range(0, _chunk_meshes.size() - 1)
 	var rb := RigidBody3D.new()
 	rb.name = "DebrisChunk"
 	rb.collision_layer = GameConfigScript.LAYER_DEBRIS
@@ -2462,7 +2734,7 @@ func spawn_debris_chunk(
 
 	_debris_root.add_child(rb)
 	rb.global_position = world_pos
-	rb.rotation = Vector3(_rng.randf_range(0.0, TAU), _rng.randf_range(0.0, TAU), _rng.randf_range(0.0, TAU))
+	rb.rotation = Vector3(rng.randf_range(0.0, TAU), rng.randf_range(0.0, TAU), rng.randf_range(0.0, TAU))
 	rb.linear_velocity = velocity
 	rb.angular_velocity = ang_vel
 
@@ -2471,7 +2743,7 @@ func spawn_debris_chunk(
 		"mesh_node": mi,
 		"base_scale": scale_vec,
 		"age": 0.0,
-		"lifetime": DEBRIS_LIFETIME + _rng.randf_range(-1.2, 1.5),
+		"lifetime": DEBRIS_LIFETIME + rng.randf_range(-1.2, 1.5),
 		"settle_time": 0.0,
 		"settled": false,
 		"spawn_y": world_pos.y,
@@ -2554,6 +2826,20 @@ func _apply_deferred_debris_crush(
 		return
 	var safe_rb: RigidBody3D = _safe_rigidbody_from_id(rb_id)
 	var safe_att: Node3D = _safe_node3d_from_id(att_obj_id)
+
+	# In multiplayer, only local victim (or Host for AI bots) reports debris crush to Host for authoritative HP/kill credit!
+	if _is_multiplayer():
+		var nm := _net()
+		var victim_actor_id: String = str(victim.get("actor_id")) if victim.get("actor_id") != null else ""
+		var local_actor_id: String = str(nm.call("get_local_actor_id")) if nm != null else ""
+		var is_local_player: bool = (victim_actor_id != "" and victim_actor_id == local_actor_id)
+		var is_host_ai_bot: bool = (_is_host() and victim_actor_id != "" and not victim_actor_id.begins_with("peer_"))
+		if (is_local_player or is_host_ai_bot) and nm != null and nm.has_method("request_debris_crush"):
+			nm.call("request_debris_crush", victim_actor_id, dmg, att_id, att_name, contact_pos, impulse)
+			var ge_mp := _events()
+			if ge_mp != null:
+				ge_mp.sfx_requested.emit("debris_crush", contact_pos, 1.0, _rng.randf_range(0.84, 1.08))
+		return
 
 	if victim.has_method("take_damage"):
 		victim.call("take_damage", dmg, "debris", att_id, att_name, contact_pos, impulse, false)
