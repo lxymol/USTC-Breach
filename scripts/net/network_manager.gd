@@ -664,12 +664,19 @@ func _poll_lan_discovery(delta: float) -> void:
 		if role == NetRole.HOST and str(d.get("room_id", "")) == _room_id:
 			continue
 		var rport := int(d.get("port", DEFAULT_PORT))
-		var rkey := "%s:%d" % [sender_ip, rport]
+		var rid_str := str(d.get("room_id", "")).strip_edges()
+		var rkey := rid_str if rid_str != "" else ("%s:%d" % [sender_ip, rport])
+		var chosen_ip := sender_ip
+		if _lan_rooms.has(rkey):
+			var prev_ip := str((_lan_rooms[rkey] as Dictionary).get("address", ""))
+			# Prefer non-loopback LAN IP over 127.0.0.1 when merging dual-beacon packets for the same room_id!
+			if sender_ip == "127.0.0.1" and prev_ip != "" and prev_ip != "127.0.0.1":
+				chosen_ip = prev_ip
 		var entry := {
-			"address": sender_ip,
+			"address": chosen_ip,
 			"port": rport,
 			"ipv6": str(d.get("ipv6", "")),
-			"room_id": str(d.get("room_id", rkey)),
+			"room_id": rkey,
 			"room_name": str(d.get("room_name", "校园房间")),
 			"host_name": str(d.get("host_name", "房主")),
 			"mode": str(d.get("mode", "tdm")),
@@ -683,7 +690,7 @@ func _poll_lan_discovery(delta: float) -> void:
 			changed = true
 		else:
 			var prev: Dictionary = _lan_rooms[rkey]
-			if int(prev.get("player_count", -1)) != int(entry["player_count"]) or bool(prev.get("in_match", false)) != bool(entry["in_match"]) or str(prev.get("mode", "")) != str(entry["mode"]) or str(prev.get("room_name", "")) != str(entry["room_name"]):
+			if str(prev.get("address", "")) != chosen_ip or int(prev.get("player_count", -1)) != int(entry["player_count"]) or bool(prev.get("in_match", false)) != bool(entry["in_match"]) or str(prev.get("mode", "")) != str(entry["mode"]) or str(prev.get("room_name", "")) != str(entry["room_name"]):
 				changed = true
 		_lan_rooms[rkey] = entry
 

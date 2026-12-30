@@ -390,8 +390,22 @@ func _draw_clipped_world_rect(world_rect: Rect2, color: Color, center: Vector2, 
 
 	var poly: Array[Vector2] = [p0, p1, p2, p3]
 	var clipped := _clip_polygon_to_circle(poly, center, inner_r - 1.2, 16)
-	if clipped.size() >= 3:
-		draw_colored_polygon(PackedVector2Array(clipped), color)
+	var cleaned: Array[Vector2] = []
+	for pt in clipped:
+		if cleaned.is_empty() or pt.distance_squared_to(cleaned[cleaned.size() - 1]) > 0.04:
+			cleaned.append(pt)
+	while cleaned.size() >= 2 and cleaned[0].distance_squared_to(cleaned[cleaned.size() - 1]) <= 0.04:
+		cleaned.pop_back()
+	if cleaned.size() < 3:
+		return
+	var area2 := 0.0
+	var n := cleaned.size()
+	for i in range(n):
+		var a := cleaned[i]
+		var b := cleaned[(i + 1) % n]
+		area2 += a.x * b.y - b.x * a.y
+	if absf(area2) * 0.5 > 0.5:
+		draw_colored_polygon(PackedVector2Array(cleaned), color)
 
 
 func _clip_polygon_to_circle(poly: Array[Vector2], center: Vector2, radius: float, sides: int) -> Array[Vector2]:

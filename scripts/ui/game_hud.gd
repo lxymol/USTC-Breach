@@ -131,15 +131,16 @@ class PvZHealthGauge extends Control:
 		var inner_h := bh - pad * 2.0
 
 		# Damage drain white-coral trail
-		if trail_ratio > ratio + 0.005:
+		var trail_w := inner_w * trail_ratio
+		if trail_ratio > ratio + 0.005 and trail_w >= 1.5:
 			draw_colored_polygon(
-				_slant_quad(bx + pad, by + pad, inner_w * trail_ratio, inner_h, SLANT * 0.78),
+				_slant_quad(bx + pad, by + pad, trail_w, inner_h, SLANT * 0.78),
 				Color(1.0, 0.88, 0.80, 0.78)
 			)
 
 		# Active vivid health fill + glossy top specular strip
-		if ratio > 0.005:
-			var fw := inner_w * ratio
+		var fw := inner_w * ratio
+		if fw >= 1.5:
 			draw_colored_polygon(_slant_quad(bx + pad, by + pad, fw, inner_h, SLANT * 0.78), fill_col)
 			draw_colored_polygon(
 				_slant_quad(bx + pad + 1.2, by + pad, fw, inner_h * 0.36, SLANT * 0.30),
@@ -413,6 +414,8 @@ class PvZWeaponGauge extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
+		if size.x < 40.0 or size.y < 20.0:
+			return
 		# 1. Crisp Stylized Weapon Silhouette Icon on upper-right
 		var icon_col := Color(0.96, 0.74, 0.22, 0.96) if is_skill_mode else Color(0.95, 0.97, 1.0, 0.92)
 		var ic := Vector2(size.x - 42.0, 14.0)
@@ -443,8 +446,8 @@ class PvZWeaponGauge extends Control:
 		var pad := 2.0
 		var iw := bw - pad * 2.0
 		var ih := bh - pad * 2.0
-		if mag_ratio > 0.005:
-			var fw := iw * mag_ratio
+		var fw := iw * mag_ratio
+		if fw >= 1.5:
 			# Right-aligned drain toward weapon silhouette (classic shooter feel!)
 			var fx := bx + pad + (iw - fw)
 			draw_colored_polygon(_slant_quad(fx, by + pad, fw, ih, -SLANT * 0.75), fill_col)

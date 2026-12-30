@@ -1266,9 +1266,10 @@ func _host_finalize_actor_kill(
 
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
-		ev.emit_signal("actor_killed", victim_name, v_tid, killer_name, k_tid, weapon_id, is_headshot, is_crush)
-		# Avoid duplicate killfeed if victim is local Host player (_on_player_died emits killfeed)
-		if not (is_instance_valid(player) and victim_actor_id == player.actor_id):
+		# When local Host player died, PlayerController._on_death() already emitted actor_killed & player_died!
+		var is_local_host_victim := is_instance_valid(player) and victim_actor_id == player.actor_id
+		if not is_local_host_victim:
+			ev.emit_signal("actor_killed", victim_name, v_tid, killer_name, k_tid, weapon_id, is_headshot, is_crush)
 			ev.emit_signal("killfeed_entry", killer_name, victim_name, weapon_id, is_headshot, is_crush)
 
 	nm.call("broadcast_score_update", team_scores, _build_leaderboard_rows(), match_time_remaining)
@@ -1347,8 +1348,9 @@ func _on_net_actor_killed_received(
 
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
-		ev.emit_signal("actor_killed", victim_name, victim_team, killer_name, killer_team, weapon_id, is_headshot, is_debris_crush)
+		# When local Client player died, PlayerController._on_death() already emitted actor_killed & player_died!
 		if victim_actor_id != local_aid:
+			ev.emit_signal("actor_killed", victim_name, victim_team, killer_name, killer_team, weapon_id, is_headshot, is_debris_crush)
 			ev.emit_signal("killfeed_entry", killer_name, victim_name, weapon_id, is_headshot, is_debris_crush)
 
 
