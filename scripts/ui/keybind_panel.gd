@@ -1,23 +1,13 @@
 class_name KeybindPanel
 extends Control
-## Crisp PvZ:GW-Harmonized Keybind Settings Modal
-## Deep charcoal-slate body, USTC Cobalt Blue & Solar Gold trim,
-## tactile beveled keycaps, and concise Chinese-only labels.
+## AAA Tactical Keybind Settings Modal (Warm Obsidian ChamferPanel + Brushed Gold + Sculpted Crest)
 ## Connects seamlessly to InputBindings autoload (persisted to user://keybindings.cfg)
 ## with safe InputMap fallback for standalone verification.
 
+const _Kit := preload("res://scripts/ui/aaa_ui_kit.gd")
+
 signal closed()
 signal bindings_updated()
-
-const COL_SLATE_DARK := Color(0.062, 0.078, 0.112, 0.96)
-const COL_ROW_BG := Color(1.0, 1.0, 1.0, 0.045)
-const COL_BORDER := Color(1.0, 1.0, 1.0, 0.16)
-const COL_KEYCAP_BG := Color(0.11, 0.14, 0.20, 0.96)
-const COL_KEYCAP_BORDER := Color(0.86, 0.92, 1.0, 0.42)
-const COL_COBALT := Color(0.11, 0.44, 0.90, 1.0)
-const COL_GOLD := Color(0.96, 0.74, 0.22, 1.0)
-const COL_WHITE := Color(0.97, 0.98, 1.0, 1.0)
-const COL_MUTED := Color(0.70, 0.75, 0.84, 0.92)
 
 const FALLBACK_ACTIONS: Array[Dictionary] = [
 	{"action": "move_forward", "label_zh": "向前移动", "category": "移动"},
@@ -42,6 +32,7 @@ var _listening_action: String = ""
 var _action_buttons: Dictionary = {}
 var _grid: GridContainer = null
 var _hint_label: Label = null
+var _cjk_font: Font = null
 
 
 func _ready() -> void:
@@ -49,6 +40,8 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	var al := get_node_or_null("/root/AssetLibrary")
+	_cjk_font = al.call("get_cjk_font") as Font if al != null else ThemeDB.fallback_font
 	_build_ui()
 	_connect_events()
 
@@ -84,7 +77,7 @@ func open_panel() -> void:
 	_listening_action = ""
 	visible = true
 	refresh_bindings()
-	_update_hint("点击任意键位重新绑定 · 支持键盘与鼠标键 · 按 Esc 取消 · 自动保存", COL_MUTED)
+	_update_hint("点击任意键位重新绑定 · 支持键盘与鼠标键 · 按 Esc 取消 · 自动保存", _Kit.COL_IVORY_MUTED)
 
 
 func close_panel() -> void:
@@ -140,7 +133,7 @@ func _input(event: InputEvent) -> void:
 		if ke.keycode == KEY_ESCAPE or ke.physical_keycode == KEY_ESCAPE:
 			_listening_action = ""
 			refresh_bindings()
-			_update_hint("已取消按键修改", COL_MUTED)
+			_update_hint("已取消按键修改", _Kit.COL_IVORY_MUTED)
 			return
 		_apply_rebind(_listening_action, ke.duplicate())
 		return
@@ -170,7 +163,7 @@ func _apply_rebind(action: String, new_event: InputEvent) -> void:
 	var shown := _get_display_for_action(action)
 	_listening_action = ""
 	refresh_bindings()
-	_update_hint("已更新按键为 [%s] 并保存" % shown, COL_GOLD)
+	_update_hint("已更新按键为 [%s] 并自动保存" % shown, _Kit.COL_GOLD_BRIGHT)
 	bindings_updated.emit()
 
 	var ev_sfx := _get_events()
@@ -188,7 +181,7 @@ func _on_reset_defaults_pressed() -> void:
 		if ev != null and ev.has_signal("keybindings_changed"):
 			ev.emit_signal("keybindings_changed")
 	refresh_bindings()
-	_update_hint("已恢复全部默认键位", COL_GOLD)
+	_update_hint("已恢复全部默认键位", _Kit.COL_GOLD_BRIGHT)
 	bindings_updated.emit()
 
 
@@ -198,49 +191,43 @@ func _on_keybindings_changed() -> void:
 
 
 # ---------------------------------------------------------------------------
-# UI Construction (PvZ:GW Hero-Shooter Cobalt + Gold Tactile Modal)
+# UI Construction (Chamfered Warm-Obsidian & Brushed Gold AAA Modal)
 # ---------------------------------------------------------------------------
 func _build_ui() -> void:
 	var dim := ColorRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.03, 0.05, 0.72)
+	dim.color = Color(0.02, 0.025, 0.036, 0.74)
 	add_child(dim)
 
-	var panel := PanelContainer.new()
-	panel.anchor_left = 0.15
-	panel.anchor_right = 0.85
-	panel.anchor_top = 0.08
-	panel.anchor_bottom = 0.92
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = COL_SLATE_DARK
-	sb.border_color = Color(0.32, 0.62, 0.98, 0.55)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 28.0
-	sb.content_margin_right = 28.0
-	sb.content_margin_top = 22.0
-	sb.content_margin_bottom = 20.0
-	panel.add_theme_stylebox_override("panel", sb)
+	var panel := _Kit.ChamferPanel.new()
+	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
+	panel.cut_tr = 20.0
+	panel.cut_bl = 20.0
+	panel.configure_margins(30.0, 24.0, 30.0, 22.0)
+	panel.anchor_left = 0.14
+	panel.anchor_right = 0.86
+	panel.anchor_top = 0.07
+	panel.anchor_bottom = 0.93
 	add_child(panel)
 
 	var root_v := VBoxContainer.new()
 	root_v.add_theme_constant_override("separation", 12)
 	panel.add_child(root_v)
 
-	# Vibrant cobalt + gold header bar
+	# Sculpted Crest + Warm Ivory Header (ZERO "|" pipes!)
 	var hdr_row := HBoxContainer.new()
 	hdr_row.add_theme_constant_override("separation", 12)
 	root_v.add_child(hdr_row)
 
-	var accent := ColorRect.new()
-	accent.custom_minimum_size = Vector2(4.0, 26.0)
-	accent.color = COL_GOLD
-	hdr_row.add_child(accent)
+	var crest := _Kit.make_emblem_rect(32.0)
+	if crest.texture != null:
+		hdr_row.add_child(crest)
 
 	var title := Label.new()
-	title.text = "按键设置"
-	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", COL_WHITE)
+	title.text = "自定义按键配置"
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 21)
+	title.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	hdr_row.add_child(title)
 
 	var spacer_h := Control.new()
@@ -251,7 +238,7 @@ func _build_ui() -> void:
 	_hint_label.text = "点击任意键位重新绑定 · 支持键盘与鼠标键 · 按 Esc 取消 · 自动保存"
 	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hint_label.add_theme_font_size_override("font_size", 12)
-	_hint_label.add_theme_color_override("font_color", COL_MUTED)
+	_hint_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	hdr_row.add_child(_hint_label)
 
 	root_v.add_child(_make_hairline())
@@ -275,13 +262,19 @@ func _build_ui() -> void:
 	footer.add_theme_constant_override("separation", 12)
 	root_v.add_child(footer)
 
-	var reset_btn := _make_footer_btn("恢复默认", false)
-	reset_btn.custom_minimum_size.x = 132.0
+	var reset_btn := _Kit.KineticButton.new()
+	reset_btn.variant = "secondary"
+	reset_btn.label_text = "恢复默认"
+	reset_btn.cjk_font = _cjk_font
+	reset_btn.custom_minimum_size = Vector2(136.0, 38.0)
 	reset_btn.pressed.connect(_on_reset_defaults_pressed)
 	footer.add_child(reset_btn)
 
-	var done_btn := _make_footer_btn("返回", true)
-	done_btn.custom_minimum_size.x = 132.0
+	var done_btn := _Kit.KineticButton.new()
+	done_btn.variant = "primary_gold"
+	done_btn.label_text = "完成返回"
+	done_btn.cjk_font = _cjk_font
+	done_btn.custom_minimum_size = Vector2(142.0, 38.0)
 	done_btn.pressed.connect(close_panel)
 	footer.add_child(done_btn)
 
@@ -302,11 +295,10 @@ func _populate_grid(entries: Array) -> void:
 		var row_panel := PanelContainer.new()
 		row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var rsb := StyleBoxFlat.new()
-		rsb.bg_color = COL_ROW_BG
-		rsb.border_color = Color(1.0, 1.0, 1.0, 0.09)
-		rsb.border_width_left = 2
+		rsb.bg_color = Color(1.0, 0.98, 0.92, 0.04)
+		rsb.border_color = Color(0.875, 0.761, 0.471, 0.14)
 		rsb.border_width_bottom = 1
-		rsb.set_corner_radius_all(2)
+		rsb.set_corner_radius_all(1)
 		rsb.content_margin_left = 12.0
 		rsb.content_margin_right = 8.0
 		rsb.content_margin_top = 6.0
@@ -323,7 +315,7 @@ func _populate_grid(entries: Array) -> void:
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		name_lbl.add_theme_font_size_override("font_size", 14)
-		name_lbl.add_theme_color_override("font_color", COL_WHITE)
+		name_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY)
 		hbox.add_child(name_lbl)
 
 		if cat != "":
@@ -331,18 +323,19 @@ func _populate_grid(entries: Array) -> void:
 			cat_lbl.text = cat
 			cat_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			cat_lbl.add_theme_font_size_override("font_size", 11)
-			cat_lbl.add_theme_color_override("font_color", Color(0.56, 0.68, 0.84, 0.85))
+			cat_lbl.add_theme_color_override("font_color", Color(0.875, 0.761, 0.471, 0.72))
 			hbox.add_child(cat_lbl)
 
 		var key_btn := Button.new()
 		key_btn.custom_minimum_size = Vector2(128.0, 32.0)
+		key_btn.focus_mode = Control.FOCUS_NONE
 		key_btn.add_theme_font_size_override("font_size", 13)
 		key_btn.text = _get_display_for_action(act)
 		_style_key_button(key_btn, false)
 		key_btn.pressed.connect(func() -> void:
 			_listening_action = act
 			refresh_bindings()
-			_update_hint("请为「%s」按下新的键盘或鼠标按键（按 Esc 取消）" % label_zh, COL_GOLD)
+			_update_hint("请为「%s」按下新的键盘或鼠标按键（按 Esc 取消）" % label_zh, _Kit.COL_GOLD_BRIGHT)
 		)
 		hbox.add_child(key_btn)
 		_action_buttons[act] = key_btn
@@ -416,56 +409,34 @@ func _update_hint(text: String, col: Color) -> void:
 
 func _style_key_button(btn: Button, is_listening: bool) -> void:
 	if is_listening:
-		var sb := _make_bevel_box(Color(0.28, 0.20, 0.05, 0.96), COL_GOLD, 3, 2)
+		var sb := _make_keycap_box(Color(0.28, 0.21, 0.06, 0.96), _Kit.COL_GOLD_BRIGHT, 2)
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", sb)
 		btn.add_theme_stylebox_override("pressed", sb)
-		btn.add_theme_color_override("font_color", COL_GOLD)
+		btn.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	else:
-		var sb := _make_bevel_box(COL_KEYCAP_BG, COL_KEYCAP_BORDER, 3, 1)
-		sb.border_width_bottom = 3
-		var hover := _make_bevel_box(Color(0.16, 0.24, 0.36, 0.98), COL_GOLD, 3, 1)
-		hover.border_width_bottom = 3
+		var sb := _make_keycap_box(Color(0.10, 0.115, 0.15, 0.95), Color(0.875, 0.761, 0.471, 0.36), 1)
+		sb.border_width_bottom = 2
+		var hover := _make_keycap_box(Color(0.17, 0.19, 0.24, 0.98), _Kit.COL_GOLD_BRIGHT, 1)
+		hover.border_width_bottom = 2
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", hover)
 		btn.add_theme_stylebox_override("pressed", sb)
-		btn.add_theme_color_override("font_color", COL_WHITE)
-
-
-func _make_footer_btn(text: String, primary: bool) -> Button:
-	var btn := Button.new()
-	btn.text = text
-	btn.custom_minimum_size.y = 38.0
-	btn.add_theme_font_size_override("font_size", 14)
-	if primary:
-		btn.add_theme_color_override("font_color", COL_WHITE)
-		var n := _make_bevel_box(COL_COBALT, COL_GOLD, 3, 2)
-		var h := _make_bevel_box(COL_COBALT.lightened(0.12), COL_WHITE, 3, 2)
-		btn.add_theme_stylebox_override("normal", n)
-		btn.add_theme_stylebox_override("hover", h)
-		btn.add_theme_stylebox_override("pressed", n)
-	else:
-		btn.add_theme_color_override("font_color", COL_MUTED)
-		var n := _make_bevel_box(Color(1.0, 1.0, 1.0, 0.05), COL_BORDER, 3, 1)
-		var h := _make_bevel_box(Color(1.0, 1.0, 1.0, 0.12), COL_GOLD, 3, 1)
-		btn.add_theme_stylebox_override("normal", n)
-		btn.add_theme_stylebox_override("hover", h)
-		btn.add_theme_stylebox_override("pressed", n)
-	return btn
+		btn.add_theme_color_override("font_color", _Kit.COL_IVORY)
 
 
 func _make_hairline() -> ColorRect:
 	var line := ColorRect.new()
 	line.custom_minimum_size.y = 1.0
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	line.color = COL_BORDER
+	line.color = Color(0.875, 0.761, 0.471, 0.24)
 	return line
 
 
-func _make_bevel_box(bg: Color, border: Color, radius: int, border_w: int) -> StyleBoxFlat:
+func _make_keycap_box(bg: Color, border: Color, border_w: int) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(border_w)
-	sb.set_corner_radius_all(radius)
+	sb.set_corner_radius_all(2)
 	return sb

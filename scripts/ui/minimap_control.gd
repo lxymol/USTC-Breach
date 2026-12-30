@@ -12,7 +12,7 @@ const MAX_EXPLOSION_PINGS: int = 12
 
 const COL_BG_OUTER := Color(0.055, 0.072, 0.105, 0.84)
 const COL_BG_INNER := Color(0.045, 0.058, 0.084, 0.88)
-const COL_RIM_MAIN := Color(0.92, 0.96, 1.0, 0.72)
+const COL_RIM_MAIN := Color(0.875, 0.761, 0.471, 0.72)
 const COL_RIM_COBALT := Color(0.18, 0.56, 0.94, 0.65)
 const COL_RING_SUBTLE := Color(1.0, 1.0, 1.0, 0.10)
 const COL_ROAD := Color(0.84, 0.88, 0.96, 0.14)

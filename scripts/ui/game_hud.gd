@@ -1,19 +1,18 @@
 class_name GameHUD
 extends CanvasLayer
 
+const _Kit := preload("res://scripts/ui/aaa_ui_kit.gd")
 const MinimapScript = preload("res://scripts/ui/minimap_control.gd")
 const KeybindPanelScript = preload("res://scripts/ui/keybind_panel.gd")
 const LobbyPanelScript = preload("res://scripts/ui/lobby_panel.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
-## PvZ: Garden Warfare (GW2 / BFN) Inspired Multi-Skill Hero Shooter HUD & Menu System
-## Designed for USTC Campus Combat with:
-## - Bottom-Center: Iconic 3-slot (extensible to 4) curved/angled chamfered Ability Dock
-##   driven by GameConfig.SKILL_LOADOUT_CATALOG (Grapple, Arcane Blast hero center, Extensible Slot)
-## - Bottom-Left: Hexagonal USTC Defender Shield Crest + bold slanted emerald/gold/crimson HP gauge
-## - Bottom-Right: Custom vector weapon silhouette + slanted magazine gauge + oversized ammo counter
-## - Top-Center: Compact angled Match Score & Timer pill + lower-center PvZ:GW Vanquish Callout Banner
-## - Pre-allocated 16-slot Floating World-to-Screen Damage Numbers pool (ZERO runtime allocations!)
-## - Full-bleed sunlit USTC Title Screen with live 3-slot「技能装配」Loadout Strip
+## AAA Tactical Hero-Shooter Homepage, Multiplayer Lobby & Combat HUD (USTC Campus Combat)
+## Design Language: Overwatch 2 / Valorant / Battlefield / PvZ:GW
+## - Open-Canvas Live 3D Hero Stage Homepage with Sculpted USTC Crest + Kinetic Floating Menu
+## - Warm Obsidian Chamfered Glass + Brushed Satin Gold (#EAB848 -> #C98A22) + Champagne Hairlines
+## - Interactive 3D Hero Loadout Showcase (menu_view_changed & menu_hero_preview_changed signals)
+## - Winged Chamfered Match Scoreboard, PvZ:GW 3-Slot Extensible Ability Dock, Hex Shield HP Gauge,
+##   Vector Weapon Gauge, Vanquish Callout, and Pre-Allocated 16-Slot Floating Damage Numbers
 
 signal start_match_requested(settings: Dictionary)
 signal resume_requested()
@@ -27,21 +26,195 @@ signal graphics_preset_changed(preset: String)
 signal multiplayer_match_start_requested(settings: Dictionary)
 signal multiplayer_leave_requested()
 signal window_mode_toggled(is_windowed: bool)
+signal menu_view_changed(view_name: String)
+signal menu_hero_preview_changed(preview_mode: String)
 
 const MAX_DAMAGE_NUMBERS: int = 16
 
-# Vibrant PvZ:GW-Inspired Hero Shooter Palette (High-Contrast against Sunlit Grass & Brick)
-const COL_SLATE_DARK := Color(0.058, 0.075, 0.108, 0.92)
-const COL_SLATE_MID := Color(0.095, 0.120, 0.165, 0.88)
-const COL_BORDER := Color(1.0, 1.0, 1.0, 0.22)
-const COL_COBALT := Color(0.11, 0.46, 0.92, 1.0)
-const COL_AZURE := Color(0.24, 0.78, 0.98, 1.0)
-const COL_GOLD := Color(0.96, 0.74, 0.22, 1.0)
-const COL_EMERALD := Color(0.20, 0.88, 0.46, 1.0)
-const COL_CRIMSON := Color(0.92, 0.25, 0.22, 1.0)
-const COL_ARCANE := Color(0.72, 0.46, 1.0, 1.0)
-const COL_WHITE := Color(0.97, 0.98, 1.0, 1.0)
-const COL_MUTED := Color(0.72, 0.77, 0.85, 0.92)
+
+## Custom Title Underline Wedge & Crest Lockup Accent (Zero "|" Pipes!)
+class GoldUnderlineWedge extends Control:
+	func _ready() -> void:
+		custom_minimum_size = Vector2(204.0, 5.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		if size.x < 24.0:
+			return
+		_Kit.Poly.safe_fill(self, PackedVector2Array([
+			Vector2(0.0, 0.0), Vector2(118.0, 0.0), Vector2(112.0, 3.5), Vector2(0.0, 3.5),
+		]), _Kit.COL_GOLD_BRIGHT)
+		_Kit.Poly.safe_fill(self, PackedVector2Array([
+			Vector2(124.0, 0.5), Vector2(168.0, 0.5), Vector2(164.0, 3.0), Vector2(121.0, 3.0),
+		]), Color(0.875, 0.761, 0.471, 0.65))
+		draw_line(Vector2(174.0, 2.0), Vector2(size.x, 2.0), Color(0.875, 0.761, 0.471, 0.25), 1.0, true)
+
+
+## Clickable Interactive Loadout Showcase Card (Weapons & Skills -> live 3D Hero preview!)
+class ShowcaseGearCard extends Button:
+	var title_text: String = ""
+	var subtitle_text: String = ""
+	var tag_text: String = ""
+	var icon_kind: String = "rifle" # rifle | shotgun | grapple | arcane | plus
+	var accent_color: Color = Color(0.918, 0.722, 0.282, 1.0)
+	var is_selected: bool = false
+	var is_coming_soon: bool = false
+	var cjk_font: Font = null
+	var _hover_t: float = 0.0
+	var _is_hovered: bool = false
+
+	func _ready() -> void:
+		text = ""
+		flat = true
+		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var es := StyleBoxEmpty.new()
+		add_theme_stylebox_override("normal", es)
+		add_theme_stylebox_override("hover", es)
+		add_theme_stylebox_override("pressed", es)
+		add_theme_stylebox_override("focus", es)
+		mouse_entered.connect(func() -> void: _is_hovered = true)
+		mouse_exited.connect(func() -> void: _is_hovered = false)
+
+	func set_selected(sel: bool) -> void:
+		is_selected = sel
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		var target := 1.0 if _is_hovered else 0.0
+		if absf(_hover_t - target) > 0.004:
+			_hover_t = lerpf(_hover_t, target, clampf(delta * 14.0, 0.0, 1.0))
+			queue_redraw()
+
+	func _draw() -> void:
+		if size.x < 30.0 or size.y < 30.0:
+			return
+		var f := cjk_font if cjk_font != null else get_theme_default_font()
+		var poly := _Kit.Poly.chamfer(Rect2(Vector2.ZERO, size), 10.0, 10.0, 0.0, 0.0)
+		var bg := Color(0.085, 0.098, 0.132, 0.90)
+		if is_selected:
+			bg = Color(accent_color.r * 0.20 + 0.07, accent_color.g * 0.18 + 0.07, accent_color.b * 0.14 + 0.08, 0.94)
+		elif is_coming_soon:
+			bg = Color(0.052, 0.062, 0.084, 0.68)
+		elif _hover_t > 0.05:
+			bg = bg.lerp(_Kit.COL_OBSIDIAN_HOVER, _hover_t)
+		_Kit.Poly.safe_fill(self, poly, bg)
+
+		var rim := accent_color if is_selected else Color(0.875, 0.761, 0.471, lerpf(0.22, 0.72, _hover_t))
+		_Kit.Poly.outline(self, poly, rim, 1.8 if is_selected else 1.1)
+		if is_selected:
+			draw_line(Vector2(0.0, 1.2), Vector2(size.x - 10.0, 1.2), accent_color, 2.5, true)
+
+		# Small crisp vector glyph on top-left
+		var ic := Vector2(24.0, size.y * 0.5)
+		var gcol := accent_color if (is_selected or _hover_t > 0.3) else (_Kit.COL_IVORY_MUTED if is_coming_soon else _Kit.COL_IVORY)
+		match icon_kind:
+			"grapple":
+				draw_arc(ic + Vector2(-6.0, 7.0), 2.5, 0.0, TAU, 12, gcol, 1.6, true)
+				draw_line(ic + Vector2(-4.0, 5.0), ic + Vector2(8.0, -7.0), gcol, 1.9, true)
+				draw_polyline(PackedVector2Array([ic + Vector2(1.0, -1.0), ic + Vector2(-5.0, -5.0), ic + Vector2(-7.0, -9.0)]), gcol, 1.6, true)
+				draw_polyline(PackedVector2Array([ic + Vector2(1.0, -1.0), ic + Vector2(5.0, 5.0), ic + Vector2(9.0, 7.0)]), gcol, 1.6, true)
+			"arcane", "arcane_blast":
+				_Kit.Poly.outline(self, PackedVector2Array([
+					ic + Vector2(0.0, -9.0), ic + Vector2(9.0, 0.0), ic + Vector2(0.0, 9.0), ic + Vector2(-9.0, 0.0)
+				]), gcol, 1.7)
+				draw_circle(ic, 3.2, gcol)
+			"plus", "extensible_slot":
+				draw_arc(ic, 8.5, 0.0, TAU, 8, Color(gcol.r, gcol.g, gcol.b, 0.45), 1.2, true)
+				draw_line(ic + Vector2(-5.0, 0.0), ic + Vector2(5.0, 0.0), gcol, 1.8, true)
+				draw_line(ic + Vector2(0.0, -5.0), ic + Vector2(0.0, 5.0), gcol, 1.8, true)
+			"shotgun":
+				draw_rect(Rect2(ic.x - 11.0, ic.y - 2.5, 18.0, 4.0), gcol, true)
+				draw_rect(Rect2(ic.x + 4.0, ic.y - 1.0, 8.0, 5.0), gcol, true)
+			_:
+				draw_rect(Rect2(ic.x - 11.0, ic.y - 2.5, 20.0, 3.8), gcol, true)
+				draw_rect(Rect2(ic.x - 2.0, ic.y + 1.0, 3.5, 6.5), gcol, true)
+				draw_rect(Rect2(ic.x + 5.0, ic.y - 1.0, 6.0, 5.0), gcol, true)
+
+		if f != null:
+			var tx := 46.0
+			draw_string(f, Vector2(tx, 23.0), title_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - tx - 14.0, 13, _Kit.COL_IVORY if not is_coming_soon else _Kit.COL_IVORY_MUTED)
+			if subtitle_text != "":
+				draw_string(f, Vector2(tx, 41.0), subtitle_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - tx - 14.0, 10, _Kit.COL_CHAMPAGNE if is_selected else _Kit.COL_IVORY_MUTED)
+			if tag_text != "":
+				draw_string(f, Vector2(size.x - 66.0, 21.0), tag_text, HORIZONTAL_ALIGNMENT_RIGHT, 54.0, 10, accent_color if not is_coming_soon else _Kit.COL_IVORY_MUTED)
+
+
+## Bottom-Right Homepage Floating Mini-Medallion Skill Tile (Clickable -> Loadout + Preview)
+class HomeSkillMedallion extends Button:
+	var key_text: String = "E"
+	var short_label: String = "抓钩"
+	var icon_kind: String = "grapple"
+	var accent_color: Color = Color(0.28, 0.78, 0.98, 1.0)
+	var is_coming_soon: bool = false
+	var cjk_font: Font = null
+	var _hover_t: float = 0.0
+	var _is_hovered: bool = false
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(72.0, 82.0)
+		text = ""
+		flat = true
+		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var es := StyleBoxEmpty.new()
+		add_theme_stylebox_override("normal", es)
+		add_theme_stylebox_override("hover", es)
+		add_theme_stylebox_override("pressed", es)
+		add_theme_stylebox_override("focus", es)
+		mouse_entered.connect(func() -> void: _is_hovered = true)
+		mouse_exited.connect(func() -> void: _is_hovered = false)
+
+	func _process(delta: float) -> void:
+		var target := 1.0 if _is_hovered else 0.0
+		if absf(_hover_t - target) > 0.004:
+			_hover_t = lerpf(_hover_t, target, clampf(delta * 14.0, 0.0, 1.0))
+			queue_redraw()
+
+	func _draw() -> void:
+		if size.x < 30.0 or size.y < 30.0:
+			return
+		var f := cjk_font if cjk_font != null else get_theme_default_font()
+		var sz := 52.0
+		var bx := (size.x - sz) * 0.5
+		var by := 2.0 - 3.0 * _hover_t
+		var poly := _Kit.Poly.chamfer(Rect2(bx, by, sz, sz), 8.5, 8.5, 8.5, 8.5)
+		var sh := PackedVector2Array()
+		for pt in poly:
+			sh.append(pt + Vector2(1.5, 2.5))
+		_Kit.Poly.safe_fill(self, sh, Color(0.0, 0.0, 0.0, 0.42))
+
+		var bg := Color(0.058, 0.068, 0.095, lerpf(0.76, 0.94, _hover_t))
+		_Kit.Poly.safe_fill(self, poly, bg)
+		var rim := accent_color if not is_coming_soon else _Kit.COL_CHAMPAGNE
+		rim.a = lerpf(0.55 if not is_coming_soon else 0.30, 0.98, _hover_t)
+		_Kit.Poly.outline(self, poly, rim, 1.8 if _hover_t > 0.2 else 1.3)
+
+		var c := Vector2(bx + sz * 0.5, by + sz * 0.5)
+		var ic := accent_color.lerp(_Kit.COL_IVORY, 0.35 * (1.0 - _hover_t)) if not is_coming_soon else Color(0.72, 0.70, 0.66, 0.68)
+		if icon_kind == "grapple":
+			draw_arc(c + Vector2(-7.0, 8.0), 2.8, 0.0, TAU, 12, ic, 1.8, true)
+			draw_line(c + Vector2(-5.0, 6.0), c + Vector2(9.0, -8.0), ic, 2.0, true)
+			draw_polyline(PackedVector2Array([c + Vector2(2.0, -2.0), c + Vector2(-5.0, -5.0), c + Vector2(-8.0, -10.0)]), ic, 1.8, true)
+			draw_polyline(PackedVector2Array([c + Vector2(2.0, -2.0), c + Vector2(5.0, 5.0), c + Vector2(10.0, 8.0)]), ic, 1.8, true)
+		elif icon_kind in ["arcane", "arcane_blast"]:
+			_Kit.Poly.outline(self, PackedVector2Array([
+				c + Vector2(0.0, -11.0), c + Vector2(11.0, 0.0), c + Vector2(0.0, 11.0), c + Vector2(-11.0, 0.0)
+			]), ic, 1.8)
+			draw_circle(c, 3.6, ic)
+		else:
+			draw_arc(c, 10.5, 0.0, TAU, 8, Color(ic.r, ic.g, ic.b, 0.45), 1.2, true)
+			draw_line(c + Vector2(-6.0, 0.0), c + Vector2(6.0, 0.0), ic, 2.0, true)
+			draw_line(c + Vector2(0.0, -6.0), c + Vector2(0.0, 6.0), ic, 2.0, true)
+
+		if f != null:
+			# Crisp key badge tucked at bottom-right of medallion
+			var cap_r := Rect2(bx + sz - 18.0, by + sz - 14.0, 19.0, 15.0)
+			_Kit.Poly.safe_fill(self, _Kit.Poly.chamfer(cap_r, 3.0, 3.0), _Kit.COL_GOLD_BRIGHT if not is_coming_soon else Color(0.16, 0.18, 0.22, 0.92))
+			draw_string(f, Vector2(cap_r.position.x, cap_r.position.y + 11.5), key_text, HORIZONTAL_ALIGNMENT_CENTER, cap_r.size.x, 10, _Kit.COL_DARK_INK if not is_coming_soon else _Kit.COL_IVORY_MUTED)
+			# Clean micro-label underneath
+			draw_string(f, Vector2(0.0, by + sz + 18.0), short_label, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, Color(0.0, 0.0, 0.0, 0.72))
+			draw_string(f, Vector2(0.0, by + sz + 17.0), short_label, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, _Kit.COL_IVORY if not is_coming_soon else _Kit.COL_IVORY_MUTED)
 
 
 ## PvZ:GW Bottom-Left Hexagonal USTC Defender Shield Crest + Bold Slanted Vivid Health Bar
@@ -67,129 +240,87 @@ class PvZHealthGauge extends Control:
 		var ratio := current_hp / max_hp
 		var trail_ratio := trail_hp / max_hp
 
-		# 1. Hexagonal USTC Defender Class Shield Crest on the left
+		# 1. Hexagonal USTC Defender Shield Crest
 		var sc := Vector2(26.0, 34.0)
 		var shield := PackedVector2Array([
-			sc + Vector2(0.0, -24.0),
-			sc + Vector2(21.0, -14.0),
-			sc + Vector2(19.0, 10.0),
-			sc + Vector2(0.0, 24.0),
-			sc + Vector2(-19.0, 10.0),
-			sc + Vector2(-21.0, -14.0),
+			sc + Vector2(0.0, -24.0), sc + Vector2(21.0, -14.0), sc + Vector2(19.0, 10.0),
+			sc + Vector2(0.0, 24.0), sc + Vector2(-19.0, 10.0), sc + Vector2(-21.0, -14.0),
 		])
 		var shield_shadow := PackedVector2Array()
 		for pt in shield:
 			shield_shadow.append(pt + Vector2(1.5, 2.5))
-		draw_colored_polygon(shield_shadow, Color(0.0, 0.0, 0.0, 0.45))
-		draw_colored_polygon(shield, Color(0.09, 0.36, 0.80, 0.96))
-		# Inner glossy chevron split
-		var shield_hi := PackedVector2Array([
-			sc + Vector2(0.0, -21.0),
-			sc + Vector2(18.0, -12.0),
-			sc + Vector2(16.0, -2.0),
-			sc + Vector2(-16.0, -2.0),
-			sc + Vector2(-18.0, -12.0),
-		])
-		draw_colored_polygon(shield_hi, Color(0.22, 0.58, 0.98, 0.45))
-		# Gold rim & crisp white medical/defender emblem star inside shield
-		var shield_loop := PackedVector2Array([
-			shield[0], shield[1], shield[2], shield[3], shield[4], shield[5], shield[0]
-		])
-		draw_polyline(shield_loop, Color(0.96, 0.74, 0.22, 0.98), 2.2, true)
-		# Clean crisp defender wing/star icon inside shield
-		var star := PackedVector2Array([
-			sc + Vector2(0.0, -11.0),
-			sc + Vector2(3.5, -3.5),
-			sc + Vector2(11.0, 0.0),
-			sc + Vector2(3.5, 3.5),
-			sc + Vector2(0.0, 11.0),
-			sc + Vector2(-3.5, 3.5),
-			sc + Vector2(-11.0, 0.0),
-			sc + Vector2(-3.5, -3.5),
-		])
-		draw_colored_polygon(star, Color(0.98, 0.99, 1.0, 0.96))
+		_Kit.Poly.safe_fill(self, shield_shadow, Color(0.0, 0.0, 0.0, 0.45))
+		_Kit.Poly.safe_fill(self, shield, Color(0.09, 0.24, 0.48, 0.96))
+		_Kit.Poly.safe_fill(self, PackedVector2Array([
+			sc + Vector2(0.0, -21.0), sc + Vector2(18.0, -12.0), sc + Vector2(16.0, -2.0),
+			sc + Vector2(-16.0, -2.0), sc + Vector2(-18.0, -12.0),
+		]), Color(0.18, 0.44, 0.80, 0.42))
+		_Kit.Poly.outline(self, shield, _Kit.COL_GOLD_BRIGHT, 2.2)
+		_Kit.Poly.safe_fill(self, PackedVector2Array([
+			sc + Vector2(0.0, -11.0), sc + Vector2(3.5, -3.5), sc + Vector2(11.0, 0.0),
+			sc + Vector2(3.5, 3.5), sc + Vector2(0.0, 11.0), sc + Vector2(-3.5, 3.5),
+			sc + Vector2(-11.0, 0.0), sc + Vector2(-3.5, -3.5),
+		]), _Kit.COL_IVORY)
 
-		# 2. Bold Slanted PvZ:GW Health Bar extending smoothly from the shield crest
+		# 2. Bold Slanted Health Bar
 		var bx := 50.0
 		var by := 32.0
 		var bw := 214.0
 		var bh := 18.0
 		var bg_poly := _slant_quad(bx, by, bw, bh, SLANT)
-		draw_colored_polygon(_slant_quad(bx + 1.5, by + 2.5, bw, bh, SLANT), Color(0.0, 0.0, 0.0, 0.50))
-		draw_colored_polygon(bg_poly, Color(0.055, 0.070, 0.10, 0.88))
+		_Kit.Poly.safe_fill(self, _slant_quad(bx + 1.5, by + 2.5, bw, bh, SLANT), Color(0.0, 0.0, 0.0, 0.50))
+		_Kit.Poly.safe_fill(self, bg_poly, Color(0.052, 0.064, 0.088, 0.90))
 
-		# Vivid color shift: Emerald -> Solar Gold -> Pulsing Crimson
-		var fill_col := Color(0.20, 0.88, 0.46, 1.0)
+		var fill_col := _Kit.COL_EMERALD
 		if ratio <= 0.28:
 			var p := 0.78 + 0.22 * sin(Time.get_ticks_msec() * 0.018)
 			fill_col = Color(0.95, 0.24, 0.22, p)
 		elif ratio <= 0.55:
-			fill_col = Color(0.96, 0.74, 0.22, 1.0)
+			fill_col = _Kit.COL_GOLD_BRIGHT
 
 		var pad := 2.5
 		var inner_w := bw - pad * 2.0
 		var inner_h := bh - pad * 2.0
 
-		# Damage drain white-coral trail
 		var trail_w := inner_w * trail_ratio
 		if trail_ratio > ratio + 0.005 and trail_w >= 1.5:
-			draw_colored_polygon(
-				_slant_quad(bx + pad, by + pad, trail_w, inner_h, SLANT * 0.78),
-				Color(1.0, 0.88, 0.80, 0.78)
-			)
+			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad, by + pad, trail_w, inner_h, SLANT * 0.78), Color(1.0, 0.88, 0.80, 0.78))
 
-		# Active vivid health fill + glossy top specular strip
 		var fw := inner_w * ratio
 		if fw >= 1.5:
-			draw_colored_polygon(_slant_quad(bx + pad, by + pad, fw, inner_h, SLANT * 0.78), fill_col)
-			draw_colored_polygon(
-				_slant_quad(bx + pad + 1.2, by + pad, fw, inner_h * 0.36, SLANT * 0.30),
-				Color(1.0, 1.0, 1.0, 0.28)
-			)
+			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad, by + pad, fw, inner_h, SLANT * 0.78), fill_col)
+			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad + 1.2, by + pad, fw, inner_h * 0.36, SLANT * 0.30), Color(1.0, 1.0, 1.0, 0.28))
 
-		# Subtle 4-quarter notch dividers like PvZ:GW health chunks
 		for q in range(1, 4):
 			var nx := bx + pad + inner_w * (float(q) * 0.25)
-			draw_line(
-				Vector2(nx + SLANT * 0.78, by + pad),
-				Vector2(nx, by + bh - pad),
-				Color(0.04, 0.05, 0.08, 0.42),
-				1.6,
-				true
-			)
+			draw_line(Vector2(nx + SLANT * 0.78, by + pad), Vector2(nx, by + bh - pad), Color(0.04, 0.05, 0.08, 0.42), 1.6, true)
 
-		# Crisp bright rim around slanted health frame
-		var loop := PackedVector2Array([bg_poly[0], bg_poly[1], bg_poly[2], bg_poly[3], bg_poly[0]])
-		draw_polyline(loop, Color(0.92, 0.96, 1.0, 0.72), 1.6, true)
+		_Kit.Poly.outline(self, bg_poly, Color(0.875, 0.761, 0.471, 0.62), 1.5)
 
-		# 3. Oversized chunky white HP numeral docked right above bar (dynamically kerned!)
 		if cjk_font != null:
 			var hp_str := "%d" % int(ceil(current_hp))
-			var num_col := Color(0.98, 0.99, 1.0, 1.0) if ratio > 0.28 else Color(1.0, 0.40, 0.36, 1.0)
+			var num_col := _Kit.COL_IVORY if ratio > 0.28 else Color(1.0, 0.40, 0.36, 1.0)
 			draw_string(cjk_font, Vector2(58.0, 27.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, Color(0.0, 0.0, 0.0, 0.75))
 			draw_string(cjk_font, Vector2(58.0, 25.5), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, num_col)
 			var num_w := cjk_font.get_string_size(hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
 			var mx_x := 58.0 + num_w + 6.0
 			var mx_str := "/ %d" % int(round(max_hp))
 			draw_string(cjk_font, Vector2(mx_x, 26.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, Color(0.0, 0.0, 0.0, 0.65))
-			draw_string(cjk_font, Vector2(mx_x, 25.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, Color(0.84, 0.89, 0.96, 0.82))
+			draw_string(cjk_font, Vector2(mx_x, 25.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, Color(0.84, 0.82, 0.76, 0.84))
 
 	func _slant_quad(x: float, y: float, w: float, h: float, sl: float) -> PackedVector2Array:
 		return PackedVector2Array([
-			Vector2(x + sl, y),
-			Vector2(x + sl + w, y),
-			Vector2(x + w, y + h),
-			Vector2(x, y + h),
+			Vector2(x + sl, y), Vector2(x + sl + w, y), Vector2(x + w, y + h), Vector2(x, y + h),
 		])
 
 
 ## Iconic PvZ:GW Chamfered Polygonal Extensible Ability Emblem Slot + Tilted Keycap Pill
 class PvZAbilitySlotWidget extends Control:
 	var slot_id: String = "grapple"
-	var icon_kind: String = "grapple" # grapple | arcane_blast | extensible_slot | shield | heal | dash
+	var icon_kind: String = "grapple"
 	var display_name: String = "抓钩"
 	var key_text: String = "E"
-	var accent_color: Color = Color(0.24, 0.78, 0.98, 1.0)
+	var accent_color: Color = Color(0.28, 0.78, 0.98, 1.0)
 	var cjk_font: Font = null
 
 	var is_hero_center: bool = false
@@ -218,7 +349,6 @@ class PvZAbilitySlotWidget extends Control:
 		var usable := (not is_extensible_placeholder) and (ready_ratio >= 0.995 if max_charges <= 1 else (charges > 0))
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.009)
 
-		# 1. Floating Micro-Tag above emblem (distance pill / 施法中 / 扩展槽)
 		var tag_str := micro_tag
 		if tag_str == "" and is_extensible_placeholder:
 			tag_str = "扩展槽"
@@ -226,74 +356,63 @@ class PvZAbilitySlotWidget extends Control:
 			var tw := clampf(float(tag_str.length()) * 9.5 + 12.0, 38.0, size.x)
 			var tx := cx - tw * 0.5
 			var ty := top_y - 19.0
-			var pill_bg := Color(0.06, 0.08, 0.12, 0.84) if not is_active else Color(accent_color.r * 0.24, accent_color.g * 0.20, accent_color.b * 0.12, 0.92)
+			var pill_bg := Color(0.058, 0.070, 0.098, 0.86) if not is_active else Color(accent_color.r * 0.24, accent_color.g * 0.20, accent_color.b * 0.12, 0.92)
 			draw_rect(Rect2(tx, ty, tw, 15.0), pill_bg, true)
-			var pill_border := accent_color if (is_active or is_locked) else Color(1.0, 1.0, 1.0, 0.22)
+			var pill_border := accent_color if (is_active or is_locked) else Color(0.875, 0.761, 0.471, 0.28)
 			draw_rect(Rect2(tx, ty, tw, 15.0), pill_border, false, 1.0)
-			var tag_col := accent_color if is_active else (Color(0.97, 0.98, 1.0, 0.96) if not is_extensible_placeholder else Color(0.68, 0.74, 0.82, 0.85))
+			var tag_col := accent_color if is_active else (_Kit.COL_IVORY if not is_extensible_placeholder else _Kit.COL_IVORY_MUTED)
 			draw_string(cjk_font, Vector2(tx, ty + 11.5), tag_str, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, tag_col)
 
-		# 2. Chamfered Octagonal Crest Polygon
-		var poly := _chamfer_rect(cx - half, top_y, badge_sz, badge_sz, ch)
+		var poly := _Kit.Poly.chamfer(Rect2(cx - half, top_y, badge_sz, badge_sz), ch, ch, ch, ch)
 		var shadow_poly := PackedVector2Array()
 		for pt in poly:
 			shadow_poly.append(pt + Vector2(1.5, 3.0))
-		draw_colored_polygon(shadow_poly, Color(0.0, 0.0, 0.0, 0.48))
+		_Kit.Poly.safe_fill(self, shadow_poly, Color(0.0, 0.0, 0.0, 0.48))
 
-		# Pulsing active halo behind hero crest when channeling or grappling
 		if is_active:
-			var halo_poly := _chamfer_rect(cx - half - 3.5, top_y - 3.5, badge_sz + 7.0, badge_sz + 7.0, ch + 2.0)
-			draw_colored_polygon(halo_poly, Color(accent_color.r, accent_color.g, accent_color.b, 0.20 + 0.16 * pulse))
+			var halo_poly := _Kit.Poly.chamfer(Rect2(cx - half - 3.5, top_y - 3.5, badge_sz + 7.0, badge_sz + 7.0), ch + 2.0, ch + 2.0, ch + 2.0, ch + 2.0)
+			_Kit.Poly.safe_fill(self, halo_poly, Color(accent_color.r, accent_color.g, accent_color.b, 0.20 + 0.16 * pulse))
 
-		# Backing fill
-		var bg := Color(0.055, 0.072, 0.105, 0.86)
+		var bg := Color(0.055, 0.068, 0.095, 0.88)
 		if is_extensible_placeholder:
-			bg = Color(0.05, 0.065, 0.095, 0.62)
+			bg = Color(0.05, 0.062, 0.086, 0.64)
 		elif is_active:
 			bg = Color(accent_color.r * 0.22, accent_color.g * 0.20, accent_color.b * 0.16, 0.94)
 		elif usable:
-			bg = Color(0.07, 0.095, 0.14, 0.90)
-		draw_colored_polygon(poly, bg)
+			bg = Color(0.072, 0.086, 0.120, 0.90)
+		_Kit.Poly.safe_fill(self, poly, bg)
 
-		# Subtle top glossy highlight band on ready abilities
 		if usable and not is_extensible_placeholder:
-			var hi := PackedVector2Array([
-				Vector2(cx - half + ch, top_y + 2.0),
-				Vector2(cx + half - ch, top_y + 2.0),
-				Vector2(cx + half - 2.0, top_y + ch + 8.0),
-				Vector2(cx - half + 2.0, top_y + ch + 8.0),
-			])
-			draw_colored_polygon(hi, Color(accent_color.r, accent_color.g, accent_color.b, 0.14 if not is_active else 0.28))
+			_Kit.Poly.safe_fill(self, PackedVector2Array([
+				Vector2(cx - half + ch, top_y + 2.0), Vector2(cx + half - ch, top_y + 2.0),
+				Vector2(cx + half - 2.0, top_y + ch + 8.0), Vector2(cx - half + 2.0, top_y + ch + 8.0),
+			]), Color(accent_color.r, accent_color.g, accent_color.b, 0.14 if not is_active else 0.28))
 
-		# 3. Vertical Cooldown Fill Sweep (PvZ:GW tactile recharge overlay)
 		if not is_extensible_placeholder and ready_ratio < 0.995:
 			var rem := clampf(1.0 - ready_ratio, 0.0, 1.0)
 			var dark_h := badge_sz * rem
 			draw_rect(Rect2(cx - half + 3.0, top_y + 3.0, badge_sz - 6.0, maxf(0.0, dark_h - 3.0)), Color(0.02, 0.03, 0.05, 0.56), true)
-			# Crisp glowing recharge water-line
 			var line_y := top_y + dark_h
 			if line_y > top_y + 4.0 and line_y < top_y + badge_sz - 4.0:
 				draw_line(Vector2(cx - half + 4.0, line_y), Vector2(cx + half - 4.0, line_y), Color(accent_color.r, accent_color.g, accent_color.b, 0.85), 1.6, true)
 
-		# 4. Crisp Vector Icon inside emblem
 		var icon_c := Vector2(cx, cy - (2.0 if max_charges > 1 else 0.0))
-		var icon_col := accent_color if (is_active or is_locked) else (Color(0.97, 0.98, 1.0, 0.96) if usable else Color(0.62, 0.67, 0.75, 0.55))
+		var icon_col := accent_color if (is_active or is_locked) else (_Kit.COL_IVORY if usable else Color(0.62, 0.65, 0.70, 0.55))
 		if is_extensible_placeholder or icon_kind in ["plus", "extensible", "extensible_slot"]:
-			_draw_extensible_icon(icon_c, Color(0.66, 0.74, 0.84, 0.68))
+			_draw_extensible_icon(icon_c, Color(0.72, 0.70, 0.66, 0.68))
 		elif icon_kind == "grapple":
 			_draw_grapple_icon(icon_c, icon_col)
 		elif icon_kind in ["arcane", "arcane_blast", "demolition_bomb"]:
 			_draw_arcane_icon(icon_c, icon_col, is_active)
 		else:
-			_draw_generic_skill_icon(icon_c, icon_col)
+			draw_arc(icon_c, 12.0, 0.0, TAU, 6, icon_col, 2.0, true)
+			draw_circle(icon_c, 4.0, icon_col)
 
-		# 5. Live Cooldown Seconds Readout (PvZ:GW crisp numeric timer when recharging & 0 charges)
 		if not is_extensible_placeholder and cooldown_seconds > 0.08 and (max_charges <= 1 or charges <= 0) and cjk_font != null:
 			var cd_txt := "%.1f" % cooldown_seconds
 			draw_string(cjk_font, Vector2(cx - half, cy + 7.0), cd_txt, HORIZONTAL_ALIGNMENT_CENTER, badge_sz, 16, Color(0.0, 0.0, 0.0, 0.88))
 			draw_string(cjk_font, Vector2(cx - half, cy + 6.0), cd_txt, HORIZONTAL_ALIGNMENT_CENTER, badge_sz, 16, Color(1.0, 0.95, 0.78, 0.98))
 
-		# 6. Multi-Charge Pips (only for multi-charge abilities like Arcane Blast)
 		if max_charges > 1 and not is_extensible_placeholder:
 			var pip_w := 16.0 if is_hero_center else 13.0
 			var pip_gap := 4.0
@@ -304,55 +423,33 @@ class PvZAbilitySlotWidget extends Control:
 				var p_col := accent_color if i < charges else Color(1.0, 1.0, 1.0, 0.20)
 				draw_rect(Rect2(px + float(i) * (pip_w + pip_gap), py, pip_w, 3.5), p_col, true)
 
-		# 7. Crisp Polygonal Rim Border (bright white/gold/azure based on state)
-		var rim_col := Color(1.0, 1.0, 1.0, 0.22)
+		var rim_col := Color(0.875, 0.761, 0.471, 0.26)
 		var rim_w := 1.4
 		if is_extensible_placeholder:
-			rim_col = Color(0.68, 0.76, 0.86, 0.34)
+			rim_col = Color(0.72, 0.70, 0.66, 0.34)
 			rim_w = 1.2
 		elif is_active:
 			rim_col = accent_color
 			rim_w = 2.6
 		elif is_locked or usable:
-			rim_col = accent_color.lerp(Color.WHITE, 0.35) if is_locked else Color(accent_color.r, accent_color.g, accent_color.b, 0.80)
+			rim_col = accent_color.lerp(Color.WHITE, 0.30) if is_locked else Color(accent_color.r, accent_color.g, accent_color.b, 0.82)
 			rim_w = 2.0
-		var loop := PackedVector2Array()
-		for pt in poly:
-			loop.append(pt)
-		loop.append(poly[0])
-		draw_polyline(loop, rim_col, rim_w, true)
+		_Kit.Poly.outline(self, poly, rim_col, rim_w)
 
-		# 8. Bold Tilted/Beveled Keycap Pill docked directly below crest
 		var kw := maxf(28.0, float(key_text.length()) * 7.5 + 12.0)
 		var kh := 19.0
 		var kx := cx - kw * 0.5
 		var ky := top_y + badge_sz + 6.0
 		var sl := 3.5
 		var cap := PackedVector2Array([
-			Vector2(kx + sl, ky),
-			Vector2(kx + sl + kw, ky),
-			Vector2(kx + kw, ky + kh),
-			Vector2(kx, ky + kh),
+			Vector2(kx + sl, ky), Vector2(kx + sl + kw, ky), Vector2(kx + kw, ky + kh), Vector2(kx, ky + kh),
 		])
-		var cap_bg := accent_color if is_active else (Color(0.06, 0.08, 0.12, 0.72) if is_extensible_placeholder else Color(0.08, 0.105, 0.15, 0.92))
-		draw_colored_polygon(cap, cap_bg)
-		var cap_loop := PackedVector2Array([cap[0], cap[1], cap[2], cap[3], cap[0]])
-		draw_polyline(cap_loop, Color.WHITE if is_active else (Color(1.0, 1.0, 1.0, 0.25) if is_extensible_placeholder else Color(0.90, 0.95, 1.0, 0.55)), 1.2, true)
+		var cap_bg := accent_color if is_active else (Color(0.06, 0.072, 0.10, 0.72) if is_extensible_placeholder else Color(0.08, 0.095, 0.13, 0.92))
+		_Kit.Poly.safe_fill(self, cap, cap_bg)
+		_Kit.Poly.outline(self, cap, Color.WHITE if is_active else (Color(1.0, 1.0, 1.0, 0.22) if is_extensible_placeholder else Color(0.875, 0.761, 0.471, 0.55)), 1.2)
 		if cjk_font != null:
-			var kcol := Color(0.05, 0.06, 0.09, 1.0) if is_active else (Color(0.68, 0.74, 0.82, 0.78) if is_extensible_placeholder else Color(0.97, 0.98, 1.0, 0.98))
+			var kcol := _Kit.COL_DARK_INK if is_active else (_Kit.COL_IVORY_MUTED if is_extensible_placeholder else _Kit.COL_IVORY)
 			draw_string(cjk_font, Vector2(kx + 1.5, ky + 13.8), key_text, HORIZONTAL_ALIGNMENT_CENTER, kw, 11, kcol)
-
-	func _chamfer_rect(x: float, y: float, w: float, h: float, c: float) -> PackedVector2Array:
-		return PackedVector2Array([
-			Vector2(x + c, y),
-			Vector2(x + w - c, y),
-			Vector2(x + w, y + c),
-			Vector2(x + w, y + h - c),
-			Vector2(x + w - c, y + h),
-			Vector2(x + c, y + h),
-			Vector2(x, y + h - c),
-			Vector2(x, y + c),
-		])
 
 	func _draw_grapple_icon(c: Vector2, col: Color) -> void:
 		var base := c + Vector2(-10.0, 12.0)
@@ -360,7 +457,7 @@ class PvZAbilitySlotWidget extends Control:
 		var tip := c + Vector2(12.0, -12.0)
 		draw_arc(base, 3.2, 0.0, TAU, 14, col, 2.0, true)
 		draw_line(base + Vector2(2.4, -2.4), tip, col, 2.3, true)
-		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-5.8, 1.8), tip + Vector2(-1.8, 5.8)]), col)
+		_Kit.Poly.safe_fill(self, PackedVector2Array([tip, tip + Vector2(-5.8, 1.8), tip + Vector2(-1.8, 5.8)]), col)
 		draw_polyline(PackedVector2Array([hub, hub + Vector2(-8.0, -4.5), hub + Vector2(-11.0, -11.0), hub + Vector2(-5.5, -9.8)]), col, 2.1, true)
 		draw_polyline(PackedVector2Array([hub, hub + Vector2(4.5, 8.0), hub + Vector2(11.0, 11.0), hub + Vector2(9.8, 5.5)]), col, 2.1, true)
 
@@ -368,34 +465,29 @@ class PvZAbilitySlotWidget extends Control:
 		var r1 := 14.5 if is_hero_center else 12.5
 		if active_glow:
 			draw_circle(c, r1 * 0.72, Color(col.r, col.g, col.b, 0.24))
-		draw_polyline(PackedVector2Array([
-			c + Vector2(0.0, -r1), c + Vector2(r1, 0.0), c + Vector2(0.0, r1), c + Vector2(-r1, 0.0), c + Vector2(0.0, -r1)
-		]), col, 2.0, true)
+		_Kit.Poly.outline(self, PackedVector2Array([
+			c + Vector2(0.0, -r1), c + Vector2(r1, 0.0), c + Vector2(0.0, r1), c + Vector2(-r1, 0.0)
+		]), col, 2.0)
 		var r2 := r1 * 0.68
-		draw_polyline(PackedVector2Array([
-			c + Vector2(-r2, -r2), c + Vector2(r2, -r2), c + Vector2(r2, r2), c + Vector2(-r2, r2), c + Vector2(-r2, -r2)
-		]), Color(col.r, col.g, col.b, col.a * 0.72), 1.5, true)
+		_Kit.Poly.outline(self, PackedVector2Array([
+			c + Vector2(-r2, -r2), c + Vector2(r2, -r2), c + Vector2(r2, r2), c + Vector2(-r2, r2)
+		]), Color(col.r, col.g, col.b, col.a * 0.72), 1.5)
 		for dir: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 			draw_line(c + dir * (r1 + 1.5), c + dir * (r1 + 5.0), col, 1.8, true)
 		draw_circle(c, 4.0, col)
 		draw_circle(c, 2.0, Color(1.0, 0.99, 0.94, 0.98))
 
 	func _draw_extensible_icon(c: Vector2, col: Color) -> void:
-		# Clean future-loadout "+" socket emblem inside octagonal inner ring
 		draw_arc(c, 13.5, 0.0, TAU, 8, Color(col.r, col.g, col.b, 0.45), 1.3, true)
 		draw_line(c + Vector2(-7.5, 0.0), c + Vector2(7.5, 0.0), col, 2.2, true)
 		draw_line(c + Vector2(0.0, -7.5), c + Vector2(0.0, 7.5), col, 2.2, true)
-
-	func _draw_generic_skill_icon(c: Vector2, col: Color) -> void:
-		draw_arc(c, 12.0, 0.0, TAU, 6, col, 2.0, true)
-		draw_circle(c, 4.0, col)
 
 
 ## PvZ:GW Bottom-Right Vector Weapon Silhouette + Slanted Magazine Ammo Gauge
 class PvZWeaponGauge extends Control:
 	const SLANT: float = 8.0
 
-	var weapon_id: String = "rifle" # rifle | shotgun | arcane
+	var weapon_id: String = "rifle"
 	var mag_ratio: float = 1.0
 	var is_skill_mode: bool = false
 	var is_low: bool = false
@@ -416,88 +508,66 @@ class PvZWeaponGauge extends Control:
 	func _draw() -> void:
 		if size.x < 40.0 or size.y < 20.0:
 			return
-		# 1. Crisp Stylized Weapon Silhouette Icon on upper-right
-		var icon_col := Color(0.96, 0.74, 0.22, 0.96) if is_skill_mode else Color(0.95, 0.97, 1.0, 0.92)
+		var icon_col := _Kit.COL_GOLD_BRIGHT if is_skill_mode else _Kit.COL_IVORY
 		var ic := Vector2(size.x - 42.0, 14.0)
 		if is_skill_mode:
-			_draw_arcane_orb_silhouette(ic, icon_col)
+			draw_arc(ic, 9.5, 0.0, TAU, 20, icon_col, 1.8, true)
+			draw_circle(ic, 4.5, icon_col)
+			for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				draw_line(ic + dir * 11.0, ic + dir * 15.0, icon_col, 1.6, true)
 		elif weapon_id == "shotgun":
-			_draw_shotgun_silhouette(ic, icon_col)
+			_Kit.Poly.safe_fill(self, PackedVector2Array([
+				ic + Vector2(-36.0, -2.5), ic + Vector2(14.0, -2.5), ic + Vector2(32.0, 2.5),
+				ic + Vector2(32.0, 8.5), ic + Vector2(16.0, 5.0), ic + Vector2(6.0, 3.0),
+				ic + Vector2(-12.0, 3.0), ic + Vector2(-12.0, 4.5), ic + Vector2(-26.0, 4.5),
+				ic + Vector2(-26.0, 1.0), ic + Vector2(-36.0, 1.0),
+			]), icon_col)
+			draw_rect(Rect2(ic.x - 2.0, ic.y - 5.5, 9.0, 3.0), icon_col, true)
 		else:
-			_draw_rifle_silhouette(ic, icon_col)
+			_Kit.Poly.safe_fill(self, PackedVector2Array([
+				ic + Vector2(-34.0, -2.0), ic + Vector2(22.0, -2.0), ic + Vector2(30.0, -4.0),
+				ic + Vector2(32.0, 5.0), ic + Vector2(18.0, 4.0), ic + Vector2(12.0, 4.0),
+				ic + Vector2(8.0, 11.0), ic + Vector2(3.0, 11.0), ic + Vector2(5.0, 4.0),
+				ic + Vector2(-4.0, 4.0), ic + Vector2(-7.0, 12.0), ic + Vector2(-13.0, 11.0),
+				ic + Vector2(-10.0, 3.0), ic + Vector2(-24.0, 3.0), ic + Vector2(-24.0, 0.5),
+				ic + Vector2(-34.0, 0.5),
+			]), icon_col)
+			draw_rect(Rect2(ic.x - 4.0, ic.y - 6.0, 10.0, 3.5), icon_col, true)
 
-		# 2. Slanted Magazine Ammo Gauge Bar spanning bottom
 		var bx := 12.0
 		var by := 29.0
 		var bw := size.x - 22.0
 		var bh := 12.0
 		var bg := _slant_quad(bx, by, bw, bh, -SLANT)
-		draw_colored_polygon(_slant_quad(bx + 1.5, by + 2.0, bw, bh, -SLANT), Color(0.0, 0.0, 0.0, 0.45))
-		draw_colored_polygon(bg, Color(0.055, 0.072, 0.105, 0.88))
+		_Kit.Poly.safe_fill(self, _slant_quad(bx + 1.5, by + 2.0, bw, bh, -SLANT), Color(0.0, 0.0, 0.0, 0.45))
+		_Kit.Poly.safe_fill(self, bg, Color(0.052, 0.064, 0.088, 0.90))
 
-		var fill_col := Color(0.24, 0.78, 0.98, 0.96)
+		var fill_col := _Kit.COL_CHAMPAGNE
 		if is_skill_mode:
-			fill_col = Color(0.96, 0.74, 0.22, 0.98)
+			fill_col = _Kit.COL_GOLD_BRIGHT
 		elif is_empty:
-			fill_col = Color(0.95, 0.25, 0.22, 0.96)
+			fill_col = _Kit.COL_CRIMSON
 		elif is_low:
-			fill_col = Color(0.96, 0.62, 0.18, 0.96)
+			fill_col = Color(0.96, 0.58, 0.18, 0.96)
 
 		var pad := 2.0
 		var iw := bw - pad * 2.0
 		var ih := bh - pad * 2.0
 		var fw := iw * mag_ratio
 		if fw >= 1.5:
-			# Right-aligned drain toward weapon silhouette (classic shooter feel!)
 			var fx := bx + pad + (iw - fw)
-			draw_colored_polygon(_slant_quad(fx, by + pad, fw, ih, -SLANT * 0.75), fill_col)
-			draw_colored_polygon(_slant_quad(fx, by + pad, fw, ih * 0.36, -SLANT * 0.28), Color(1.0, 1.0, 1.0, 0.28))
+			_Kit.Poly.safe_fill(self, _slant_quad(fx, by + pad, fw, ih, -SLANT * 0.75), fill_col)
+			_Kit.Poly.safe_fill(self, _slant_quad(fx, by + pad, fw, ih * 0.36, -SLANT * 0.28), Color(1.0, 1.0, 1.0, 0.28))
 
-		var loop := PackedVector2Array([bg[0], bg[1], bg[2], bg[3], bg[0]])
-		draw_polyline(loop, Color(0.92, 0.96, 1.0, 0.65), 1.4, true)
+		_Kit.Poly.outline(self, bg, Color(0.875, 0.761, 0.471, 0.58), 1.4)
 
 	func _slant_quad(x: float, y: float, w: float, h: float, sl: float) -> PackedVector2Array:
 		return PackedVector2Array([
-			Vector2(x + sl, y),
-			Vector2(x + sl + w, y),
-			Vector2(x + w, y + h),
-			Vector2(x, y + h),
+			Vector2(x + sl, y), Vector2(x + sl + w, y), Vector2(x + w, y + h), Vector2(x, y + h),
 		])
 
-	func _draw_rifle_silhouette(c: Vector2, col: Color) -> void:
-		# Sleek QBZ-191 tactical carbine silhouette facing left
-		var body := PackedVector2Array([
-			c + Vector2(-34.0, -2.0), c + Vector2(22.0, -2.0), c + Vector2(30.0, -4.0),
-			c + Vector2(32.0, 5.0), c + Vector2(18.0, 4.0), c + Vector2(12.0, 4.0),
-			c + Vector2(8.0, 11.0), c + Vector2(3.0, 11.0), c + Vector2(5.0, 4.0),
-			c + Vector2(-4.0, 4.0), c + Vector2(-7.0, 12.0), c + Vector2(-13.0, 11.0),
-			c + Vector2(-10.0, 3.0), c + Vector2(-24.0, 3.0), c + Vector2(-24.0, 0.5),
-			c + Vector2(-34.0, 0.5),
-		])
-		draw_colored_polygon(body, col)
-		# Low-profile reflex optic silhouette on top rail
-		draw_rect(Rect2(c.x - 4.0, c.y - 6.0, 10.0, 3.5), col, true)
 
-	func _draw_shotgun_silhouette(c: Vector2, col: Color) -> void:
-		# Sleek M870 tactical shotgun silhouette facing left
-		var body := PackedVector2Array([
-			c + Vector2(-36.0, -2.5), c + Vector2(14.0, -2.5), c + Vector2(32.0, 2.5),
-			c + Vector2(32.0, 8.5), c + Vector2(16.0, 5.0), c + Vector2(6.0, 3.0),
-			c + Vector2(-12.0, 3.0), c + Vector2(-12.0, 4.5), c + Vector2(-26.0, 4.5),
-			c + Vector2(-26.0, 1.0), c + Vector2(-36.0, 1.0),
-		])
-		draw_colored_polygon(body, col)
-		draw_rect(Rect2(c.x - 2.0, c.y - 5.5, 9.0, 3.0), col, true)
-
-	func _draw_arcane_orb_silhouette(c: Vector2, col: Color) -> void:
-		draw_arc(c, 9.5, 0.0, TAU, 20, col, 1.8, true)
-		draw_circle(c, 4.5, col)
-		for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-			draw_line(c + dir * 11.0, c + dir * 15.0, col, 1.6, true)
-
-
-## Center Tactical Reticle (Dynamic Hip-Fire, Reflex ADS Dot, Rotating Gold/Violet Arcane Sigil,
-## Grapple Diamond, Hitmarker X, Directional Damage Arc & Wind Speed-Lines)
+## Center Tactical Reticle
 class TacticalReticleLayer extends Control:
 	var cjk_font: Font = null
 	var spread_px: float = 0.0
@@ -568,19 +638,15 @@ class TacticalReticleLayer extends Control:
 
 	func _draw_grapple_speedlines(c: Vector2) -> void:
 		var max_r := c.length()
-		var line_count := 26
-		for idx in range(line_count):
-			var base_ang := float(idx) * TAU / float(line_count)
-			var jitter := sin(float(idx) * 19.7 + floor(speedline_time * 0.7)) * 0.032
-			var ang := base_ang + jitter
+		for idx in range(26):
+			var base_ang := float(idx) * TAU / 26.0
+			var ang := base_ang + sin(float(idx) * 19.7 + floor(speedline_time * 0.7)) * 0.032
 			var dir := Vector2(cos(ang), sin(ang))
 			var phase := fmod(speedline_time * 0.45 + float(idx) * 0.37, 1.0)
 			var inner_frac := lerpf(0.62, 0.80, phase) - speedline_intensity * 0.07
 			var outer_frac := clampf(inner_frac + 0.15 + speedline_intensity * 0.13, inner_frac + 0.08, 1.04)
-			var p0 := c + dir * (max_r * inner_frac)
-			var p1 := c + dir * (max_r * outer_frac)
 			var alpha := speedline_intensity * (0.22 + 0.36 * (1.0 - phase))
-			draw_line(p0, p1, Color(0.95, 0.98, 1.0, alpha), 1.3 + speedline_intensity * 1.0, true)
+			draw_line(c + dir * (max_r * inner_frac), c + dir * (max_r * outer_frac), Color(0.95, 0.98, 1.0, alpha), 1.3 + speedline_intensity * 1.0, true)
 
 	func _draw_weapon_crosshair(c: Vector2) -> void:
 		if is_ads:
@@ -588,31 +654,24 @@ class TacticalReticleLayer extends Control:
 			draw_circle(c, 2.1, Color(0.24, 0.98, 0.50, 0.98))
 			draw_circle(c, 1.0, Color(0.98, 1.0, 0.98, 1.0))
 			return
-
 		var gap := 7.5 + spread_px
 		var arm := 9.5
 		var col := Color(0.98, 0.99, 1.0, 0.95)
 		var outline := Color(0.0, 0.0, 0.0, 0.72)
-
 		draw_circle(c, 2.2, outline)
 		draw_circle(c, 1.3, col)
-
 		for dir: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-			var p0 := c + dir * gap
-			var p1 := c + dir * (gap + arm)
-			draw_line(p0, p1, outline, 3.2, true)
-			draw_line(p0, p1, col, 1.6, true)
+			draw_line(c + dir * gap, c + dir * (gap + arm), outline, 3.2, true)
+			draw_line(c + dir * gap, c + dir * (gap + arm), col, 1.6, true)
 
 	func _draw_skill_crosshair(c: Vector2) -> void:
 		var f := arcane_focus_blend
 		var outer_r := lerpf(28.0, 17.5, f)
 		var inner_r := lerpf(17.0, 10.0, f)
 		var has_charge := skill_charges > 0
-		var col_main := Color(0.96, 0.98, 1.0, 0.94) if has_charge else Color(0.92, 0.26, 0.22, 0.86)
-		var col_gold := Color(0.96, 0.74, 0.22, 0.98) if has_charge else Color(0.92, 0.26, 0.22, 0.80)
-		var col_violet := Color(0.72, 0.48, 1.0, 0.82) if has_charge else Color(0.85, 0.26, 0.24, 0.65)
+		var col_main := _Kit.COL_IVORY if has_charge else _Kit.COL_CRIMSON
+		var col_gold := _Kit.COL_GOLD_BRIGHT if has_charge else _Kit.COL_CRIMSON
 		var dark := Color(0.0, 0.0, 0.0, 0.68)
-
 		var arc_span := lerpf(0.94, 1.22, f)
 		for idx in range(4):
 			var a0 := arcane_sigil_angle + float(idx) * (PI * 0.5) - arc_span * 0.5
@@ -622,15 +681,13 @@ class TacticalReticleLayer extends Control:
 			var mid_a := (a0 + a1) * 0.5
 			var dir_m := Vector2(cos(mid_a), sin(mid_a))
 			draw_line(c + dir_m * (outer_r - 3.0), c + dir_m * (outer_r + 4.0), col_gold, 1.5, true)
-
 		var inv_a := -arcane_sigil_angle * 1.2
 		var pts := PackedVector2Array()
 		for k in range(5):
 			var ka := inv_a + float(k) * (PI * 0.5)
 			pts.append(c + Vector2(cos(ka), sin(ka)) * inner_r)
 		draw_polyline(pts, dark, 2.4, true)
-		draw_polyline(pts, col_violet.lerp(col_gold, f), 1.35, true)
-
+		draw_polyline(pts, col_gold, 1.35, true)
 		var d_r := lerpf(4.0, 3.0, f)
 		var d_pts := PackedVector2Array([
 			c + Vector2(0.0, -d_r), c + Vector2(d_r, 0.0), c + Vector2(0.0, d_r), c + Vector2(-d_r, 0.0), c + Vector2(0.0, -d_r),
@@ -638,7 +695,6 @@ class TacticalReticleLayer extends Control:
 		draw_polyline(d_pts, dark, 2.8, true)
 		draw_polyline(d_pts, col_gold, 1.6, true)
 		draw_circle(c, 1.5, Color(1.0, 1.0, 1.0, 1.0))
-
 		if cjk_font != null and skill_range_m > 0.5:
 			var range_txt := ("聚能 %.0fm" if is_ads else "%.0fm") % skill_range_m
 			var tp := c + Vector2(-60.0, outer_r + 17.0)
@@ -650,7 +706,7 @@ class TacticalReticleLayer extends Control:
 			return
 		if not grapple_locked and not grapple_pulling:
 			return
-		var col := Color(0.96, 0.74, 0.22, 0.98) if grapple_pulling else Color(0.32, 0.84, 1.0, 0.96)
+		var col := _Kit.COL_GOLD_BRIGHT if grapple_pulling else _Kit.COL_AZURE
 		var r := 16.0 if grapple_pulling else 21.0
 		var pts := PackedVector2Array([
 			c + Vector2(0.0, -r), c + Vector2(r, 0.0), c + Vector2(0.0, r), c + Vector2(-r, 0.0), c + Vector2(0.0, -r),
@@ -690,13 +746,9 @@ class TacticalReticleLayer extends Control:
 			if to_src.length_squared() < 0.01:
 				continue
 			to_src = to_src.normalized()
-			var local_x := to_src.dot(right)
-			var local_y := -to_src.dot(fwd)
-			var angle := atan2(local_y, local_x)
+			var angle := atan2(-to_src.dot(fwd), to_src.dot(right))
 			var t := clampf(float(entry["timer"]) / float(entry["duration"]), 0.0, 1.0)
-			var span := 0.34
-			var col := Color(0.94, 0.24, 0.22, t * 0.92)
-			draw_arc(c, arc_r, angle - span, angle + span, 20, col, 5.8, true)
+			draw_arc(c, arc_r, angle - 0.34, angle + 0.34, 20, Color(0.94, 0.24, 0.22, t * 0.92), 5.8, true)
 
 
 @export var auto_quit_on_button: bool = true
@@ -712,7 +764,7 @@ var _selected_difficulty: String = "normal"
 var _selected_target_kills: int = 25
 var _selected_graphics: String = "high"
 
-# Selector button groups
+# Selector button groups (SkewChipButton)
 var _mode_buttons: Dictionary = {}
 var _bot_buttons: Dictionary = {}
 var _diff_buttons: Dictionary = {}
@@ -728,13 +780,25 @@ var _pause_root: Control = null
 var _result_root: Control = null
 var _keybind_panel: KeybindPanelScript = null
 var _lobby_panel: LobbyPanelScript = null
+
+# New AAA Homepage & Sub-Screen Containers
+var _home_overlay: Control = null
+var _home_medallion_box: HBoxContainer = null
+var _subscreen_root: Control = null
+var _sub_nav_tabs: Dictionary = {}
 var _singleplayer_view: VBoxContainer = null
-var _menu_tab_buttons: Dictionary = {}
-var _active_menu_tab: String = "single" # "single" | "host" | "join"
-var _quick_window_btn: Button = null
-var _quick_mute_btn: Button = null
-var _pause_window_btn: Button = null
-var _pause_menu_btn: Button = null
+var _loadout_view: VBoxContainer = null
+var _loadout_weapon_cards: Dictionary = {}
+var _loadout_skill_box: VBoxContainer = null
+var _loadout_preview_hint: Label = null
+var _active_menu_tab: String = "home" # "home" | "single" | "host" | "join" | "loadout"
+var _active_preview_mode: String = "rifle"
+
+# Top-Right Octagonal Icon Utility Dock & Pause Mirror Controls
+var _quick_window_btn: _Kit.OctIconButton = null
+var _quick_mute_btn: _Kit.OctIconButton = null
+var _pause_window_btn: _Kit.KineticButton = null
+var _pause_menu_btn: _Kit.KineticButton = null
 var _is_windowed_mode: bool = true
 var _is_muted_state: bool = false
 
@@ -746,15 +810,14 @@ var _debris_banner: PanelContainer = null
 var _debris_banner_label: Label = null
 var _skill_banner: PanelContainer = null
 var _skill_banner_label: Label = null
+var _winged_scoreboard: _Kit.WingedScoreboard = null
 
-# PvZ:GW Vanquish Callout Banner (lower-center)
 var _vanquish_banner: PanelContainer = null
 var _vanquish_title_label: Label = null
 var _vanquish_points_label: Label = null
 var _vanquish_timer: float = 0.0
 var _vanquish_duration: float = 1.85
 
-# Pre-allocated 16-slot Floating World-to-Screen Damage Numbers Pool (ZERO runtime allocations!)
 var _damage_num_layer: Control = null
 var _damage_num_pool: Array[Dictionary] = []
 var _damage_num_cursor: int = 0
@@ -766,35 +829,22 @@ var _death_prompt_label: Label = null
 var _death_timer_label: Label = null
 var _death_cd_bar: ProgressBar = null
 
-var _menu_controls_box: HBoxContainer = null
-var _menu_loadout_box: HBoxContainer = null
-var _menu_loadout_hint: Label = null
 var _scoreboard_title_label: Label = null
-
-# Top-Center Angled Match Score & Timer Pill + Corner FPS
-var _score_left_label: Label = null
-var _score_sep_label: Label = null
-var _score_right_label: Label = null
-var _score_target_label: Label = null
-var _timer_label: Label = null
 var _fps_label: Label = null
 var _ping_label: Label = null
 var _killfeed_box: VBoxContainer = null
 
-# Bottom-Left PvZ:GW Shield + Slanted Health Cluster
 var _hp_gauge: PvZHealthGauge = null
 var _location_label: Label = null
 var _camera_badge_label: Label = null
 var _sprint_label: Label = null
 
-# Bottom-Center Data-Driven Extensible Ability Dock (3+ slots!)
 var _ability_dock_row: HBoxContainer = null
 var _ability_slot_defs: Array[Dictionary] = []
-var _ability_widgets: Dictionary = {} # slot_id -> PvZAbilitySlotWidget
+var _ability_widgets: Dictionary = {}
 var _grapple_tile: PvZAbilitySlotWidget = null
 var _skill_tile: PvZAbilitySlotWidget = null
 
-# Bottom-Right PvZ:GW Weapon Silhouette + Slanted Ammo Gauge Cluster
 var _weapon_gauge: PvZWeaponGauge = null
 var _weapon_name_label: Label = null
 var _ammo_mag_label: Label = null
@@ -894,13 +944,11 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	# Smooth HP damage trail & shield gauge redraw
 	var prev_trail := _hp_trail
 	_hp_trail = lerpf(_hp_trail, _current_hp, clampf(delta * 4.5, 0.0, 1.0))
 	if _hp_gauge != null and (absf(_hp_trail - prev_trail) > 0.04 or _current_hp <= 28.0):
 		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp)
 
-	# Keep hero arcane badge halo subtly pulsing when equipped
 	if _is_skill_equipped and _skill_tile != null and _skill_tile.is_visible_in_tree():
 		_skill_tile.queue_redraw()
 
@@ -911,14 +959,12 @@ func _process(delta: float) -> void:
 	if _damage_vignette != null:
 		_damage_vignette.color = Color(0.80, 0.08, 0.06, clampf(maxf(_vignette_alpha, low_hp_pulse), 0.0, 0.46))
 
-	# Debris crush alert banner timer
 	if _debris_banner_timer > 0.0:
 		_debris_banner_timer = maxf(_debris_banner_timer - delta, 0.0)
 		if _debris_banner != null:
 			_debris_banner.visible = _debris_banner_timer > 0.0
 			_debris_banner.modulate.a = clampf(_debris_banner_timer * 2.2, 0.0, 1.0)
 
-	# PvZ:GW Vanquish Callout Banner bounce & fade
 	if _vanquish_timer > 0.0 and _vanquish_banner != null:
 		_vanquish_timer = maxf(_vanquish_timer - delta, 0.0)
 		var elapsed := _vanquish_duration - _vanquish_timer
@@ -938,15 +984,12 @@ func _process(delta: float) -> void:
 			_vanquish_banner.scale = Vector2.ONE
 			_vanquish_banner.modulate.a = clampf(_vanquish_timer / 0.38, 0.0, 1.0)
 
-	# Update pre-allocated Floating World-to-Screen Damage Numbers (ZERO allocations!)
 	_update_damage_number_pool(delta)
 
-	# Reload progress bar animation
 	if _is_reloading and _reload_bar != null:
 		_reload_elapsed += delta
 		_reload_bar.value = clampf(_reload_elapsed / maxf(0.1, _reload_duration), 0.0, 1.0) * 100.0
 
-	# Lower-third death band countdown
 	if _is_player_dead:
 		_death_elapsed += delta
 		_respawn_timer = maxf(_respawn_timer - delta, 0.0)
@@ -956,7 +999,6 @@ func _process(delta: float) -> void:
 	if _reticle != null:
 		_reticle.visible = not _is_player_dead and not _is_paused
 
-	# Killfeed fade-out (validate Variant BEFORE casting to Control for Release safety)
 	var ki := _killfeed_items.size() - 1
 	while ki >= 0:
 		var item: Dictionary = _killfeed_items[ki]
@@ -974,7 +1016,6 @@ func _process(delta: float) -> void:
 			_killfeed_items.remove_at(ki)
 		ki -= 1
 
-	# Live FPS & Multiplayer Ping counter (4 Hz)
 	_fps_accum_time += delta
 	if _fps_accum_time >= 0.25:
 		_fps_accum_time = 0.0
@@ -982,7 +1023,6 @@ func _process(delta: float) -> void:
 			_fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 		_refresh_ping_badge()
 
-	# Tab Scoreboard visibility (rebuilds rows only while visible)
 	if _scoreboard_root != null:
 		var want_board := _in_match and not _is_paused and not _result_root.visible and Input.is_action_pressed("scoreboard")
 		if want_board != _scoreboard_root.visible:
@@ -996,8 +1036,12 @@ func _process(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Public API for main.gd & Automated QA (100% Preserved + New Multi-Skill Hooks)
+# Public API (100% Backward Compatible + New AAA Menu/Hero Signals)
 # ---------------------------------------------------------------------------
+func show_title_screen() -> void:
+	show_main_menu()
+
+
 func show_main_menu() -> void:
 	_in_match = false
 	_is_paused = false
@@ -1016,7 +1060,7 @@ func show_main_menu() -> void:
 	if nm != null and bool(nm.call("is_multiplayer")):
 		select_menu_tab("host" if bool(nm.call("is_host")) else "join")
 	else:
-		select_menu_tab(_active_menu_tab)
+		select_menu_tab("home")
 	_refresh_dynamic_key_labels()
 	_refresh_quick_toggles()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -1024,25 +1068,80 @@ func show_main_menu() -> void:
 
 func show_multiplayer_lobby() -> void:
 	var nm := _get_net()
-	if nm != null and bool(nm.call("is_client")):
-		_active_menu_tab = "join"
-	else:
-		_active_menu_tab = "host"
-	show_main_menu()
+	var target := "join" if (nm != null and bool(nm.call("is_client"))) else "host"
+	_in_match = false
+	_is_paused = false
+	_is_player_dead = false
+	_menu_root.visible = true
+	_combat_root.visible = false
+	_scoreboard_root.visible = false
+	_pause_root.visible = false
+	_result_root.visible = false
+	if _keybind_panel != null:
+		_keybind_panel.close_panel()
+	_hide_all_damage_numbers()
+	select_menu_tab(target)
+	_refresh_quick_toggles()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func select_menu_tab(tab_key: String) -> void:
-	var normalized := tab_key if tab_key in ["single", "host", "join"] else "single"
+	var normalized := tab_key if tab_key in ["home", "single", "host", "join", "loadout"] else "home"
 	_active_menu_tab = normalized
-	_refresh_tab_group(_menu_tab_buttons, normalized)
+
+	if _home_overlay != null:
+		_home_overlay.visible = (normalized == "home")
+	if _subscreen_root != null:
+		_subscreen_root.visible = (normalized != "home")
 	if _singleplayer_view != null:
 		_singleplayer_view.visible = (normalized == "single")
+	if _loadout_view != null:
+		_loadout_view.visible = (normalized == "loadout")
 	if _lobby_panel != null:
-		_lobby_panel.visible = (normalized != "single")
-		if normalized == "single":
-			_lobby_panel.stop_discovery_if_running()
-		else:
+		var is_mp_tab := normalized in ["host", "join"]
+		_lobby_panel.visible = is_mp_tab
+		if is_mp_tab:
 			_lobby_panel.set_active_tab(normalized)
+		else:
+			_lobby_panel.stop_discovery_if_running()
+
+	for k in _sub_nav_tabs.keys():
+		var t := _sub_nav_tabs[k] as _Kit.NavRibbonTab
+		if t != null:
+			t.set_selected(str(k) == normalized)
+
+	# Determine semantic camera view name for MenuHeroStage ("lobby" when actively inside MP room!)
+	var emit_view := normalized
+	var nm := _get_net()
+	if normalized in ["host", "join"] and nm != null and bool(nm.call("is_multiplayer")):
+		emit_view = "lobby"
+	menu_view_changed.emit(emit_view)
+
+
+func set_hero_preview_mode(mode: String) -> void:
+	var normalized := mode if mode in ["rifle", "shotgun", "magic", "grapple"] else "rifle"
+	_active_preview_mode = normalized
+	for k in _loadout_weapon_cards.keys():
+		var c := _loadout_weapon_cards[k] as ShowcaseGearCard
+		if c != null:
+			c.set_selected(str(k) == normalized)
+	if _loadout_skill_box != null:
+		for child in _loadout_skill_box.get_children():
+			if child is ShowcaseGearCard:
+				var sc := child as ShowcaseGearCard
+				var sc_mode := str(sc.get_meta("preview_mode", ""))
+				sc.set_selected(sc_mode != "" and sc_mode == normalized)
+	if _loadout_preview_hint != null:
+		match normalized:
+			"rifle":
+				_loadout_preview_hint.text = "当前预览: QBZ-191 突击步枪 · 均衡中远程压制"
+			"shotgun":
+				_loadout_preview_hint.text = "当前预览: 半自动战术霰弹枪 · 近战高爆破门"
+			"magic":
+				_loadout_preview_hint.text = "当前预览: 量子奥术爆破 · 双手聚能3.8m外科破墙"
+			"grapple":
+				_loadout_preview_hint.text = "当前预览: 立体钢索抓钩 · 46m高速飞楼机动"
+	menu_hero_preview_changed.emit(normalized)
 
 
 func get_lobby_panel() -> LobbyPanelScript:
@@ -1109,7 +1208,7 @@ func set_paused(paused: bool) -> void:
 		if _pause_menu_btn != null:
 			var nm := _get_net()
 			var is_mp := nm != null and bool(nm.call("is_multiplayer"))
-			_pause_menu_btn.text = "断开返回大厅" if is_mp else "返回主菜单"
+			_pause_menu_btn.set_label("断开返回大厅" if is_mp else "返回主页")
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
 
 
@@ -1139,7 +1238,6 @@ func is_capturing_keybind() -> bool:
 	return _keybind_panel != null and _keybind_panel.is_capturing()
 
 
-## Dynamically updates the bottom-center ability dock & Title Screen loadout strip (2-4 skills!).
 func set_skill_loadout(slot_defs: Array) -> void:
 	var parsed: Array[Dictionary] = []
 	for item in slot_defs:
@@ -1149,11 +1247,11 @@ func set_skill_loadout(slot_defs: Array) -> void:
 		return
 	_ability_slot_defs = parsed
 	_rebuild_ability_dock()
-	_rebuild_menu_loadout_strip()
+	_rebuild_home_medallions()
+	_rebuild_loadout_skill_cards()
 	_refresh_dynamic_key_labels()
 
 
-## Spawns a pooled floating world-space damage number (ZERO runtime allocations!).
 func spawn_damage_number(world_pos: Vector3, amount: float, is_headshot: bool = false, is_crush: bool = false) -> void:
 	if _damage_num_pool.is_empty() or amount <= 0.5:
 		return
@@ -1166,15 +1264,15 @@ func spawn_damage_number(world_pos: Vector3, amount: float, is_headshot: bool = 
 	if is_crush:
 		lbl.text = "%d 碎块!" % dmg_int
 		lbl.add_theme_font_size_override("font_size", 22)
-		lbl.add_theme_color_override("font_color", COL_CRIMSON)
+		lbl.add_theme_color_override("font_color", _Kit.COL_CRIMSON)
 	elif is_headshot:
 		lbl.text = "%d!" % dmg_int
 		lbl.add_theme_font_size_override("font_size", 24)
-		lbl.add_theme_color_override("font_color", COL_GOLD)
+		lbl.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	else:
 		lbl.text = "%d" % dmg_int
 		lbl.add_theme_font_size_override("font_size", 18)
-		lbl.add_theme_color_override("font_color", COL_WHITE)
+		lbl.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	slot["active"] = true
 	slot["age"] = 0.0
 	slot["duration"] = 0.92 if (is_headshot or is_crush) else 0.76
@@ -1184,11 +1282,10 @@ func spawn_damage_number(world_pos: Vector3, amount: float, is_headshot: bool = 
 	slot["is_big"] = is_headshot or is_crush
 	lbl.scale = Vector2(1.25, 1.25) if (is_headshot or is_crush) else Vector2.ONE
 	lbl.modulate.a = 1.0
-	lbl.visible = false # Positioned cleanly on next _update_damage_number_pool pass
+	lbl.visible = false
 
 
-## Triggers the energetic PvZ:GW lower-center Vanquish / Milestone callout banner.
-func show_vanquish_callout(headline: String, points_text: String = "+100", accent: Color = COL_GOLD) -> void:
+func show_vanquish_callout(headline: String, points_text: String = "+100", accent: Color = _Kit.COL_GOLD_BRIGHT) -> void:
 	if _vanquish_banner == null or _vanquish_title_label == null or _vanquish_points_label == null:
 		return
 	_vanquish_title_label.text = headline
@@ -1214,10 +1311,10 @@ func show_match_result(winner_team: int, summary: Dictionary) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 	var player_won := bool(summary.get("player_won", winner_team == _GameConfig.TEAM_DEFENDERS))
-	var mode_zh := "小队攻防" if str(summary.get("mode", _selected_mode)) == "tdm" else "单人混战"
+	var mode_zh := "红蓝对抗" if str(summary.get("mode", _selected_mode)) == "tdm" else "单人混战"
 	if _result_title_label != null:
 		_result_title_label.text = "胜利" if player_won else "败北"
-		_result_title_label.add_theme_color_override("font_color", COL_GOLD if player_won else COL_CRIMSON)
+		_result_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if player_won else _Kit.COL_CRIMSON)
 
 	var score_txt := str(summary.get("score_text", ""))
 	if _result_sub_label != null:
@@ -1309,8 +1406,8 @@ func update_hud_telemetry(data: Dictionary) -> void:
 		_destroyed_blocks_total = int(data["blocks_destroyed"])
 	if data.has("ping_ms") and _ping_label != null and _ping_label.visible:
 		var p_ms := int(data["ping_ms"])
-		_ping_label.text = "Ping: %d ms" % p_ms
-		_ping_label.add_theme_color_override("font_color", COL_EMERALD if p_ms < 60 else (COL_GOLD if p_ms < 140 else COL_CRIMSON))
+		_ping_label.text = "● %d ms" % p_ms
+		_ping_label.add_theme_color_override("font_color", _Kit.COL_EMERALD if p_ms < 60 else (_Kit.COL_GOLD_BRIGHT if p_ms < 140 else _Kit.COL_CRIMSON))
 	if data.has("scoreboard_rows"):
 		update_scoreboard(data["scoreboard_rows"] as Array)
 
@@ -1321,10 +1418,11 @@ func set_location_name(loc: String) -> void:
 
 
 func set_match_timer(seconds_remaining: float) -> void:
-	if _timer_label == null:
+	if _winged_scoreboard == null:
 		return
 	var s := maxi(0, int(ceil(seconds_remaining)))
-	_timer_label.text = "%02d:%02d" % [s / 60, s % 60]
+	_winged_scoreboard.timer_text = "%02d:%02d" % [s / 60, s % 60]
+	_winged_scoreboard.queue_redraw()
 
 
 func set_grapple_lock(locked: bool, distance: float, state: String = "ready") -> void:
@@ -1391,6 +1489,7 @@ func get_hud_state() -> Dictionary:
 		"keybinds_open": is_keybinds_open(),
 		"menu_visible": _menu_root.visible if _menu_root != null else false,
 		"menu_tab": _active_menu_tab,
+		"preview_mode": _active_preview_mode,
 		"combat_visible": _combat_root.visible if _combat_root != null else false,
 		"skill_equipped": _is_skill_equipped,
 		"skill_charges": _skill_charges,
@@ -1413,8 +1512,8 @@ func push_killfeed(killer_name: String, victim_name: String, weapon_label: Strin
 		return
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.055, 0.072, 0.105, 0.78)
-	sb.border_color = COL_GOLD if (is_crush or is_headshot) else COL_CRIMSON
+	sb.bg_color = Color(0.055, 0.066, 0.092, 0.80)
+	sb.border_color = _Kit.COL_GOLD_BRIGHT if (is_crush or is_headshot) else _Kit.COL_CRIMSON
 	sb.border_width_right = 3
 	sb.set_corner_radius_all(2)
 	sb.content_margin_left = 10.0
@@ -1430,7 +1529,7 @@ func push_killfeed(killer_name: String, victim_name: String, weapon_label: Strin
 	var k_lbl := Label.new()
 	k_lbl.text = killer_name
 	k_lbl.add_theme_font_size_override("font_size", 12)
-	k_lbl.add_theme_color_override("font_color", COL_AZURE if killer_name.contains("科大") else COL_WHITE)
+	k_lbl.add_theme_color_override("font_color", _Kit.COL_AZURE if killer_name.contains("科大") else _Kit.COL_IVORY)
 	hbox.add_child(k_lbl)
 
 	var w_lbl := Label.new()
@@ -1439,13 +1538,13 @@ func push_killfeed(killer_name: String, victim_name: String, weapon_label: Strin
 		tag += " · 爆头"
 	w_lbl.text = "[%s]" % tag
 	w_lbl.add_theme_font_size_override("font_size", 11)
-	w_lbl.add_theme_color_override("font_color", COL_GOLD if (is_crush or is_headshot or tag.contains("奥术")) else COL_MUTED)
+	w_lbl.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if (is_crush or is_headshot or tag.contains("奥术")) else _Kit.COL_IVORY_MUTED)
 	hbox.add_child(w_lbl)
 
 	var v_lbl := Label.new()
 	v_lbl.text = victim_name
 	v_lbl.add_theme_font_size_override("font_size", 12)
-	v_lbl.add_theme_color_override("font_color", COL_CRIMSON)
+	v_lbl.add_theme_color_override("font_color", _Kit.COL_CRIMSON)
 	hbox.add_child(v_lbl)
 
 	_killfeed_box.add_child(panel)
@@ -1575,23 +1674,13 @@ func _on_score_updated(team_scores: Dictionary, leaderboard: Array) -> void:
 
 
 func _update_score_display(left_v: int, right_v: int) -> void:
-	if _score_left_label == null:
+	if _winged_scoreboard == null:
 		return
-	if _selected_mode == "tdm":
-		_score_left_label.text = "蓝 %d" % left_v
-		_score_left_label.add_theme_color_override("font_color", COL_AZURE)
-		_score_sep_label.text = ":"
-		_score_right_label.text = "%d 红" % right_v
-		_score_right_label.add_theme_color_override("font_color", COL_CRIMSON)
-		_score_target_label.text = "/ %d" % _selected_target_kills
-		_score_target_label.visible = true
-	else:
-		_score_left_label.text = "击杀 %d" % left_v
-		_score_left_label.add_theme_color_override("font_color", COL_GOLD)
-		_score_sep_label.text = "/"
-		_score_right_label.text = "%d" % _selected_target_kills
-		_score_right_label.add_theme_color_override("font_color", COL_MUTED)
-		_score_target_label.visible = false
+	_winged_scoreboard.mode_str = _selected_mode
+	_winged_scoreboard.left_score = left_v
+	_winged_scoreboard.right_score = right_v
+	_winged_scoreboard.target_score = _selected_target_kills
+	_winged_scoreboard.queue_redraw()
 
 
 func _on_player_health_changed(current_hp: float, max_hp: float) -> void:
@@ -1677,24 +1766,20 @@ func _on_hit_marker_triggered(is_headshot: bool, is_kill: bool, _damage: float) 
 	_reticle.hitmarker_timer = 0.24 if is_kill else 0.16
 	_reticle.hitmarker_scale = 1.30 if is_kill else (1.16 if is_headshot else 1.0)
 	if is_kill:
-		_reticle.hitmarker_color = COL_CRIMSON
+		_reticle.hitmarker_color = _Kit.COL_CRIMSON
 		_reticle.hitmarker_label = "爆头击败" if is_headshot else "击败"
 	elif is_headshot:
-		_reticle.hitmarker_color = COL_GOLD
+		_reticle.hitmarker_color = _Kit.COL_GOLD_BRIGHT
 		_reticle.hitmarker_label = "爆头"
 	else:
-		_reticle.hitmarker_color = COL_WHITE
+		_reticle.hitmarker_color = _Kit.COL_IVORY
 		_reticle.hitmarker_label = ""
 
 
 func _on_damage_indicator_triggered(source_world_pos: Vector3, amount: float) -> void:
 	_vignette_alpha = minf(_vignette_alpha + clampf(amount / 55.0, 0.14, 0.42), 0.46)
 	if _reticle != null:
-		_reticle.damage_arcs.append({
-			"pos": source_world_pos,
-			"timer": 0.90,
-			"duration": 0.90,
-		})
+		_reticle.damage_arcs.append({"pos": source_world_pos, "timer": 0.90, "duration": 0.90})
 		while _reticle.damage_arcs.size() > 6:
 			_reticle.damage_arcs.pop_front()
 
@@ -1755,41 +1840,31 @@ func _on_actor_damaged(victim: Variant, amount: float, hit_pos: Vector3, source:
 		is_player_attacker = (source as Node).is_in_group("player")
 	if not is_player_attacker:
 		return
-	# Never float player's own self-damage tick over their own face
 	if is_instance_valid(victim) and victim is Node and (victim as Node).is_in_group("player"):
 		return
 	var w_low := weapon_id.to_lower()
-	var is_crush := w_low.contains("debris") or w_low.contains("crush")
-	spawn_damage_number(hit_pos, amount, is_headshot, is_crush)
+	spawn_damage_number(hit_pos, amount, is_headshot, w_low.contains("debris") or w_low.contains("crush"))
 
 
 func _on_killfeed_entry(killer_name: String, victim_name: String, weapon_label: String, is_headshot: bool, is_crush: bool) -> void:
 	push_killfeed(killer_name, victim_name, weapon_label, is_headshot, is_crush)
 
 
-func _on_actor_killed(
-	victim_name: String,
-	_victim_team: int,
-	killer_name: String,
-	_killer_team: int,
-	weapon_id: String,
-	is_headshot: bool,
-	is_debris_crush: bool
-) -> void:
+func _on_actor_killed(victim_name: String, _vt: int, killer_name: String, _kt: int, weapon_id: String, is_headshot: bool, is_debris_crush: bool) -> void:
 	var is_player_kill := killer_name.contains("科大") or killer_name.to_lower() == "player"
 	if is_player_kill:
 		if is_debris_crush:
-			show_vanquish_callout("碎块砸杀 · %s!" % victim_name, "+150", COL_CRIMSON)
+			show_vanquish_callout("碎块砸杀 · %s!" % victim_name, "+150", _Kit.COL_CRIMSON)
 			show_debris_crush_banner("建筑碎块砸杀 · %s" % victim_name)
 			if _reticle != null:
 				_reticle.hitmarker_timer = 0.30
-				_reticle.hitmarker_color = COL_GOLD
+				_reticle.hitmarker_color = _Kit.COL_GOLD_BRIGHT
 				_reticle.hitmarker_scale = 1.38
 				_reticle.hitmarker_label = "碎块砸杀"
 		elif is_headshot:
-			show_vanquish_callout("爆头击败 · %s!" % victim_name, "+125", COL_GOLD)
+			show_vanquish_callout("爆头击败 · %s!" % victim_name, "+125", _Kit.COL_GOLD_BRIGHT)
 		else:
-			show_vanquish_callout("击败 %s" % victim_name, "+100", COL_AZURE)
+			show_vanquish_callout("击败 %s" % victim_name, "+100", _Kit.COL_AZURE)
 	if _killfeed_items.is_empty():
 		push_killfeed(killer_name, victim_name, weapon_id, is_headshot, is_debris_crush)
 
@@ -1803,19 +1878,19 @@ func _on_debris_crush_impact(victim: Variant, _debris: Variant, damage: float, i
 		spawn_damage_number(impact_pos, damage, false, true)
 		if _reticle != null:
 			_reticle.hitmarker_timer = 0.24
-			_reticle.hitmarker_color = COL_GOLD
+			_reticle.hitmarker_color = _Kit.COL_GOLD_BRIGHT
 			_reticle.hitmarker_scale = 1.24
 			_reticle.hitmarker_label = "碎块重击"
 
 
 func _on_building_collapsed(_bid: String, _wing_id: String, _center: Vector3, _intensity: float) -> void:
 	if _in_match:
-		show_vanquish_callout("楼翼坍塌!", "+200", COL_GOLD)
+		show_vanquish_callout("楼翼坍塌!", "+200", _Kit.COL_GOLD_BRIGHT)
 
 
 func _on_building_collapsed_directional(_bid: String, _wing_id: String, _center: Vector3, _dir: Vector3, _intensity: float) -> void:
 	if _in_match:
-		show_vanquish_callout("楼翼定向坍塌!", "+200", COL_GOLD)
+		show_vanquish_callout("楼翼定向坍塌!", "+200", _Kit.COL_GOLD_BRIGHT)
 
 
 func _on_blocks_destroyed(_bid: String, count: int, _center: Vector3, _mat: String) -> void:
@@ -1823,61 +1898,31 @@ func _on_blocks_destroyed(_bid: String, count: int, _center: Vector3, _mat: Stri
 
 
 # ---------------------------------------------------------------------------
-# Data-Driven Skill Loadout Loader (GameConfig.SKILL_LOADOUT_CATALOG + fallback)
+# Skill Loadout Loader
 # ---------------------------------------------------------------------------
 func _load_skill_loadout_defs() -> Array[Dictionary]:
 	var fallback_list: Array[Dictionary] = [
 		{
-			"id": "grapple",
-			"display_name": "立体抓钩",
-			"short_name": "抓钩",
-			"category": "位移",
-			"icon": "grapple",
-			"action": "grapple",
-			"default_key": "E",
-			"cooldown": float(_GameConfig.GRAPPLE.get("cooldown", 1.6)),
-			"max_charges": 1,
-			"hero_slot": false,
-			"accent_color": COL_AZURE,
-			"unlocked": true,
-			"coming_soon": false,
+			"id": "grapple", "display_name": "立体抓钩", "short_name": "抓钩", "category": "位移",
+			"icon": "grapple", "action": "grapple", "default_key": "E",
+			"cooldown": float(_GameConfig.GRAPPLE.get("cooldown", 1.6)), "max_charges": 1,
+			"hero_slot": false, "accent_color": _Kit.COL_AZURE, "unlocked": true, "coming_soon": false,
 			"description": "46米编织钢索锚钩，自动跃顶并防卡死",
 		},
 		{
-			"id": "arcane_blast",
-			"display_name": "量子奥术爆破",
-			"short_name": "奥术爆破",
-			"category": "主技能",
-			"icon": "arcane",
-			"action": "skill_toggle",
-			"default_key": "Q",
-			"cooldown": float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0)),
-			"max_charges": int(_GameConfig.BOMB_SKILL.get("max_charges", 2)),
-			"hero_slot": true,
-			"accent_color": COL_GOLD,
-			"unlocked": true,
-			"coming_soon": false,
+			"id": "arcane_blast", "display_name": "量子奥术爆破", "short_name": "奥术爆破", "category": "主技能",
+			"icon": "arcane", "action": "skill_toggle", "default_key": "Q",
+			"cooldown": float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0)), "max_charges": int(_GameConfig.BOMB_SKILL.get("max_charges", 2)),
+			"hero_slot": true, "accent_color": _Kit.COL_GOLD_BRIGHT, "unlocked": true, "coming_soon": false,
 			"description": "双手凝聚奥术能量球，精准3.8m外科手术式破墙断柱",
 		},
 		{
-			"id": "extensible_slot",
-			"display_name": "自选技能槽",
-			"short_name": "扩展槽",
-			"category": "扩展",
-			"icon": "plus",
-			"action": "",
-			"default_key": "3",
-			"cooldown": 0.0,
-			"max_charges": 0,
-			"hero_slot": false,
-			"accent_color": Color(0.64, 0.72, 0.84, 1.0),
-			"unlocked": false,
-			"coming_soon": true,
-			"subtitle": "敬请期待",
-			"description": "预留第三自选战术技能位，支持后续自由装配技能",
+			"id": "extensible_slot", "display_name": "自选技能槽", "short_name": "扩展槽", "category": "扩展",
+			"icon": "plus", "action": "", "default_key": "3", "cooldown": 0.0, "max_charges": 0,
+			"hero_slot": false, "accent_color": _Kit.COL_CHAMPAGNE, "unlocked": false, "coming_soon": true,
+			"subtitle": "敬请期待", "description": "预留第三自选战术技能位，支持后续自由装配技能",
 		},
 	]
-
 	var raw_entries: Array = []
 	var cfg := _get_config()
 	if cfg != null and cfg.has_method("get_active_skill_slots"):
@@ -1895,9 +1940,8 @@ func _load_skill_loadout_defs() -> Array[Dictionary]:
 		var src := raw_v as Dictionary
 		var sid := str(src.get("id", "slot_%d" % (idx + 1)))
 		var coming_soon := bool(src.get("coming_soon", not bool(src.get("unlocked", true))))
-		var acc_v: Variant = src.get("accent_color", src.get("accent", COL_GOLD if sid == "arcane_blast" else COL_AZURE))
-		var acc_col: Color = acc_v as Color if acc_v is Color else COL_AZURE
-		var is_center := bool(src.get("hero_slot", src.get("hero_center", idx == 1 and raw_entries.size() == 3)))
+		var acc_v: Variant = src.get("accent_color", src.get("accent", _Kit.COL_GOLD_BRIGHT if sid == "arcane_blast" else _Kit.COL_AZURE))
+		var acc_col: Color = acc_v as Color if acc_v is Color else _Kit.COL_AZURE
 		out.append({
 			"id": sid,
 			"name_zh": str(src.get("display_name", src.get("name_zh", sid))),
@@ -1912,7 +1956,7 @@ func _load_skill_loadout_defs() -> Array[Dictionary]:
 			"coming_soon": coming_soon,
 			"subtitle": str(src.get("subtitle", "敬请期待" if coming_soon else "已装配")),
 			"description": str(src.get("description", "")),
-			"hero_center": is_center,
+			"hero_center": bool(src.get("hero_slot", src.get("hero_center", idx == 1 and raw_entries.size() == 3))),
 		})
 	return out
 
@@ -1948,7 +1992,7 @@ func _build_all_ui() -> void:
 
 
 # ---------------------------------------------------------------------------
-# 1. TITLE SCREEN WITH PVZ:GW SKILL LOADOUT STRIP (Sunlit 3D Campus Showcase)
+# 1. OPEN-CANVAS AAA HOMEPAGE + SLEEK SUB-SCREENS (Live 3D Hero Showcase!)
 # ---------------------------------------------------------------------------
 func _build_main_menu() -> void:
 	_menu_root = Control.new()
@@ -1957,188 +2001,312 @@ func _build_main_menu() -> void:
 	_menu_root.mouse_filter = Control.MOUSE_FILTER_PASS
 	_root.add_child(_menu_root)
 
-	# Full-height soft left scrim leaving sunlit 3D USTC campus 100% open on right
+	# Soft Directional Left Vignette ONLY (0% -> 38% width) so sunlit 3D Hero + Plaza breathe wide open!
 	var left_scrim := TextureRect.new()
 	left_scrim.anchor_left = 0.0
-	left_scrim.anchor_right = 0.56
+	left_scrim.anchor_right = 0.42
 	left_scrim.anchor_top = 0.0
 	left_scrim.anchor_bottom = 1.0
 	left_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	left_scrim.stretch_mode = TextureRect.STRETCH_SCALE
 	left_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left_scrim.texture = _make_linear_scrim(
+	left_scrim.texture = _Kit.make_linear_scrim(
 		Vector2(0.0, 0.5),
 		Vector2(1.0, 0.5),
-		[0.0, 0.55, 0.82, 1.0],
+		[0.0, 0.45, 0.80, 1.0],
 		[
-			Color(0.04, 0.055, 0.085, 0.86),
-			Color(0.04, 0.055, 0.085, 0.62),
-			Color(0.04, 0.055, 0.085, 0.20),
-			Color(0.04, 0.055, 0.085, 0.0),
+			Color(0.032, 0.038, 0.055, 0.72),
+			Color(0.032, 0.038, 0.055, 0.44),
+			Color(0.032, 0.038, 0.055, 0.12),
+			Color(0.032, 0.038, 0.055, 0.0),
 		]
 	)
 	_menu_root.add_child(left_scrim)
 
+	# Subtle bottom ambient fade for micro footer + home medallions
 	var bot_scrim := TextureRect.new()
 	bot_scrim.anchor_left = 0.0
 	bot_scrim.anchor_right = 1.0
-	bot_scrim.anchor_top = 0.86
+	bot_scrim.anchor_top = 0.87
 	bot_scrim.anchor_bottom = 1.0
 	bot_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bot_scrim.stretch_mode = TextureRect.STRETCH_SCALE
 	bot_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bot_scrim.texture = _make_linear_scrim(
+	bot_scrim.texture = _Kit.make_linear_scrim(
 		Vector2(0.5, 1.0),
 		Vector2(0.5, 0.0),
-		[0.0, 0.55, 1.0],
-		[
-			Color(0.035, 0.048, 0.075, 0.72),
-			Color(0.035, 0.048, 0.075, 0.26),
-			Color(0.035, 0.048, 0.075, 0.0),
-		]
+		[0.0, 0.60, 1.0],
+		[Color(0.025, 0.032, 0.046, 0.52), Color(0.025, 0.032, 0.046, 0.16), Color(0.025, 0.032, 0.046, 0.0)]
 	)
 	_menu_root.add_child(bot_scrim)
 
-	# Left Hero Navigation & Loadout Column
-	var col := VBoxContainer.new()
-	col.anchor_left = 0.0
-	col.anchor_right = 0.0
-	col.anchor_top = 0.0
-	col.anchor_bottom = 1.0
-	col.offset_left = 48.0
-	col.offset_right = 516.0
-	col.offset_top = 34.0
-	col.offset_bottom = -52.0
-	col.add_theme_constant_override("separation", 10)
-	_menu_root.add_child(col)
+	# --- TOP-RIGHT: Minimal Sculpted Octagonal Icon Utility Dock (36x36 icons, NO bulky text pills!) ---
+	var util_dock := HBoxContainer.new()
+	util_dock.anchor_left = 1.0
+	util_dock.anchor_right = 1.0
+	util_dock.anchor_top = 0.0
+	util_dock.offset_left = -152.0
+	util_dock.offset_right = -24.0
+	util_dock.offset_top = 20.0
+	util_dock.offset_bottom = 58.0
+	util_dock.alignment = BoxContainer.ALIGNMENT_END
+	util_dock.add_theme_constant_override("separation", 8)
+	_menu_root.add_child(util_dock)
 
-	# Subtle Top-Right Dual-Window Testing Quick Controls (Window/Fullscreen & Quick Mute)
-	var quick_bar := HBoxContainer.new()
-	quick_bar.anchor_left = 1.0
-	quick_bar.anchor_right = 1.0
-	quick_bar.anchor_top = 0.0
-	quick_bar.offset_left = -236.0
-	quick_bar.offset_right = -24.0
-	quick_bar.offset_top = 18.0
-	quick_bar.offset_bottom = 48.0
-	quick_bar.alignment = BoxContainer.ALIGNMENT_END
-	quick_bar.add_theme_constant_override("separation", 8)
-	_menu_root.add_child(quick_bar)
-
-	_quick_window_btn = _make_secondary_button("窗口模式", 28.0)
-	_quick_window_btn.custom_minimum_size.x = 96.0
-	_quick_window_btn.add_theme_font_size_override("font_size", 11)
+	_quick_window_btn = _Kit.OctIconButton.new()
+	_quick_window_btn.set_icon_mode("window", false, "切换窗口 / 全屏")
 	_quick_window_btn.pressed.connect(func() -> void: set_windowed_mode(not _is_windowed_mode))
-	quick_bar.add_child(_quick_window_btn)
+	util_dock.add_child(_quick_window_btn)
 
-	_quick_mute_btn = _make_secondary_button("声音: 开", 28.0)
-	_quick_mute_btn.custom_minimum_size.x = 92.0
-	_quick_mute_btn.add_theme_font_size_override("font_size", 11)
+	_quick_mute_btn = _Kit.OctIconButton.new()
+	_quick_mute_btn.set_icon_mode("sound_on", false, "快速静音")
 	_quick_mute_btn.pressed.connect(_on_quick_mute_pressed)
-	quick_bar.add_child(_quick_mute_btn)
+	util_dock.add_child(_quick_mute_btn)
 
-	# Vibrant USTC Hero Lockup
-	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override("separation", 12)
-	col.add_child(title_row)
+	var gear_btn := _Kit.OctIconButton.new()
+	gear_btn.set_icon_mode("settings", false, "自定义按键配置")
+	gear_btn.pressed.connect(open_keybinds)
+	util_dock.add_child(gear_btn)
 
-	var brand := _make_shadow_label("USTC", 40, COL_WHITE)
-	title_row.add_child(brand)
+	# ========================================================================
+	# VIEW A: OPEN-CANVAS AAA HOMEPAGE ("home")
+	# ========================================================================
+	_home_overlay = Control.new()
+	_home_overlay.name = "AAAHomeOverlay"
+	_home_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_home_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_menu_root.add_child(_home_overlay)
 
-	var rule_v := ColorRect.new()
-	rule_v.custom_minimum_size = Vector2(4.0, 34.0)
-	rule_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	rule_v.color = COL_GOLD
-	title_row.add_child(rule_v)
+	# Top-Left Iconic Crest + Sculpted Title Lockup (ZERO "|" pipe!)
+	var lockup_row := HBoxContainer.new()
+	lockup_row.anchor_left = 0.0
+	lockup_row.anchor_top = 0.0
+	lockup_row.offset_left = 48.0
+	lockup_row.offset_top = 42.0
+	lockup_row.offset_right = 460.0
+	lockup_row.offset_bottom = 122.0
+	lockup_row.add_theme_constant_override("separation", 14)
+	lockup_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_home_overlay.add_child(lockup_row)
 
-	var title_cn := _make_shadow_label("校园战境", 28, COL_WHITE)
-	title_cn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title_row.add_child(title_cn)
+	var crest := _Kit.make_emblem_rect(72.0)
+	if crest.texture != null:
+		lockup_row.add_child(crest)
 
-	var subtitle := _make_shadow_label("中国科学技术大学东区 · 多技能物理破坏与联机对战", 12, Color(0.84, 0.90, 0.98, 0.88))
-	col.add_child(subtitle)
+	var title_stack := VBoxContainer.new()
+	title_stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_stack.add_theme_constant_override("separation", 3)
+	title_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lockup_row.add_child(title_stack)
 
-	# 3 Crisp Mode Tabs: 单人模式 | 创建联机房间 | 加入联机房间
-	var mode_tab_row := HBoxContainer.new()
-	mode_tab_row.add_theme_constant_override("separation", 6)
-	col.add_child(mode_tab_row)
-	for tab_opt: Dictionary in [
-		{"key": "single", "label": "单人模式"},
-		{"key": "host", "label": "创建联机房间"},
-		{"key": "join", "label": "加入联机房间"},
+	var main_title := _Kit.make_shadow_label("科大战境", 36, _Kit.COL_IVORY)
+	title_stack.add_child(main_title)
+
+	var wedge := GoldUnderlineWedge.new()
+	title_stack.add_child(wedge)
+
+	var sub_title := _Kit.make_shadow_label("USTC EAST CAMPUS · 东区战境", 11, _Kit.COL_CHAMPAGNE)
+	title_stack.add_child(sub_title)
+
+	# Mid-Left Floating Kinetic AAA Menu Stack (ZERO enclosing card!)
+	var menu_stack := VBoxContainer.new()
+	menu_stack.anchor_left = 0.0
+	menu_stack.anchor_top = 0.0
+	menu_stack.offset_left = 50.0
+	menu_stack.offset_top = 186.0
+	menu_stack.offset_right = 382.0
+	menu_stack.offset_bottom = 610.0
+	menu_stack.add_theme_constant_override("separation", 11)
+	menu_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_home_overlay.add_child(menu_stack)
+
+	var quick_play := _Kit.KineticButton.new()
+	quick_play.variant = "hero_gold"
+	quick_play.icon_kind = "play"
+	quick_play.label_text = "快速开战"
+	quick_play.sub_text = "东区校园 · 即刻部署"
+	quick_play.cjk_font = _cjk_font
+	quick_play.custom_minimum_size = Vector2(316.0, 58.0)
+	quick_play.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	quick_play.pressed.connect(_on_deploy_pressed)
+	menu_stack.add_child(quick_play)
+
+	var gap_after_cta := Control.new()
+	gap_after_cta.custom_minimum_size.y = 6.0
+	menu_stack.add_child(gap_after_cta)
+
+	var nav_defs := [
+		["单人演习", "drill", "single"],
+		["创建联机房间", "host", "host"],
+		["加入联机房间", "join", "join"],
+		["技能与按键", "loadout", "loadout"],
+	]
+	for nd: Array in nav_defs:
+		var kbtn := _Kit.KineticButton.new()
+		kbtn.variant = "menu"
+		kbtn.label_text = str(nd[0])
+		kbtn.icon_kind = str(nd[1])
+		kbtn.cjk_font = _cjk_font
+		kbtn.custom_minimum_size = Vector2(280.0, 44.0)
+		kbtn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var tab_target := str(nd[2])
+		kbtn.pressed.connect(func() -> void: select_menu_tab(tab_target))
+		menu_stack.add_child(kbtn)
+
+	var gap_quit := Control.new()
+	gap_quit.custom_minimum_size.y = 14.0
+	menu_stack.add_child(gap_quit)
+
+	var quit_ghost := _Kit.KineticButton.new()
+	quit_ghost.variant = "ghost"
+	quit_ghost.icon_kind = "quit"
+	quit_ghost.label_text = "退出游戏"
+	quit_ghost.cjk_font = _cjk_font
+	quit_ghost.custom_minimum_size = Vector2(160.0, 32.0)
+	quit_ghost.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	quit_ghost.pressed.connect(_on_quit_pressed)
+	menu_stack.add_child(quit_ghost)
+
+	# Bottom-Right Floating Active Loadout Mini-Medallion ("home" only)
+	_home_medallion_box = HBoxContainer.new()
+	_home_medallion_box.anchor_left = 1.0
+	_home_medallion_box.anchor_right = 1.0
+	_home_medallion_box.anchor_top = 1.0
+	_home_medallion_box.anchor_bottom = 1.0
+	_home_medallion_box.offset_left = -264.0
+	_home_medallion_box.offset_right = -28.0
+	_home_medallion_box.offset_top = -102.0
+	_home_medallion_box.offset_bottom = -14.0
+	_home_medallion_box.alignment = BoxContainer.ALIGNMENT_END
+	_home_medallion_box.add_theme_constant_override("separation", 10)
+	_home_medallion_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_home_overlay.add_child(_home_medallion_box)
+	_rebuild_home_medallions()
+
+	# Bottom-Left Single Whisper-Clean Micro Footer (NO 10-keycap dump!)
+	var footer := _Kit.make_shadow_label("中国科学技术大学东区 1:1 实景 · 按 Esc 或右上角图标自定义键位", 11, Color(0.90, 0.88, 0.82, 0.88))
+	footer.add_theme_color_override("font_shadow_color", Color(0.02, 0.03, 0.05, 0.92))
+	footer.add_theme_constant_override("shadow_offset_x", 1)
+	footer.add_theme_constant_override("shadow_offset_y", 2)
+	footer.anchor_left = 0.0
+	footer.anchor_top = 1.0
+	footer.anchor_bottom = 1.0
+	footer.offset_left = 50.0
+	footer.offset_right = 560.0
+	footer.offset_top = -32.0
+	footer.offset_bottom = -12.0
+	_home_overlay.add_child(footer)
+
+	# ========================================================================
+	# VIEW B: SLEEK SUB-SCREENS ("single", "host", "join", "lobby", "loadout")
+	# Leaves right ~60% open for Live 3D Hero & Multiplayer Squad Lineup!
+	# ========================================================================
+	_subscreen_root = Control.new()
+	_subscreen_root.name = "AAASubscreenRoot"
+	_subscreen_root.visible = false
+	_subscreen_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_subscreen_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_menu_root.add_child(_subscreen_root)
+
+	# Top Angled Navigation Ribbon (← 主页 + borderless gold-underlined tabs)
+	var nav_ribbon := HBoxContainer.new()
+	nav_ribbon.anchor_left = 0.0
+	nav_ribbon.anchor_top = 0.0
+	nav_ribbon.offset_left = 42.0
+	nav_ribbon.offset_top = 20.0
+	nav_ribbon.offset_right = 630.0
+	nav_ribbon.offset_bottom = 58.0
+	nav_ribbon.add_theme_constant_override("separation", 8)
+	_subscreen_root.add_child(nav_ribbon)
+
+	var back_btn := _Kit.KineticButton.new()
+	back_btn.variant = "secondary"
+	back_btn.label_text = "← 主页"
+	back_btn.cjk_font = _cjk_font
+	back_btn.custom_minimum_size = Vector2(88.0, 34.0)
+	back_btn.pressed.connect(func() -> void: select_menu_tab("home"))
+	nav_ribbon.add_child(back_btn)
+
+	for tab_d: Array in [
+		["single", "单人演习"],
+		["host", "创建房间"],
+		["join", "加入房间"],
+		["loadout", "技能装配"],
 	]:
-		var tk := str(tab_opt["key"])
-		var tbtn := Button.new()
-		tbtn.text = str(tab_opt["label"])
-		tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tbtn.custom_minimum_size.y = 32.0
-		tbtn.add_theme_font_size_override("font_size", 13)
-		tbtn.pressed.connect(func() -> void: select_menu_tab(tk))
-		mode_tab_row.add_child(tbtn)
-		_menu_tab_buttons[tk] = tbtn
+		var tk := str(tab_d[0])
+		var tab := _Kit.NavRibbonTab.new()
+		tab.label_text = str(tab_d[1])
+		tab.cjk_font = _cjk_font
+		tab.custom_minimum_size = Vector2(96.0, 34.0)
+		tab.pressed.connect(func() -> void: select_menu_tab(tk))
+		nav_ribbon.add_child(tab)
+		_sub_nav_tabs[tk] = tab
 
-	# Gold + Cobalt accent divider
-	var rule_row := HBoxContainer.new()
-	rule_row.add_theme_constant_override("separation", 0)
-	col.add_child(rule_row)
-	var r_lead := ColorRect.new()
-	r_lead.custom_minimum_size = Vector2(56.0, 3.0)
-	r_lead.color = COL_GOLD
-	rule_row.add_child(r_lead)
-	var r_mid := ColorRect.new()
-	r_mid.custom_minimum_size = Vector2(42.0, 3.0)
-	r_mid.color = COL_COBALT
-	rule_row.add_child(r_mid)
-	var r_rest := ColorRect.new()
-	r_rest.custom_minimum_size.y = 1.0
-	r_rest.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r_rest.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	r_rest.color = COL_BORDER
-	rule_row.add_child(r_rest)
+	# Left Chamfered Tactical Frame (x: 42..504 — right ~60% wide open for 3D Hero & Squad!)
+	var sub_frame := _Kit.ChamferPanel.new()
+	sub_frame.name = "SubscreenChamferFrame"
+	sub_frame.bg_color = _Kit.COL_OBSIDIAN_GLASS
+	sub_frame.cut_tr = 18.0
+	sub_frame.cut_bl = 18.0
+	sub_frame.configure_margins(22.0, 18.0, 22.0, 18.0)
+	sub_frame.anchor_left = 0.0
+	sub_frame.anchor_top = 0.0
+	sub_frame.anchor_bottom = 1.0
+	sub_frame.offset_left = 42.0
+	sub_frame.offset_right = 504.0
+	sub_frame.offset_top = 72.0
+	sub_frame.offset_bottom = -34.0
+	_subscreen_root.add_child(sub_frame)
 
-	# --- SINGLEPLAYER VIEW (100% Preserved!) ---
+	var frame_body := VBoxContainer.new()
+	frame_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	frame_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame_body.add_theme_constant_override("separation", 10)
+	sub_frame.add_child(frame_body)
+
+	# --- SUB-SCREEN 1: SINGLEPLAYER BRIEFING ("single") ---
 	_singleplayer_view = VBoxContainer.new()
 	_singleplayer_view.name = "SingleplayerView"
-	_singleplayer_view.add_theme_constant_override("separation", 9)
-	col.add_child(_singleplayer_view)
+	_singleplayer_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_singleplayer_view.add_theme_constant_override("separation", 11)
+	frame_body.add_child(_singleplayer_view)
 
-	# Primary Energetic CTA Button
-	var deploy_btn := _make_primary_button("开始战斗", 44.0)
-	deploy_btn.pressed.connect(_on_deploy_pressed)
-	_singleplayer_view.add_child(deploy_btn)
+	var sp_hdr := _Kit.SectionHeader.new()
+	sp_hdr.title_text = "单人演习配置"
+	sp_hdr.cjk_font = _cjk_font
+	_singleplayer_view.add_child(sp_hdr)
 
-	# Compact Match Selectors
-	_add_flat_selector_row(_singleplayer_view, "对战模式", [
+	_add_chip_row(_singleplayer_view, "对战模式", [
 		{"key": "ffa", "label": "单人混战"},
-		{"key": "tdm", "label": "小队攻防"},
+		{"key": "tdm", "label": "红蓝对抗"},
 	], _mode_buttons, func(k: String) -> void:
 		_selected_mode = k
-		_refresh_tab_group(_mode_buttons, k)
+		_refresh_chips(_mode_buttons, k)
 	)
-	_add_flat_selector_row(_singleplayer_view, "AI 数量", [
+	_add_chip_row(_singleplayer_view, "AI 数量", [
 		{"key": "3", "label": "3"},
 		{"key": "5", "label": "5"},
 		{"key": "7", "label": "7"},
 	], _bot_buttons, func(k: String) -> void:
 		_selected_bots = int(k)
-		_refresh_tab_group(_bot_buttons, k)
+		_refresh_chips(_bot_buttons, k)
 	)
-	_add_flat_selector_row(_singleplayer_view, "战术难度", [
+	_add_chip_row(_singleplayer_view, "战术难度", [
 		{"key": "easy", "label": "普通"},
 		{"key": "normal", "label": "战术"},
 		{"key": "hard", "label": "精英"},
 	], _diff_buttons, func(k: String) -> void:
 		_selected_difficulty = k
-		_refresh_tab_group(_diff_buttons, k)
+		_refresh_chips(_diff_buttons, k)
 	)
-	_add_flat_selector_row(_singleplayer_view, "目标击杀", [
+	_add_chip_row(_singleplayer_view, "目标击杀", [
 		{"key": "15", "label": "15 击杀"},
 		{"key": "25", "label": "25 击杀"},
 	], _kills_buttons, func(k: String) -> void:
 		_selected_target_kills = int(k)
-		_refresh_tab_group(_kills_buttons, k)
+		_refresh_chips(_kills_buttons, k)
 	)
-	_add_flat_selector_row(_singleplayer_view, "画质预设", [
+	_add_chip_row(_singleplayer_view, "画质预设", [
 		{"key": "ultra", "label": "极致"},
 		{"key": "high", "label": "高画质"},
 		{"key": "performance", "label": "流畅"},
@@ -2146,28 +2314,118 @@ func _build_main_menu() -> void:
 		_set_graphics_selection(k)
 	)
 
-	# --- PvZ:GW-Style「技能装配」Extensible Multi-Skill Loadout Strip ---
-	var loadout_hdr := HBoxContainer.new()
-	loadout_hdr.add_theme_constant_override("separation", 8)
-	_singleplayer_view.add_child(loadout_hdr)
-	var l_bar := ColorRect.new()
-	l_bar.custom_minimum_size = Vector2(3.0, 14.0)
-	l_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	l_bar.color = COL_GOLD
-	loadout_hdr.add_child(l_bar)
-	var l_title := _make_shadow_label("技能装配", 13, COL_WHITE)
-	loadout_hdr.add_child(l_title)
-	_menu_loadout_hint = _make_shadow_label("多技能扩展槽位已就绪", 11, Color(0.76, 0.84, 0.94, 0.80))
-	_menu_loadout_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_menu_loadout_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	loadout_hdr.add_child(_menu_loadout_hint)
+	# Compact East Campus Tactical Briefing Card (eliminates dead space cleanly)
+	var sp_brief_hdr := _Kit.SectionHeader.new()
+	sp_brief_hdr.title_text = "东区实战简报"
+	sp_brief_hdr.right_text = "USTC EAST"
+	sp_brief_hdr.cjk_font = _cjk_font
+	_singleplayer_view.add_child(sp_brief_hdr)
 
-	_menu_loadout_box = HBoxContainer.new()
-	_menu_loadout_box.add_theme_constant_override("separation", 8)
-	_singleplayer_view.add_child(_menu_loadout_box)
-	_rebuild_menu_loadout_strip()
+	var brief_card := _Kit.ChamferPanel.new()
+	brief_card.bg_color = Color(0.044, 0.054, 0.076, 0.84)
+	brief_card.cut_tr = 10.0
+	brief_card.cut_bl = 10.0
+	brief_card.show_header_stripes = false
+	brief_card.show_shadow = false
+	brief_card.configure_margins(14.0, 10.0, 14.0, 10.0)
+	_singleplayer_view.add_child(brief_card)
 
-	# --- MULTIPLAYER LOBBY PANEL (Host Create / Join LAN Browser / Live Lobby) ---
+	var brief_v := VBoxContainer.new()
+	brief_v.add_theme_constant_override("separation", 6)
+	brief_card.add_child(brief_v)
+
+	var loc_lbl := Label.new()
+	loc_lbl.text = "作战区域 · 郭沫若广场 / 第一教学楼 / 老图书馆 / 水上报告厅"
+	loc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	loc_lbl.add_theme_font_size_override("font_size", 12)
+	loc_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	brief_v.add_child(loc_lbl)
+
+	var feat_lbl := Label.new()
+	feat_lbl.text = "14万+ 可破坏体素砖墙 · 建筑定向倒塌与碎块砸杀 · 46m 立体抓钩 & 量子奥术破墙"
+	feat_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feat_lbl.add_theme_font_size_override("font_size", 11)
+	feat_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
+	brief_v.add_child(feat_lbl)
+
+	var sp_spacer := Control.new()
+	sp_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_singleplayer_view.add_child(sp_spacer)
+
+	var deploy_btn := _Kit.KineticButton.new()
+	deploy_btn.variant = "hero_gold"
+	deploy_btn.icon_kind = "play"
+	deploy_btn.label_text = "部署开战"
+	deploy_btn.sub_text = "进入中国科学技术大学东区"
+	deploy_btn.cjk_font = _cjk_font
+	deploy_btn.custom_minimum_size.y = 56.0
+	deploy_btn.pressed.connect(_on_deploy_pressed)
+	_singleplayer_view.add_child(deploy_btn)
+
+	# --- SUB-SCREEN 2: INTERACTIVE HERO LOADOUT & KEYBINDS ("loadout") ---
+	_loadout_view = VBoxContainer.new()
+	_loadout_view.name = "LoadoutShowcaseView"
+	_loadout_view.visible = false
+	_loadout_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_loadout_view.add_theme_constant_override("separation", 10)
+	frame_body.add_child(_loadout_view)
+
+	var w_hdr := _Kit.SectionHeader.new()
+	w_hdr.title_text = "主战武器检视"
+	w_hdr.cjk_font = _cjk_font
+	_loadout_view.add_child(w_hdr)
+
+	var w_row := HBoxContainer.new()
+	w_row.add_theme_constant_override("separation", 8)
+	_loadout_view.add_child(w_row)
+
+	for wd: Array in [
+		["rifle", "QBZ-191 步枪", "1 键 · 全自动突击", "rifle"],
+		["shotgun", "半自动霰弹枪", "2 键 · 近战破墙", "shotgun"],
+	]:
+		var wcard := ShowcaseGearCard.new()
+		wcard.title_text = str(wd[1])
+		wcard.subtitle_text = str(wd[2])
+		wcard.icon_kind = str(wd[3])
+		wcard.accent_color = _Kit.COL_GOLD_BRIGHT
+		wcard.cjk_font = _cjk_font
+		wcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wcard.custom_minimum_size.y = 56.0
+		var pm := str(wd[0])
+		wcard.pressed.connect(func() -> void: set_hero_preview_mode(pm))
+		w_row.add_child(wcard)
+		_loadout_weapon_cards[pm] = wcard
+
+	var sk_hdr := _Kit.SectionHeader.new()
+	sk_hdr.title_text = "战术技能装配"
+	sk_hdr.right_text = "点击实时切换右侧角色预览"
+	sk_hdr.cjk_font = _cjk_font
+	_loadout_view.add_child(sk_hdr)
+
+	_loadout_skill_box = VBoxContainer.new()
+	_loadout_skill_box.add_theme_constant_override("separation", 7)
+	_loadout_view.add_child(_loadout_skill_box)
+	_rebuild_loadout_skill_cards()
+
+	_loadout_preview_hint = Label.new()
+	_loadout_preview_hint.text = "当前预览: QBZ-191 突击步枪 · 均衡中远程压制"
+	_loadout_preview_hint.add_theme_font_size_override("font_size", 11)
+	_loadout_preview_hint.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
+	_loadout_view.add_child(_loadout_preview_hint)
+
+	var lo_spacer := Control.new()
+	lo_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_loadout_view.add_child(lo_spacer)
+
+	var kb_cta := _Kit.KineticButton.new()
+	kb_cta.variant = "primary_gold"
+	kb_cta.label_text = "自定义按键配置"
+	kb_cta.cjk_font = _cjk_font
+	kb_cta.custom_minimum_size.y = 44.0
+	kb_cta.pressed.connect(open_keybinds)
+	_loadout_view.add_child(kb_cta)
+
+	# --- SUB-SCREEN 3: MULTIPLAYER LOBBY PANEL ("host" / "join" / "lobby") ---
 	_lobby_panel = LobbyPanelScript.new()
 	_lobby_panel.name = "MultiplayerLobbyPanel"
 	_lobby_panel.visible = false
@@ -2177,130 +2435,82 @@ func _build_main_menu() -> void:
 	_lobby_panel.multiplayer_leave_requested.connect(func() -> void:
 		multiplayer_leave_requested.emit()
 	)
-	col.add_child(_lobby_panel)
+	_lobby_panel.lobby_active_state_changed.connect(func(active_lobby: bool) -> void:
+		if not _in_match:
+			menu_view_changed.emit("lobby" if active_lobby else _active_menu_tab)
+	)
+	frame_body.add_child(_lobby_panel)
 
-	# Secondary Nav Row (Keybinds & Quit always accessible at bottom of left column)
-	var nav_row := HBoxContainer.new()
-	nav_row.add_theme_constant_override("separation", 10)
-	col.add_child(nav_row)
-
-	var keybind_menu_btn := _make_secondary_button("按键设置", 34.0)
-	keybind_menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	keybind_menu_btn.pressed.connect(open_keybinds)
-	nav_row.add_child(keybind_menu_btn)
-
-	var quit_btn := _make_secondary_button("退出游戏", 34.0, true)
-	quit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	quit_btn.pressed.connect(_on_quit_pressed)
-	nav_row.add_child(quit_btn)
-
-	# Bottom Keycap Legend Strip
-	_menu_controls_box = HBoxContainer.new()
-	_menu_controls_box.anchor_left = 0.0
-	_menu_controls_box.anchor_right = 1.0
-	_menu_controls_box.anchor_top = 1.0
-	_menu_controls_box.anchor_bottom = 1.0
-	_menu_controls_box.offset_left = 52.0
-	_menu_controls_box.offset_right = -36.0
-	_menu_controls_box.offset_top = -36.0
-	_menu_controls_box.offset_bottom = -12.0
-	_menu_controls_box.add_theme_constant_override("separation", 15)
-	_menu_controls_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_menu_root.add_child(_menu_controls_box)
-
-	_refresh_tab_group(_menu_tab_buttons, _active_menu_tab)
-	_refresh_tab_group(_mode_buttons, _selected_mode)
-	_refresh_tab_group(_bot_buttons, str(_selected_bots))
-	_refresh_tab_group(_diff_buttons, _selected_difficulty)
-	_refresh_tab_group(_kills_buttons, str(_selected_target_kills))
-	_refresh_tab_group(_gfx_buttons, _selected_graphics)
+	# Initialize chip states & default hero preview
+	_refresh_chips(_mode_buttons, _selected_mode)
+	_refresh_chips(_bot_buttons, str(_selected_bots))
+	_refresh_chips(_diff_buttons, _selected_difficulty)
+	_refresh_chips(_kills_buttons, str(_selected_target_kills))
+	_refresh_chips(_gfx_buttons, _selected_graphics)
+	set_hero_preview_mode("rifle")
 
 
-func _rebuild_menu_loadout_strip() -> void:
-	if _menu_loadout_box == null:
+func _rebuild_home_medallions() -> void:
+	if _home_medallion_box == null:
 		return
-	for child in _menu_loadout_box.get_children():
+	for child in _home_medallion_box.get_children():
 		child.queue_free()
-
 	for def in _ability_slot_defs:
 		var sid := str(def.get("id", ""))
 		var coming_soon := bool(def.get("coming_soon", false))
-		var accent: Color = def.get("accent", COL_AZURE) as Color
 		var k_act := str(def.get("key_action", ""))
 		var k_def := str(def.get("default_key", "3"))
 		var key_disp := _key_label(k_act, k_def) if k_act != "" else k_def
-
-		var btn := Button.new()
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size.y = 66.0
-		var n_sb := StyleBoxFlat.new()
-		n_sb.bg_color = Color(0.055, 0.072, 0.105, 0.80) if not coming_soon else Color(0.05, 0.065, 0.095, 0.58)
-		n_sb.border_color = Color(accent.r, accent.g, accent.b, 0.72) if not coming_soon else Color(1.0, 1.0, 1.0, 0.20)
-		n_sb.set_border_width_all(1)
-		n_sb.border_width_top = 3
-		n_sb.set_corner_radius_all(3)
-		n_sb.content_margin_left = 8.0
-		n_sb.content_margin_right = 8.0
-		n_sb.content_margin_top = 6.0
-		n_sb.content_margin_bottom = 6.0
-		var h_sb := n_sb.duplicate() as StyleBoxFlat
-		h_sb.bg_color = Color(0.09, 0.125, 0.185, 0.92)
-		h_sb.border_color = COL_GOLD if not coming_soon else COL_AZURE
-		btn.add_theme_stylebox_override("normal", n_sb)
-		btn.add_theme_stylebox_override("hover", h_sb)
-		btn.add_theme_stylebox_override("pressed", h_sb)
-
-		var inner := VBoxContainer.new()
-		inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		inner.alignment = BoxContainer.ALIGNMENT_CENTER
-		inner.add_theme_constant_override("separation", 3)
-		btn.add_child(inner)
-
-		var top_r := HBoxContainer.new()
-		top_r.alignment = BoxContainer.ALIGNMENT_CENTER
-		top_r.add_theme_constant_override("separation", 5)
-		top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		inner.add_child(top_r)
-
-		var k_lbl := Label.new()
-		k_lbl.text = "[%s]" % key_disp
-		k_lbl.add_theme_font_size_override("font_size", 11)
-		k_lbl.add_theme_color_override("font_color", accent if not coming_soon else COL_MUTED)
-		top_r.add_child(k_lbl)
-
-		var role_lbl := Label.new()
-		role_lbl.text = str(def.get("role_zh", "技能"))
-		role_lbl.add_theme_font_size_override("font_size", 11)
-		role_lbl.add_theme_color_override("font_color", COL_MUTED)
-		top_r.add_child(role_lbl)
-
-		var name_lbl := Label.new()
-		name_lbl.text = str(def.get("name_zh", sid))
-		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		name_lbl.add_theme_font_size_override("font_size", 12)
-		name_lbl.add_theme_color_override("font_color", COL_WHITE if not coming_soon else Color(0.76, 0.82, 0.90, 0.82))
-		inner.add_child(name_lbl)
-
-		var sub_lbl := Label.new()
-		sub_lbl.text = str(def.get("subtitle", "敬请期待" if coming_soon else "已装配"))
-		sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sub_lbl.add_theme_font_size_override("font_size", 10)
-		sub_lbl.add_theme_color_override("font_color", Color(0.62, 0.70, 0.82, 0.76) if coming_soon else COL_EMERALD)
-		inner.add_child(sub_lbl)
-
-		var desc_txt := str(def.get("description", ""))
-		var info_msg := desc_txt if desc_txt != "" else ("「%s」已装配" % str(def.get("name_zh", sid)))
-		btn.pressed.connect(func() -> void:
-			if _menu_loadout_hint != null:
-				_menu_loadout_hint.text = info_msg
-				_menu_loadout_hint.add_theme_color_override("font_color", COL_GOLD)
+		var med := HomeSkillMedallion.new()
+		med.key_text = key_disp
+		med.short_label = str(def.get("short_name", def.get("name_zh", sid)))
+		med.icon_kind = str(def.get("icon", sid))
+		med.accent_color = def.get("accent", _Kit.COL_AZURE) as Color
+		med.is_coming_soon = coming_soon
+		med.cjk_font = _cjk_font
+		var target_preview := "magic" if sid in ["arcane_blast", "demolition_bomb"] else ("grapple" if sid == "grapple" else "rifle")
+		med.pressed.connect(func() -> void:
+			select_menu_tab("loadout")
+			set_hero_preview_mode(target_preview)
 		)
-		_menu_loadout_box.add_child(btn)
+		_home_medallion_box.add_child(med)
+
+
+func _rebuild_loadout_skill_cards() -> void:
+	if _loadout_skill_box == null:
+		return
+	for child in _loadout_skill_box.get_children():
+		child.queue_free()
+	for def in _ability_slot_defs:
+		var sid := str(def.get("id", ""))
+		var coming_soon := bool(def.get("coming_soon", false))
+		var k_act := str(def.get("key_action", ""))
+		var k_def := str(def.get("default_key", "3"))
+		var key_disp := _key_label(k_act, k_def) if k_act != "" else k_def
+		var card := ShowcaseGearCard.new()
+		card.title_text = "[%s] %s" % [key_disp, str(def.get("name_zh", sid))]
+		card.subtitle_text = str(def.get("description", "扩展战术技能位"))
+		card.tag_text = str(def.get("subtitle", "敬请期待" if coming_soon else "已装配"))
+		card.icon_kind = str(def.get("icon", sid))
+		card.accent_color = def.get("accent", _Kit.COL_GOLD_BRIGHT) as Color
+		card.is_coming_soon = coming_soon
+		card.cjk_font = _cjk_font
+		card.custom_minimum_size.y = 54.0
+		var pm := "magic" if sid in ["arcane_blast", "demolition_bomb"] else ("grapple" if sid == "grapple" else "")
+		card.set_meta("preview_mode", pm)
+		card.set_selected(pm != "" and pm == _active_preview_mode)
+		if pm != "":
+			card.pressed.connect(func() -> void: set_hero_preview_mode(pm))
+		else:
+			card.pressed.connect(func() -> void:
+				if _loadout_preview_hint != null:
+					_loadout_preview_hint.text = "自选技能扩展槽 · 后续版本支持自由装配更多战术技能"
+			)
+		_loadout_skill_box.add_child(card)
 
 
 # ---------------------------------------------------------------------------
-# 2. PVZ:GW ENERGETIC MULTI-SKILL COMBAT HUD
+# 2. UNIFIED COMBAT HUD (Winged Scoreboard, PvZ:GW Dock, Shield HP, Weapon Gauge)
 # ---------------------------------------------------------------------------
 func _build_combat_hud() -> void:
 	_combat_root = Control.new()
@@ -2309,7 +2519,6 @@ func _build_combat_hud() -> void:
 	_combat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_combat_root)
 
-	# Whisper-subtle bottom gradient so crisp white gauges stay razor-sharp over sunlit plaza
 	var hud_bot_scrim := TextureRect.new()
 	hud_bot_scrim.anchor_left = 0.0
 	hud_bot_scrim.anchor_right = 1.0
@@ -2318,7 +2527,7 @@ func _build_combat_hud() -> void:
 	hud_bot_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hud_bot_scrim.stretch_mode = TextureRect.STRETCH_SCALE
 	hud_bot_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_bot_scrim.texture = _make_linear_scrim(
+	hud_bot_scrim.texture = _Kit.make_linear_scrim(
 		Vector2(0.5, 1.0),
 		Vector2(0.5, 0.0),
 		[0.0, 0.55, 1.0],
@@ -2326,14 +2535,12 @@ func _build_combat_hud() -> void:
 	)
 	_combat_root.add_child(hud_bot_scrim)
 
-	# Fullscreen damage / low-HP vignette
 	_damage_vignette = ColorRect.new()
 	_damage_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_damage_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_damage_vignette.color = Color(0.80, 0.08, 0.06, 0.0)
 	_combat_root.add_child(_damage_vignette)
 
-	# Pre-allocated Floating World-to-Screen Damage Numbers Layer (16 reusable Labels, 0 runtime allocs!)
 	_damage_num_layer = Control.new()
 	_damage_num_layer.name = "FloatingDamagePool"
 	_damage_num_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -2341,7 +2548,6 @@ func _build_combat_hud() -> void:
 	_combat_root.add_child(_damage_num_layer)
 	_init_damage_number_pool()
 
-	# Center Tactical Reticle Layer
 	_reticle = TacticalReticleLayer.new()
 	_reticle.name = "TacticalReticleLayer"
 	_reticle.cjk_font = _cjk_font
@@ -2349,7 +2555,7 @@ func _build_combat_hud() -> void:
 	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.add_child(_reticle)
 
-	# --- TOP-LEFT: Clean Circular Tactical Radar (NO caption pill!) ---
+	# Top-Left Circular Tactical Radar
 	_minimap = MinimapScript.new()
 	_minimap.name = "CampusMinimap"
 	_minimap.anchor_left = 0.0
@@ -2360,67 +2566,27 @@ func _build_combat_hud() -> void:
 	_minimap.offset_bottom = 192.0
 	_combat_root.add_child(_minimap)
 
-	# --- TOP-CENTER: PvZ:GW Compact Angled Match Score & Timer Pill + Alerts ---
+	# Top-Center Custom Winged Chamfered Match Scoreboard + Alerts
 	var top_center := VBoxContainer.new()
 	top_center.anchor_left = 0.25
 	top_center.anchor_right = 0.75
 	top_center.anchor_top = 0.0
-	top_center.offset_top = 16.0
+	top_center.offset_top = 12.0
 	top_center.add_theme_constant_override("separation", 6)
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.add_child(top_center)
 
-	var score_pill := PanelContainer.new()
-	score_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	score_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sp_sb := StyleBoxFlat.new()
-	sp_sb.bg_color = Color(0.055, 0.072, 0.105, 0.86)
-	sp_sb.border_color = Color(0.92, 0.96, 1.0, 0.45)
-	sp_sb.set_border_width_all(1)
-	sp_sb.border_width_bottom = 2
-	sp_sb.set_corner_radius_all(3)
-	sp_sb.content_margin_left = 18.0
-	sp_sb.content_margin_right = 18.0
-	sp_sb.content_margin_top = 5.0
-	sp_sb.content_margin_bottom = 5.0
-	score_pill.add_theme_stylebox_override("panel", sp_sb)
-	top_center.add_child(score_pill)
+	_winged_scoreboard = _Kit.WingedScoreboard.new()
+	_winged_scoreboard.cjk_font = _cjk_font
+	_winged_scoreboard.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	top_center.add_child(_winged_scoreboard)
 
-	var score_row := HBoxContainer.new()
-	score_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	score_row.add_theme_constant_override("separation", 10)
-	score_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	score_pill.add_child(score_row)
-
-	_score_left_label = _make_shadow_label("蓝 0", 18, COL_AZURE)
-	score_row.add_child(_score_left_label)
-
-	_score_sep_label = _make_shadow_label(":", 16, COL_MUTED)
-	score_row.add_child(_score_sep_label)
-
-	_score_right_label = _make_shadow_label("0 红", 18, COL_CRIMSON)
-	score_row.add_child(_score_right_label)
-
-	_score_target_label = _make_shadow_label("/ 25", 12, COL_MUTED)
-	_score_target_label.size_flags_vertical = Control.SIZE_SHRINK_END
-	score_row.add_child(_score_target_label)
-
-	var v_div1 := ColorRect.new()
-	v_div1.custom_minimum_size = Vector2(1.0, 16.0)
-	v_div1.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	v_div1.color = Color(1.0, 1.0, 1.0, 0.24)
-	score_row.add_child(v_div1)
-
-	_timer_label = _make_shadow_label("08:00", 16, COL_WHITE)
-	score_row.add_child(_timer_label)
-
-	# Debris Crush Alert Banner (only shown during impact)
 	_debris_banner = PanelContainer.new()
 	_debris_banner.visible = false
 	_debris_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var db_sb := StyleBoxFlat.new()
 	db_sb.bg_color = Color(0.08, 0.06, 0.06, 0.88)
-	db_sb.border_color = COL_GOLD
+	db_sb.border_color = _Kit.COL_GOLD_BRIGHT
 	db_sb.border_width_left = 3
 	db_sb.border_width_right = 3
 	db_sb.set_corner_radius_all(2)
@@ -2434,16 +2600,15 @@ func _build_combat_hud() -> void:
 	_debris_banner_label = Label.new()
 	_debris_banner_label.text = "建筑碎块撞击"
 	_debris_banner_label.add_theme_font_size_override("font_size", 14)
-	_debris_banner_label.add_theme_color_override("font_color", COL_GOLD)
+	_debris_banner_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	_debris_banner.add_child(_debris_banner_label)
 
-	# Slim Active Skill Micro-Indicator (only shown while Q Arcane Channeling)
 	_skill_banner = PanelContainer.new()
 	_skill_banner.visible = false
 	_skill_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var sk_sb := StyleBoxFlat.new()
-	sk_sb.bg_color = Color(0.06, 0.075, 0.115, 0.82)
-	sk_sb.border_color = COL_GOLD
+	sk_sb.bg_color = Color(0.058, 0.070, 0.098, 0.84)
+	sk_sb.border_color = _Kit.COL_GOLD_BRIGHT
 	sk_sb.border_width_bottom = 2
 	sk_sb.set_corner_radius_all(2)
 	sk_sb.content_margin_left = 14.0
@@ -2456,10 +2621,10 @@ func _build_combat_hud() -> void:
 	_skill_banner_label = Label.new()
 	_skill_banner_label.text = "量子奥术爆破 · 左键施法 · 右键聚能 · Q 切回武器"
 	_skill_banner_label.add_theme_font_size_override("font_size", 12)
-	_skill_banner_label.add_theme_color_override("font_color", COL_WHITE)
+	_skill_banner_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	_skill_banner.add_child(_skill_banner_label)
 
-	# --- TOP-RIGHT: Subtle FPS + Multiplayer Ping Pill & Clean Kill Feed ---
+	# Top-Right Sleek Ping + FPS & Kill Feed
 	var tr_box := VBoxContainer.new()
 	tr_box.anchor_left = 0.68
 	tr_box.anchor_right = 1.0
@@ -2470,17 +2635,32 @@ func _build_combat_hud() -> void:
 	tr_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.add_child(tr_box)
 
+	var perf_pill := PanelContainer.new()
+	perf_pill.size_flags_horizontal = Control.SIZE_SHRINK_END
+	perf_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var perf_sb := StyleBoxFlat.new()
+	perf_sb.bg_color = Color(0.052, 0.064, 0.092, 0.66)
+	perf_sb.border_color = Color(0.875, 0.761, 0.471, 0.24)
+	perf_sb.set_border_width_all(1)
+	perf_sb.set_corner_radius_all(2)
+	perf_sb.content_margin_left = 10.0
+	perf_sb.content_margin_right = 10.0
+	perf_sb.content_margin_top = 3.0
+	perf_sb.content_margin_bottom = 3.0
+	perf_pill.add_theme_stylebox_override("panel", perf_sb)
+	tr_box.add_child(perf_pill)
+
 	var perf_row := HBoxContainer.new()
 	perf_row.alignment = BoxContainer.ALIGNMENT_END
 	perf_row.add_theme_constant_override("separation", 10)
 	perf_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tr_box.add_child(perf_row)
+	perf_pill.add_child(perf_row)
 
-	_ping_label = _make_shadow_label("Ping: 0 ms", 11, COL_EMERALD)
+	_ping_label = _Kit.make_shadow_label("● 0 ms", 11, _Kit.COL_EMERALD)
 	_ping_label.visible = false
 	perf_row.add_child(_ping_label)
 
-	_fps_label = _make_shadow_label("60 FPS", 11, Color(0.80, 0.86, 0.94, 0.72))
+	_fps_label = _Kit.make_shadow_label("60 FPS", 11, Color(0.90, 0.88, 0.82, 0.88))
 	perf_row.add_child(_fps_label)
 
 	_killfeed_box = VBoxContainer.new()
@@ -2490,7 +2670,7 @@ func _build_combat_hud() -> void:
 	_killfeed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr_box.add_child(_killfeed_box)
 
-	# --- LOWER-CENTER: Iconic PvZ:GW Vanquish / Milestone Callout Banner ---
+	# Lower-Center Vanquish Callout Banner
 	var vanq_anchor := CenterContainer.new()
 	vanq_anchor.anchor_left = 0.25
 	vanq_anchor.anchor_right = 0.75
@@ -2503,13 +2683,13 @@ func _build_combat_hud() -> void:
 	_vanquish_banner.visible = false
 	_vanquish_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v_sb := StyleBoxFlat.new()
-	v_sb.bg_color = Color(0.055, 0.072, 0.11, 0.90)
-	v_sb.border_color = COL_GOLD
+	v_sb.bg_color = Color(0.055, 0.066, 0.095, 0.92)
+	v_sb.border_color = _Kit.COL_GOLD_BRIGHT
 	v_sb.border_width_left = 4
 	v_sb.border_width_right = 4
 	v_sb.border_width_top = 1
 	v_sb.border_width_bottom = 2
-	v_sb.set_corner_radius_all(3)
+	v_sb.set_corner_radius_all(2)
 	v_sb.content_margin_left = 18.0
 	v_sb.content_margin_right = 18.0
 	v_sb.content_margin_top = 6.0
@@ -2525,16 +2705,16 @@ func _build_combat_hud() -> void:
 	_vanquish_title_label = Label.new()
 	_vanquish_title_label.text = "击败 墨子号"
 	_vanquish_title_label.add_theme_font_size_override("font_size", 17)
-	_vanquish_title_label.add_theme_color_override("font_color", COL_WHITE)
+	_vanquish_title_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	v_row.add_child(_vanquish_title_label)
 
 	_vanquish_points_label = Label.new()
 	_vanquish_points_label.text = "+100"
 	_vanquish_points_label.add_theme_font_size_override("font_size", 17)
-	_vanquish_points_label.add_theme_color_override("font_color", COL_GOLD)
+	_vanquish_points_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	v_row.add_child(_vanquish_points_label)
 
-	# --- BOTTOM-LEFT: PvZ:GW USTC Shield Crest + Slanted Health Gauge + Location Pill ---
+	# Bottom-Left Health Cluster
 	var bl_box := VBoxContainer.new()
 	bl_box.anchor_left = 0.0
 	bl_box.anchor_top = 1.0
@@ -2556,8 +2736,8 @@ func _build_combat_hud() -> void:
 	var loc_pill := PanelContainer.new()
 	loc_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var lp_sb := StyleBoxFlat.new()
-	lp_sb.bg_color = Color(0.055, 0.072, 0.105, 0.72)
-	lp_sb.border_color = COL_COBALT
+	lp_sb.bg_color = Color(0.055, 0.066, 0.092, 0.78)
+	lp_sb.border_color = _Kit.COL_GOLD_BRIGHT
 	lp_sb.border_width_left = 3
 	lp_sb.set_corner_radius_all(2)
 	lp_sb.content_margin_left = 8.0
@@ -2570,14 +2750,14 @@ func _build_combat_hud() -> void:
 	_location_label = Label.new()
 	_location_label.text = "第一教学楼 · 1F"
 	_location_label.add_theme_font_size_override("font_size", 11)
-	_location_label.add_theme_color_override("font_color", COL_WHITE)
+	_location_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	loc_pill.add_child(_location_label)
 
-	_camera_badge_label = _make_shadow_label("[V] 第一人称", 11, Color(0.84, 0.89, 0.96, 0.84))
+	_camera_badge_label = _Kit.make_shadow_label("[V] 第一人称", 11, Color(0.86, 0.84, 0.78, 0.86))
 	_camera_badge_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	meta_row.add_child(_camera_badge_label)
 
-	_sprint_label = _make_shadow_label("疾跑", 11, COL_GOLD)
+	_sprint_label = _Kit.make_shadow_label("疾跑", 11, _Kit.COL_GOLD_BRIGHT)
 	_sprint_label.visible = false
 	_sprint_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	meta_row.add_child(_sprint_label)
@@ -2586,7 +2766,7 @@ func _build_combat_hud() -> void:
 	_hp_gauge.cjk_font = _cjk_font
 	bl_box.add_child(_hp_gauge)
 
-	# --- BOTTOM-CENTER: Iconic PvZ:GW 3-Slot Curved/Angled Extensible Ability Dock ---
+	# Bottom-Center Extensible 3-Slot Ability Dock
 	_ability_dock_row = HBoxContainer.new()
 	_ability_dock_row.anchor_left = 0.5
 	_ability_dock_row.anchor_right = 0.5
@@ -2602,7 +2782,7 @@ func _build_combat_hud() -> void:
 	_combat_root.add_child(_ability_dock_row)
 	_rebuild_ability_dock()
 
-	# --- BOTTOM-RIGHT: PvZ:GW Vector Weapon Silhouette + Slanted Ammo Gauge + Counter ---
+	# Bottom-Right Weapon Gauge Cluster
 	var br_box := VBoxContainer.new()
 	br_box.anchor_left = 1.0
 	br_box.anchor_right = 1.0
@@ -2617,7 +2797,7 @@ func _build_combat_hud() -> void:
 	br_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.add_child(br_box)
 
-	_reload_label = _make_shadow_label("换弹中", 11, COL_GOLD)
+	_reload_label = _Kit.make_shadow_label("换弹中", 11, _Kit.COL_GOLD_BRIGHT)
 	_reload_label.visible = false
 	_reload_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	br_box.add_child(_reload_label)
@@ -2628,10 +2808,10 @@ func _build_combat_hud() -> void:
 	ammo_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	br_box.add_child(ammo_row)
 
-	_ammo_mag_label = _make_shadow_label("30", 38, COL_WHITE)
+	_ammo_mag_label = _Kit.make_shadow_label("30", 38, _Kit.COL_IVORY)
 	ammo_row.add_child(_ammo_mag_label)
 
-	_ammo_res_label = _make_shadow_label("/ 150", 16, Color(0.80, 0.86, 0.94, 0.78))
+	_ammo_res_label = _Kit.make_shadow_label("/ 150", 16, Color(0.84, 0.82, 0.76, 0.78))
 	_ammo_res_label.size_flags_vertical = Control.SIZE_SHRINK_END
 	ammo_row.add_child(_ammo_res_label)
 
@@ -2647,7 +2827,7 @@ func _build_combat_hud() -> void:
 	_reload_bar.max_value = 100.0
 	_reload_bar.value = 0.0
 	_reload_bar.add_theme_stylebox_override("background", _make_flat_bar(Color(1.0, 1.0, 1.0, 0.16), 0))
-	_reload_bar.add_theme_stylebox_override("fill", _make_flat_bar(COL_GOLD, 0))
+	_reload_bar.add_theme_stylebox_override("fill", _make_flat_bar(_Kit.COL_GOLD_BRIGHT, 0))
 	br_box.add_child(_reload_bar)
 
 	var w_meta := HBoxContainer.new()
@@ -2656,17 +2836,17 @@ func _build_combat_hud() -> void:
 	w_meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	br_box.add_child(w_meta)
 
-	_weapon_name_label = _make_shadow_label("QBZ-191 突击步枪", 12, Color(0.92, 0.95, 1.0, 0.94))
+	_weapon_name_label = _Kit.make_shadow_label("QBZ-191 突击步枪", 12, _Kit.COL_IVORY)
 	w_meta.add_child(_weapon_name_label)
 
-	_slot_1_label = _make_shadow_label("1 步枪", 11, COL_WHITE)
-	_slot_2_label = _make_shadow_label("2 霰弹", 11, COL_MUTED)
-	_slot_q_label = _make_shadow_label("Q 奥术", 11, COL_MUTED)
+	_slot_1_label = _Kit.make_shadow_label("1 步枪", 11, _Kit.COL_GOLD_BRIGHT)
+	_slot_2_label = _Kit.make_shadow_label("2 霰弹", 11, _Kit.COL_IVORY_MUTED)
+	_slot_q_label = _Kit.make_shadow_label("Q 奥术", 11, _Kit.COL_IVORY_MUTED)
 	w_meta.add_child(_slot_1_label)
 	w_meta.add_child(_slot_2_label)
 	w_meta.add_child(_slot_q_label)
 
-	# --- CINEMATIC LOWER-THIRD DEATH BAND (Consistent Cobalt/Crimson/White Style) ---
+	# Cinematic Lower-Third Death Band
 	_death_overlay = Control.new()
 	_death_overlay.name = "DeathOverlay"
 	_death_overlay.visible = false
@@ -2677,7 +2857,7 @@ func _build_combat_hud() -> void:
 	var death_tint := ColorRect.new()
 	death_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	death_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	death_tint.color = Color(0.03, 0.038, 0.055, 0.44)
+	death_tint.color = Color(0.03, 0.035, 0.048, 0.44)
 	_death_overlay.add_child(death_tint)
 
 	var band := PanelContainer.new()
@@ -2687,15 +2867,12 @@ func _build_combat_hud() -> void:
 	band.anchor_bottom = 0.81
 	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var band_sb := StyleBoxFlat.new()
-	band_sb.bg_color = Color(0.055, 0.070, 0.105, 0.92)
-	band_sb.border_color = COL_CRIMSON
+	band_sb.bg_color = Color(0.055, 0.064, 0.088, 0.92)
+	band_sb.border_color = _Kit.COL_CRIMSON
 	band_sb.border_width_top = 3
 	band_sb.border_width_bottom = 0
 	band_sb.set_corner_radius_all(0)
-	band_sb.content_margin_left = 0.0
-	band_sb.content_margin_right = 0.0
 	band_sb.content_margin_top = 16.0
-	band_sb.content_margin_bottom = 0.0
 	band.add_theme_stylebox_override("panel", band_sb)
 	_death_overlay.add_child(band)
 
@@ -2708,7 +2885,7 @@ func _build_combat_hud() -> void:
 	_death_killer_label.text = "被 敌方战士 击败"
 	_death_killer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_death_killer_label.add_theme_font_size_override("font_size", 21)
-	_death_killer_label.add_theme_color_override("font_color", COL_WHITE)
+	_death_killer_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	d_box.add_child(_death_killer_label)
 
 	var prompt_row := HBoxContainer.new()
@@ -2718,7 +2895,7 @@ func _build_combat_hud() -> void:
 
 	var cap_panel := PanelContainer.new()
 	var cap_sb := StyleBoxFlat.new()
-	cap_sb.bg_color = COL_GOLD
+	cap_sb.bg_color = _Kit.COL_GOLD_BRIGHT
 	cap_sb.set_corner_radius_all(2)
 	cap_sb.content_margin_left = 9.0
 	cap_sb.content_margin_right = 9.0
@@ -2730,25 +2907,25 @@ func _build_combat_hud() -> void:
 	_death_keycap_label = Label.new()
 	_death_keycap_label.text = "SPACE"
 	_death_keycap_label.add_theme_font_size_override("font_size", 12)
-	_death_keycap_label.add_theme_color_override("font_color", Color(0.05, 0.06, 0.09, 1.0))
+	_death_keycap_label.add_theme_color_override("font_color", _Kit.COL_DARK_INK)
 	cap_panel.add_child(_death_keycap_label)
 
 	_death_prompt_label = Label.new()
 	_death_prompt_label.text = "立即复活"
 	_death_prompt_label.add_theme_font_size_override("font_size", 15)
-	_death_prompt_label.add_theme_color_override("font_color", COL_WHITE)
+	_death_prompt_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	prompt_row.add_child(_death_prompt_label)
 
 	var sep_dot := Label.new()
 	sep_dot.text = "·"
 	sep_dot.add_theme_font_size_override("font_size", 14)
-	sep_dot.add_theme_color_override("font_color", COL_MUTED)
+	sep_dot.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	prompt_row.add_child(sep_dot)
 
 	_death_timer_label = Label.new()
 	_death_timer_label.text = "3.0s 后自动复活"
 	_death_timer_label.add_theme_font_size_override("font_size", 13)
-	_death_timer_label.add_theme_color_override("font_color", COL_MUTED)
+	_death_timer_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	prompt_row.add_child(_death_timer_label)
 
 	var spacer_d := Control.new()
@@ -2762,7 +2939,7 @@ func _build_combat_hud() -> void:
 	_death_cd_bar.max_value = 100.0
 	_death_cd_bar.value = 100.0
 	_death_cd_bar.add_theme_stylebox_override("background", _make_flat_bar(Color(1.0, 1.0, 1.0, 0.14), 0))
-	_death_cd_bar.add_theme_stylebox_override("fill", _make_flat_bar(COL_GOLD, 0))
+	_death_cd_bar.add_theme_stylebox_override("fill", _make_flat_bar(_Kit.COL_GOLD_BRIGHT, 0))
 	d_box.add_child(_death_cd_bar)
 
 
@@ -2781,7 +2958,7 @@ func _rebuild_ability_dock() -> void:
 		tile.slot_id = sid
 		tile.icon_kind = str(def.get("icon", sid))
 		tile.display_name = str(def.get("name_zh", sid))
-		tile.accent_color = def.get("accent", COL_AZURE) as Color
+		tile.accent_color = def.get("accent", _Kit.COL_AZURE) as Color
 		tile.cjk_font = _cjk_font
 		tile.is_hero_center = bool(def.get("hero_center", false))
 		tile.is_extensible_placeholder = bool(def.get("coming_soon", false))
@@ -2805,21 +2982,15 @@ func _init_damage_number_pool() -> void:
 	if _damage_num_layer == null:
 		return
 	for _i in range(MAX_DAMAGE_NUMBERS):
-		var lbl := _make_shadow_label("", 18, COL_WHITE)
+		var lbl := _Kit.make_shadow_label("", 18, _Kit.COL_IVORY)
 		lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.88))
 		lbl.add_theme_constant_override("outline_size", 3)
 		lbl.visible = false
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_damage_num_layer.add_child(lbl)
 		_damage_num_pool.append({
-			"label": lbl,
-			"active": false,
-			"age": 0.0,
-			"duration": 0.8,
-			"world_pos": Vector3.ZERO,
-			"drift_x": 0.0,
-			"rise_px": 56.0,
-			"is_big": false,
+			"label": lbl, "active": false, "age": 0.0, "duration": 0.8,
+			"world_pos": Vector3.ZERO, "drift_x": 0.0, "rise_px": 56.0, "is_big": false,
 		})
 
 
@@ -2858,9 +3029,7 @@ func _update_damage_number_pool(delta: float) -> void:
 		var sp := cam.unproject_position(wpos)
 		var t := clampf(age / dur, 0.0, 1.0)
 		var ease_out := 1.0 - pow(1.0 - t, 2.4)
-		var dx := float(slot["drift_x"]) * ease_out
-		var dy := -float(slot["rise_px"]) * ease_out
-		lbl.position = sp + Vector2(dx - 18.0, dy - 14.0)
+		lbl.position = sp + Vector2(float(slot["drift_x"]) * ease_out - 18.0, -float(slot["rise_px"]) * ease_out - 14.0)
 		var sc := lerpf(1.25 if bool(slot["is_big"]) else 1.08, 0.92, clampf(t * 1.4, 0.0, 1.0))
 		lbl.scale = Vector2(sc, sc)
 		lbl.modulate.a = 1.0 if t < 0.62 else clampf((1.0 - t) / 0.38, 0.0, 1.0)
@@ -2868,7 +3037,7 @@ func _update_damage_number_pool(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# 3. TAB SCOREBOARD, ESC PAUSE & MATCH RESULT OVERLAYS (Cohesive Cobalt/Gold)
+# 3. UNIFIED AAA SCOREBOARD, PAUSE & MATCH RESULT (ChamferPanel + Crest!)
 # ---------------------------------------------------------------------------
 func _build_scoreboard_overlay() -> void:
 	_scoreboard_root = Control.new()
@@ -2878,12 +3047,15 @@ func _build_scoreboard_overlay() -> void:
 	_scoreboard_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_scoreboard_root)
 
-	var panel := PanelContainer.new()
+	var panel := _Kit.ChamferPanel.new()
+	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
+	panel.cut_tr = 18.0
+	panel.cut_bl = 18.0
+	panel.configure_margins(26.0, 22.0, 26.0, 22.0)
 	panel.anchor_left = 0.20
 	panel.anchor_right = 0.80
-	panel.anchor_top = 0.18
-	panel.anchor_bottom = 0.80
-	panel.add_theme_stylebox_override("panel", _make_modal_panel(26.0, 22.0))
+	panel.anchor_top = 0.17
+	panel.anchor_bottom = 0.81
 	_scoreboard_root.add_child(panel)
 
 	var v := VBoxContainer.new()
@@ -2893,15 +3065,15 @@ func _build_scoreboard_overlay() -> void:
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 10)
 	v.add_child(hdr)
-	var bar := ColorRect.new()
-	bar.custom_minimum_size = Vector2(4.0, 22.0)
-	bar.color = COL_GOLD
-	hdr.add_child(bar)
+	var crest := _Kit.make_emblem_rect(26.0)
+	if crest.texture != null:
+		hdr.add_child(crest)
 
 	_scoreboard_title_label = Label.new()
 	_scoreboard_title_label.text = "战绩面板"
+	_scoreboard_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_scoreboard_title_label.add_theme_font_size_override("font_size", 19)
-	_scoreboard_title_label.add_theme_color_override("font_color", COL_WHITE)
+	_scoreboard_title_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	hdr.add_child(_scoreboard_title_label)
 
 	v.add_child(_make_scoreboard_header_row())
@@ -2922,37 +3094,39 @@ func _build_pause_overlay() -> void:
 
 	var dim := ColorRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.03, 0.05, 0.70)
+	dim.color = Color(0.02, 0.025, 0.036, 0.72)
 	_pause_root.add_child(dim)
 
-	var panel := PanelContainer.new()
-	panel.anchor_left = 0.30
-	panel.anchor_right = 0.70
-	panel.anchor_top = 0.14
-	panel.anchor_bottom = 0.86
-	panel.add_theme_stylebox_override("panel", _make_modal_panel(30.0, 24.0))
+	var panel := _Kit.ChamferPanel.new()
+	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
+	panel.cut_tr = 20.0
+	panel.cut_bl = 20.0
+	panel.configure_margins(30.0, 24.0, 30.0, 24.0)
+	panel.anchor_left = 0.29
+	panel.anchor_right = 0.71
+	panel.anchor_top = 0.13
+	panel.anchor_bottom = 0.87
 	_pause_root.add_child(panel)
 
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
+	v.add_theme_constant_override("separation", 13)
 	panel.add_child(v)
 
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 12)
 	v.add_child(hdr)
-	var accent := ColorRect.new()
-	accent.custom_minimum_size = Vector2(4.0, 24.0)
-	accent.color = COL_GOLD
-	hdr.add_child(accent)
+	var crest := _Kit.make_emblem_rect(32.0)
+	if crest.texture != null:
+		hdr.add_child(crest)
 	var title := Label.new()
-	title.text = "暂停"
+	title.text = "战术暂停"
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", COL_WHITE)
+	title.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	hdr.add_child(title)
 
 	v.add_child(_make_hairline())
 
-	# Mouse Sensitivity slider
 	var sens_row := HBoxContainer.new()
 	sens_row.add_theme_constant_override("separation", 12)
 	v.add_child(sens_row)
@@ -2960,7 +3134,7 @@ func _build_pause_overlay() -> void:
 	sens_lbl.text = "鼠标灵敏度"
 	sens_lbl.custom_minimum_size.x = 92.0
 	sens_lbl.add_theme_font_size_override("font_size", 13)
-	sens_lbl.add_theme_color_override("font_color", COL_MUTED)
+	sens_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	sens_row.add_child(sens_lbl)
 
 	_sens_slider = HSlider.new()
@@ -2977,10 +3151,9 @@ func _build_pause_overlay() -> void:
 	_sens_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_sens_val_label.custom_minimum_size.x = 50.0
 	_sens_val_label.add_theme_font_size_override("font_size", 13)
-	_sens_val_label.add_theme_color_override("font_color", COL_WHITE)
+	_sens_val_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	sens_row.add_child(_sens_val_label)
 
-	# Master Volume slider
 	var vol_row := HBoxContainer.new()
 	vol_row.add_theme_constant_override("separation", 12)
 	v.add_child(vol_row)
@@ -2988,7 +3161,7 @@ func _build_pause_overlay() -> void:
 	vol_lbl.text = "主音量"
 	vol_lbl.custom_minimum_size.x = 92.0
 	vol_lbl.add_theme_font_size_override("font_size", 13)
-	vol_lbl.add_theme_color_override("font_color", COL_MUTED)
+	vol_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	vol_row.add_child(vol_lbl)
 
 	_vol_slider = HSlider.new()
@@ -3005,7 +3178,7 @@ func _build_pause_overlay() -> void:
 	_vol_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_vol_val_label.custom_minimum_size.x = 50.0
 	_vol_val_label.add_theme_font_size_override("font_size", 13)
-	_vol_val_label.add_theme_color_override("font_color", COL_WHITE)
+	_vol_val_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	vol_row.add_child(_vol_val_label)
 
 	var toggle_row := HBoxContainer.new()
@@ -3016,7 +3189,7 @@ func _build_pause_overlay() -> void:
 	_mute_check.text = "快速静音"
 	_mute_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mute_check.add_theme_font_size_override("font_size", 13)
-	_mute_check.add_theme_color_override("font_color", COL_WHITE)
+	_mute_check.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	_mute_check.toggled.connect(func(pressed: bool) -> void:
 		_is_muted_state = pressed
 		_refresh_quick_toggles()
@@ -3024,35 +3197,44 @@ func _build_pause_overlay() -> void:
 	)
 	toggle_row.add_child(_mute_check)
 
-	_pause_window_btn = _make_secondary_button("窗口模式", 30.0)
-	_pause_window_btn.custom_minimum_size.x = 128.0
-	_pause_window_btn.add_theme_font_size_override("font_size", 12)
+	_pause_window_btn = _Kit.KineticButton.new()
+	_pause_window_btn.variant = "secondary"
+	_pause_window_btn.label_text = "切换全屏"
+	_pause_window_btn.cjk_font = _cjk_font
+	_pause_window_btn.custom_minimum_size = Vector2(126.0, 32.0)
 	_pause_window_btn.pressed.connect(func() -> void: set_windowed_mode(not _is_windowed_mode))
 	toggle_row.add_child(_pause_window_btn)
 
-	_add_flat_selector_row(v, "画质预设", [
+	_add_chip_row(v, "画质预设", [
 		{"key": "ultra", "label": "极致"},
 		{"key": "high", "label": "高画质"},
 		{"key": "performance", "label": "流畅"},
 	], _pause_gfx_buttons, func(k: String) -> void:
 		_set_graphics_selection(k)
 	)
-	_refresh_tab_group(_pause_gfx_buttons, _selected_graphics)
+	_refresh_chips(_pause_gfx_buttons, _selected_graphics)
 
 	var sp := Control.new()
 	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(sp)
-
 	v.add_child(_make_hairline())
 
-	var resume_btn := _make_primary_button("继续游戏", 42.0)
+	var resume_btn := _Kit.KineticButton.new()
+	resume_btn.variant = "primary_gold"
+	resume_btn.label_text = "继续游戏"
+	resume_btn.cjk_font = _cjk_font
+	resume_btn.custom_minimum_size.y = 44.0
 	resume_btn.pressed.connect(func() -> void:
 		set_paused(false)
 		resume_requested.emit()
 	)
 	v.add_child(resume_btn)
 
-	var keybinds_pause_btn := _make_secondary_button("按键设置", 38.0)
+	var keybinds_pause_btn := _Kit.KineticButton.new()
+	keybinds_pause_btn.variant = "secondary"
+	keybinds_pause_btn.label_text = "自定义按键配置"
+	keybinds_pause_btn.cjk_font = _cjk_font
+	keybinds_pause_btn.custom_minimum_size.y = 38.0
 	keybinds_pause_btn.pressed.connect(open_keybinds)
 	v.add_child(keybinds_pause_btn)
 
@@ -3060,13 +3242,21 @@ func _build_pause_overlay() -> void:
 	row_mid.add_theme_constant_override("separation", 10)
 	v.add_child(row_mid)
 
-	var restart_btn := _make_secondary_button("重新开始", 38.0)
+	var restart_btn := _Kit.KineticButton.new()
+	restart_btn.variant = "secondary"
+	restart_btn.label_text = "重新开始"
+	restart_btn.cjk_font = _cjk_font
 	restart_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	restart_btn.custom_minimum_size.y = 38.0
 	restart_btn.pressed.connect(func() -> void: restart_match_requested.emit())
 	row_mid.add_child(restart_btn)
 
-	_pause_menu_btn = _make_secondary_button("返回主菜单", 38.0)
+	_pause_menu_btn = _Kit.KineticButton.new()
+	_pause_menu_btn.variant = "secondary"
+	_pause_menu_btn.label_text = "返回主页"
+	_pause_menu_btn.cjk_font = _cjk_font
 	_pause_menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pause_menu_btn.custom_minimum_size.y = 38.0
 	_pause_menu_btn.pressed.connect(func() -> void:
 		var nm := _get_net()
 		if nm != null and bool(nm.call("is_multiplayer")):
@@ -3077,7 +3267,11 @@ func _build_pause_overlay() -> void:
 	)
 	row_mid.add_child(_pause_menu_btn)
 
-	var quit_btn := _make_secondary_button("退出桌面", 38.0, true)
+	var quit_btn := _Kit.KineticButton.new()
+	quit_btn.variant = "danger"
+	quit_btn.label_text = "退出桌面"
+	quit_btn.cjk_font = _cjk_font
+	quit_btn.custom_minimum_size.y = 38.0
 	quit_btn.pressed.connect(_on_quit_pressed)
 	v.add_child(quit_btn)
 
@@ -3092,38 +3286,50 @@ func _build_result_overlay() -> void:
 
 	var dim := ColorRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.03, 0.05, 0.74)
+	dim.color = Color(0.02, 0.025, 0.036, 0.74)
 	_result_root.add_child(dim)
 
-	var panel := PanelContainer.new()
-	panel.anchor_left = 0.18
-	panel.anchor_right = 0.82
-	panel.anchor_top = 0.11
-	panel.anchor_bottom = 0.89
-	panel.add_theme_stylebox_override("panel", _make_modal_panel(32.0, 26.0))
+	var panel := _Kit.ChamferPanel.new()
+	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
+	panel.cut_tr = 22.0
+	panel.cut_bl = 22.0
+	panel.configure_margins(32.0, 24.0, 32.0, 24.0)
+	panel.anchor_left = 0.17
+	panel.anchor_right = 0.83
+	panel.anchor_top = 0.10
+	panel.anchor_bottom = 0.90
 	_result_root.add_child(panel)
 
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
+	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
+
+	var title_box := HBoxContainer.new()
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_box.add_theme_constant_override("separation", 14)
+	v.add_child(title_box)
+
+	var crest := _Kit.make_emblem_rect(44.0)
+	if crest.texture != null:
+		title_box.add_child(crest)
 
 	_result_title_label = Label.new()
 	_result_title_label.text = "胜利"
-	_result_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_result_title_label.add_theme_font_size_override("font_size", 38)
-	_result_title_label.add_theme_color_override("font_color", COL_GOLD)
-	v.add_child(_result_title_label)
+	_result_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_result_title_label.add_theme_font_size_override("font_size", 36)
+	_result_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+	title_box.add_child(_result_title_label)
 
 	_result_sub_label = Label.new()
 	_result_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_sub_label.add_theme_font_size_override("font_size", 14)
-	_result_sub_label.add_theme_color_override("font_color", COL_MUTED)
+	_result_sub_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	v.add_child(_result_sub_label)
 
 	_result_stats_label = Label.new()
 	_result_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_stats_label.add_theme_font_size_override("font_size", 14)
-	_result_stats_label.add_theme_color_override("font_color", COL_AZURE)
+	_result_stats_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
 	v.add_child(_result_stats_label)
 
 	v.add_child(_make_hairline())
@@ -3140,21 +3346,32 @@ func _build_result_overlay() -> void:
 	btn_row.add_theme_constant_override("separation", 12)
 	v.add_child(btn_row)
 
-	var again_btn := _make_primary_button("再来一局", 42.0)
+	var again_btn := _Kit.KineticButton.new()
+	again_btn.variant = "primary_gold"
+	again_btn.label_text = "再来一局"
+	again_btn.cjk_font = _cjk_font
 	again_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	again_btn.custom_minimum_size.y = 42.0
 	again_btn.pressed.connect(func() -> void: restart_match_requested.emit())
 	btn_row.add_child(again_btn)
 
-	var menu_btn := _make_secondary_button("返回主菜单", 42.0)
+	var menu_btn := _Kit.KineticButton.new()
+	menu_btn.variant = "secondary"
+	menu_btn.label_text = "返回主页"
+	menu_btn.cjk_font = _cjk_font
 	menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_btn.custom_minimum_size.y = 42.0
 	menu_btn.pressed.connect(func() -> void:
 		show_main_menu()
 		return_to_menu_requested.emit()
 	)
 	btn_row.add_child(menu_btn)
 
-	var quit_btn := _make_secondary_button("退出桌面", 42.0, true)
-	quit_btn.custom_minimum_size.x = 132.0
+	var quit_btn := _Kit.KineticButton.new()
+	quit_btn.variant = "danger"
+	quit_btn.label_text = "退出桌面"
+	quit_btn.cjk_font = _cjk_font
+	quit_btn.custom_minimum_size = Vector2(132.0, 42.0)
 	quit_btn.pressed.connect(_on_quit_pressed)
 	btn_row.add_child(quit_btn)
 
@@ -3173,35 +3390,16 @@ func _key_label(action: String, fallback: String) -> String:
 
 
 func _refresh_dynamic_key_labels() -> void:
-	var k_fwd := _key_label("move_forward", "W")
-	var k_left := _key_label("move_left", "A")
-	var k_back := _key_label("move_back", "S")
-	var k_right := _key_label("move_right", "D")
-	var k_sprint := _key_label("sprint", "Shift")
 	var k_jump := _key_label("jump", "Space")
 	var k_grapple := _key_label("grapple", "E")
 	var k_skill := _key_label("skill_toggle", "Q")
 	var k_fire := _key_label("fire", "左键")
 	var k_aim := _key_label("aim", "右键")
-	var k_w1 := _key_label("weapon_1", "1")
-	var k_w2 := _key_label("weapon_2", "2")
-	var k_reload := _key_label("reload", "R")
 	var k_cam := _key_label("camera_toggle", "V")
 	var k_tab := _key_label("scoreboard", "Tab")
 
-	var move_str := "%s%s%s%s" % [k_fwd, k_left, k_back, k_right]
-	_rebuild_menu_keycaps([
-		[move_str, "移动"],
-		[k_sprint, "疾跑"],
-		[k_jump, "跳跃"],
-		[k_grapple, "抓钩"],
-		[k_skill, "奥术爆破"],
-		["%s/%s" % [k_w1, k_w2], "武器"],
-		[k_reload, "换弹"],
-		[k_cam, "视角"],
-		[k_tab, "战绩"],
-	])
-	_rebuild_menu_loadout_strip()
+	_rebuild_home_medallions()
+	_rebuild_loadout_skill_cards()
 
 	if _camera_badge_label != null:
 		_camera_badge_label.text = ("[%s] 第三人称" if _is_third_person else "[%s] 第一人称") % k_cam
@@ -3225,46 +3423,6 @@ func _refresh_dynamic_key_labels() -> void:
 	_update_grapple_tile(_last_grapple_state, _last_grapple_dist, _last_grapple_locked, _last_grapple_cd)
 	if _is_player_dead:
 		_refresh_death_overlay()
-
-
-func _rebuild_menu_keycaps(items: Array) -> void:
-	if _menu_controls_box == null:
-		return
-	for child in _menu_controls_box.get_children():
-		child.queue_free()
-	for pair in items:
-		if not (pair is Array) or (pair as Array).size() < 2:
-			continue
-		var entry := HBoxContainer.new()
-		entry.add_theme_constant_override("separation", 5)
-		entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-		var cap := PanelContainer.new()
-		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.08, 0.105, 0.15, 0.88)
-		sb.border_color = Color(0.84, 0.92, 1.0, 0.36)
-		sb.set_border_width_all(1)
-		sb.border_width_bottom = 2
-		sb.set_corner_radius_all(2)
-		sb.content_margin_left = 5.0
-		sb.content_margin_right = 5.0
-		sb.content_margin_top = 1.0
-		sb.content_margin_bottom = 1.0
-		cap.add_theme_stylebox_override("panel", sb)
-		entry.add_child(cap)
-
-		var k_lbl := Label.new()
-		k_lbl.text = str(pair[0])
-		k_lbl.add_theme_font_size_override("font_size", 11)
-		k_lbl.add_theme_color_override("font_color", COL_WHITE)
-		cap.add_child(k_lbl)
-
-		var desc := _make_shadow_label(str(pair[1]), 11, Color(0.86, 0.90, 0.96, 0.88))
-		desc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		entry.add_child(desc)
-
-		_menu_controls_box.add_child(entry)
 
 
 func _refresh_death_overlay() -> void:
@@ -3302,19 +3460,19 @@ func _refresh_weapon_display() -> void:
 	var is_empty := false
 	if _is_skill_equipped:
 		_weapon_name_label.text = "量子奥术爆破"
-		_weapon_name_label.add_theme_color_override("font_color", COL_GOLD)
+		_weapon_name_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 		_ammo_mag_label.text = str(_skill_charges)
-		_ammo_mag_label.add_theme_color_override("font_color", COL_GOLD if _skill_charges > 0 else COL_CRIMSON)
+		_ammo_mag_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if _skill_charges > 0 else _Kit.COL_CRIMSON)
 		_ammo_res_label.text = "/ %d" % _skill_max_charges
 		ratio = float(_skill_charges) / float(maxi(1, _skill_max_charges))
 		is_empty = _skill_charges <= 0
 	else:
 		_weapon_name_label.text = _active_weapon_name
-		_weapon_name_label.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0, 0.94))
+		_weapon_name_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 		_ammo_mag_label.text = str(_mag_ammo)
 		is_empty = _mag_ammo <= 0
 		is_low = _mag_ammo <= maxi(2, _mag_max / 5)
-		var mag_col := COL_CRIMSON if is_empty else (COL_GOLD if is_low else COL_WHITE)
+		var mag_col := _Kit.COL_CRIMSON if is_empty else (_Kit.COL_GOLD_BRIGHT if is_low else _Kit.COL_IVORY)
 		_ammo_mag_label.add_theme_color_override("font_color", mag_col)
 		_ammo_res_label.text = "/ %d" % _reserve_ammo
 		ratio = float(_mag_ammo) / float(maxi(1, _mag_max))
@@ -3325,14 +3483,14 @@ func _refresh_weapon_display() -> void:
 	if _slot_1_label != null:
 		var a1 := not _is_skill_equipped and _active_weapon_id == "rifle"
 		_slot_1_label.text = "%s 步枪" % k_w1
-		_slot_1_label.add_theme_color_override("font_color", COL_AZURE if a1 else Color(0.74, 0.80, 0.88, 0.50))
+		_slot_1_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if a1 else Color(0.76, 0.74, 0.68, 0.52))
 	if _slot_2_label != null:
 		var a2 := not _is_skill_equipped and _active_weapon_id == "shotgun"
 		_slot_2_label.text = "%s 霰弹" % k_w2
-		_slot_2_label.add_theme_color_override("font_color", COL_AZURE if a2 else Color(0.74, 0.80, 0.88, 0.50))
+		_slot_2_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if a2 else Color(0.76, 0.74, 0.68, 0.52))
 	if _slot_q_label != null:
 		_slot_q_label.text = "%s 奥术" % k_skill
-		_slot_q_label.add_theme_color_override("font_color", COL_GOLD if _is_skill_equipped else Color(0.74, 0.80, 0.88, 0.50))
+		_slot_q_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if _is_skill_equipped else Color(0.76, 0.74, 0.68, 0.52))
 
 
 func _refresh_skill_tile() -> void:
@@ -3371,64 +3529,32 @@ func _update_grapple_tile(state: String, distance: float, locked: bool, cd_ratio
 	_grapple_tile.queue_redraw()
 
 
-# ---------------------------------------------------------------------------
-# Styling Primitives (Crisp PvZ:GW Cobalt / Gold / Slate Craftsmanship)
-# ---------------------------------------------------------------------------
-func _make_shadow_label(text: String, font_size: int, col: Color) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", font_size)
-	l.add_theme_color_override("font_color", col)
-	l.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
-	l.add_theme_constant_override("shadow_offset_x", 0)
-	l.add_theme_constant_override("shadow_offset_y", 2 if font_size >= 24 else 1)
-	l.add_theme_constant_override("shadow_outline_size", 1 if font_size >= 28 else 0)
-	return l
-
-
-func _make_modal_panel(pad_x: float, pad_y: float) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = COL_SLATE_DARK
-	sb.border_color = Color(0.32, 0.62, 0.98, 0.55)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = pad_x
-	sb.content_margin_right = pad_x
-	sb.content_margin_top = pad_y
-	sb.content_margin_bottom = pad_y
-	return sb
-
-
 func _make_hairline() -> ColorRect:
 	var line := ColorRect.new()
 	line.custom_minimum_size.y = 1.0
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	line.color = COL_BORDER
+	line.color = Color(0.875, 0.761, 0.471, 0.24)
 	return line
 
 
-func _make_linear_scrim(from_uv: Vector2, to_uv: Vector2, offsets: Array, colors: Array) -> GradientTexture2D:
-	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array(offsets)
-	grad.colors = PackedColorArray(colors)
-	var tex := GradientTexture2D.new()
-	tex.gradient = grad
-	tex.fill = GradientTexture2D.FILL_LINEAR
-	tex.fill_from = from_uv
-	tex.fill_to = to_uv
-	tex.width = 64
-	tex.height = 64
-	return tex
+func _make_flat_bar(col: Color, radius: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(radius)
+	return sb
 
 
-func _add_flat_selector_row(parent: VBoxContainer, label_text: String, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:
+func _add_chip_row(parent: VBoxContainer, label_text: String, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	parent.add_child(row)
 
-	var lbl := _make_shadow_label(label_text, 12, Color(0.80, 0.86, 0.94, 0.88))
-	lbl.custom_minimum_size.x = 70.0
-	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size.x = 72.0
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	row.add_child(lbl)
 
 	var tabs := HBoxContainer.new()
@@ -3438,112 +3564,28 @@ func _add_flat_selector_row(parent: VBoxContainer, label_text: String, options: 
 
 	for opt in options:
 		var key := str(opt["key"])
-		var btn := Button.new()
-		btn.text = str(opt["label"])
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size.y = 28.0
-		btn.add_theme_font_size_override("font_size", 13)
-		btn.pressed.connect(func() -> void: on_pick.call(key))
-		tabs.add_child(btn)
-		dict_out[key] = btn
+		var chip := _Kit.SkewChipButton.new()
+		chip.label_text = str(opt["label"])
+		chip.cjk_font = _cjk_font
+		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip.custom_minimum_size.y = 30.0
+		chip.pressed.connect(func() -> void: on_pick.call(key))
+		tabs.add_child(chip)
+		dict_out[key] = chip
 
 
-func _refresh_tab_group(group: Dictionary, selected_key: String) -> void:
+func _refresh_chips(group: Dictionary, selected_key: String) -> void:
 	for k in group.keys():
-		var btn := group[k] as Button
-		if btn == null:
-			continue
-		var active := str(k) == selected_key
-		var normal_sb := StyleBoxFlat.new()
-		normal_sb.set_corner_radius_all(2)
-		normal_sb.content_margin_left = 6.0
-		normal_sb.content_margin_right = 6.0
-		normal_sb.content_margin_top = 3.0
-		normal_sb.content_margin_bottom = 3.0
-		if active:
-			normal_sb.bg_color = Color(0.11, 0.34, 0.72, 0.92)
-			normal_sb.border_color = COL_GOLD
-			normal_sb.border_width_bottom = 2
-		else:
-			normal_sb.bg_color = Color(0.06, 0.08, 0.115, 0.64)
-			normal_sb.border_color = Color(1.0, 1.0, 1.0, 0.16)
-			normal_sb.border_width_bottom = 1
-
-		var hover_sb := normal_sb.duplicate() as StyleBoxFlat
-		hover_sb.bg_color = Color(0.15, 0.42, 0.84, 0.96) if active else Color(0.10, 0.14, 0.20, 0.84)
-		hover_sb.border_color = COL_WHITE if not active else COL_GOLD
-
-		btn.add_theme_stylebox_override("normal", normal_sb)
-		btn.add_theme_stylebox_override("hover", hover_sb)
-		btn.add_theme_stylebox_override("pressed", normal_sb)
-		btn.add_theme_color_override("font_color", COL_WHITE if active else Color(0.82, 0.86, 0.92, 0.92))
+		var chip := group[k] as _Kit.SkewChipButton
+		if chip != null:
+			chip.set_selected(str(k) == selected_key)
 
 
 func _set_graphics_selection(preset: String) -> void:
 	_selected_graphics = preset
-	_refresh_tab_group(_gfx_buttons, preset)
-	_refresh_tab_group(_pause_gfx_buttons, preset)
+	_refresh_chips(_gfx_buttons, preset)
+	_refresh_chips(_pause_gfx_buttons, preset)
 	graphics_preset_changed.emit(preset)
-
-
-func _make_primary_button(text: String, height: float) -> Button:
-	var btn := Button.new()
-	btn.text = text
-	btn.custom_minimum_size.y = height
-	btn.add_theme_font_size_override("font_size", 18)
-	btn.add_theme_color_override("font_color", COL_WHITE)
-	var n := StyleBoxFlat.new()
-	n.bg_color = COL_COBALT
-	n.border_color = COL_GOLD
-	n.set_border_width_all(2)
-	n.border_width_bottom = 4
-	n.set_corner_radius_all(3)
-	var h := StyleBoxFlat.new()
-	h.bg_color = COL_COBALT.lightened(0.12)
-	h.border_color = COL_WHITE
-	h.set_border_width_all(2)
-	h.border_width_bottom = 4
-	h.set_corner_radius_all(3)
-	var p := StyleBoxFlat.new()
-	p.bg_color = COL_COBALT.darkened(0.10)
-	p.border_color = COL_GOLD
-	p.set_border_width_all(2)
-	p.set_corner_radius_all(3)
-	btn.add_theme_stylebox_override("normal", n)
-	btn.add_theme_stylebox_override("hover", h)
-	btn.add_theme_stylebox_override("pressed", p)
-	return btn
-
-
-func _make_secondary_button(text: String, height: float, danger: bool = false) -> Button:
-	var btn := Button.new()
-	btn.text = text
-	btn.custom_minimum_size.y = height
-	btn.add_theme_font_size_override("font_size", 14)
-	btn.add_theme_color_override("font_color", Color(0.96, 0.74, 0.72) if danger else COL_WHITE)
-	var n := StyleBoxFlat.new()
-	n.bg_color = Color(0.06, 0.08, 0.12, 0.78)
-	n.border_color = Color(COL_CRIMSON.r, COL_CRIMSON.g, COL_CRIMSON.b, 0.65) if danger else COL_BORDER
-	n.set_border_width_all(1)
-	n.border_width_bottom = 2
-	n.set_corner_radius_all(3)
-	var h := StyleBoxFlat.new()
-	h.bg_color = Color(COL_CRIMSON.r, COL_CRIMSON.g, COL_CRIMSON.b, 0.28) if danger else Color(0.12, 0.16, 0.24, 0.90)
-	h.border_color = COL_CRIMSON if danger else COL_GOLD
-	h.set_border_width_all(1)
-	h.border_width_bottom = 2
-	h.set_corner_radius_all(3)
-	btn.add_theme_stylebox_override("normal", n)
-	btn.add_theme_stylebox_override("hover", h)
-	btn.add_theme_stylebox_override("pressed", h)
-	return btn
-
-
-func _make_flat_bar(col: Color, radius: int) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = col
-	sb.set_corner_radius_all(radius)
-	return sb
 
 
 func _make_scoreboard_header_row() -> HBoxContainer:
@@ -3559,7 +3601,7 @@ func _make_scoreboard_header_row() -> HBoxContainer:
 		if str(c[0]) == "呼号":
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.add_theme_font_size_override("font_size", 12)
-		l.add_theme_color_override("font_color", COL_MUTED)
+		l.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 		row.add_child(l)
 	return row
 
@@ -3581,8 +3623,8 @@ func _populate_board_container(container: VBoxContainer, rows: Array) -> void:
 
 		var row_panel := PanelContainer.new()
 		var rsb := StyleBoxFlat.new()
-		rsb.bg_color = Color(0.11, 0.32, 0.64, 0.32) if is_player else Color(1.0, 1.0, 1.0, 0.03)
-		rsb.border_color = COL_GOLD if is_player else Color(1.0, 1.0, 1.0, 0.08)
+		rsb.bg_color = Color(0.918, 0.722, 0.282, 0.14) if is_player else Color(1.0, 0.98, 0.92, 0.03)
+		rsb.border_color = _Kit.COL_GOLD_BRIGHT if is_player else Color(0.875, 0.761, 0.471, 0.10)
 		rsb.border_width_left = 3 if is_player else 0
 		rsb.border_width_bottom = 1
 		rsb.set_corner_radius_all(2)
@@ -3596,7 +3638,7 @@ func _populate_board_container(container: VBoxContainer, rows: Array) -> void:
 		hbox.add_theme_constant_override("separation", 8)
 		row_panel.add_child(hbox)
 
-		var row_col := COL_GOLD if is_player else COL_WHITE
+		var row_col := _Kit.COL_GOLD_BRIGHT if is_player else _Kit.COL_IVORY
 		var vals := [
 			[str(idx + 1), 34.0],
 			[str(rd.get("name", "战士")), 180.0],
@@ -3615,7 +3657,7 @@ func _populate_board_container(container: VBoxContainer, rows: Array) -> void:
 			l.add_theme_font_size_override("font_size", 13)
 			var c_override := row_col
 			if v_idx == 2:
-				c_override = COL_AZURE if is_blue else (COL_MUTED if str(team_val) == "ffa" else COL_CRIMSON)
+				c_override = _Kit.COL_AZURE if is_blue else (_Kit.COL_IVORY_MUTED if str(team_val) == "ffa" else _Kit.COL_CRIMSON)
 			l.add_theme_color_override("font_color", c_override)
 			hbox.add_child(l)
 		container.add_child(row_panel)
@@ -3667,7 +3709,7 @@ func _resolve_ustc_location(pos: Vector3) -> String:
 
 
 # ---------------------------------------------------------------------------
-# Button / Slider Handlers
+# Button / Slider / Quick Utility Handlers
 # ---------------------------------------------------------------------------
 func _on_deploy_pressed() -> void:
 	var settings := get_selected_settings()
@@ -3718,14 +3760,12 @@ func _on_quick_mute_pressed() -> void:
 func _refresh_quick_toggles() -> void:
 	if DisplayServer.get_name() != "headless":
 		_is_windowed_mode = (DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_FULLSCREEN and DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
-	var win_txt := "窗口模式" if _is_windowed_mode else "全屏模式"
 	if _quick_window_btn != null:
-		_quick_window_btn.text = win_txt
+		_quick_window_btn.set_icon_mode("fullscreen" if _is_windowed_mode else "window", not _is_windowed_mode, "切换全屏模式" if _is_windowed_mode else "切换窗口模式")
 	if _pause_window_btn != null:
-		_pause_window_btn.text = "切换全屏" if _is_windowed_mode else "切换窗口"
+		_pause_window_btn.set_label("切换全屏" if _is_windowed_mode else "切换窗口")
 	if _quick_mute_btn != null:
-		_quick_mute_btn.text = "已静音" if _is_muted_state else "声音: 开"
-		_quick_mute_btn.add_theme_color_override("font_color", COL_GOLD if _is_muted_state else COL_WHITE)
+		_quick_mute_btn.set_icon_mode("sound_muted" if _is_muted_state else "sound_on", _is_muted_state, "取消静音" if _is_muted_state else "快速静音")
 
 
 func _refresh_ping_badge() -> void:
@@ -3739,9 +3779,9 @@ func _refresh_ping_badge() -> void:
 	var is_host := bool(nm.call("is_host"))
 	var ping_ms := int(nm.get("local_ping_ms"))
 	if is_host:
-		_ping_label.text = "房主 · 0 ms"
-		_ping_label.add_theme_color_override("font_color", COL_AZURE)
+		_ping_label.text = "● 房主 0 ms"
+		_ping_label.add_theme_color_override("font_color", _Kit.COL_AZURE)
 	else:
-		_ping_label.text = "Ping: %d ms" % ping_ms
-		var p_col := COL_EMERALD if ping_ms < 60 else (COL_GOLD if ping_ms < 140 else COL_CRIMSON)
+		_ping_label.text = "● %d ms" % ping_ms
+		var p_col := _Kit.COL_EMERALD if ping_ms < 60 else (_Kit.COL_GOLD_BRIGHT if ping_ms < 140 else _Kit.COL_CRIMSON)
 		_ping_label.add_theme_color_override("font_color", p_col)
