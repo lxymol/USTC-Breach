@@ -19,9 +19,15 @@ enum NetRole {
 
 const DEFAULT_PORT: int = 7777
 const LAN_DISCOVERY_PORT: int = 7778
+const LAN_PROBE_PORT: int = 7779
+const LAN_MULTICAST_GROUP: String = "239.255.77.78"
 const LAN_BEACON_MAGIC: String = "USTC_COMBAT_V1"
+const LAN_PROBE_MAGIC: String = "USTC_DISCOVER_V1"
+const ROOM_CODE_PREFIX: String = "USTC-"
 const LAN_BEACON_INTERVAL_SEC: float = 0.90
 const LAN_ROOM_STALE_MSEC: int = 3500
+const CONNECT_TIMEOUT_MULTI_SEC: float = 3.2
+const CONNECT_TIMEOUT_SINGLE_SEC: float = 6.0
 const PING_INTERVAL_SEC: float = 2.0
 const MAX_DESTRUCTION_LOG: int = 4096
 const DESTRUCTION_REPLAY_BATCH_SIZE: int = 64
@@ -33,6 +39,7 @@ const ENET_CHANNELS: int = 4 # 0=reliable events, 1=player state, 2=bot snapshot
 # ---------------------------------------------------------------------------
 signal lobby_updated(peers: Dictionary, settings: Dictionary)
 signal lan_rooms_updated(rooms: Array)
+signal connection_progress(status_text: String)
 signal connected_to_host()
 signal connection_failed(reason: String)
 signal disconnected_from_network(reason: String)
@@ -48,6 +55,7 @@ signal net_damage_requested(attacker_peer_id: int, victim_actor_id: String, amou
 signal net_debris_crush_requested(victim_peer_id: int, victim_actor_id: String, amount: float, attacker_id: String, attacker_name: String, hit_pos: Vector3, impulse: Vector3)
 signal net_respawn_requested(peer_id: int)
 signal net_actor_damaged_received(victim_actor_id: String, amount: float, new_hp: float, max_hp: float, hit_pos: Vector3, attacker_id: String, attacker_name: String, weapon_id: String, is_headshot: bool)
+signal net_actor_health_received(actor_id: String, new_hp: float, max_hp: float)
 signal net_actor_killed_received(victim_actor_id: String, victim_name: String, victim_team: int, killer_id: String, killer_name: String, killer_team: int, weapon_id: String, is_headshot: bool, is_debris_crush: bool)
 signal net_score_updated(team_scores: Dictionary, leaderboard: Array, time_remaining: float)
 signal net_player_respawned(peer_id: int, pos: Vector3, yaw: float)
@@ -75,9 +83,11 @@ var local_ping_ms: int = 0
 
 # Internal Networking Handles
 var _enet_peer: ENetMultiplayerPeer = null
-var _udp_beacon: PacketPeerUDP = null
+var _udp_beacon: PacketPeerUDP = null           # Loopback / fallback beacon socket
+var _udp_nic_beacons: Array[Dictionary] = []    # [{"sock": PacketPeerUDP, "ip": String, "targets": Array[String]}]
+var _udp_probe_responder: PacketPeerUDP = null  # Host active discovery responder on UDP 7779
 var _udp_listener: PacketPeerUDP = null
-var _lan_rooms: Dictionary = {}     # key ("ip:port") -> room_dict
+var _lan_rooms: Dictionary = {}     # key (room_id or "ip:port") -> room_dict
 var _destruction_log: Array[Dictionary] = []
 var _room_id: String = ""
 var _beacon_accum: float = 0.0
@@ -86,6 +96,13 @@ var _lan_prune_accum: float = 0.0
 var _mp_signals_connected: bool = false
 var _last_spawn_map: Dictionary = {}
 var _late_join_spawn_cb: Callable = Callable()
+
+# Happy Eyeballs multi-candidate direct connect & timeout tracking
+var _connect_candidates: Array[Dictionary] = []
+var _connect_candidate_idx: int = -1
+var _connect_elapsed: float = 0.0
+var _connect_timeout_sec: float = CONNECT_TIMEOUT_SINGLE_SEC
+var _connecting_active: bool = false
 
 
 func _ready() -> void:
@@ -111,13 +128,25 @@ func _mp() -> MultiplayerAPI:
 
 
 func _process(delta: float) -> void:
-	if role == NetRole.HOST and _udp_beacon != null:
-		_beacon_accum += delta
-		if _beacon_accum >= LAN_BEACON_INTERVAL_SEC:
-			_beacon_accum = 0.0
-			_send_lan_beacon()
+	if role == NetRole.HOST:
+		if _udp_beacon != null or not _udp_nic_beacons.is_empty():
+			_beacon_accum += delta
+			if _beacon_accum >= LAN_BEACON_INTERVAL_SEC:
+				_beacon_accum = 0.0
+				_send_lan_beacon()
+		if _udp_probe_responder != null:
+			_poll_lan_probe_responder()
 
 	if role == NetRole.CLIENT and _enet_peer != null:
+		if _connecting_active:
+			var cstatus: int = _enet_peer.get_connection_status()
+			if cstatus == MultiplayerPeer.CONNECTION_CONNECTED:
+				_connecting_active = false
+			else:
+				_connect_elapsed += delta
+				if _connect_elapsed >= _connect_timeout_sec or cstatus == MultiplayerPeer.CONNECTION_DISCONNECTED:
+					_advance_or_fail_connection()
+					return
 		_ping_accum += delta
 		if _ping_accum >= PING_INTERVAL_SEC:
 			_ping_accum = 0.0
@@ -206,36 +235,124 @@ func get_ping_ms() -> int:
 
 
 # ---------------------------------------------------------------------------
-# IPv4 + IPv6 Local Address Discovery (Filters loopback & link-local)
+# IPv4 + IPv6 Local Address Discovery, Campus CGNAT Detection & Room Codes
 # ---------------------------------------------------------------------------
+static func is_ipv4_cgnat(ip: String) -> bool:
+	var parts := ip.strip_edges().split(".")
+	if parts.size() != 4:
+		return false
+	if not parts[0].is_valid_int() or not parts[1].is_valid_int():
+		return false
+	var a := parts[0].to_int()
+	var b := parts[1].to_int()
+	return a == 100 and b >= 64 and b <= 127
+
+
+static func _is_private_lan_ipv4(ip: String) -> bool:
+	var parts := ip.strip_edges().split(".")
+	if parts.size() != 4 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+		return false
+	var a := parts[0].to_int()
+	var b := parts[1].to_int()
+	if a == 192 and b == 168:
+		return true
+	if a == 10:
+		return true
+	if a == 172 and b >= 16 and b <= 31:
+		return true
+	return false
+
+
+static func _directed_broadcasts_for_ipv4(ip: String) -> Array[String]:
+	var out: Array[String] = []
+	var parts := ip.strip_edges().split(".")
+	if parts.size() != 4:
+		return out
+	for p in parts:
+		if not p.is_valid_int():
+			return out
+	var a := parts[0].to_int()
+	var b := parts[1].to_int()
+	var c := parts[2].to_int()
+	var b24 := "%d.%d.%d.255" % [a, b, c]
+	out.append(b24)
+	# USTC eduroam / ustcnet CGNAT uses /18 subnets (100.64-127.x.y/18) -> add directed /18 broadcast!
+	if a == 100 and b >= 64 and b <= 127:
+		var b18 := "%d.%d.%d.255" % [a, b, c | 63]
+		if not out.has(b18):
+			out.append(b18)
+	return out
+
+
+func _get_active_ipv4_interfaces() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var seen_ips: Dictionary = {}
+	for raw_iface in IP.get_local_interfaces():
+		if not (raw_iface is Dictionary):
+			continue
+		var iface: Dictionary = raw_iface as Dictionary
+		var iface_name: String = str(iface.get("name", ""))
+		var friendly: String = str(iface.get("friendly", iface_name))
+		var addrs: Array = iface.get("addresses", [])
+		for raw_ip in addrs:
+			var ip: String = str(raw_ip).strip_edges()
+			if ip == "" or ip.contains(":"):
+				continue
+			if ip.begins_with("127.") or ip.begins_with("169.254.") or ip == "0.0.0.0":
+				continue
+			if seen_ips.has(ip):
+				continue
+			seen_ips[ip] = true
+			out.append({
+				"name": iface_name,
+				"friendly": friendly,
+				"ip": ip,
+			})
+	return out
+
+
 func get_local_addresses() -> Dictionary:
 	var ipv4_list: Array[String] = []
 	var ipv6_list: Array[String] = []
 	var primary_v4 := ""
+	var primary_v4_rank: int = -1
 	var primary_v6 := ""
+	var primary_v6_rank: int = -1
 
 	for raw_ip in IP.get_local_addresses():
 		var ip: String = str(raw_ip).strip_edges()
 		if ip == "":
 			continue
 		if ip.contains(":"):
-			# IPv6
 			var low := ip.to_lower()
-			if low == "::1" or low.begins_with("fe80:") or low.begins_with("ff") or low.begins_with("::ffff:"):
+			if low == "::1" or low == "::" or low.begins_with("fe80:") or low.begins_with("ff") or low.begins_with("::ffff:"):
 				continue
 			if not ipv6_list.has(ip):
 				ipv6_list.append(ip)
-			# Prefer global campus IPv6 (2001:* / 240* / 2000-3fff unicast) over ULA fc/fd
-			if primary_v6 == "" or ((low.begins_with("2001:") or low.begins_with("240")) and not (primary_v6.to_lower().begins_with("2001:") or primary_v6.to_lower().begins_with("240"))):
+			var rank6: int = 1
+			if low.begins_with("2001:da8:"):
+				rank6 = 4 # Native USTC / CERNET2 global IPv6!
+			elif low.begins_with("2001:") or low.begins_with("240") or low.begins_with("260") or low.begins_with("2a0"):
+				rank6 = 3 # Global unicast IPv6
+			elif low.begins_with("2") or low.begins_with("3"):
+				rank6 = 2
+			if rank6 > primary_v6_rank:
+				primary_v6_rank = rank6
 				primary_v6 = ip
 		else:
-			# IPv4
 			if ip.begins_with("127.") or ip.begins_with("169.254.") or ip == "0.0.0.0":
 				continue
 			if not ipv4_list.has(ip):
 				ipv4_list.append(ip)
-			# Prefer typical LAN subnets (192.168.*, 10.*, 172.16-31.*)
-			if primary_v4 == "" or (ip.begins_with("192.168.") and not primary_v4.begins_with("192.168.")):
+			var rank4: int = 1
+			if ip.begins_with("192.168."):
+				rank4 = 4
+			elif _is_private_lan_ipv4(ip):
+				rank4 = 3
+			elif is_ipv4_cgnat(ip):
+				rank4 = 2
+			if rank4 > primary_v4_rank:
+				primary_v4_rank = rank4
 				primary_v4 = ip
 
 	if primary_v4 == "" and not ipv4_list.is_empty():
@@ -249,6 +366,218 @@ func get_local_addresses() -> Dictionary:
 		"primary_ipv4": primary_v4 if primary_v4 != "" else "127.0.0.1",
 		"primary_ipv6": primary_v6,
 	}
+
+
+func is_campus_cgnat_network() -> bool:
+	var addrs := get_local_addresses()
+	var pv4: String = str(addrs.get("primary_ipv4", ""))
+	if is_ipv4_cgnat(pv4):
+		return true
+	for ip in (addrs.get("ipv4", []) as Array):
+		if is_ipv4_cgnat(str(ip)):
+			return true
+	return false
+
+
+# ---------------------------------------------------------------------------
+# Compact 1-Click Room Code ("USTC-...") Packing IPv4 + IPv6 + Port
+# Binary wire format: [1B flags (bit0=v4, bit1=v6)] [2B BE port] [4B IPv4?] [16B IPv6?]
+# ---------------------------------------------------------------------------
+static func _ipv4_to_bytes(ip: String) -> PackedByteArray:
+	var out := PackedByteArray()
+	var parts := ip.strip_edges().split(".")
+	if parts.size() != 4:
+		return out
+	out.resize(4)
+	for i in range(4):
+		if not parts[i].is_valid_int():
+			return PackedByteArray()
+		var v := parts[i].to_int()
+		if v < 0 or v > 255:
+			return PackedByteArray()
+		out[i] = v
+	return out
+
+
+static func _ipv6_to_bytes(ip: String) -> PackedByteArray:
+	var s := ip.strip_edges()
+	if s.begins_with("[") and s.ends_with("]"):
+		s = s.substr(1, s.length() - 2)
+	var zone_idx := s.find("%")
+	if zone_idx >= 0:
+		s = s.substr(0, zone_idx)
+	if s == "" or not s.contains(":"):
+		return PackedByteArray()
+	var halves := s.split("::")
+	if halves.size() > 2:
+		return PackedByteArray()
+	var left_groups: Array[int] = []
+	var right_groups: Array[int] = []
+	if halves[0] != "":
+		for g in halves[0].split(":"):
+			var val := _parse_hex_u16(g)
+			if val < 0:
+				return PackedByteArray()
+			left_groups.append(val)
+	if halves.size() == 2 and halves[1] != "":
+		for g in halves[1].split(":"):
+			var val := _parse_hex_u16(g)
+			if val < 0:
+				return PackedByteArray()
+			right_groups.append(val)
+	var full_groups: Array[int] = []
+	if halves.size() == 1:
+		if left_groups.size() != 8:
+			return PackedByteArray()
+		full_groups = left_groups
+	else:
+		var zeros_needed := 8 - left_groups.size() - right_groups.size()
+		if zeros_needed < 1:
+			return PackedByteArray()
+		full_groups.append_array(left_groups)
+		for _z in range(zeros_needed):
+			full_groups.append(0)
+		full_groups.append_array(right_groups)
+	if full_groups.size() != 8:
+		return PackedByteArray()
+	var out := PackedByteArray()
+	out.resize(16)
+	for i in range(8):
+		out[i * 2] = (full_groups[i] >> 8) & 0xFF
+		out[i * 2 + 1] = full_groups[i] & 0xFF
+	return out
+
+
+static func _parse_hex_u16(tok: String) -> int:
+	var t := tok.strip_edges()
+	if t.is_empty() or t.length() > 4:
+		return -1
+	if not ("0x" + t).is_valid_hex_number(true):
+		return -1
+	var v := t.hex_to_int()
+	if v < 0 or v > 0xFFFF:
+		return -1
+	return v
+
+
+static func _bytes_to_ipv6_string(raw: PackedByteArray, offset: int) -> String:
+	if offset + 16 > raw.size():
+		return ""
+	var groups: Array[int] = []
+	for i in range(8):
+		groups.append((int(raw[offset + i * 2]) << 8) | int(raw[offset + i * 2 + 1]))
+	# RFC 5952: compress longest consecutive run of >= 2 zero hextets
+	var best_start := -1
+	var best_len := 0
+	var cur_start := -1
+	var cur_len := 0
+	for i in range(8):
+		if groups[i] == 0:
+			if cur_start < 0:
+				cur_start = i
+				cur_len = 1
+			else:
+				cur_len += 1
+			if cur_len > best_len:
+				best_len = cur_len
+				best_start = cur_start
+		else:
+			cur_start = -1
+			cur_len = 0
+	if best_len < 2:
+		best_start = -1
+		best_len = 0
+	var parts: Array[String] = []
+	var i := 0
+	while i < 8:
+		if i == best_start:
+			if parts.is_empty():
+				parts.append("")
+			parts.append("")
+			i += best_len
+			if i >= 8:
+				parts.append("")
+		else:
+			parts.append("%x" % groups[i])
+			i += 1
+	return ":".join(parts)
+
+
+static func encode_room_code(ipv4: String, ipv6: String, port: int = DEFAULT_PORT) -> String:
+	var v4_bytes := _ipv4_to_bytes(ipv4) if ipv4.strip_edges() != "" else PackedByteArray()
+	var v6_bytes := _ipv6_to_bytes(ipv6) if ipv6.strip_edges() != "" else PackedByteArray()
+	var flags: int = 0
+	if v4_bytes.size() == 4:
+		flags |= 1
+	if v6_bytes.size() == 16:
+		flags |= 2
+	if flags == 0:
+		return ""
+	var clamped_port := clampi(port, 1, 65535)
+	var raw := PackedByteArray()
+	raw.append(flags)
+	raw.append((clamped_port >> 8) & 0xFF)
+	raw.append(clamped_port & 0xFF)
+	if (flags & 1) != 0:
+		raw.append_array(v4_bytes)
+	if (flags & 2) != 0:
+		raw.append_array(v6_bytes)
+	var b64 := Marshalls.raw_to_base64(raw)
+	b64 = b64.replace("+", "-").replace("/", "_")
+	while b64.ends_with("="):
+		b64 = b64.left(b64.length() - 1)
+	return ROOM_CODE_PREFIX + b64
+
+
+static func decode_room_code(code: String) -> Dictionary:
+	var fail := {"valid": false, "ipv4": "", "ipv6": "", "port": DEFAULT_PORT}
+	var s := code.strip_edges()
+	if s.length() < ROOM_CODE_PREFIX.length() + 4:
+		return fail
+	if not s.left(ROOM_CODE_PREFIX.length()).to_upper() == ROOM_CODE_PREFIX:
+		return fail
+	var payload := s.substr(ROOM_CODE_PREFIX.length()).strip_edges()
+	var b64 := payload.replace("-", "+").replace("_", "/")
+	var rem := b64.length() % 4
+	if rem == 1:
+		return fail
+	elif rem == 2:
+		b64 += "=="
+	elif rem == 3:
+		b64 += "="
+	var raw: PackedByteArray = Marshalls.base64_to_raw(b64)
+	if raw.size() < 3:
+		return fail
+	var flags: int = int(raw[0])
+	if (flags & 3) == 0 or (flags & ~3) != 0:
+		return fail
+	var has_v4: bool = (flags & 1) != 0
+	var has_v6: bool = (flags & 2) != 0
+	var expected_len: int = 3 + (4 if has_v4 else 0) + (16 if has_v6 else 0)
+	if raw.size() != expected_len:
+		return fail
+	var port: int = (int(raw[1]) << 8) | int(raw[2])
+	if port < 1 or port > 65535:
+		return fail
+	var off := 3
+	var v4_str := ""
+	if has_v4:
+		v4_str = "%d.%d.%d.%d" % [int(raw[off]), int(raw[off + 1]), int(raw[off + 2]), int(raw[off + 3])]
+		off += 4
+	var v6_str := ""
+	if has_v6:
+		v6_str = _bytes_to_ipv6_string(raw, off)
+	return {"valid": true, "ipv4": v4_str, "ipv6": v6_str, "port": port}
+
+
+func get_room_code() -> String:
+	var addrs := get_local_addresses()
+	var v4: String = str(addrs.get("primary_ipv4", ""))
+	var v6: String = str(addrs.get("primary_ipv6", ""))
+	var port: int = int(room_settings.get("port", DEFAULT_PORT))
+	# Avoid embedding 127.0.0.1 if we have a real IPv6; keep 127.0.0.1 only when completely offline
+	var clean_v4: String = "" if (v4 == "127.0.0.1" and v6 != "") else v4
+	return encode_room_code(clean_v4, v6, port)
 
 
 # ---------------------------------------------------------------------------
@@ -382,23 +711,93 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 	elif local_nickname.strip_edges() == "":
 		local_nickname = "科大战士"
 
-	var parsed := parse_address_and_port(address, port)
-	var target_ip: String = str(parsed["ip"])
-	var target_port: int = int(parsed["port"])
+	var raw_input := address.strip_edges()
+	var candidates: Array[Dictionary] = []
+
+	# 1. Compact Room Code ("USTC-...") -> unpack IPv4 + IPv6 + port with Happy Eyeballs ordering!
+	if raw_input.left(ROOM_CODE_PREFIX.length()).to_upper() == ROOM_CODE_PREFIX:
+		var dec := decode_room_code(raw_input)
+		if not bool(dec.get("valid", false)):
+			var err_msg := "房间码格式无效，请完整复制以 USTC- 开头的房间码"
+			push_warning("[NetworkManager] " + err_msg)
+			connection_failed.emit(err_msg)
+			return ERR_INVALID_PARAMETER
+		var v4: String = str(dec.get("ipv4", ""))
+		var v6: String = str(dec.get("ipv6", ""))
+		var rport: int = int(dec.get("port", DEFAULT_PORT))
+		var prefer_v6: bool = is_campus_cgnat_network() or (v4 != "" and is_ipv4_cgnat(v4))
+		if v4 != "" and v6 != "":
+			if prefer_v6:
+				candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6"})
+				candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "局域网 IPv4"})
+			else:
+				candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "局域网 IPv4"})
+				candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6"})
+		elif v6 != "":
+			candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6"})
+		elif v4 != "":
+			candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "IPv4"})
+	else:
+		# 2. Standard IPv4 / IPv4:port / [IPv6]:port / raw IPv6 / localhost
+		var parsed := parse_address_and_port(raw_input, port)
+		var is_v6: bool = bool(parsed["is_ipv6"])
+		candidates.append({
+			"ip": str(parsed["ip"]),
+			"port": int(parsed["port"]),
+			"is_ipv6": is_v6,
+			"label": "校园网 IPv6" if is_v6 else "IPv4",
+		})
+
+	if candidates.is_empty():
+		connection_failed.emit("未提供有效的房主地址或房间码")
+		return ERR_INVALID_PARAMETER
+
+	_connect_candidates = candidates
+	_connect_candidate_idx = -1
+	_connect_timeout_sec = CONNECT_TIMEOUT_MULTI_SEC if candidates.size() > 1 else CONNECT_TIMEOUT_SINGLE_SEC
+	return _begin_connect_candidate(0)
+
+
+func _begin_connect_candidate(idx: int) -> Error:
+	if idx < 0 or idx >= _connect_candidates.size():
+		_fail_connection_with_diagnosis()
+		return ERR_CANT_CONNECT
+
+	# Tear down any previous pending ENet socket without wiping _connect_candidates
+	_disconnect_mp_signals()
+	if _enet_peer != null:
+		_enet_peer.close()
+		_enet_peer = null
+	var mp := _mp()
+	if mp == null:
+		_connect_candidates.clear()
+		_connecting_active = false
+		connection_failed.emit("MultiplayerAPI不可用")
+		return ERR_UNAVAILABLE
+	if mp.has_multiplayer_peer():
+		mp.multiplayer_peer = null
+
+	_connect_candidate_idx = idx
+	var cand: Dictionary = _connect_candidates[idx]
+	var target_ip: String = str(cand["ip"])
+	var target_port: int = int(cand["port"])
+	var label: String = str(cand.get("label", "IPv4"))
+	var display_addr: String = ("[%s]:%d" % [target_ip, target_port]) if bool(cand.get("is_ipv6", false)) else ("%s:%d" % [target_ip, target_port])
+
+	if idx == 0:
+		connection_progress.emit("正在连接 %s (%s)..." % [label, display_addr])
+	else:
+		var prev_label: String = str(_connect_candidates[idx - 1].get("label", "首选地址"))
+		connection_progress.emit("%s 未响应，自动切换 %s 直连..." % [prev_label, label])
 
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(target_ip, target_port, ENET_CHANNELS)
 	if err != OK:
-		var msg := "无法连接到 %s:%d (错误码 %d)" % [target_ip, target_port, err]
-		push_warning("[NetworkManager] " + msg)
-		connection_failed.emit(msg)
+		push_warning("[NetworkManager] create_client failed for %s (err=%d)" % [display_addr, err])
+		if idx + 1 < _connect_candidates.size():
+			return _begin_connect_candidate(idx + 1)
+		_fail_connection_with_diagnosis("无法连接到 %s (错误码 %d)" % [display_addr, err])
 		return err
-
-	var mp := _mp()
-	if mp == null:
-		peer.close()
-		connection_failed.emit("MultiplayerAPI不可用")
-		return ERR_UNAVAILABLE
 
 	_enet_peer = peer
 	_connect_mp_signals()
@@ -409,13 +808,32 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 	_last_spawn_map.clear()
 	_ping_accum = 0.0
 	local_ping_ms = 0
+	_connect_elapsed = 0.0
+	_connecting_active = true
 	_emit_network_status()
-	print("[NetworkManager] Connecting to %s:%d as '%s'..." % [target_ip, target_port, local_nickname])
+	print("[NetworkManager] Connecting [%d/%d] to %s as '%s'..." % [idx + 1, _connect_candidates.size(), display_addr, local_nickname])
 	return OK
+
+
+func _advance_or_fail_connection() -> void:
+	if _connect_candidate_idx + 1 < _connect_candidates.size():
+		_begin_connect_candidate(_connect_candidate_idx + 1)
+	else:
+		_fail_connection_with_diagnosis()
+
+
+func _fail_connection_with_diagnosis(detail: String = "") -> void:
+	var diag := detail if detail != "" else "连接超时 — 请确认：① 房主和客机都在同一校园网/路由器 ② 房主防火墙已放行「公用网络」（可运行 Fix_Multiplayer_Firewall.bat）③ 校园网优先使用房主大厅的「房间码」或 IPv6 直连"
+	leave_room(false)
+	connection_failed.emit(diag)
 
 
 func leave_room(emit_disconnect_signal: bool = true, reason: String = "left") -> void:
 	var was_mp := (role != NetRole.OFFLINE)
+	_connecting_active = false
+	_connect_candidates.clear()
+	_connect_candidate_idx = -1
+	_connect_elapsed = 0.0
 	_stop_lan_beacon()
 	_disconnect_mp_signals()
 	if _enet_peer != null:
@@ -541,6 +959,11 @@ func _on_mp_peer_disconnected(peer_id: int) -> void:
 func _on_mp_connected_to_server() -> void:
 	if role != NetRole.CLIENT:
 		return
+	_connecting_active = false
+	_connect_candidates.clear()
+	_connect_candidate_idx = -1
+	_connect_elapsed = 0.0
+	connection_progress.emit("已连接房主，正在同步大厅...")
 	connected_to_host.emit()
 	rpc_register_client.rpc_id(1, local_nickname)
 	rpc_ping.rpc_id(1, Time.get_ticks_msec())
@@ -549,8 +972,7 @@ func _on_mp_connected_to_server() -> void:
 func _on_mp_connection_failed() -> void:
 	if role != NetRole.CLIENT:
 		return
-	leave_room(false)
-	connection_failed.emit("连接房主超时或被拒绝，请检查IP与端口")
+	_advance_or_fail_connection()
 
 
 func _on_mp_server_disconnected() -> void:
@@ -560,24 +982,67 @@ func _on_mp_server_disconnected() -> void:
 
 
 # ---------------------------------------------------------------------------
-# UDP LAN Auto-Discovery (Port 7778, Dual-Window Safe)
+# Multi-NIC UDP LAN Broadcast + Multicast (239.255.77.78:7778) + Active Probe (7779)
 # ---------------------------------------------------------------------------
 func _start_lan_beacon() -> void:
 	_stop_lan_beacon()
+
+	# 1. Per-interface bound UDP sockets force Windows multi-NIC laptops to send out real Wi-Fi/LAN adapters
+	for iface in _get_active_ipv4_interfaces():
+		var local_ip: String = str(iface.get("ip", ""))
+		if local_ip == "":
+			continue
+		var sock := PacketPeerUDP.new()
+		if sock.bind(0, local_ip) != OK:
+			sock.close()
+			continue
+		sock.set_broadcast_enabled(true)
+		var targets: Array[String] = ["255.255.255.255"]
+		for bcast in _directed_broadcasts_for_ipv4(local_ip):
+			if not targets.has(bcast):
+				targets.append(bcast)
+		if not targets.has(LAN_MULTICAST_GROUP):
+			targets.append(LAN_MULTICAST_GROUP)
+		_udp_nic_beacons.append({
+			"sock": sock,
+			"ip": local_ip,
+			"targets": targets,
+		})
+
+	# 2. Dedicated loopback / fallback socket for same-PC dual-window self-testing
 	_udp_beacon = PacketPeerUDP.new()
 	_udp_beacon.set_broadcast_enabled(true)
+
+	# 3. Host Active Discovery Probe Responder on UDP 7779 (gracefully skipped if busy in dual-window test)
+	var probe_sock := PacketPeerUDP.new()
+	if probe_sock.bind(LAN_PROBE_PORT, "0.0.0.0") == OK:
+		for iface in _get_active_ipv4_interfaces():
+			var iname: String = str(iface.get("name", ""))
+			if iname != "":
+				probe_sock.join_multicast_group(LAN_MULTICAST_GROUP, iname)
+		_udp_probe_responder = probe_sock
+	else:
+		probe_sock.close()
+		_udp_probe_responder = null
+
 	_beacon_accum = LAN_BEACON_INTERVAL_SEC # Send immediately on next frame
 
 
 func _stop_lan_beacon() -> void:
+	for entry in _udp_nic_beacons:
+		var s: Variant = entry.get("sock", null)
+		if s is PacketPeerUDP:
+			(s as PacketPeerUDP).close()
+	_udp_nic_beacons.clear()
 	if _udp_beacon != null:
 		_udp_beacon.close()
 		_udp_beacon = null
+	if _udp_probe_responder != null:
+		_udp_probe_responder.close()
+		_udp_probe_responder = null
 
 
-func _send_lan_beacon() -> void:
-	if _udp_beacon == null or role != NetRole.HOST:
-		return
+func _build_lan_beacon_bytes() -> PackedByteArray:
 	var addrs := get_local_addresses()
 	var payload := {
 		"magic": LAN_BEACON_MAGIC,
@@ -590,17 +1055,55 @@ func _send_lan_beacon() -> void:
 		"max_players": int(room_settings.get("max_players", 8)),
 		"bot_count": int(room_settings.get("bot_count", 6)),
 		"in_match": bool(room_settings.get("in_match", false)),
+		"ipv4": str(addrs.get("primary_ipv4", "")),
 		"ipv6": str(addrs.get("primary_ipv6", "")),
 	}
-	var raw: PackedByteArray = JSON.stringify(payload).to_utf8_buffer()
+	return JSON.stringify(payload).to_utf8_buffer()
 
-	# 1. Broadcast to LAN subnet
-	_udp_beacon.set_dest_address("255.255.255.255", LAN_DISCOVERY_PORT)
-	_udp_beacon.put_packet(raw)
 
-	# 2. Loopback to 127.0.0.1 for zero-config dual-window local self-testing
-	_udp_beacon.set_dest_address("127.0.0.1", LAN_DISCOVERY_PORT)
-	_udp_beacon.put_packet(raw)
+func _send_lan_beacon() -> void:
+	if role != NetRole.HOST:
+		return
+	var raw: PackedByteArray = _build_lan_beacon_bytes()
+
+	# 1. Send across every bound real IPv4 NIC (255.255.255.255, directed subnet broadcasts, multicast)
+	for entry in _udp_nic_beacons:
+		var sock: PacketPeerUDP = entry.get("sock", null) as PacketPeerUDP
+		if sock == null:
+			continue
+		for target_ip in (entry.get("targets", []) as Array):
+			sock.set_dest_address(str(target_ip), LAN_DISCOVERY_PORT)
+			sock.put_packet(raw)
+
+	# 2. Fallback unbound broadcast if no NIC sockets were bound + loopback 127.0.0.1 for dual-window test
+	if _udp_beacon != null:
+		if _udp_nic_beacons.is_empty():
+			_udp_beacon.set_dest_address("255.255.255.255", LAN_DISCOVERY_PORT)
+			_udp_beacon.put_packet(raw)
+		_udp_beacon.set_dest_address("127.0.0.1", LAN_DISCOVERY_PORT)
+		_udp_beacon.put_packet(raw)
+
+
+func _poll_lan_probe_responder() -> void:
+	if _udp_probe_responder == null or role != NetRole.HOST:
+		return
+	var safety := 0
+	while _udp_probe_responder.get_available_packet_count() > 0 and safety < 24:
+		safety += 1
+		var pkt: PackedByteArray = _udp_probe_responder.get_packet()
+		var sender_ip: String = _udp_probe_responder.get_packet_ip()
+		if pkt.is_empty() or sender_ip == "":
+			continue
+		var parsed: Variant = JSON.parse_string(pkt.get_string_from_utf8())
+		if not (parsed is Dictionary):
+			continue
+		var d: Dictionary = parsed as Dictionary
+		if str(d.get("magic", "")) != LAN_PROBE_MAGIC:
+			continue
+		var reply_port: int = clampi(int(d.get("reply_port", LAN_DISCOVERY_PORT)), 1024, 65535)
+		var raw: PackedByteArray = _build_lan_beacon_bytes()
+		_udp_probe_responder.set_dest_address(sender_ip, reply_port)
+		_udp_probe_responder.put_packet(raw)
 
 
 func start_lan_discovery() -> Error:
@@ -615,11 +1118,54 @@ func start_lan_discovery() -> Error:
 		lan_discovery_port_busy = true
 		lan_rooms_updated.emit([])
 		return err
+	# Join IPv4 multicast group across every active non-APIPA IPv4 adapter
+	for iface in _get_active_ipv4_interfaces():
+		var iname: String = str(iface.get("name", ""))
+		if iname != "":
+			sock.join_multicast_group(LAN_MULTICAST_GROUP, iname)
 	_udp_listener = sock
 	lan_discovery_active = true
 	_lan_prune_accum = 0.0
 	lan_rooms_updated.emit([])
+	refresh_lan_discovery()
 	return OK
+
+
+func refresh_lan_discovery() -> void:
+	var probe_payload := {
+		"magic": LAN_PROBE_MAGIC,
+		"reply_port": LAN_DISCOVERY_PORT,
+	}
+	var raw: PackedByteArray = JSON.stringify(probe_payload).to_utf8_buffer()
+	var sent_any_nic := false
+	for iface in _get_active_ipv4_interfaces():
+		var local_ip: String = str(iface.get("ip", ""))
+		if local_ip == "":
+			continue
+		var ps := PacketPeerUDP.new()
+		if ps.bind(0, local_ip) != OK:
+			ps.close()
+			continue
+		ps.set_broadcast_enabled(true)
+		sent_any_nic = true
+		var targets: Array[String] = ["255.255.255.255"]
+		for bcast in _directed_broadcasts_for_ipv4(local_ip):
+			if not targets.has(bcast):
+				targets.append(bcast)
+		if not targets.has(LAN_MULTICAST_GROUP):
+			targets.append(LAN_MULTICAST_GROUP)
+		for tip in targets:
+			ps.set_dest_address(tip, LAN_PROBE_PORT)
+			ps.put_packet(raw)
+		ps.close()
+	var lb := PacketPeerUDP.new()
+	lb.set_broadcast_enabled(true)
+	if not sent_any_nic:
+		lb.set_dest_address("255.255.255.255", LAN_PROBE_PORT)
+		lb.put_packet(raw)
+	lb.set_dest_address("127.0.0.1", LAN_PROBE_PORT)
+	lb.put_packet(raw)
+	lb.close()
 
 
 func stop_lan_discovery() -> void:
@@ -669,12 +1215,13 @@ func _poll_lan_discovery(delta: float) -> void:
 		var chosen_ip := sender_ip
 		if _lan_rooms.has(rkey):
 			var prev_ip := str((_lan_rooms[rkey] as Dictionary).get("address", ""))
-			# Prefer non-loopback LAN IP over 127.0.0.1 when merging dual-beacon packets for the same room_id!
+			# Prefer non-loopback LAN IP over 127.0.0.1 when merging multi-NIC / dual-beacon packets for the same room_id!
 			if sender_ip == "127.0.0.1" and prev_ip != "" and prev_ip != "127.0.0.1":
 				chosen_ip = prev_ip
 		var entry := {
 			"address": chosen_ip,
 			"port": rport,
+			"ipv4": str(d.get("ipv4", chosen_ip)),
 			"ipv6": str(d.get("ipv6", "")),
 			"room_id": rkey,
 			"room_name": str(d.get("room_name", "校园房间")),
@@ -1189,6 +1736,42 @@ func _rpc_actor_damaged(
 		p["max_hp"] = max_hp
 		p["alive"] = new_hp > 0.0
 	net_actor_damaged_received.emit(victim_actor_id, amount, new_hp, max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
+
+
+func broadcast_actor_health(actor_id: String, new_hp: float, max_hp: float, reliable: bool = false) -> void:
+	if role != NetRole.HOST:
+		return
+	var pid := peer_id_from_actor_id(actor_id)
+	if pid > 0 and peers.has(pid):
+		var p: Dictionary = peers[pid]
+		p["hp"] = new_hp
+		p["max_hp"] = max_hp
+	if _has_connected_clients():
+		if reliable or new_hp >= max_hp - 0.01:
+			_rpc_actor_health_reliable.rpc(actor_id, new_hp, max_hp)
+		else:
+			_rpc_actor_health_unreliable.rpc(actor_id, new_hp, max_hp)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 1)
+func _rpc_actor_health_unreliable(actor_id: String, new_hp: float, max_hp: float) -> void:
+	_apply_received_actor_health(actor_id, new_hp, max_hp)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _rpc_actor_health_reliable(actor_id: String, new_hp: float, max_hp: float) -> void:
+	_apply_received_actor_health(actor_id, new_hp, max_hp)
+
+
+func _apply_received_actor_health(actor_id: String, new_hp: float, max_hp: float) -> void:
+	if role != NetRole.CLIENT:
+		return
+	var pid := peer_id_from_actor_id(actor_id)
+	if pid > 0 and peers.has(pid):
+		var p: Dictionary = peers[pid]
+		p["hp"] = new_hp
+		p["max_hp"] = max_hp
+	net_actor_health_received.emit(actor_id, new_hp, max_hp)
 
 
 func broadcast_actor_killed(

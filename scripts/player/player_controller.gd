@@ -41,6 +41,10 @@ const FOV_SPRINT: float = 81.0 # +6° crisp sprint FOV widen
 const TPS_SPRING_NORMAL: float = 3.45
 const TPS_SPRING_ADS: float = 1.85
 
+# Out-of-Combat Auto Health Regeneration (5.0s delay -> 12.0 HP/sec)
+const HEALTH_REGEN_DELAY: float = 5.0
+const HEALTH_REGEN_RATE: float = 12.0
+
 # Multiplayer 30Hz state bitmask (matches RemotePlayer.FLAG_*)
 const NET_FLAG_GROUNDED: int = 1
 const NET_FLAG_SPRINTING: int = 2
@@ -81,6 +85,8 @@ var skill_manager: Node3D = null
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
 var _spawn_invuln_timer: float = 0.0
+var _time_since_last_damage: float = 0.0
+var _is_health_regenerating: bool = false
 var _fall_peak_vy: float = 0.0
 var _was_on_floor: bool = true
 var _footstep_timer: float = 0.0
@@ -575,7 +581,29 @@ func _physics_process(delta: float) -> void:
 
 	_update_camera_effects(delta, move_input, horiz_speed)
 	_update_tps_character(delta, horiz_speed)
+	_process_health_regen(delta)
 	_tick_network_state_sync(delta)
+
+
+func _process_health_regen(delta: float) -> void:
+	if not is_alive() or _is_mp_client():
+		_is_health_regenerating = false
+		return
+	if hp >= max_hp:
+		_is_health_regenerating = false
+		return
+	_time_since_last_damage += delta
+	if _time_since_last_damage >= HEALTH_REGEN_DELAY:
+		_is_health_regenerating = true
+		hp = minf(max_hp, hp + HEALTH_REGEN_RATE * delta)
+		if hp >= max_hp:
+			hp = max_hp
+			_is_health_regenerating = false
+		var ev := _events()
+		if ev != null:
+			ev.emit_signal("player_health_changed", hp, max_hp)
+	else:
+		_is_health_regenerating = false
 
 
 func _read_move_input() -> Vector2:
@@ -1319,6 +1347,8 @@ func take_damage(
 		return
 
 	hp = maxf(0.0, hp - amount)
+	_time_since_last_damage = 0.0
+	_is_health_regenerating = false
 
 	if impulse.length_squared() > 0.001:
 		var clamped_imp: Vector3 = impulse.limit_length(16.0)
@@ -1360,6 +1390,8 @@ func apply_authoritative_damage(
 		velocity += impulse.limit_length(16.0)
 
 	if amount > 0.0:
+		_time_since_last_damage = 0.0
+		_is_health_regenerating = false
 		_trigger_tps_override("flinch1", 0.28)
 		var dmg_origin: Vector3 = hit_pos if hit_pos != Vector3.ZERO else global_position
 		var ev := _events()
@@ -1382,7 +1414,15 @@ func set_authoritative_health(new_hp: float, new_max_hp: float = -1.0) -> void:
 	if new_max_hp > 0.0:
 		max_hp = new_max_hp
 	var was_alive: bool = is_alive()
+	var prev_hp: float = hp
 	hp = clampf(new_hp, 0.0, max_hp)
+	if hp < prev_hp - 0.01:
+		_time_since_last_damage = 0.0
+		_is_health_regenerating = false
+	elif hp > prev_hp + 0.001 and hp < max_hp:
+		_is_health_regenerating = true
+	elif hp >= max_hp or hp <= 0.0:
+		_is_health_regenerating = false
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("player_health_changed", hp, max_hp)
@@ -1393,6 +1433,8 @@ func set_authoritative_health(new_hp: float, new_max_hp: float = -1.0) -> void:
 func _on_death(source: String, attacker_id: String, attacker_name: String, is_headshot: bool) -> void:
 	_set_sprinting(false)
 	_update_ads_state(false)
+	_time_since_last_damage = 0.0
+	_is_health_regenerating = false
 	velocity = Vector3.ZERO
 	# Stop incoming bullets/debris from colliding with corpse until instant/auto respawn restores layer
 	collision_layer = 0
@@ -1426,6 +1468,8 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_fall_peak_vy = 0.0
 	_was_on_floor = true
 	_spawn_invuln_timer = 1.0
+	_time_since_last_damage = 0.0
+	_is_health_regenerating = false
 	_coyote_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_step_cam_offset = 0.0
@@ -1563,6 +1607,8 @@ func get_qa_state() -> Dictionary:
 		"hp": hp,
 		"max_hp": max_hp,
 		"alive": is_alive(),
+		"time_since_damage": _time_since_last_damage,
+		"is_regenerating": _is_health_regenerating,
 		"grounded": is_on_floor(),
 		"movement_state": movement_state,
 		"camera_mode": "tps" if is_third_person else "fps",

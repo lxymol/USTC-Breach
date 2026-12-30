@@ -225,15 +225,18 @@ class PvZHealthGauge extends Control:
 	var current_hp: float = 100.0
 	var trail_hp: float = 100.0
 	var max_hp: float = 100.0
+	var heal_pulse: float = 0.0
 
 	func _ready() -> void:
 		custom_minimum_size = Vector2(278.0, 62.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	func set_values(cur: float, trail: float, mx: float) -> void:
+	func set_values(cur: float, trail: float, mx: float, heal_p: float = -1.0) -> void:
 		current_hp = clampf(cur, 0.0, maxf(1.0, mx))
 		trail_hp = clampf(trail, 0.0, maxf(1.0, mx))
 		max_hp = maxf(1.0, mx)
+		if heal_p >= 0.0:
+			heal_pulse = clampf(heal_p, 0.0, 1.0)
 		queue_redraw()
 
 	func _draw() -> void:
@@ -290,16 +293,25 @@ class PvZHealthGauge extends Control:
 		if fw >= 1.5:
 			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad, by + pad, fw, inner_h, SLANT * 0.78), fill_col)
 			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad + 1.2, by + pad, fw, inner_h * 0.36, SLANT * 0.30), Color(1.0, 1.0, 1.0, 0.28))
+			if heal_pulse > 0.01:
+				var shimmer_col := Color(0.34, 0.98, 0.68, 0.34 * heal_pulse)
+				_Kit.Poly.safe_fill(self, _slant_quad(bx + pad, by + pad, fw, inner_h, SLANT * 0.78), shimmer_col)
+				var tip_w := minf(fw, 18.0)
+				if tip_w >= 2.0:
+					_Kit.Poly.safe_fill(self, _slant_quad(bx + pad + fw - tip_w, by + pad, tip_w, inner_h, SLANT * 0.78), Color(0.76, 1.0, 0.88, 0.42 * heal_pulse))
 
 		for q in range(1, 4):
 			var nx := bx + pad + inner_w * (float(q) * 0.25)
 			draw_line(Vector2(nx + SLANT * 0.78, by + pad), Vector2(nx, by + bh - pad), Color(0.04, 0.05, 0.08, 0.42), 1.6, true)
 
-		_Kit.Poly.outline(self, bg_poly, Color(0.875, 0.761, 0.471, 0.62), 1.5)
+		var bar_rim := Color(0.875, 0.761, 0.471, 0.62).lerp(Color(0.32, 0.96, 0.66, 0.92), heal_pulse * 0.72)
+		_Kit.Poly.outline(self, bg_poly, bar_rim, 1.5 + 0.5 * heal_pulse)
 
 		if cjk_font != null:
 			var hp_str := "%d" % int(ceil(current_hp))
 			var num_col := _Kit.COL_IVORY if ratio > 0.28 else Color(1.0, 0.40, 0.36, 1.0)
+			if heal_pulse > 0.02:
+				num_col = num_col.lerp(Color(0.56, 1.0, 0.78, 1.0), heal_pulse * 0.55)
 			draw_string(cjk_font, Vector2(58.0, 27.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, Color(0.0, 0.0, 0.0, 0.75))
 			draw_string(cjk_font, Vector2(58.0, 25.5), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, num_col)
 			var num_w := cjk_font.get_string_size(hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
@@ -307,6 +319,8 @@ class PvZHealthGauge extends Control:
 			var mx_str := "/ %d" % int(round(max_hp))
 			draw_string(cjk_font, Vector2(mx_x, 26.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, Color(0.0, 0.0, 0.0, 0.65))
 			draw_string(cjk_font, Vector2(mx_x, 25.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, Color(0.84, 0.82, 0.76, 0.84))
+			if heal_pulse > 0.05:
+				draw_string(cjk_font, Vector2(mx_x + 48.0, 25.0), "+ 回血", HORIZONTAL_ALIGNMENT_LEFT, 60.0, 11, Color(0.32, 0.96, 0.66, clampf(heal_pulse, 0.0, 0.92)))
 
 	func _slant_quad(x: float, y: float, w: float, h: float, sl: float) -> PackedVector2Array:
 		return PackedVector2Array([
@@ -873,6 +887,7 @@ var _is_paused: bool = false
 var _current_hp: float = 100.0
 var _max_hp: float = 100.0
 var _hp_trail: float = 100.0
+var _heal_pulse: float = 0.0
 var _vignette_alpha: float = 0.0
 var _debris_banner_timer: float = 0.0
 var _is_player_dead: bool = false
@@ -945,9 +960,12 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	var prev_trail := _hp_trail
+	var prev_heal := _heal_pulse
 	_hp_trail = lerpf(_hp_trail, _current_hp, clampf(delta * 4.5, 0.0, 1.0))
-	if _hp_gauge != null and (absf(_hp_trail - prev_trail) > 0.04 or _current_hp <= 28.0):
-		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp)
+	if _heal_pulse > 0.0:
+		_heal_pulse = maxf(_heal_pulse - delta * 2.5, 0.0)
+	if _hp_gauge != null and (absf(_hp_trail - prev_trail) > 0.04 or absf(_heal_pulse - prev_heal) > 0.002 or _current_hp <= 28.0):
+		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, _heal_pulse)
 
 	if _is_skill_equipped and _skill_tile != null and _skill_tile.is_visible_in_tree():
 		_skill_tile.queue_redraw()
@@ -1684,17 +1702,23 @@ func _update_score_display(left_v: int, right_v: int) -> void:
 
 
 func _on_player_health_changed(current_hp: float, max_hp: float) -> void:
-	if current_hp < _current_hp - 0.5:
-		_vignette_alpha = minf(_vignette_alpha + clampf((_current_hp - current_hp) / 60.0, 0.14, 0.42), 0.46)
+	var prev_hp := _current_hp
+	if current_hp < prev_hp - 0.5:
+		_vignette_alpha = minf(_vignette_alpha + clampf((prev_hp - current_hp) / 60.0, 0.14, 0.42), 0.46)
+		_heal_pulse = 0.0
+	elif current_hp > prev_hp + 0.05 and prev_hp > 0.0:
+		_hp_trail = maxf(_hp_trail, current_hp)
+		_heal_pulse = 1.0
 	_current_hp = clampf(current_hp, 0.0, maxf(1.0, max_hp))
 	_max_hp = maxf(1.0, max_hp)
 	if _hp_gauge != null:
-		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp)
+		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, _heal_pulse)
 
 
 func _on_player_died(killer_name: String, weapon_id: String) -> void:
 	_is_player_dead = true
 	_death_elapsed = 0.0
+	_heal_pulse = 0.0
 	_respawn_timer = _GameConfig.RESPAWN_DELAY
 	_last_killer_name = killer_name
 	_last_kill_source = weapon_id
@@ -1709,11 +1733,12 @@ func _on_player_respawned(_player: Variant) -> void:
 	_is_player_dead = false
 	_respawn_timer = 0.0
 	_death_elapsed = 0.0
+	_heal_pulse = 0.0
 	if _death_overlay != null:
 		_death_overlay.visible = false
 	_hp_trail = _max_hp
 	if _hp_gauge != null:
-		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp)
+		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, 0.0)
 
 
 func _on_keybindings_changed() -> void:

@@ -43,6 +43,10 @@ var _remote_players_root: Node3D = null
 var _remote_players: Dictionary = {} # peer_id: int -> RemotePlayer
 var _bot_sync_accum: float = 0.0
 var _score_sync_accum: float = 0.0
+var _health_sync_accum: float = 0.0
+var _peer_last_damage_elapsed: Dictionary = {} # peer_id: int -> float
+var _peer_last_synced_hp: Dictionary = {}      # peer_id: int -> float
+var _host_last_synced_hp: float = 100.0
 var _cli_opts: Dictionary = {}
 var _auto_started_mp: bool = false
 var _mp_orb_seq: int = 1
@@ -60,6 +64,9 @@ var _qa_mode: bool = false
 const INSTANT_RESPAWN_GRACE_SEC: float = 0.25
 const BOT_SYNC_INTERVAL: float = 0.05   # 20Hz Host -> Client bot snapshot sync
 const SCORE_SYNC_INTERVAL: float = 1.0  # 1Hz Host -> Client clock & scoreboard sync
+const HEALTH_REGEN_DELAY: float = 5.0
+const HEALTH_REGEN_RATE: float = 12.0
+const HEALTH_SYNC_INTERVAL: float = 0.10 # ~10Hz Host -> Client regen health sync
 
 
 func _ready() -> void:
@@ -377,6 +384,7 @@ func _connect_signals() -> void:
 		_safe_connect(nm, "net_debris_crush_requested", _on_net_debris_crush_requested)
 		_safe_connect(nm, "net_respawn_requested", _on_net_respawn_requested)
 		_safe_connect(nm, "net_actor_damaged_received", _on_net_actor_damaged_received)
+		_safe_connect(nm, "net_actor_health_received", _on_net_actor_health_received)
 		_safe_connect(nm, "net_actor_killed_received", _on_net_actor_killed_received)
 		_safe_connect(nm, "net_score_updated", _on_net_score_updated)
 		_safe_connect(nm, "net_player_respawned", _on_net_player_respawned)
@@ -410,6 +418,7 @@ func _disconnect_signals() -> void:
 		_safe_disconnect(nm, "net_debris_crush_requested", _on_net_debris_crush_requested)
 		_safe_disconnect(nm, "net_respawn_requested", _on_net_respawn_requested)
 		_safe_disconnect(nm, "net_actor_damaged_received", _on_net_actor_damaged_received)
+		_safe_disconnect(nm, "net_actor_health_received", _on_net_actor_health_received)
 		_safe_disconnect(nm, "net_actor_killed_received", _on_net_actor_killed_received)
 		_safe_disconnect(nm, "net_score_updated", _on_net_score_updated)
 		_safe_disconnect(nm, "net_player_respawned", _on_net_player_respawned)
@@ -474,10 +483,11 @@ func _process(delta: float) -> void:
 			if _player_respawn_timer <= 0.0:
 				_request_or_perform_local_respawn()
 
-	# Host 20Hz Bot Snapshots + 1Hz Score/Clock Sync
+	# Host 20Hz Bot Snapshots + 10Hz Authoritative Health Regen Sync + 1Hz Score/Clock Sync
 	if _is_host():
 		var nm := _net()
 		if nm != null:
+			_host_process_mp_health_regen(delta)
 			_bot_sync_accum += delta
 			if _bot_sync_accum >= BOT_SYNC_INTERVAL:
 				_bot_sync_accum = 0.0
@@ -608,10 +618,17 @@ func _begin_match_internal(settings: Dictionary, spawn_map: Dictionary, _match_s
 	_player_dead = false
 	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
+	_peer_last_damage_elapsed.clear()
+	_peer_last_synced_hp.clear()
+	_host_last_synced_hp = _GameConfig.PLAYER_MAX_HP
 	_last_killer_name = ""
 	_last_kill_source = ""
 	_bot_sync_accum = 0.0
 	_score_sync_accum = 0.0
+	_health_sync_accum = 0.0
+	_peer_last_damage_elapsed.clear()
+	_peer_last_synced_hp.clear()
+	_host_last_synced_hp = _GameConfig.PLAYER_MAX_HP
 
 	_clear_remote_players()
 
@@ -785,6 +802,9 @@ func _enter_title_menu_state(reset_world_if_dirty: bool, show_lobby: bool = fals
 	_player_dead = false
 	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
+	_peer_last_damage_elapsed.clear()
+	_peer_last_synced_hp.clear()
+	_host_last_synced_hp = _GameConfig.PLAYER_MAX_HP
 
 	_clear_remote_players()
 
@@ -939,6 +959,9 @@ func _respawn_player_now() -> void:
 	_player_dead = false
 	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
+	_peer_last_damage_elapsed.clear()
+	_peer_last_synced_hp.clear()
+	_host_last_synced_hp = _GameConfig.PLAYER_MAX_HP
 	_respawn_player_safely()
 	_push_live_hud_telemetry(0.0)
 
@@ -954,6 +977,9 @@ func _respawn_player_safely() -> void:
 	_player_dead = false
 	_death_elapsed = 0.0
 	_player_respawn_timer = -1.0
+	_peer_last_damage_elapsed.clear()
+	_peer_last_synced_hp.clear()
+	_host_last_synced_hp = _GameConfig.PLAYER_MAX_HP
 	var sp := _pick_safe_respawn_for_team(player.team)
 	player.respawn(sp["pos"], float(sp["yaw"]))
 
@@ -1025,11 +1051,15 @@ func _on_net_peer_joined(peer_id: int, peer_info: Dictionary) -> void:
 		return
 
 	if in_match:
+		_peer_last_damage_elapsed[peer_id] = 0.0
+		_peer_last_synced_hp[peer_id] = _GameConfig.PLAYER_MAX_HP
 		var sp := _pick_safe_respawn_for_team(str(peer_info.get("team", "red")))
 		_ensure_remote_player(peer_id, peer_info, sp["pos"], float(sp["yaw"]))
 
 
 func _on_net_peer_left(peer_id: int) -> void:
+	_peer_last_damage_elapsed.erase(peer_id)
+	_peer_last_synced_hp.erase(peer_id)
 	if _remote_players.has(peer_id):
 		var raw_rp: Variant = _remote_players[peer_id]
 		if is_instance_valid(raw_rp) and raw_rp is Node:
@@ -1189,6 +1219,8 @@ func _host_apply_authoritative_damage(
 		if _is_friendly_fire_blocked(attacker_id, attacker_team, player.actor_id, player.team, weapon_id):
 			return
 		var new_hp := maxf(0.0, player.hp - amount)
+		_peer_last_damage_elapsed[1] = 0.0
+		_host_last_synced_hp = new_hp
 		player.apply_authoritative_damage(amount, new_hp, player.max_hp, weapon_id, attacker_id, attacker_name, hit_pos, impulse, is_headshot)
 		nm.call("broadcast_actor_damaged", player.actor_id, amount, new_hp, player.max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
 		if new_hp <= 0.0:
@@ -1214,6 +1246,8 @@ func _host_apply_authoritative_damage(
 		var new_hp := maxf(0.0, cur_hp - amount)
 		vp["hp"] = new_hp
 		vp["alive"] = new_hp > 0.0
+		_peer_last_damage_elapsed[vpid] = 0.0
+		_peer_last_synced_hp[vpid] = new_hp
 
 		var rp_node: Node = null
 		if _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]):
@@ -1316,6 +1350,78 @@ func _on_net_actor_damaged_received(
 				ev.emit_signal("hit_marker_triggered", is_headshot, new_hp <= 0.0, amount)
 
 
+func _host_process_mp_health_regen(delta: float) -> void:
+	var nm := _net()
+	if nm == null or not _is_host() or not in_match or match_ended_flag:
+		return
+	_health_sync_accum += delta
+	var should_push: bool = (_health_sync_accum >= HEALTH_SYNC_INTERVAL)
+	if should_push:
+		_health_sync_accum = 0.0
+
+	var peers_dict: Dictionary = nm.get("peers")
+
+	# 1. Host local player (peer 1): PlayerController runs 5.0s -> 12 HP/s regen; sync increases to Clients!
+	if is_instance_valid(player) and peers_dict.has(1):
+		var hp_rec: Dictionary = peers_dict[1]
+		hp_rec["hp"] = player.hp
+		hp_rec["max_hp"] = player.max_hp
+		hp_rec["alive"] = player.is_alive()
+		if player.is_alive():
+			if player.hp < _host_last_synced_hp - 0.05:
+				_host_last_synced_hp = player.hp
+			elif player.hp > _host_last_synced_hp + 0.05:
+				var reached_full: bool = (player.hp >= player.max_hp - 0.01)
+				if reached_full or should_push:
+					_host_last_synced_hp = player.hp
+					nm.call("broadcast_actor_health", "peer_1", player.hp, player.max_hp, reached_full)
+
+	# 2. Remote Clients (peer_id > 1): Host-authoritative 5.0s delay -> 12.0 HP/s regeneration!
+	for raw_pid in peers_dict.keys():
+		var pid: int = int(raw_pid)
+		if pid <= 1:
+			continue
+		var p: Dictionary = peers_dict[raw_pid]
+		if not bool(p.get("alive", true)):
+			_peer_last_damage_elapsed[pid] = 0.0
+			continue
+		var cur_hp: float = float(p.get("hp", 100.0))
+		var max_hp_v: float = float(p.get("max_hp", 100.0))
+		if cur_hp >= max_hp_v - 0.01:
+			_peer_last_damage_elapsed[pid] = 0.0
+			continue
+		var elapsed: float = float(_peer_last_damage_elapsed.get(pid, 0.0)) + delta
+		_peer_last_damage_elapsed[pid] = elapsed
+		if elapsed < HEALTH_REGEN_DELAY:
+			continue
+		var new_hp: float = minf(max_hp_v, cur_hp + HEALTH_REGEN_RATE * delta)
+		p["hp"] = new_hp
+		if _remote_players.has(pid) and is_instance_valid(_remote_players[pid]) and (_remote_players[pid] is RemotePlayerScript):
+			(_remote_players[pid] as RemotePlayerScript).set_network_health(new_hp, true, max_hp_v)
+		var reached_full: bool = (new_hp >= max_hp_v - 0.01)
+		var last_pushed: float = float(_peer_last_synced_hp.get(pid, cur_hp))
+		if reached_full or (should_push and new_hp > last_pushed + 0.05):
+			_peer_last_synced_hp[pid] = new_hp
+			nm.call("broadcast_actor_health", "peer_%d" % pid, new_hp, max_hp_v, reached_full)
+
+
+func _on_net_actor_health_received(actor_id: String, new_hp: float, max_hp_v: float) -> void:
+	if not in_match or not _is_client():
+		return
+	var nm := _net()
+	if nm == null:
+		return
+	var local_aid: String = str(nm.call("get_local_actor_id"))
+	if actor_id == local_aid and is_instance_valid(player):
+		if player.has_method("set_authoritative_health"):
+			player.call("set_authoritative_health", new_hp, max_hp_v)
+	else:
+		var pid := _peer_id_from_actor(actor_id)
+		if pid > 0 and _remote_players.has(pid) and is_instance_valid(_remote_players[pid]) and (_remote_players[pid] is RemotePlayerScript):
+			var rp := _remote_players[pid] as RemotePlayerScript
+			rp.set_network_health(new_hp, rp.alive, max_hp_v)
+
+
 func _on_net_actor_killed_received(
 	victim_actor_id: String,
 	victim_name: String,
@@ -1370,6 +1476,10 @@ func _on_net_respawn_requested(peer_id: int) -> void:
 	var nm := _net()
 	if nm == null:
 		return
+	_peer_last_damage_elapsed[peer_id] = 0.0
+	_peer_last_synced_hp[peer_id] = _GameConfig.PLAYER_MAX_HP
+	if peer_id == 1:
+		_host_last_synced_hp = _GameConfig.PLAYER_MAX_HP
 	var pinfo: Dictionary = nm.call("get_peer_info", peer_id)
 	var team_str := str(pinfo.get("team", "blue"))
 	var sp := _pick_safe_respawn_for_team(team_str)
@@ -1382,7 +1492,11 @@ func _on_net_player_respawned(peer_id: int, pos: Vector3, yaw: float) -> void:
 	var nm := _net()
 	if nm == null:
 		return
+	_peer_last_damage_elapsed[peer_id] = 0.0
+	_peer_last_synced_hp[peer_id] = _GameConfig.PLAYER_MAX_HP
 	if peer_id == int(nm.call("get_local_peer_id")):
+		if peer_id == 1:
+			_host_last_synced_hp = _GameConfig.PLAYER_MAX_HP
 		_player_dead = false
 		_death_elapsed = 0.0
 		_player_respawn_timer = -1.0

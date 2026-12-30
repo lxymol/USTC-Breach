@@ -54,9 +54,13 @@ var _join_connect_btn: _Kit.KineticButton = null
 # Active Lobby Widgets (Host & Client)
 var _lobby_header_label: Label = null
 var _lobby_sub_label: Label = null
-var _lobby_addr_strip: HBoxContainer = null
+var _lobby_addr_strip: VBoxContainer = null
+var _lobby_ipv4_label: Label = null
 var _lobby_ipv4_copy: _Kit.KineticButton = null
+var _lobby_ipv6_row: HBoxContainer = null
+var _lobby_ipv6_label: Label = null
 var _lobby_ipv6_copy: _Kit.KineticButton = null
+var _lobby_room_code_btn: _Kit.KineticButton = null
 var _roster_box: VBoxContainer = null
 var _lobby_wait_label: Label = null
 var _lobby_switch_team_btn: _Kit.KineticButton = null
@@ -66,6 +70,8 @@ var _lobby_leave_btn: _Kit.KineticButton = null
 var _copy_feedback_timer: float = 0.0
 var _cached_ipv4: String = "127.0.0.1"
 var _cached_ipv6: String = ""
+var _cached_room_code: String = ""
+var _active_lobby_port: int = 7777
 var _net_connected: bool = false
 var _was_active_lobby: bool = false
 
@@ -105,6 +111,8 @@ func _process(delta: float) -> void:
 				_lobby_ipv4_copy.set_label("复制 IPv4")
 			if _lobby_ipv6_copy != null:
 				_lobby_ipv6_copy.set_label("复制 IPv6")
+			if _lobby_room_code_btn != null:
+				_lobby_room_code_btn.set_label(_default_room_code_btn_label())
 	if _lobby_wait_label != null and _lobby_wait_label.visible:
 		var pulse := 0.70 + 0.30 * sin(Time.get_ticks_msec() * 0.005)
 		_lobby_wait_label.modulate.a = pulse
@@ -132,7 +140,8 @@ func stop_discovery_if_running() -> void:
 
 
 func refresh_local_addresses() -> void:
-	var port := _read_port(_host_port_edit, 7777)
+	var setup_port := _read_port(_host_port_edit, 7777)
+	var lobby_port := _get_effective_host_port()
 	var nm := _get_net()
 	if nm != null and nm.has_method("get_local_addresses"):
 		var addrs: Variant = nm.call("get_local_addresses")
@@ -140,16 +149,29 @@ func refresh_local_addresses() -> void:
 			var d := addrs as Dictionary
 			_cached_ipv4 = str(d.get("primary_ipv4", "127.0.0.1"))
 			_cached_ipv6 = str(d.get("primary_ipv6", ""))
+	_cached_room_code = _get_current_room_code()
+
 	if _ipv4_value_label != null:
-		_ipv4_value_label.text = "%s:%d" % [_cached_ipv4, port]
+		_ipv4_value_label.text = "%s:%d" % [_cached_ipv4, setup_port]
 	if _ipv6_row != null and _ipv6_value_label != null:
 		if _cached_ipv6 != "":
 			_ipv6_row.visible = true
-			_ipv6_value_label.text = "[%s]:%d" % [_cached_ipv6, port]
+			_ipv6_value_label.text = "[%s]:%d" % [_cached_ipv6, setup_port]
 		else:
 			_ipv6_row.visible = false
+
+	if _lobby_ipv4_label != null:
+		_lobby_ipv4_label.text = "%s:%d" % [_cached_ipv4, lobby_port]
+	if _lobby_ipv6_row != null and _lobby_ipv6_label != null:
+		if _cached_ipv6 != "":
+			_lobby_ipv6_row.visible = true
+			_lobby_ipv6_label.text = "[%s]:%d" % [_cached_ipv6, lobby_port]
+		else:
+			_lobby_ipv6_row.visible = false
 	if _lobby_ipv6_copy != null:
 		_lobby_ipv6_copy.visible = _cached_ipv6 != ""
+	if _lobby_room_code_btn != null and _copy_feedback_timer <= 0.0:
+		_lobby_room_code_btn.set_label(_default_room_code_btn_label())
 
 
 func sync_view_from_network() -> void:
@@ -205,6 +227,7 @@ func get_lobby_state() -> Dictionary:
 		"role": role_str,
 		"primary_ipv4": _cached_ipv4,
 		"primary_ipv6": _cached_ipv6,
+		"room_code": _get_current_room_code(),
 		"host_settings": get_host_form_settings(),
 	}
 
@@ -224,6 +247,7 @@ func _connect_net_signals() -> void:
 		["lan_rooms_updated", _on_lan_rooms_updated],
 		["connected_to_host", _on_connected_to_host],
 		["connection_failed", _on_connection_failed],
+		["connection_progress", _on_connection_progress],
 		["disconnected_from_network", _on_disconnected_from_network],
 	]
 	for pair: Array in pairs:
@@ -245,6 +269,7 @@ func _disconnect_net_signals() -> void:
 		["lan_rooms_updated", _on_lan_rooms_updated],
 		["connected_to_host", _on_connected_to_host],
 		["connection_failed", _on_connection_failed],
+		["connection_progress", _on_connection_progress],
 		["disconnected_from_network", _on_disconnected_from_network],
 	]
 	for pair: Array in pairs:
@@ -285,6 +310,11 @@ func _on_connection_failed(reason: String) -> void:
 		_join_connect_btn.set_label("连接房间")
 	_set_join_status(reason if reason != "" else "连接失败，请检查地址与端口", _Kit.COL_CRIMSON)
 	sync_view_from_network()
+
+
+func _on_connection_progress(status_text: String) -> void:
+	if status_text.strip_edges() != "":
+		_set_join_status(status_text, _Kit.COL_GOLD_BRIGHT)
 
 
 func _on_disconnected_from_network(reason: String) -> void:
@@ -426,9 +456,10 @@ func _build_host_setup_view() -> void:
 	_ipv6_row.add_child(_ipv6_copy_btn)
 
 	var tip := Label.new()
-	tip.text = "同局域网自动搜房 · 跨网直连可用校园网 IPv6 或 Tailscale"
+	tip.text = "同路由器自动搜房 · 校园网 (eduroam/ustcnet) 请用房间码或 IPv6 直连"
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tip.add_theme_font_size_override("font_size", 10)
-	tip.add_theme_color_override("font_color", Color(0.72, 0.70, 0.65, 0.80))
+	tip.add_theme_color_override("font_color", Color(0.72, 0.70, 0.65, 0.84))
 	av.add_child(tip)
 
 	_host_status_label = Label.new()
@@ -482,7 +513,7 @@ func _build_join_browser_view() -> void:
 	lan_hdr.add_child(lan_lbl)
 
 	var refresh_btn := _make_brass_btn("刷新", 58.0)
-	refresh_btn.pressed.connect(_start_lan_scan)
+	refresh_btn.pressed.connect(_on_refresh_lan_pressed)
 	lan_hdr.add_child(refresh_btn)
 
 	# Chamfered Server List Box
@@ -493,7 +524,7 @@ func _build_join_browser_view() -> void:
 	lan_panel.show_header_stripes = false
 	lan_panel.show_shadow = false
 	lan_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lan_panel.custom_minimum_size.y = 215.0
+	lan_panel.custom_minimum_size.y = 175.0
 	lan_panel.configure_margins(10.0, 8.0, 10.0, 8.0)
 	_join_browser_view.add_child(lan_panel)
 
@@ -509,26 +540,28 @@ func _build_join_browser_view() -> void:
 	lan_scroll.add_child(_lan_list_box)
 
 	_lan_empty_label = Label.new()
-	_lan_empty_label.text = "雷达监听中... (本机双开可直接下方 127.0.0.1 连接)"
+	_lan_empty_label.text = _get_empty_lan_hint_text()
 	_lan_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lan_empty_label.add_theme_font_size_override("font_size", 11)
 	_lan_empty_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	_lan_list_box.add_child(_lan_empty_label)
 
-	# Manual Direct Connect (IPv4 / 校园网 IPv6)
-	_join_browser_view.add_child(_make_section_header("直连坐标 (IPv4 / 校园网 IPv6)"))
+	# Manual Direct Connect (房间码 / IPv4 / 校园网 IPv6)
+	_join_browser_view.add_child(_make_section_header("直连房间 (房间码 / IPv4 / 校园网 IPv6)"))
 
 	var addr_row := HBoxContainer.new()
 	addr_row.add_theme_constant_override("separation", 8)
 	_join_browser_view.add_child(addr_row)
-	_join_addr_edit = _make_labeled_input(addr_row, "房主地址 (支持 127.0.0.1 / IPv4 / [IPv6])", "127.0.0.1", 1.55)
-	_join_port_edit = _make_labeled_input(addr_row, "端口", "7777", 0.50)
+	_join_addr_edit = _make_labeled_input(addr_row, "房间码或房主地址 (支持 USTC-xxx / IPv4 / [IPv6])", "127.0.0.1", 1.60)
+	_join_port_edit = _make_labeled_input(addr_row, "端口", "7777", 0.45)
 
 	_join_status_label = Label.new()
 	_join_status_label.text = ""
 	_join_status_label.visible = false
+	_join_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_join_status_label.custom_minimum_size.x = 120.0
 	_join_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_join_status_label.add_theme_font_size_override("font_size", 12)
+	_join_status_label.add_theme_font_size_override("font_size", 11)
 	_join_status_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	_join_browser_view.add_child(_join_status_label)
 
@@ -571,17 +604,60 @@ func _build_active_lobby_view() -> void:
 	_lobby_sub_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
 	hv.add_child(_lobby_sub_label)
 
-	_lobby_addr_strip = HBoxContainer.new()
-	_lobby_addr_strip.add_theme_constant_override("separation", 8)
+	_lobby_addr_strip = VBoxContainer.new()
+	_lobby_addr_strip.add_theme_constant_override("separation", 5)
 	hv.add_child(_lobby_addr_strip)
 
-	_lobby_ipv4_copy = _make_brass_btn("复制 IPv4", 86.0)
+	# Readable IPv4 Line + Copy Button
+	var lobby_v4_row := HBoxContainer.new()
+	lobby_v4_row.add_theme_constant_override("separation", 6)
+	_lobby_addr_strip.add_child(lobby_v4_row)
+	var lv4_tag := _make_dim_label("IPv4", 11)
+	lv4_tag.custom_minimum_size.x = 34.0
+	lv4_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lobby_v4_row.add_child(lv4_tag)
+	_lobby_ipv4_label = Label.new()
+	_lobby_ipv4_label.text = "127.0.0.1:7777"
+	_lobby_ipv4_label.clip_text = true
+	_lobby_ipv4_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lobby_ipv4_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_ipv4_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lobby_ipv4_label.add_theme_font_size_override("font_size", 11)
+	_lobby_ipv4_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	lobby_v4_row.add_child(_lobby_ipv4_label)
+	_lobby_ipv4_copy = _make_brass_btn("复制 IPv4", 74.0)
+	_lobby_ipv4_copy.custom_minimum_size.y = 24.0
 	_lobby_ipv4_copy.pressed.connect(_on_copy_ipv4)
-	_lobby_addr_strip.add_child(_lobby_ipv4_copy)
+	lobby_v4_row.add_child(_lobby_ipv4_copy)
 
-	_lobby_ipv6_copy = _make_brass_btn("复制 IPv6", 86.0)
+	# Readable IPv6 Line + Copy Button (visible when campus IPv6 available)
+	_lobby_ipv6_row = HBoxContainer.new()
+	_lobby_ipv6_row.add_theme_constant_override("separation", 6)
+	_lobby_addr_strip.add_child(_lobby_ipv6_row)
+	var lv6_tag := _make_dim_label("IPv6", 11)
+	lv6_tag.custom_minimum_size.x = 34.0
+	lv6_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lobby_ipv6_row.add_child(lv6_tag)
+	_lobby_ipv6_label = Label.new()
+	_lobby_ipv6_label.text = ""
+	_lobby_ipv6_label.clip_text = true
+	_lobby_ipv6_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lobby_ipv6_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_ipv6_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lobby_ipv6_label.add_theme_font_size_override("font_size", 11)
+	_lobby_ipv6_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
+	_lobby_ipv6_row.add_child(_lobby_ipv6_label)
+	_lobby_ipv6_copy = _make_brass_btn("复制 IPv6", 74.0)
+	_lobby_ipv6_copy.custom_minimum_size.y = 24.0
 	_lobby_ipv6_copy.pressed.connect(_on_copy_ipv6)
-	_lobby_addr_strip.add_child(_lobby_ipv6_copy)
+	_lobby_ipv6_row.add_child(_lobby_ipv6_copy)
+
+	# Prominent One-Click Room Code Copy (Bundles IPv4 + IPv6 for eduroam/ustcnet!)
+	_lobby_room_code_btn = _make_brass_btn("复制房间码 (含 IPv4+IPv6)", 180.0)
+	_lobby_room_code_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_room_code_btn.custom_minimum_size.y = 28.0
+	_lobby_room_code_btn.pressed.connect(_on_copy_room_code)
+	_lobby_addr_strip.add_child(_lobby_room_code_btn)
 
 	_active_lobby_view.add_child(_make_section_header("出战小队名单"))
 
@@ -593,7 +669,7 @@ func _build_active_lobby_view() -> void:
 	roster_panel.show_header_stripes = false
 	roster_panel.show_shadow = false
 	roster_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	roster_panel.custom_minimum_size.y = 250.0
+	roster_panel.custom_minimum_size.y = 200.0
 	roster_panel.configure_margins(8.0, 8.0, 8.0, 8.0)
 	_active_lobby_view.add_child(roster_panel)
 
@@ -645,14 +721,8 @@ func _populate_lan_rooms(rooms: Array) -> void:
 		child.queue_free()
 
 	if rooms.is_empty():
-		var nm := _get_net()
-		var busy := nm != null and bool(nm.get("lan_discovery_port_busy"))
 		_lan_empty_label = Label.new()
-		_lan_empty_label.text = (
-			"端口 7778 被同机其他窗口占用 · 请直接使用下方 127.0.0.1 连接房间"
-			if busy else
-			"未发现局域网房间 · 雷达持续监听中 (同机双开可直接下方连接 127.0.0.1)"
-		)
+		_lan_empty_label.text = _get_empty_lan_hint_text()
 		_lan_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_lan_empty_label.add_theme_font_size_override("font_size", 11)
 		_lan_empty_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
@@ -729,6 +799,7 @@ func _populate_active_lobby(peers_dict: Dictionary, settings_dict: Dictionary, i
 	var max_p := int(settings_dict.get("max_players", 8))
 	var bots := int(settings_dict.get("bot_count", 0))
 	var target := int(settings_dict.get("target_score", 25))
+	_active_lobby_port = int(settings_dict.get("port", _read_port(_host_port_edit, 7777)))
 
 	if _lobby_header_label != null:
 		_lobby_header_label.text = "%s  (%s)" % [r_name, "房主" if is_host else "小队成员"]
@@ -738,6 +809,8 @@ func _populate_active_lobby(peers_dict: Dictionary, settings_dict: Dictionary, i
 		]
 	if _lobby_addr_strip != null:
 		_lobby_addr_strip.visible = is_host
+	if is_host:
+		refresh_local_addresses()
 	if _lobby_start_btn != null:
 		_lobby_start_btn.visible = is_host
 	if _lobby_wait_label != null:
@@ -791,7 +864,10 @@ func _on_create_room_pressed() -> void:
 
 
 func _on_direct_connect_pressed() -> void:
-	var raw_addr := _join_addr_edit.text.strip_edges() if _join_addr_edit != null else "127.0.0.1"
+	var raw_addr := _join_addr_edit.text if _join_addr_edit != null else "127.0.0.1"
+	raw_addr = raw_addr.replace("\r", "").replace("\n", "").replace("\t", "").strip_edges()
+	if _join_addr_edit != null and _join_addr_edit.text != raw_addr:
+		_join_addr_edit.text = raw_addr
 	if raw_addr == "":
 		raw_addr = "127.0.0.1"
 	var port := _read_port(_join_port_edit, 7777)
@@ -803,14 +879,18 @@ func _join_address(raw_addr: String, port: int) -> void:
 	if nm == null or not nm.has_method("join_room"):
 		_set_join_status("网络模块未加载", _Kit.COL_CRIMSON)
 		return
+	var cleaned_addr := raw_addr.replace("\r", "").replace("\n", "").replace("\t", "").strip_edges()
+	if cleaned_addr == "":
+		cleaned_addr = "127.0.0.1"
 	var nick := _join_nick_edit.text.strip_edges() if _join_nick_edit != null else "科大校友"
 	if nick == "":
 		nick = "科大校友"
 	if _join_connect_btn != null:
 		_join_connect_btn.disabled = true
 		_join_connect_btn.set_label("连接中...")
-	_set_join_status("正在连接 %s ..." % raw_addr, _Kit.COL_CHAMPAGNE)
-	var err: int = int(nm.call("join_room", raw_addr, port, nick))
+	var preview_disp := cleaned_addr if cleaned_addr.length() <= 34 else (cleaned_addr.substr(0, 31) + "...")
+	_set_join_status("正在连接 %s ..." % preview_disp, _Kit.COL_CHAMPAGNE)
+	var err: int = int(nm.call("join_room", cleaned_addr, port, nick))
 	if err != OK:
 		if _join_connect_btn != null:
 			_join_connect_btn.disabled = false
@@ -842,7 +922,7 @@ func _on_leave_room_pressed() -> void:
 
 
 func _on_copy_ipv4() -> void:
-	var port := _read_port(_host_port_edit, 7777)
+	var port := _get_effective_host_port()
 	var txt := "%s:%d" % [_cached_ipv4, port]
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.clipboard_set(txt)
@@ -856,7 +936,7 @@ func _on_copy_ipv4() -> void:
 func _on_copy_ipv6() -> void:
 	if _cached_ipv6 == "":
 		return
-	var port := _read_port(_host_port_edit, 7777)
+	var port := _get_effective_host_port()
 	var txt := "[%s]:%d" % [_cached_ipv6, port]
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.clipboard_set(txt)
@@ -865,6 +945,70 @@ func _on_copy_ipv6() -> void:
 	if _lobby_ipv6_copy != null:
 		_lobby_ipv6_copy.set_label("已复制 IPv6")
 	_copy_feedback_timer = 1.6
+
+
+func _on_copy_room_code() -> void:
+	var code := _get_current_room_code()
+	if code == "":
+		var port := _get_effective_host_port()
+		code = "%s:%d" % [_cached_ipv4, port]
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.clipboard_set(code)
+	if _lobby_room_code_btn != null:
+		_lobby_room_code_btn.set_label("已复制房间码")
+	_copy_feedback_timer = 1.8
+
+
+func _on_refresh_lan_pressed() -> void:
+	var nm := _get_net()
+	if nm != null and nm.has_method("refresh_lan_discovery"):
+		nm.call("refresh_lan_discovery")
+		if nm.has_method("get_discovered_lan_rooms"):
+			var rooms: Variant = nm.call("get_discovered_lan_rooms")
+			if rooms is Array:
+				_populate_lan_rooms(rooms as Array)
+	else:
+		_start_lan_scan()
+
+
+func _get_effective_host_port() -> int:
+	var nm := _get_net()
+	if nm != null and bool(nm.call("is_host")):
+		var s: Variant = nm.get("room_settings")
+		if s is Dictionary:
+			return int((s as Dictionary).get("port", _active_lobby_port))
+	return _read_port(_host_port_edit, 7777)
+
+
+func _get_current_room_code() -> String:
+	var nm := _get_net()
+	if nm != null:
+		if nm.has_method("get_room_code"):
+			var rc := str(nm.call("get_room_code"))
+			if rc != "":
+				return rc
+		if nm.has_method("encode_room_code"):
+			var rc2 := str(nm.call("encode_room_code", _cached_ipv4, _cached_ipv6, _get_effective_host_port()))
+			if rc2 != "":
+				return rc2
+	return ""
+
+
+func _default_room_code_btn_label() -> String:
+	if _cached_ipv6 != "":
+		return "复制房间码 (含 IPv4+IPv6)"
+	return "复制房间码 (含 IPv4)"
+
+
+func _get_empty_lan_hint_text() -> String:
+	var nm := _get_net()
+	var busy := nm != null and bool(nm.get("lan_discovery_port_busy"))
+	if busy:
+		return "端口 7778 被同机其他窗口占用 · 请直接使用下方 127.0.0.1 或房间码连接"
+	var is_campus := nm != null and nm.has_method("is_campus_cgnat_network") and bool(nm.call("is_campus_cgnat_network"))
+	if is_campus:
+		return "未搜到局域网房间 · 校园网 (eduroam/ustcnet) 会拦截广播搜房，请在下方粘贴房主「房间码」或直接输入房主大厅显示的 IPv4 / IPv6 直连"
+	return "未发现局域网房间 · 正在多网卡雷达监听中 (也可在下方直接输入房主 IP 或房间码直连)"
 
 
 func _start_lan_scan() -> void:
