@@ -706,6 +706,8 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 	# 1. Active Grappling Hook Mode (E)
 	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
 		movement_state = "GRAPPLE"
+		_parapet_wall_slide_timer = 0.0
+		_parapet_mantle_dir = Vector3.ZERO
 		_set_sprinting(false)
 		if _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
@@ -852,6 +854,7 @@ func _move_with_stair_step(delta: float) -> void:
 		_apply_post_grapple_parapet_mantle(delta)
 	elif is_on_floor():
 		_parapet_wall_slide_timer = 0.0
+		_parapet_mantle_dir = Vector3.ZERO
 
 	var actual_dy: float = global_position.y - pre_y
 	if not grappling_now and not has_grapple_inertia and actual_dy > 0.05 and actual_dy <= STAIR_MAX_STEP + 0.06 and is_on_floor():
@@ -935,9 +938,11 @@ func _apply_post_grapple_parapet_mantle(delta: float) -> void:
 	# Right after cresting a parapet/cornice (or whenever rooftop inward velocity was scrubbed by wall contact):
 	# restore clean forward carry once BOTH feet (+0.22m) and upper body (+1.45m) have open path onto the roof!
 	if _parapet_wall_slide_timer > 0.0 or is_rooftop_grapple:
+		var carry_dir: Vector3 = _parapet_mantle_dir if (_parapet_wall_slide_timer > 0.0 and _parapet_mantle_dir.length_squared() > 0.01) else mantle_dir
 		if _parapet_wall_slide_timer > 0.0:
 			_parapet_wall_slide_timer = maxf(0.0, _parapet_wall_slide_timer - delta)
-		var carry_dir: Vector3 = _parapet_mantle_dir if _parapet_mantle_dir.length_squared() > 0.01 else mantle_dir
+			if _parapet_wall_slide_timer <= 0.0:
+				_parapet_mantle_dir = Vector3.ZERO
 		var horiz_now := Vector3(velocity.x, 0.0, velocity.z)
 		if horiz_now.dot(carry_dir) < 7.2:
 			var feet_from: Vector3 = global_position + Vector3(0.0, 0.22, 0.0)
@@ -951,6 +956,7 @@ func _apply_post_grapple_parapet_mantle(delta: float) -> void:
 				velocity.x = carry_dir.x * boost_spd
 				velocity.z = carry_dir.z * boost_spd
 				_parapet_wall_slide_timer = 0.0
+				_parapet_mantle_dir = Vector3.ZERO
 
 
 func _process_landing_and_footsteps(delta: float) -> void:
@@ -962,6 +968,7 @@ func _process_landing_and_footsteps(delta: float) -> void:
 		if grapple_controller != null and grapple_controller.has_method("clear_post_grapple_inertia"):
 			grapple_controller.call("clear_post_grapple_inertia")
 		_parapet_wall_slide_timer = 0.0
+		_parapet_mantle_dir = Vector3.ZERO
 		var impact_speed: float = -_fall_peak_vy
 		_fall_peak_vy = 0.0
 		if impact_speed > 7.5:
@@ -1500,6 +1507,10 @@ func set_camera_mode(mode: String) -> void:
 func teleport_to(pos: Vector3, yaw: float = 0.0, pitch: float = 0.0) -> void:
 	global_position = pos
 	velocity = Vector3.ZERO
+	_parapet_wall_slide_timer = 0.0
+	_parapet_mantle_dir = Vector3.ZERO
+	if grapple_controller != null and grapple_controller.has_method("clear_post_grapple_inertia"):
+		grapple_controller.call("clear_post_grapple_inertia")
 	rotation = Vector3(0.0, yaw, 0.0)
 	_pitch_rad = clampf(pitch, deg_to_rad(-86.0), deg_to_rad(86.0))
 	if _head_pivot != null:
