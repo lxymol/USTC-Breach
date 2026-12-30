@@ -1,9 +1,10 @@
 class_name AtmosphereController
 extends Node3D
 ## AAA Godot 4.8 Forward+ Atmosphere, Lighting & Post-Processing Controller
-## Configures sunlit Hefei spring afternoon sky HDRI, ACES Filmic tonemapping,
-## SDFGI, SSAO, SSIL, HDR Bloom, subtle atmospheric aerial perspective / volumetric fog,
-## and 4-split PSSM architectural shadows for USTC East Campus.
+## Configures sunlit Hefei July/August summer afternoon sky HDRI, ACES Filmic tonemapping,
+## SDFGI, rich grounding SSAO, SSIL, HDR Bloom, seamless distant horizon aerial perspective
+## (blending the 265–295m outer skyline ring cleanly while keeping the 0–180m corridor crisp),
+## and 4-split PSSM architectural & dappled foliage shadows for USTC East Campus.
 
 signal graphics_preset_changed(preset: String)
 
@@ -117,32 +118,32 @@ func _build_environment() -> void:
 	env.sky = sky
 	env.sky_rotation = Vector3(0.0, deg_to_rad(145.0), 0.0)
 
-	# Ambient & IBL reflections from HDRI (balanced for crisp sunlit contrast without washing out shadows)
+	# Ambient & IBL reflections from HDRI (balanced July daylight shadow depth without flat fill)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.78
-	env.ambient_light_energy = 0.96
+	env.ambient_light_sky_contribution = 0.76
+	env.ambient_light_energy = 0.92
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
-	# ACES Filmic Tonemap — crisp photographic daylight clarity with rich highlight rolloff
+	# ACES Filmic Tonemap — crisp photographic summer daylight clarity with zero pale washout
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = _base_exposure
-	env.tonemap_white = 6.0
+	env.tonemap_white = 6.2
 
-	# Crisp photographic Hefei spring afternoon color grade
+	# Rich photographic Hefei July/August summer afternoon color grade
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 0.99
-	env.adjustment_contrast = 1.07
-	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.09
+	env.adjustment_saturation = 1.10
 
-	# SSAO — crisp architectural contact shadows under porticos, stairs, trees & characters
+	# Strengthened SSAO — grounds manicured boxwood hedges, granite curbs, benches, tree roots & red-brick foundations
 	env.ssao_enabled = true
-	env.ssao_radius = 1.30
-	env.ssao_intensity = 1.35
-	env.ssao_power = 1.55
-	env.ssao_detail = 0.60
+	env.ssao_radius = 1.45
+	env.ssao_intensity = 1.50
+	env.ssao_power = 1.60
+	env.ssao_detail = 0.68
 	env.ssao_horizon = 0.06
 	env.ssao_sharpness = 0.96
-	env.ssao_light_affect = 0.22
+	env.ssao_light_affect = 0.24
 
 	# SSIL & SDFGI — disabled by default on High/Performance for rock-solid Vulkan stability & FPS
 	# (enabled only when user explicitly selects Ultra!)
@@ -178,15 +179,17 @@ func _build_environment() -> void:
 	env.set_glow_level(3, 0.42)
 	env.set_glow_level(4, 0.16)
 
-	# Crisp sky-matched distant aerial perspective (keeps all 100+ dense USTC campus buildings & 1,985 trees razor-sharp!)
+	# Seamless distant summer horizon aerial perspective:
+	# Soft realistic blue-gold haze blends the 265–295m outer skyline billboard ring cleanly into the sky
+	# while keeping the playable 老北门—郭沫若广场—西大门 corridor (0–180m) crystal-clear.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_light_color = Color(0.66, 0.78, 0.92)
-	env.fog_light_energy = 0.88
-	env.fog_sun_scatter = 0.16
-	env.fog_density = 0.00065
-	env.fog_aerial_perspective = 0.68
-	env.fog_sky_affect = 0.08
+	env.fog_light_color = Color(0.68, 0.80, 0.94)
+	env.fog_light_energy = 0.92
+	env.fog_sun_scatter = 0.18
+	env.fog_density = 0.00115
+	env.fog_aerial_perspective = 0.78
+	env.fog_sky_affect = 0.10
 
 	# Volumetric fog base parameters (ultra-subtle on Ultra preset only)
 	env.volumetric_fog_enabled = false
@@ -207,27 +210,27 @@ func _build_environment() -> void:
 func _configure_sun_light() -> void:
 	if sun_light == null:
 		return
-	# Sun positioned South-Southwest in crisp afternoon sky:
-	# Illuminates 一教 south red-brick facade & portico, 郭沫若像, 老图书馆 arched facade,
-	# and 水上报告厅 west timber-slat cantilever with clean diagonal architectural shadows.
+	# Warm golden-white July/August Hefei afternoon sun (South-Southwest, 46 deg elevation):
+	# Casts rich dappled plane-tree & cedar shadows across Guo Moruo Square & roads while
+	# lighting 一教 red brick, 老图书馆 arches, and 水上报告厅 with crisp architectural relief.
 	sun_light.position = Vector3(0.0, 48.0, 0.0)
-	sun_light.rotation_degrees = Vector3(-42.0, -32.0, 0.0)
-	sun_light.light_color = Color(1.0, 0.955, 0.88)
-	sun_light.light_energy = 1.72
-	sun_light.light_indirect_energy = 0.98
+	sun_light.rotation_degrees = Vector3(-46.0, -34.0, 0.0)
+	sun_light.light_color = Color(1.0, 0.96, 0.89)
+	sun_light.light_energy = 1.82
+	sun_light.light_indirect_energy = 1.02
 	sun_light.light_volumetric_fog_energy = 0.90
-	sun_light.light_angular_distance = 0.65
+	sun_light.light_angular_distance = 0.58
 
 	sun_light.shadow_enabled = true
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 185.0
+	sun_light.directional_shadow_max_distance = 195.0
 	sun_light.directional_shadow_blend_splits = true
-	sun_light.directional_shadow_split_1 = 0.09
-	sun_light.directional_shadow_split_2 = 0.25
-	sun_light.directional_shadow_split_3 = 0.54
-	sun_light.shadow_bias = 0.03
-	sun_light.shadow_normal_bias = 1.15
-	sun_light.shadow_blur = 1.10
+	sun_light.directional_shadow_split_1 = 0.08
+	sun_light.directional_shadow_split_2 = 0.24
+	sun_light.directional_shadow_split_3 = 0.52
+	sun_light.shadow_bias = 0.025
+	sun_light.shadow_normal_bias = 1.05
+	sun_light.shadow_blur = 0.95
 
 
 func _normalize_preset(preset: String) -> String:
@@ -254,42 +257,46 @@ func set_graphics_preset(preset: String) -> void:
 			environment_res.sdfgi_enabled = true
 			environment_res.sdfgi_cascades = 4
 			environment_res.sdfgi_energy = 0.78
-			environment_res.ambient_light_sky_contribution = 0.72
-			environment_res.ambient_light_energy = 0.88
+			environment_res.ambient_light_sky_contribution = 0.70
+			environment_res.ambient_light_energy = 0.84
 			environment_res.ssao_enabled = true
-			environment_res.ssao_intensity = 1.48
+			environment_res.ssao_radius = 1.45
+			environment_res.ssao_intensity = 1.58
+			environment_res.ssao_detail = 0.72
 			environment_res.ssil_enabled = true
 			environment_res.ssil_intensity = 0.52
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
-			environment_res.fog_density = 0.00058
-			environment_res.fog_aerial_perspective = 0.70
+			environment_res.fog_density = 0.00105
+			environment_res.fog_aerial_perspective = 0.80
 			environment_res.volumetric_fog_enabled = true
 			environment_res.volumetric_fog_density = 0.00075
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun_light.directional_shadow_max_distance = 220.0
+				sun_light.directional_shadow_max_distance = 225.0
 				sun_light.directional_shadow_blend_splits = true
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_4X
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 		PRESET_HIGH:
-			# Rock-solid high-FPS default: crisp HDRI sky IBL + SSAO + 4-split 185m shadows
+			# Rock-solid high-FPS default: crisp July HDRI sky IBL + rich grounding SSAO + 4-split 195m shadows
 			# (SDFGI, SSIL & Volumetric Fog OFF to avoid dynamic-destruction GPU TDR spikes!)
 			environment_res.sdfgi_enabled = false
 			environment_res.ssil_enabled = false
 			environment_res.volumetric_fog_enabled = false
-			environment_res.ambient_light_sky_contribution = 0.78
-			environment_res.ambient_light_energy = 0.96
+			environment_res.ambient_light_sky_contribution = 0.76
+			environment_res.ambient_light_energy = 0.92
 			environment_res.ssao_enabled = true
-			environment_res.ssao_intensity = 1.40
+			environment_res.ssao_radius = 1.45
+			environment_res.ssao_intensity = 1.50
+			environment_res.ssao_detail = 0.68
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
-			environment_res.fog_density = 0.00065
-			environment_res.fog_aerial_perspective = 0.68
+			environment_res.fog_density = 0.00115
+			environment_res.fog_aerial_perspective = 0.78
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				sun_light.directional_shadow_max_distance = 185.0
+				sun_light.directional_shadow_max_distance = 195.0
 				sun_light.directional_shadow_blend_splits = true
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_2X
@@ -299,15 +306,15 @@ func set_graphics_preset(preset: String) -> void:
 			environment_res.ssao_enabled = false
 			environment_res.ssil_enabled = false
 			environment_res.volumetric_fog_enabled = false
-			environment_res.ambient_light_sky_contribution = 0.82
-			environment_res.ambient_light_energy = 1.00
+			environment_res.ambient_light_sky_contribution = 0.80
+			environment_res.ambient_light_energy = 0.96
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
-			environment_res.fog_density = 0.00072
-			environment_res.fog_aerial_perspective = 0.64
+			environment_res.fog_density = 0.00120
+			environment_res.fog_aerial_perspective = 0.74
 			if sun_light != null:
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun_light.directional_shadow_max_distance = 120.0
+				sun_light.directional_shadow_max_distance = 135.0
 				sun_light.directional_shadow_blend_splits = false
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_DISABLED

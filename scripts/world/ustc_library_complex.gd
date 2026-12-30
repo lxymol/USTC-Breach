@@ -75,16 +75,50 @@ func _build_forecourt_and_topiary() -> void:
 	dome.scale = Vector3(1.0, 0.56, 1.0)
 	_decor_root.add_child(dome)
 
-	# Accent shrubs hugging the circular topiary rim (4 lean non-shadow-casting clusters to save 5M+ CSM tris!)
-	for k in range(4):
-		var a: float = float(k) * (TAU / 4.0) + 0.4
-		var shrub: Node3D = _al.call("instantiate_scene", "shrub")
-		if shrub != null:
-			shrub.position = Vector3(tpos.x + cos(a) * 2.75, 0.42, tpos.z + sin(a) * 2.75)
-			shrub.rotation.y = -a + PI * 0.5
-			shrub.scale = Vector3(1.35, 1.35, 2.6)
-			_optimize_foliage_node(shrub, 95.0)
-			_decor_root.add_child(shrub)
+	# Sculpted summer boxwood globes & burgundy 红花继木 collar around the circular topiary mound + library entrance steps!
+	# Replaces 4x 156k-tri shrub_01 instances with ultra-clean multi-surface summer botanicals!
+	if _al != null and _al.has_method("get_summer_shrub_mesh"):
+		var sphere_mesh: Mesh = _al.call("get_summer_shrub_mesh", "boxwood_sphere") as Mesh
+		var loro_mesh: Mesh = _al.call("get_summer_shrub_mesh", "loropetalum_hedge") as Mesh
+		if sphere_mesh != null:
+			var s_xforms: Array[Transform3D] = [
+				Transform3D(Basis.IDENTITY.scaled(Vector3(1.02, 0.94, 1.02)), Vector3(-9.5, 0.0, 121.0)),
+				Transform3D(Basis.IDENTITY.scaled(Vector3(1.02, 0.94, 1.02)), Vector3(13.5, 0.0, 121.0)),
+				Transform3D(Basis.IDENTITY.scaled(Vector3(0.88, 0.86, 0.88)), Vector3(-13.8, 0.0, 118.2)),
+				Transform3D(Basis.IDENTITY.scaled(Vector3(0.88, 0.86, 0.88)), Vector3(17.8, 0.0, 118.2)),
+			]
+			for k in range(6):
+				var a: float = float(k) * (TAU / 6.0)
+				s_xforms.append(Transform3D(Basis(Vector3.UP, a).scaled(Vector3(0.76, 0.72, 0.76)), Vector3(tpos.x + cos(a) * 2.85, 0.42, tpos.z + sin(a) * 2.85)))
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = sphere_mesh
+			mm.instance_count = s_xforms.size()
+			for i in range(s_xforms.size()):
+				mm.set_instance_transform(i, s_xforms[i])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "OldLibraryTopiaryBoxwood"
+			mmi.multimesh = mm
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mmi.visibility_range_end = 130.0
+			_decor_root.add_child(mmi)
+		if loro_mesh != null:
+			var l_xforms: Array[Transform3D] = []
+			for k in range(6):
+				var a: float = float(k) * (TAU / 6.0) + (PI / 6.0)
+				l_xforms.append(Transform3D(Basis(Vector3.UP, -a).scaled(Vector3(0.68, 0.66, 0.72)), Vector3(tpos.x + cos(a) * 3.05, 0.42, tpos.z + sin(a) * 3.05)))
+			var mm2 := MultiMesh.new()
+			mm2.transform_format = MultiMesh.TRANSFORM_3D
+			mm2.mesh = loro_mesh
+			mm2.instance_count = l_xforms.size()
+			for i in range(l_xforms.size()):
+				mm2.set_instance_transform(i, l_xforms[i])
+			var mmi2 := MultiMeshInstance3D.new()
+			mmi2.name = "OldLibraryTopiaryLoropetalum"
+			mmi2.multimesh = mm2
+			mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mmi2.visibility_range_end = 130.0
+			_decor_root.add_child(mmi2)
 
 
 # ---------------------------------------------------------------------------

@@ -189,7 +189,19 @@ func get_location_name(pos: Vector3) -> String:
 		var sgy_fl: int = clampi(int(floor((pos.y - 0.2) / 3.85)) + 1, 1, 4)
 		return "少年班学院 %dF" % sgy_fl
 
-	# 5. Surrounding Dense USTC East Campus Buildings (with real Jolt physics!)
+	# 5. Corridor Approach Landmarks (老北门, 眼镜湖, 一鉴亭, 东区西大门, 中直路) & Edge Buildings!
+	if pos.z <= -225.0:
+		return "东区老北门 · 紫藤拱门"
+	if pos.z <= -90.0:
+		if pos.x >= 12.0 and pos.z <= -122.0:
+			return "眼镜湖 · 一鉴亭"
+		return "樱花大道 · 玉泉北路"
+	if pos.x <= -192.0:
+		return "东区西大门 · 金寨路正门"
+	if pos.x <= -82.0 and pos.z >= 26.0 and pos.z <= 62.0:
+		if pos.x <= -175.0:
+			return "I ❤ 科大 · 中直路"
+		return "中直路 · 梧桐大道"
 	if pos.x >= 82.0 and pos.x <= 116.0 and pos.z >= 48.0 and pos.z <= 100.0:
 		return "少年班学院"
 	if pos.x >= 116.0 and pos.x <= 172.0 and pos.z >= 50.0 and pos.z <= 112.0:
@@ -198,14 +210,6 @@ func get_location_name(pos: Vector3) -> String:
 		return "东区学生食堂"
 	if pos.x <= -82.0 and pos.z >= -115.0 and pos.z <= -20.0:
 		return "西侧配套楼 / 校车队"
-	if pos.x <= -82.0 and pos.z >= 40.0:
-		return "周光召楼 / 学生公寓区"
-	if pos.z <= -90.0:
-		if pos.x >= 95.0:
-			return "专家公寓区"
-		if pos.x >= 24.0:
-			return "一鉴亭"
-		return "樱花大道 / 眼镜湖"
 
 	# 6. Campus Roads
 	if absf(pos.z - (-11.5)) <= 4.6:
@@ -230,16 +234,25 @@ func get_location_name(pos: Vector3) -> String:
 
 
 func get_spawn_points(team: String = "all") -> Array[Vector3]:
+	var def_spawns: Array[Vector3] = GameConfigScript.SPAWN_POINTS_DEFENDERS.duplicate()
+	# Balanced corridor approach spawns near 老北门 / 樱花大道 (North) & 中直路 (West)
+	def_spawns.append(Vector3(0.0, 0.25, -118.0))
+	def_spawns.append(Vector3(-8.0, 0.25, -192.0))
+
+	var raid_spawns: Array[Vector3] = GameConfigScript.SPAWN_POINTS_RAIDERS.duplicate()
+	raid_spawns.append(Vector3(-135.0, 0.25, 44.5))
+	raid_spawns.append(Vector3(-176.0, 0.25, 38.0))
+
 	var key := team.to_lower()
 	if key == "blue" or key == "defenders" or key == "0":
-		return GameConfigScript.SPAWN_POINTS_DEFENDERS.duplicate()
+		return def_spawns
 	if key == "red" or key == "raiders" or key == "1":
-		return GameConfigScript.SPAWN_POINTS_RAIDERS.duplicate()
+		return raid_spawns
 
 	var combined: Array[Vector3] = []
-	for p in GameConfigScript.SPAWN_POINTS_DEFENDERS:
+	for p in def_spawns:
 		combined.append(p)
-	for p in GameConfigScript.SPAWN_POINTS_RAIDERS:
+	for p in raid_spawns:
 		combined.append(p)
 	return combined
 

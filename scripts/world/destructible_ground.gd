@@ -58,7 +58,8 @@ func _ready() -> void:
 	_build_rich_lawn_shader_material()
 	_init_shared_grid()
 	_build_all_tiles()
-	_build_3d_instanced_grass_tufts()
+	# Manicured July USTC lawns rely on velvety Poly Haven Grass004 + sculpted summer boxwood/loropetalum hedges
+	# (sparse spiky ustc_grass_tuft stubble intentionally retired for crisp photorealistic lawns & higher FPS!).
 
 	var ge := _events()
 	if ge != null:
@@ -379,14 +380,15 @@ void fragment() {
 	float sl_h = hash21(floor(wp * 0.85));
 	vec3 c_slate = mix(vec3(0.085, 0.095, 0.108), vec3(0.135, 0.145, 0.160), sl_h) * mix(0.82, 1.18, gr_lum) * mix(0.40, 1.0, sl_grout);
 
-	// --- Material 5: Deep Linear-Space Emerald Meadow Grass (ustc_grass.jpg) ---
+	// --- Material 5: Velvety Manicured July Emerald Lawn (Poly Haven Grass004) ---
 	vec2 rot_uv = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * wp;
-	vec3 g_fine = texture(tex_grass, wp * 0.28).rgb;
-	vec3 g_broad = texture(tex_grass, rot_uv * 0.085).rgb;
-	float macro_n = vnoise(wp * 0.055) * 0.65 + vnoise(wp * 0.17) * 0.35;
-	float micro_n = vnoise(wp * 0.95);
-	vec3 grass_tint = mix(vec3(0.11, 0.24, 0.06), vec3(0.24, 0.39, 0.10), macro_n);
-	vec3 c_grass = mix(g_fine, g_broad, 0.42) * grass_tint * mix(0.86, 1.10, micro_n);
+	vec3 g_fine = texture(tex_grass, wp * 0.34).rgb;
+	vec3 g_broad = texture(tex_grass, rot_uv * 0.105).rgb;
+	float macro_n = vnoise(wp * 0.048) * 0.62 + vnoise(wp * 0.15) * 0.38;
+	float mower_stripe = sin(wp.x * 0.72) * 0.035;
+	float micro_n = vnoise(wp * 0.90);
+	vec3 grass_tint = mix(vec3(0.32, 0.56, 0.18), vec3(0.46, 0.70, 0.24), clamp(macro_n + mower_stripe, 0.0, 1.0));
+	vec3 c_grass = mix(g_fine, g_broad, 0.44) * grass_tint * mix(0.92, 1.08, micro_n);
 
 	// Select exact crisp surface!
 	vec3 base_albedo = c_grass;
@@ -500,11 +502,6 @@ void fragment() {
 				_terrain_material.set_shader_parameter("tex_crater", sm.albedo_texture)
 			if sm.normal_texture != null:
 				_terrain_material.set_shader_parameter("nor_crater", sm.normal_texture)
-	# Prefer authentic 1536x1536 williamjoe-hub/USTC botanical lawn turf textures when present!
-	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"):
-		_terrain_material.set_shader_parameter("tex_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"))
-	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"):
-		_terrain_material.set_shader_parameter("nor_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"))
 
 
 ## Shared rich multi-scale natural meadow lawn shader for raised plaza lawns & outer campus aprons!
@@ -543,34 +540,38 @@ void vertex() {
 void fragment() {
 	vec2 wp = v_world_pos.xz;
 	vec2 rot_uv = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * wp;
-	vec3 g_fine = texture(tex_grass, wp * 0.28).rgb;
-	vec3 g_broad = texture(tex_grass, rot_uv * 0.085).rgb;
-	float macro_n = vnoise(wp * 0.055) * 0.65 + vnoise(wp * 0.17) * 0.35;
-	float micro_n = vnoise(wp * 0.95);
-	// Linear-space deep natural USTC meadow greens (ZERO pale chalky mint!)
-	vec3 tint = mix(vec3(0.11, 0.24, 0.06), vec3(0.24, 0.39, 0.10), macro_n);
-	ALBEDO = mix(g_fine, g_broad, 0.42) * tint * mix(0.86, 1.10, micro_n);
-	ROUGHNESS = mix(0.90, 0.96, 1.0 - macro_n);
+	vec3 g_fine = texture(tex_grass, wp * 0.34).rgb;
+	vec3 g_broad = texture(tex_grass, rot_uv * 0.105).rgb;
+	float macro_n = vnoise(wp * 0.048) * 0.62 + vnoise(wp * 0.15) * 0.38;
+	float mower_stripe = sin(wp.x * 0.72) * 0.035;
+	float micro_n = vnoise(wp * 0.90);
+	// Velvety manicured July USTC emerald lawn (Poly Haven Grass004 — zero patchy grey sandpaper!)
+	vec3 tint = mix(vec3(0.32, 0.56, 0.18), vec3(0.46, 0.70, 0.24), clamp(macro_n + mower_stripe, 0.0, 1.0));
+	ALBEDO = mix(g_fine, g_broad, 0.44) * tint * mix(0.92, 1.08, micro_n);
+	ROUGHNESS = mix(0.84, 0.92, 1.0 - macro_n);
 	METALLIC = 0.0;
-	NORMAL_MAP = texture(nor_grass, wp * 0.30).rgb;
-	NORMAL_MAP_DEPTH = 0.82;
+	NORMAL_MAP = texture(nor_grass, wp * 0.34).rgb;
+	NORMAL_MAP_DEPTH = 0.74;
 }
 """
 	_rich_lawn_material = ShaderMaterial.new()
 	_rich_lawn_material.shader = sh
 	var al := _assets()
 	if al != null:
+		if al.has_method("load_pbr_texture"):
+			var t_g: Variant = al.call("load_pbr_texture", "Grass004", "color")
+			var n_g: Variant = al.call("load_pbr_texture", "Grass004", "normal")
+			if t_g is Texture2D:
+				_rich_lawn_material.set_shader_parameter("tex_grass", t_g)
+			if n_g is Texture2D:
+				_rich_lawn_material.set_shader_parameter("nor_grass", n_g)
 		var m_grass: Variant = al.call("get_material", "grass")
-		if m_grass is StandardMaterial3D:
+		if _rich_lawn_material.get_shader_parameter("tex_grass") == null and m_grass is StandardMaterial3D:
 			var gm := m_grass as StandardMaterial3D
 			if gm.albedo_texture != null:
 				_rich_lawn_material.set_shader_parameter("tex_grass", gm.albedo_texture)
 			if gm.normal_texture != null:
 				_rich_lawn_material.set_shader_parameter("nor_grass", gm.normal_texture)
-	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"):
-		_rich_lawn_material.set_shader_parameter("tex_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass.jpg"))
-	if ResourceLoader.exists("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"):
-		_rich_lawn_material.set_shader_parameter("nor_grass", load("res://assets/models/ustc_ext/nature/textures/ustc_grass_n.jpg"))
 
 
 func get_rich_lawn_material() -> ShaderMaterial:

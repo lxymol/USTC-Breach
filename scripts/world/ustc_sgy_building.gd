@@ -60,6 +60,7 @@ func build(destruction: DestructionSystemScript) -> void:
 	_build_columns_and_facades()
 	_build_west_atrium_entrance_and_stairs()
 	_build_interiors_and_classrooms()
+	_build_courtyard_summer_beds()
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +69,67 @@ func build(destruction: DestructionSystemScript) -> void:
 func _build_foundation_plinth() -> void:
 	_add_static_box(Vector3(X_MID, BASE_Y * 0.5, Z_MID), Vector3(WIDTH_X, BASE_Y, Z_MAX - Z_MIN), "concrete", true)
 	_add_static_box(Vector3(X_MID, BASE_Y + 0.02, Z_MID), Vector3(WIDTH_X - 0.6, 0.05, (Z_MAX - Z_MIN) - 0.6), "terrazzo", false)
+
+
+## Manicured summer boxwood & burgundy 红花继木 courtyard beds framing 少年班学院 West entrance steps along 天使路!
+func _build_courtyard_summer_beds() -> void:
+	if _al == null or not _al.has_method("get_summer_shrub_mesh"):
+		return
+	var bx_hedge: Mesh = _al.call("get_summer_shrub_mesh", "boxwood_hedge") as Mesh
+	var loro_hedge: Mesh = _al.call("get_summer_shrub_mesh", "loropetalum_hedge") as Mesh
+	var bx_sphere: Mesh = _al.call("get_summer_shrub_mesh", "boxwood_sphere") as Mesh
+
+	if bx_hedge != null:
+		var g_xforms: Array[Transform3D] = []
+		for wz in [54.0, 58.2, 62.4, 86.4, 90.6, 94.8]:
+			g_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.12, 0.84, 0.86)), Vector3(X_MIN - 1.45, 0.0, wz)))
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = bx_hedge
+		mm.instance_count = g_xforms.size()
+		for i in range(g_xforms.size()):
+			mm.set_instance_transform(i, g_xforms[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "SGYWestBoxwoodHedges"
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi.visibility_range_end = 125.0
+		_decor_root.add_child(mmi)
+
+	if loro_hedge != null:
+		var r_xforms: Array[Transform3D] = []
+		for wz in [56.1, 60.3, 88.5, 92.7]:
+			r_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.02, 0.80, 0.82)), Vector3(X_MIN - 2.45, 0.0, wz)))
+		var mm2 := MultiMesh.new()
+		mm2.transform_format = MultiMesh.TRANSFORM_3D
+		mm2.mesh = loro_hedge
+		mm2.instance_count = r_xforms.size()
+		for i in range(r_xforms.size()):
+			mm2.set_instance_transform(i, r_xforms[i])
+		var mmi2 := MultiMeshInstance3D.new()
+		mmi2.name = "SGYWestLoropetalumHedges"
+		mmi2.multimesh = mm2
+		mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi2.visibility_range_end = 125.0
+		_decor_root.add_child(mmi2)
+
+	if bx_sphere != null:
+		var sp_pts: Array[Vector3] = [
+			Vector3(X_MIN - 2.2, 0.0, 67.2), Vector3(X_MIN - 2.2, 0.0, 81.6),
+			Vector3(X_MIN - 1.5, 0.0, 50.8), Vector3(X_MIN - 1.5, 0.0, 98.0),
+		]
+		var mm3 := MultiMesh.new()
+		mm3.transform_format = MultiMesh.TRANSFORM_3D
+		mm3.mesh = bx_sphere
+		mm3.instance_count = sp_pts.size()
+		for i in range(sp_pts.size()):
+			mm3.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(0.92, 0.88, 0.92)), sp_pts[i]))
+		var mmi3 := MultiMeshInstance3D.new()
+		mmi3.name = "SGYEntranceBoxwoodGlobes"
+		mmi3.multimesh = mm3
+		mmi3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi3.visibility_range_end = 125.0
+		_decor_root.add_child(mmi3)
 
 
 # ---------------------------------------------------------------------------

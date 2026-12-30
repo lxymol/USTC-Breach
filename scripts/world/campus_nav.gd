@@ -20,6 +20,7 @@ func build_graph() -> Array[Dictionary]:
 	_build_old_library_nodes()
 	_build_h2o_auditorium_nodes()
 	_build_sgy_building_nodes()
+	_build_corridor_approach_nodes()
 	_connect_cross_zone_links()
 	_ensure_bidirectional()
 	return nodes
@@ -348,6 +349,38 @@ func _build_sgy_building_nodes() -> void:
 	_add("sgy_roof_s", Vector3(96.0, ry, 90.0), 4, "sgy_building", "roof", true)
 	_chain(["sgy_roof_n", "sgy_roof_c", "sgy_roof_s"])
 	_link("sgy_f4_stair", "sgy_roof_c")
+
+
+# ---------------------------------------------------------------------------
+# 7. High-Detail Summer Corridor Approaches:
+#    - North Approach: 一教 North -> 樱花大道 -> 眼镜湖 -> 东区老北门!
+#    - West Approach: 郭沫若路 -> 中直路 -> 3D I❤科大 -> 东区西大门!
+# ---------------------------------------------------------------------------
+func _build_corridor_approach_nodes() -> void:
+	# North Approach (樱花大道 -> 眼镜湖 -> 老北门), linking cleanly around 一教 West/East flanks & North door!
+	_add("yj_north_entry", Vector3(0.0, 0.25, -83.5), 0, "roads", "road")
+	_add("yj_nw_flank", Vector3(-68.0, 0.1, -66.0), 0, "roads", "road")
+	_add("yj_ne_flank", Vector3(72.0, 0.1, -66.0), 0, "roads", "road")
+	_add("sakura_s", Vector3(0.0, 0.1, -112.0), 0, "roads", "road")
+	_add("sakura_mid", Vector3(0.0, 0.1, -155.0), 0, "roads", "road")
+	_add("glasses_lake_w", Vector3(18.0, 0.1, -156.0), 0, "plaza", "plaza")
+	_add("sakura_n", Vector3(-4.0, 0.1, -196.0), 0, "roads", "road")
+	_add("old_north_gate", Vector3(-1.2, 0.1, -230.0), 0, "plaza", "plaza")
+	_chain(["yj_f1_cor_c", "yj_north_entry", "sakura_s", "sakura_mid", "sakura_n", "old_north_gate"])
+	_link("sakura_mid", "glasses_lake_w")
+	_link("qf_w2", "yj_nw_flank")
+	_link("yj_nw_flank", "yj_north_entry")
+	_link("qf_e2", "yj_ne_flank")
+	_link("yj_ne_flank", "yj_north_entry")
+
+	# West Approach (郭沫若路 -> 中直路 -> 3D I❤科大 -> 东区西大门!)
+	_add("zhongzhi_e", Vector3(-92.0, 0.1, 44.2), 0, "roads", "road")
+	_add("zhongzhi_mid", Vector3(-135.0, 0.1, 44.2), 0, "roads", "road")
+	_add("zhongzhi_w", Vector3(-174.0, 0.1, 42.0), 0, "roads", "road")
+	_add("ilove_ustc_pad", Vector3(-184.0, 0.1, 41.0), 0, "plaza", "cover")
+	_add("west_gate_entry", Vector3(-194.0, 0.1, 29.0), 0, "plaza", "plaza")
+	_chain(["gmr_1", "zhongzhi_e", "zhongzhi_mid", "zhongzhi_w", "ilove_ustc_pad", "west_gate_entry"])
+	_link("gmr_2", "zhongzhi_e")
 
 
 func _connect_cross_zone_links() -> void:

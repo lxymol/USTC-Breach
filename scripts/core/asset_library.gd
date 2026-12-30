@@ -111,19 +111,19 @@ const USTC_FULL_MANIFEST_PATH: String = "res://assets/models/ustc_full/full_camp
 const PBR_SPECS: Dictionary = {
 	"red_brick": {
 		"folder": "Bricks059",
-		"albedo": Color(0.92, 0.72, 0.64, 1.0),
-		"roughness": 0.88,
+		"albedo": Color(0.92, 0.71, 0.62, 1.0),
+		"roughness": 0.86,
 		"metallic": 0.0,
-		"normal_scale": 1.15,
+		"normal_scale": 1.25,
 		"uv_scale": 0.42,
 		"triplanar": true,
 	},
 	"red_brick_alt": {
 		"folder": "Bricks075A",
-		"albedo": Color(0.88, 0.66, 0.56, 1.0),
-		"roughness": 0.86,
+		"albedo": Color(0.88, 0.65, 0.55, 1.0),
+		"roughness": 0.84,
 		"metallic": 0.0,
-		"normal_scale": 1.1,
+		"normal_scale": 1.20,
 		"uv_scale": 0.45,
 		"triplanar": true,
 	},
@@ -210,11 +210,11 @@ const PBR_SPECS: Dictionary = {
 	},
 	"grass": {
 		"folder": "Grass004",
-		"albedo": Color(0.76, 0.86, 0.64, 1.0),
-		"roughness": 0.92,
+		"albedo": Color(0.56, 0.72, 0.42, 1.0),
+		"roughness": 0.90,
 		"metallic": 0.0,
-		"normal_scale": 0.85,
-		"uv_scale": 0.22,
+		"normal_scale": 1.05,
+		"uv_scale": 0.24,
 		"triplanar": true,
 	},
 	"wood": {
@@ -246,25 +246,42 @@ const PBR_SPECS: Dictionary = {
 	},
 	"bark": {
 		"folder": "Bark014",
-		"albedo": Color(0.82, 0.76, 0.70, 1.0),
-		"roughness": 0.92,
+		"albedo": Color(0.74, 0.66, 0.58, 1.0),
+		"roughness": 0.93,
 		"metallic": 0.0,
-		"normal_scale": 1.25,
-		"uv_scale": 0.55,
+		"normal_scale": 1.45,
+		"uv_scale": 0.65,
 		"triplanar": true,
 	},
 	"bark_whitewash": {
 		"folder": "Bark014",
-		"albedo": Color(0.93, 0.93, 0.91, 1.0),
+		"albedo": Color(0.88, 0.89, 0.86, 1.0),
+		"skip_color_tex": true,
 		"roughness": 0.90,
 		"metallic": 0.0,
-		"normal_scale": 0.85,
-		"uv_scale": 0.55,
+		"normal_scale": 1.25,
+		"uv_scale": 0.65,
 		"triplanar": true,
 	},
 }
 
+const SUMMER_FOLIAGE_SHADER_PATH: String = "res://assets/shaders/summer_foliage.gdshader"
+const SUMMER_TEXTURE_PATHS: Dictionary = {
+	"platanus": "res://assets/textures/summer_ustc/summer_platanus_foliage.png",
+	"camphor": "res://assets/textures/summer_ustc/summer_platanus_foliage.png",
+	"cherry_summer": "res://assets/textures/summer_ustc/summer_platanus_foliage.png",
+	"cedar": "res://assets/textures/summer_ustc/summer_cedar_bough.png",
+	"boxwood": "res://assets/textures/summer_ustc/summer_boxwood_foliage.png",
+	"loropetalum": "res://assets/textures/summer_ustc/summer_loropetalum_foliage.png",
+	"wisteria": "res://assets/textures/summer_ustc/summer_wisteria_willow.png",
+	"willow": "res://assets/textures/summer_ustc/summer_wisteria_willow.png",
+	"skyline": "res://assets/textures/summer_ustc/ustc_summer_skyline.png",
+}
+
 var _material_cache: Dictionary = {}
+var _summer_foliage_mat_cache: Dictionary = {}
+var _summer_mesh_cache: Dictionary = {}
+var _summer_shader_cache: Shader = null
 var _scene_cache: Dictionary = {}
 var _texture_cache: Dictionary = {}
 var _nature_manifest_cache: Dictionary = {}
@@ -499,9 +516,10 @@ func _build_pbr_material(spec: Dictionary, uv_scale_override: float) -> Standard
 	mat.roughness = float(spec.get("roughness", 0.8))
 	mat.metallic = float(spec.get("metallic", 0.0))
 
-	var color_tex := _load_tex(base + "_Color.jpg")
-	if color_tex != null:
-		mat.albedo_texture = color_tex
+	if not bool(spec.get("skip_color_tex", false)):
+		var color_tex := _load_tex(base + "_Color.jpg")
+		if color_tex != null:
+			mat.albedo_texture = color_tex
 
 	var normal_tex := _load_tex(base + "_NormalGL.jpg")
 	if normal_tex != null:
@@ -533,10 +551,10 @@ func _build_special_material(key: String) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	match key:
 		"glass_window":
-			mat.albedo_color = Color(0.11, 0.17, 0.24, 0.62)
+			mat.albedo_color = Color(0.09, 0.16, 0.24, 0.66)
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			mat.roughness = 0.08
-			mat.metallic = 0.22
+			mat.roughness = 0.05
+			mat.metallic = 0.32
 			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		"glass_clear":
 			mat.albedo_color = Color(0.68, 0.80, 0.88, 0.34)
@@ -545,9 +563,9 @@ func _build_special_material(key: String) -> StandardMaterial3D:
 			mat.metallic = 0.12
 			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		"bronze_statue":
-			mat.albedo_color = Color(0.26, 0.22, 0.18, 1.0)
-			mat.metallic = 0.84
-			mat.roughness = 0.34
+			mat.albedo_color = Color(0.24, 0.20, 0.16, 1.0)
+			mat.metallic = 0.86
+			mat.roughness = 0.30
 		"steel_silver":
 			mat.albedo_color = Color(0.84, 0.86, 0.88, 1.0)
 			mat.metallic = 0.90
@@ -761,3 +779,704 @@ func create_sign_texture(
 			img.set_pixel(b, y, border_color)
 			img.set_pixel(width - 1 - b, y, border_color)
 	return ImageTexture.create_from_image(img)
+
+
+# ===========================================================================
+# Photorealistic July/August Summer USTC Botanical Materials & 3D Mesh Builders
+# ===========================================================================
+func _get_summer_foliage_shader() -> Shader:
+	if _summer_shader_cache == null and ResourceLoader.exists(SUMMER_FOLIAGE_SHADER_PATH):
+		_summer_shader_cache = load(SUMMER_FOLIAGE_SHADER_PATH) as Shader
+	return _summer_shader_cache
+
+
+## Returns cached ShaderMaterial using assets/shaders/summer_foliage.gdshader & edge-dilated RGBA summer textures.
+## Supported kinds: "platanus", "camphor", "cherry_summer", "cedar", "boxwood", "loropetalum", "wisteria", "willow", "skyline".
+func get_summer_foliage_material(kind: String) -> ShaderMaterial:
+	var key := kind.strip_edges().to_lower()
+	if not SUMMER_TEXTURE_PATHS.has(key):
+		key = "platanus"
+	if _summer_foliage_mat_cache.has(key):
+		return _summer_foliage_mat_cache[key] as ShaderMaterial
+
+	var mat := ShaderMaterial.new()
+	var sh := _get_summer_foliage_shader()
+	if sh != null:
+		mat.shader = sh
+	var tex := _load_tex(str(SUMMER_TEXTURE_PATHS[key]))
+	if tex != null:
+		mat.set_shader_parameter("albedo_tex", tex)
+
+	match key:
+		"platanus":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.42)
+			mat.set_shader_parameter("tint_color", Color(0.86, 0.94, 0.80, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.42, 0.62, 0.14, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.46)
+			mat.set_shader_parameter("wind_strength", 0.080)
+			mat.set_shader_parameter("wind_speed", 1.65)
+			mat.set_shader_parameter("roughness_val", 0.72)
+			mat.set_shader_parameter("ao_core_strength", 0.40)
+		"camphor":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.42)
+			mat.set_shader_parameter("tint_color", Color(0.68, 0.84, 0.64, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.32, 0.52, 0.12, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.36)
+			mat.set_shader_parameter("wind_strength", 0.062)
+			mat.set_shader_parameter("wind_speed", 1.50)
+			mat.set_shader_parameter("roughness_val", 0.66)
+			mat.set_shader_parameter("ao_core_strength", 0.44)
+		"cherry_summer":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.42)
+			mat.set_shader_parameter("tint_color", Color(0.76, 0.90, 0.68, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.44, 0.64, 0.16, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.48)
+			mat.set_shader_parameter("wind_strength", 0.085)
+			mat.set_shader_parameter("wind_speed", 1.75)
+			mat.set_shader_parameter("roughness_val", 0.70)
+			mat.set_shader_parameter("ao_core_strength", 0.38)
+		"cedar":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.36)
+			mat.set_shader_parameter("tint_color", Color(0.84, 0.94, 0.88, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.28, 0.48, 0.22, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.32)
+			mat.set_shader_parameter("wind_strength", 0.050)
+			mat.set_shader_parameter("wind_speed", 1.35)
+			mat.set_shader_parameter("roughness_val", 0.76)
+			mat.set_shader_parameter("ao_core_strength", 0.44)
+		"boxwood":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.42)
+			mat.set_shader_parameter("tint_color", Color(0.88, 0.94, 0.84, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.40, 0.58, 0.14, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.36)
+			mat.set_shader_parameter("wind_strength", 0.022)
+			mat.set_shader_parameter("wind_speed", 1.40)
+			mat.set_shader_parameter("roughness_val", 0.68)
+			mat.set_shader_parameter("ao_core_strength", 0.40)
+		"loropetalum":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.42)
+			mat.set_shader_parameter("tint_color", Color(0.95, 0.88, 0.90, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.54, 0.20, 0.30, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.34)
+			mat.set_shader_parameter("wind_strength", 0.022)
+			mat.set_shader_parameter("wind_speed", 1.40)
+			mat.set_shader_parameter("roughness_val", 0.70)
+			mat.set_shader_parameter("ao_core_strength", 0.38)
+		"wisteria", "willow":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.38)
+			mat.set_shader_parameter("tint_color", Color(0.86, 0.95, 0.80, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.46, 0.64, 0.16, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.50)
+			mat.set_shader_parameter("wind_strength", 0.100)
+			mat.set_shader_parameter("wind_speed", 1.85)
+			mat.set_shader_parameter("roughness_val", 0.68)
+			mat.set_shader_parameter("ao_core_strength", 0.30)
+		"skyline":
+			mat.set_shader_parameter("alpha_scissor_threshold", 0.44)
+			mat.set_shader_parameter("tint_color", Color(0.96, 0.98, 1.0, 1.0))
+			mat.set_shader_parameter("backlight_color", Color(0.25, 0.32, 0.40, 1.0))
+			mat.set_shader_parameter("backlight_strength", 0.0)
+			mat.set_shader_parameter("wind_strength", 0.0)
+			mat.set_shader_parameter("wind_speed", 0.0)
+			mat.set_shader_parameter("roughness_val", 0.92)
+			mat.set_shader_parameter("ao_core_strength", 0.0)
+			mat.set_shader_parameter("uv_scale", 1.0)
+			mat.set_shader_parameter("uv_scale_y", 1.0)
+
+	_summer_foliage_mat_cache[key] = mat
+	return mat
+
+
+## Returns cached multi-surface photorealistic summer tree ArrayMesh (compatible with MeshInstance3D & MultiMeshInstance3D).
+## Supported species: "platanus", "camphor", "cedar", "cherry_summer", "willow".
+func get_summer_tree_mesh(species: String) -> ArrayMesh:
+	var key := species.strip_edges().to_lower()
+	if key != "platanus" and key != "camphor" and key != "cedar" and key != "cherry_summer" and key != "willow":
+		key = "platanus"
+	var cache_key := "tree::" + key
+	if _summer_mesh_cache.has(cache_key):
+		return _summer_mesh_cache[cache_key] as ArrayMesh
+
+	var mesh: ArrayMesh
+	match key:
+		"cedar":
+			mesh = _build_summer_cedar_tree_mesh()
+		"willow":
+			mesh = _build_summer_willow_tree_mesh()
+		"camphor":
+			mesh = _build_broadleaf_summer_tree_mesh("camphor", 195802, 9.6, 2.45, 0.34, 4.35, 44, true)
+		"cherry_summer":
+			mesh = _build_broadleaf_summer_tree_mesh("cherry_summer", 195803, 7.8, 1.95, 0.26, 3.85, 38, true)
+		_:
+			mesh = _build_broadleaf_summer_tree_mesh("platanus", 195801, 11.6, 3.35, 0.39, 4.85, 48, true)
+
+	_summer_mesh_cache[cache_key] = mesh
+	return mesh
+
+
+## Returns cached photorealistic sculpted summer shrub / hedge / pergola vine curtain ArrayMesh.
+## Supported kinds: "boxwood_sphere", "boxwood_hedge", "loropetalum_hedge", "wisteria_curtain".
+func get_summer_shrub_mesh(kind: String) -> ArrayMesh:
+	var key := kind.strip_edges().to_lower()
+	if key != "boxwood_sphere" and key != "boxwood_hedge" and key != "loropetalum_hedge" and key != "wisteria_curtain":
+		key = "boxwood_sphere"
+	var cache_key := "shrub::" + key
+	if _summer_mesh_cache.has(cache_key):
+		return _summer_mesh_cache[cache_key] as ArrayMesh
+
+	var mesh: ArrayMesh
+	match key:
+		"boxwood_hedge":
+			mesh = _build_summer_hedge_box_mesh("boxwood", Color(0.11, 0.22, 0.08, 1.0), 195811)
+		"loropetalum_hedge":
+			mesh = _build_summer_hedge_box_mesh("loropetalum", Color(0.24, 0.09, 0.14, 1.0), 195812)
+		"wisteria_curtain":
+			mesh = _build_summer_wisteria_curtain_mesh()
+		_:
+			mesh = _build_summer_boxwood_sphere_mesh(195810)
+
+	_summer_mesh_cache[cache_key] = mesh
+	return mesh
+
+
+func _build_broadleaf_summer_tree_mesh(
+	foliage_kind: String,
+	seed_val: int,
+	total_h: float,
+	fork_y: float,
+	trunk_r: float,
+	crown_r: float,
+	card_count: int,
+	whitewash_base: bool
+) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var mesh := ArrayMesh.new()
+
+	var st_white := SurfaceTool.new()
+	var st_bark := SurfaceTool.new()
+	var st_leaf := SurfaceTool.new()
+	st_white.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_bark.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var white_h: float = minf(1.22, fork_y * 0.60)
+	var p_root := Vector3(0.0, -0.10, 0.0)
+	var p_mid1 := Vector3(rng.randf_range(-0.08, 0.08), white_h, rng.randf_range(-0.08, 0.08))
+	var p_fork := Vector3(rng.randf_range(-0.14, 0.14), fork_y, rng.randf_range(-0.14, 0.14))
+
+	if whitewash_base:
+		_st_add_branch(st_white, p_root, p_mid1, trunk_r * 1.18, trunk_r * 0.90, 8, 0.0, 1.2)
+		_st_add_branch(st_bark, p_mid1, p_fork, trunk_r * 0.90, trunk_r * 0.72, 8, 1.2, fork_y)
+	else:
+		_st_add_branch(st_bark, p_root, p_mid1, trunk_r * 1.18, trunk_r * 0.90, 8, 0.0, 1.2)
+		_st_add_branch(st_bark, p_mid1, p_fork, trunk_r * 0.90, trunk_r * 0.72, 8, 1.2, fork_y)
+
+	# Upper leader trunk reaching into crown heart
+	var crown_center := Vector3(p_fork.x, fork_y + (total_h - fork_y) * 0.52, p_fork.z)
+	var p_leader := crown_center + Vector3(rng.randf_range(-0.25, 0.25), (total_h - fork_y) * 0.16, rng.randf_range(-0.25, 0.25))
+	_st_add_branch(st_bark, p_fork, p_leader, trunk_r * 0.68, trunk_r * 0.30, 6, 0.0, 2.5)
+
+	# 6 spreading scaffold limbs + forked secondary branches
+	var limb_tips: Array[Vector3] = [p_leader]
+	var num_limbs: int = 6
+	for i in range(num_limbs):
+		var az: float = (TAU * float(i) / float(num_limbs)) + rng.randf_range(-0.24, 0.24)
+		var reach: float = crown_r * rng.randf_range(0.56, 0.78)
+		var rise: float = (total_h - fork_y) * rng.randf_range(0.42, 0.74)
+		var start_p: Vector3 = p_fork.lerp(p_leader, rng.randf_range(0.05, 0.55))
+		var mid_p: Vector3 = start_p + Vector3(cos(az) * reach * 0.55, rise * 0.56, sin(az) * reach * 0.55)
+		var end_p: Vector3 = start_p + Vector3(cos(az) * reach, rise, sin(az) * reach)
+		_st_add_branch(st_bark, start_p, mid_p, trunk_r * 0.42, trunk_r * 0.24, 6, 0.0, 2.0)
+		_st_add_branch(st_bark, mid_p, end_p, trunk_r * 0.24, trunk_r * 0.11, 5, 0.0, 1.8)
+		limb_tips.append(mid_p)
+		limb_tips.append(end_p)
+
+		# Secondary side twig off limb midpoint
+		var sub_az: float = az + (0.62 if i % 2 == 0 else -0.62)
+		var sub_end: Vector3 = mid_p + Vector3(cos(sub_az) * reach * 0.46, rise * 0.34, sin(sub_az) * reach * 0.46)
+		_st_add_branch(st_bark, mid_p, sub_end, trunk_r * 0.18, trunk_r * 0.08, 5, 0.0, 1.4)
+		limb_tips.append(sub_end)
+
+	# 38-48 overlapping domed 3D leaf-card rosettes arranged in lush inner-core + outer-dome volumetric layers!
+	# Uses Fibonacci sphere distribution + crossed rosette pairs so crowns look FULL & SHADY from ground AND air!
+	var crown_h: float = total_h - fork_y
+	for ci in range(card_count):
+		var cpos: Vector3
+		var card_w: float
+		var card_h: float
+		if ci < limb_tips.size():
+			var tip: Vector3 = limb_tips[ci]
+			cpos = tip + Vector3(rng.randf_range(-0.55, 0.55), rng.randf_range(0.05, 0.85), rng.randf_range(-0.55, 0.55))
+			card_w = crown_r * rng.randf_range(0.68, 0.88)
+			card_h = card_w * rng.randf_range(0.90, 1.08)
+		else:
+			var rem_i: int = ci - limb_tips.size()
+			var rem_n: int = maxi(card_count - limb_tips.size(), 1)
+			var frac: float = (float(rem_i) + 0.5) / float(rem_n)
+			var az: float = float(rem_i) * 2.3999632 + rng.randf_range(-0.22, 0.22)
+			# Mix dense lush inner shade layer (even) and billowing outer sunlit dome layer (odd)
+			var is_inner: bool = (rem_i % 3 == 0)
+			var y_n: float = lerpf(-0.58, 0.96, frac)
+			var ring_r: float = sqrt(maxf(0.08, 1.0 - y_n * y_n * 0.82))
+			var rad: float = crown_r * ring_r * (rng.randf_range(0.32, 0.58) if is_inner else rng.randf_range(0.68, 0.96))
+			var y_pos: float = crown_center.y + y_n * (crown_h * 0.48)
+			cpos = Vector3(crown_center.x + cos(az) * rad, maxf(fork_y + 0.55, y_pos), crown_center.z + sin(az) * rad)
+			card_w = crown_r * (rng.randf_range(0.66, 0.84) if is_inner else rng.randf_range(0.60, 0.80))
+			card_h = card_w * rng.randf_range(0.88, 1.08)
+
+		var out_dir: Vector3 = (cpos - crown_center).normalized()
+		if out_dir.length_squared() < 0.01:
+			out_dir = Vector3.UP
+		# Alternate outward-facing volumetric rosettes & slightly upturned sky-canopy cards for zero thin gaps!
+		var basis: Basis
+		if ci % 2 == 0:
+			basis = _basis_from_normal((out_dir + Vector3(0.0, 0.28, 0.0)).normalized(), rng.randf_range(0.0, TAU))
+		else:
+			var yaw: float = atan2(out_dir.x, out_dir.z) + rng.randf_range(-0.65, 0.65)
+			var pitch: float = rng.randf_range(-0.68, 0.24)
+			var roll: float = rng.randf_range(-0.55, 0.55)
+			basis = Basis.from_euler(Vector3(pitch, yaw, roll))
+		_st_add_domed_card(st_leaf, cpos, basis, card_w, card_h, card_w * 0.16, crown_center, Rect2(0.01, 0.01, 0.98, 0.98))
+
+	if whitewash_base:
+		st_white.commit(mesh)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, get_material("bark_whitewash"))
+	st_bark.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, get_material("bark"))
+	st_leaf.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, get_summer_foliage_material(foliage_kind))
+	return mesh
+
+
+func _build_summer_cedar_tree_mesh() -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 195804
+	var mesh := ArrayMesh.new()
+
+	var st_bark := SurfaceTool.new()
+	var st_bough := SurfaceTool.new()
+	st_bark.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_bough.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	const H: float = 13.0
+	var crown_center := Vector3(0.0, 6.2, 0.0)
+	# Straight stately Himalayan Cedar trunk (root flare -> tapering spire)
+	_st_add_branch(st_bark, Vector3(0.0, -0.10, 0.0), Vector3(0.0, 3.2, 0.0), 0.42, 0.29, 8, 0.0, 3.3)
+	_st_add_branch(st_bark, Vector3(0.0, 3.2, 0.0), Vector3(0.0, 7.8, 0.0), 0.29, 0.16, 7, 3.3, 7.8)
+	_st_add_branch(st_bark, Vector3(0.0, 7.8, 0.0), Vector3(0.0, 12.2, 0.0), 0.16, 0.04, 6, 7.8, 12.2)
+
+	# 10 lush overlapping pyramidal tiers of outward-draping Himalayan Cedar boughs + pitched side-fan cards!
+	# Dense vertical spacing (0.95–1.05m) & rolled/pitched fans eliminate flat pancake look from ground level!
+	var tiers: Array[Dictionary] = [
+		{"y": 1.85, "count": 7, "len": 4.05, "w": 3.10, "droop": 0.44},
+		{"y": 2.85, "count": 7, "len": 3.85, "w": 2.95, "droop": 0.42},
+		{"y": 3.90, "count": 7, "len": 3.55, "w": 2.75, "droop": 0.39},
+		{"y": 4.95, "count": 6, "len": 3.20, "w": 2.50, "droop": 0.36},
+		{"y": 6.00, "count": 6, "len": 2.85, "w": 2.28, "droop": 0.32},
+		{"y": 7.05, "count": 6, "len": 2.48, "w": 2.02, "droop": 0.28},
+		{"y": 8.10, "count": 5, "len": 2.12, "w": 1.78, "droop": 0.24},
+		{"y": 9.15, "count": 5, "len": 1.78, "w": 1.54, "droop": 0.18},
+		{"y": 10.20,"count": 4, "len": 1.44, "w": 1.32, "droop": 0.10},
+		{"y": 11.20,"count": 4, "len": 1.12, "w": 1.10, "droop": 0.02},
+	]
+	for ti in range(tiers.size()):
+		var t: Dictionary = tiers[ti]
+		var ty: float = float(t["y"])
+		var cnt: int = int(t["count"])
+		var blen: float = float(t["len"])
+		var bw: float = float(t["w"])
+		var droop: float = float(t["droop"])
+		var phase: float = float(ti) * 0.48
+		for bi in range(cnt):
+			var az: float = phase + (TAU * float(bi) / float(cnt)) + rng.randf_range(-0.14, 0.14)
+			var y_jit: float = ty + rng.randf_range(-0.24, 0.24)
+			var dir_xz := Vector3(cos(az), 0.0, sin(az))
+			# Supporting interior dark-bark limb stub on lower half
+			if ti <= 4 and bi % 2 == 0:
+				var br_end := Vector3(0.0, y_jit - blen * droop * 0.48, 0.0) + dir_xz * (blen * 0.56)
+				_st_add_branch(st_bark, Vector3(0.0, y_jit, 0.0), br_end, 0.085, 0.03, 5, 0.0, 1.5)
+			# Rolled/pitched sweeping cedar bough card (alternating ±26° banking so ground cameras see lush needle faces!)
+			var bank: float = (0.44 if (bi + ti) % 2 == 0 else -0.44) + rng.randf_range(-0.10, 0.10)
+			_st_add_cedar_bough_card(st_bough, Vector3(0.0, y_jit, 0.0), dir_xz, blen, bw, droop + rng.randf_range(-0.04, 0.05), bank, crown_center)
+
+	# Crossed apical spire boughs crowning Y = 11.4 .. 13.5m
+	for s_yaw in [0.0, PI * 0.33, PI * 0.67]:
+		var sp_basis := Basis(Vector3.UP, s_yaw)
+		_st_add_domed_card(st_bough, Vector3(0.0, 12.25, 0.0), sp_basis, 1.85, 2.55, 0.16, crown_center, Rect2(0.02, 0.02, 0.96, 0.96))
+
+	st_bark.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, get_material("bark"))
+	st_bough.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, get_summer_foliage_material("cedar"))
+	return mesh
+
+
+func _build_summer_willow_tree_mesh() -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 195805
+	var mesh := ArrayMesh.new()
+
+	var st_bark := SurfaceTool.new()
+	var st_crown := SurfaceTool.new()
+	var st_drape := SurfaceTool.new()
+	st_bark.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_crown.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_drape.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var p0 := Vector3(0.0, -0.10, 0.0)
+	var p1 := Vector3(0.18, 1.55, 0.08)
+	var p2 := Vector3(0.32, 3.05, 0.10)
+	_st_add_branch(st_bark, p0, p1, 0.34, 0.25, 8, 0.0, 1.6)
+	_st_add_branch(st_bark, p1, p2, 0.25, 0.19, 7, 1.6, 3.1)
+
+	var crown_center := Vector3(0.25, 5.4, 0.08)
+	# 5 wide arching willow boughs + upper crown leaf cards + 20 hanging willow vine curtains!
+	for i in range(5):
+		var az: float = (TAU * float(i) / 5.0) + rng.randf_range(-0.22, 0.22)
+		var arch_mid := p2 + Vector3(cos(az) * 1.9, 2.15, sin(az) * 1.9)
+		var arch_tip := p2 + Vector3(cos(az) * 3.5, 2.55, sin(az) * 3.5)
+		_st_add_branch(st_bark, p2, arch_mid, 0.15, 0.09, 6, 0.0, 2.2)
+		_st_add_branch(st_bark, arch_mid, arch_tip, 0.09, 0.04, 5, 0.0, 1.8)
+
+		# Upper soft crown leaf clusters
+		for pt in [arch_mid, arch_tip]:
+			var out_d: Vector3 = (pt - crown_center).normalized()
+			var b := Basis.from_euler(Vector3(-0.62, atan2(out_d.x, out_d.z), rng.randf_range(-0.4, 0.4)))
+			_st_add_domed_card(st_crown, pt + Vector3(0.0, 0.55, 0.0), b, 2.6, 2.4, 0.35, crown_center, Rect2(0.02, 0.02, 0.96, 0.96))
+
+	# Additional lush arched crown apex fill (non-flat normals -> zero pale sky glare!)
+	for cap_i in range(6):
+		var az: float = float(cap_i) * (TAU / 6.0) + 0.25
+		var cpos := crown_center + Vector3(cos(az) * 1.45, 1.55, sin(az) * 1.45)
+		var out_d: Vector3 = (cpos - crown_center).normalized()
+		var cb := _basis_from_normal((out_d + Vector3(0.0, 0.35, 0.0)).normalized(), rng.randf_range(0.0, TAU))
+		_st_add_domed_card(st_crown, cpos, cb, 2.75, 2.55, 0.42, crown_center, Rect2(0.02, 0.02, 0.96, 0.96))
+
+	# 20 cascading weeping-willow frond curtains around outer perimeter draping toward ground/water!
+	for wi in range(20):
+		var az: float = (TAU * float(wi) / 20.0) + rng.randf_range(-0.12, 0.12)
+		var ring_r: float = rng.randf_range(2.2, 3.85)
+		var top_y: float = rng.randf_range(5.2, 6.7)
+		var drape_h: float = rng.randf_range(3.2, 4.5)
+		var drape_w: float = rng.randf_range(1.65, 2.25)
+		var top_pos := Vector3(0.25 + cos(az) * ring_r, top_y, 0.08 + sin(az) * ring_r)
+		var tang_yaw: float = az + PI * 0.5 + rng.randf_range(-0.32, 0.32)
+		_st_add_hanging_curtain_sheet(st_drape, top_pos, tang_yaw, drape_w, drape_h, 0.22, crown_center)
+
+	st_bark.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, get_material("bark"))
+	st_crown.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, get_summer_foliage_material("cherry_summer"))
+	st_drape.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, get_summer_foliage_material("wisteria"))
+	return mesh
+
+
+func _build_summer_boxwood_sphere_mesh(seed_val: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var mesh := ArrayMesh.new()
+	var center := Vector3(0.0, 0.56, 0.0)
+
+	# Surface 0: Shaded dark-emerald solid interior volume core (prevents any hollow see-through angles!)
+	var core_sm := SphereMesh.new()
+	core_sm.radius = 0.42
+	core_sm.height = 0.78
+	core_sm.radial_segments = 12
+	core_sm.rings = 6
+	var st_core := SurfaceTool.new()
+	st_core.create_from(core_sm, 0)
+	var core_arr: Array = st_core.commit_to_arrays()
+	var verts: PackedVector3Array = core_arr[Mesh.ARRAY_VERTEX]
+	for i in range(verts.size()):
+		verts[i] += center
+	core_arr[Mesh.ARRAY_VERTEX] = verts
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, core_arr)
+	var core_mat := StandardMaterial3D.new()
+	core_mat.albedo_color = Color(0.08, 0.17, 0.05, 1.0)
+	core_mat.roughness = 0.94
+	mesh.surface_set_material(0, core_mat)
+
+	# Surface 1: 16 intersecting outward-domed photorealistic boxwood foliage cards!
+	var st_leaf := SurfaceTool.new()
+	st_leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(16):
+		var y_n: float = 1.0 - (float(i) + 0.5) * (1.65 / 16.0)
+		var r_n: float = sqrt(maxf(0.0, 1.0 - y_n * y_n))
+		var theta: float = float(i) * 2.3999632
+		var dir := Vector3(cos(theta) * r_n, y_n, sin(theta) * r_n).normalized()
+		var cpos: Vector3 = center + dir * 0.36
+		var basis := _basis_from_normal(dir, rng.randf_range(0.0, TAU))
+		var sz: float = rng.randf_range(0.76, 0.94)
+		_st_add_domed_card(st_leaf, cpos, basis, sz, sz, 0.12, center, Rect2(0.02, 0.02, 0.96, 0.96))
+
+	st_leaf.commit(mesh)
+	mesh.surface_set_material(1, get_summer_foliage_material("boxwood"))
+	return mesh
+
+
+func _build_summer_hedge_box_mesh(foliage_kind: String, core_col: Color, seed_val: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var mesh := ArrayMesh.new()
+	const W: float = 2.0
+	const H: float = 0.86
+	const D: float = 0.96
+	var center := Vector3(0.0, H * 0.5, 0.0)
+
+	# Surface 0: Dense shaded interior foliage core (zero hollow gaps from ground OR aerial panorama!)
+	var core_bm := BoxMesh.new()
+	core_bm.size = Vector3(W - 0.18, H - 0.16, D - 0.20)
+	var st_core := SurfaceTool.new()
+	st_core.create_from(core_bm, 0)
+	var core_arr: Array = st_core.commit_to_arrays()
+	var verts: PackedVector3Array = core_arr[Mesh.ARRAY_VERTEX]
+	for i in range(verts.size()):
+		verts[i] += Vector3(0.0, (H - 0.16) * 0.5 + 0.02, 0.0)
+	core_arr[Mesh.ARRAY_VERTEX] = verts
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, core_arr)
+	var core_mat := StandardMaterial3D.new()
+	core_mat.albedo_color = core_col
+	core_mat.roughness = 0.95
+	mesh.surface_set_material(0, core_mat)
+
+	# Surface 1: 20 lush overlapping arched photographic foliage clusters wrapping top, front, back & ends!
+	var st_leaf := SurfaceTool.new()
+	st_leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Top manicured canopy (6 overlapping horizontal/angled cards)
+	for xi in range(3):
+		var x: float = -0.62 + float(xi) * 0.62
+		for zi in [-0.18, 0.18]:
+			var nrm := Vector3(rng.randf_range(-0.18, 0.18), 1.0, zi * 0.7).normalized()
+			var b := _basis_from_normal(nrm, rng.randf_range(0.0, TAU))
+			_st_add_domed_card(st_leaf, Vector3(x, H - 0.06, zi), b, 0.96, 0.90, 0.12, center, Rect2(0.02, 0.02, 0.96, 0.96))
+
+	# Front & Back lush manicured flanks (5 each = 10 cards)
+	for side in [-1.0, 1.0]:
+		for xi in range(5):
+			var x: float = -0.82 + float(xi) * 0.41
+			var y: float = rng.randf_range(0.36, 0.56)
+			var nrm := Vector3(rng.randf_range(-0.16, 0.16), rng.randf_range(0.10, 0.34), side).normalized()
+			var b := _basis_from_normal(nrm, rng.randf_range(-0.5, 0.5))
+			_st_add_domed_card(st_leaf, Vector3(x, y, side * (D * 0.42)), b, 0.92, 0.88, 0.13, center, Rect2(0.02, 0.02, 0.96, 0.96))
+
+	# Left & Right end caps (2 each = 4 cards)
+	for eside in [-1.0, 1.0]:
+		for zi in [-0.20, 0.20]:
+			var nrm := Vector3(eside, 0.22, zi * 0.5).normalized()
+			var b := _basis_from_normal(nrm, rng.randf_range(-0.4, 0.4))
+			_st_add_domed_card(st_leaf, Vector3(eside * (W * 0.44), 0.46, zi), b, 0.88, 0.86, 0.12, center, Rect2(0.02, 0.02, 0.96, 0.96))
+
+	st_leaf.commit(mesh)
+	mesh.surface_set_material(1, get_summer_foliage_material(foliage_kind))
+	return mesh
+
+
+func _build_summer_wisteria_curtain_mesh() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ref_center := Vector3(0.0, -0.5, 0.0)
+	# Dual gently undulating parallax vine curtains hanging from y = 0.0 down to y = -1.85m
+	_st_add_hanging_curtain_sheet(st, Vector3(0.0, 0.0, 0.11), 0.0, 2.65, 1.85, 0.14, ref_center)
+	_st_add_hanging_curtain_sheet(st, Vector3(0.0, 0.0, -0.11), PI, 2.55, 1.72, 0.14, ref_center)
+	st.commit(mesh)
+	mesh.surface_set_material(0, get_summer_foliage_material("wisteria"))
+	return mesh
+
+
+func _basis_from_normal(nrm: Vector3, spin_rad: float) -> Basis:
+	var z_ax := nrm.normalized()
+	var ref := Vector3.UP if absf(z_ax.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+	var x_ax := ref.cross(z_ax).normalized()
+	var y_ax := z_ax.cross(x_ax).normalized()
+	return Basis(x_ax, y_ax, z_ax) * Basis(Vector3.BACK, spin_rad)
+
+
+func _st_add_branch(
+	st: SurfaceTool,
+	p0: Vector3,
+	p1: Vector3,
+	r0: float,
+	r1: float,
+	sides: int,
+	v0: float,
+	v1: float
+) -> void:
+	var axis: Vector3 = p1 - p0
+	var seg_len: float = axis.length()
+	if seg_len < 0.001:
+		return
+	var dir: Vector3 = axis / seg_len
+	var ref := Vector3.RIGHT if absf(dir.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+	var u_ax := dir.cross(ref).normalized()
+	var w_ax := dir.cross(u_ax).normalized()
+
+	for i in range(sides):
+		var a0: float = TAU * float(i) / float(sides)
+		var a1: float = TAU * float(i + 1) / float(sides)
+		var n0: Vector3 = (u_ax * cos(a0) + w_ax * sin(a0)).normalized()
+		var n1: Vector3 = (u_ax * cos(a1) + w_ax * sin(a1)).normalized()
+		var u0: float = float(i) / float(sides)
+		var u1: float = float(i + 1) / float(sides)
+
+		var q00 := p0 + n0 * r0
+		var q10 := p0 + n1 * r0
+		var q01 := p1 + n0 * r1
+		var q11 := p1 + n1 * r1
+
+		st.set_color(Color.WHITE)
+		st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(q00)
+		st.set_normal(n1); st.set_uv(Vector2(u1, v0)); st.add_vertex(q10)
+		st.set_normal(n1); st.set_uv(Vector2(u1, v1)); st.add_vertex(q11)
+
+		st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(q00)
+		st.set_normal(n1); st.set_uv(Vector2(u1, v1)); st.add_vertex(q11)
+		st.set_normal(n0); st.set_uv(Vector2(u0, v1)); st.add_vertex(q01)
+
+
+func _st_add_domed_card(
+	st: SurfaceTool,
+	center: Vector3,
+	basis: Basis,
+	width: float,
+	height: float,
+	dome_depth: float,
+	crown_center: Vector3,
+	uv_rect: Rect2
+) -> void:
+	# 3x3 arched botanical patch (8 tris) with volumetric crown-projected normals!
+	var grid_p: Array[Vector3] = []
+	var grid_n: Array[Vector3] = []
+	var grid_uv: Array[Vector2] = []
+	var card_nrm: Vector3 = basis.z.normalized()
+	for gy in range(3):
+		var fy: float = float(gy) * 0.5
+		var ly: float = (0.5 - fy) * height
+		for gx in range(3):
+			var fx: float = float(gx) * 0.5
+			var lx: float = (fx - 0.5) * width
+			var edge_r2: float = pow((fx - 0.5) * 2.0, 2.0) + pow((fy - 0.5) * 2.0, 2.0)
+			var lz: float = dome_depth * maxf(0.0, 1.0 - edge_r2 * 0.65)
+			var wp: Vector3 = center + basis * Vector3(lx, ly, lz)
+			var radial: Vector3 = (wp - crown_center).normalized()
+			if radial.length_squared() < 0.01:
+				radial = card_nrm
+			var wn: Vector3 = card_nrm.lerp(radial, 0.78).normalized()
+			grid_p.append(wp)
+			grid_n.append(wn)
+			grid_uv.append(Vector2(uv_rect.position.x + fx * uv_rect.size.x, uv_rect.position.y + fy * uv_rect.size.y))
+
+	for cy in range(2):
+		for cx in range(2):
+			var i00: int = cy * 3 + cx
+			var i10: int = i00 + 1
+			var i01: int = i00 + 3
+			var i11: int = i01 + 1
+			st.set_color(Color.WHITE)
+			st.set_normal(grid_n[i00]); st.set_uv(grid_uv[i00]); st.add_vertex(grid_p[i00])
+			st.set_normal(grid_n[i10]); st.set_uv(grid_uv[i10]); st.add_vertex(grid_p[i10])
+			st.set_normal(grid_n[i11]); st.set_uv(grid_uv[i11]); st.add_vertex(grid_p[i11])
+
+			st.set_normal(grid_n[i00]); st.set_uv(grid_uv[i00]); st.add_vertex(grid_p[i00])
+			st.set_normal(grid_n[i11]); st.set_uv(grid_uv[i11]); st.add_vertex(grid_p[i11])
+			st.set_normal(grid_n[i01]); st.set_uv(grid_uv[i01]); st.add_vertex(grid_p[i01])
+
+
+func _st_add_cedar_bough_card(
+	st: SurfaceTool,
+	trunk_pt: Vector3,
+	out_dir_xz: Vector3,
+	bough_len: float,
+	bough_w: float,
+	droop_slope: float,
+	bank_rad: float,
+	crown_center: Vector3
+) -> void:
+	# Radial arched & banked Himalayan Cedar bough: V=1.0 anchored at trunk, V=0.0 fanning outward!
+	var fwd: Vector3 = out_dir_xz.normalized()
+	var base_right: Vector3 = Vector3.UP.cross(fwd).normalized()
+	var right: Vector3 = (base_right * cos(bank_rad) + Vector3.UP * sin(bank_rad)).normalized()
+	var up_local: Vector3 = fwd.cross(right).normalized()
+	var grid_p: Array[Vector3] = []
+	var grid_n: Array[Vector3] = []
+	var grid_uv: Array[Vector2] = []
+
+	for row in range(3):
+		var along: float = float(row) * 0.5 # 0 = trunk base, 1 = outer tip
+		var dist: float = 0.08 + along * bough_len
+		# Graceful Himalayan Cedar sweeping droop with feathery uplifted outer tip!
+		var y_curve: float = -dist * droop_slope + sin(along * PI) * 0.16 + (0.14 if row == 2 else 0.0)
+		var v_uv: float = 0.98 - along * 0.96
+		for col in range(3):
+			var lat: float = (float(col) - 1.0) * (bough_w * 0.5)
+			var arch_h: float = (0.24 if col == 1 else -0.08) * (0.45 + along * 0.55)
+			var wp: Vector3 = trunk_pt + fwd * dist + right * lat + Vector3(0.0, y_curve, 0.0) + up_local * arch_h
+			var radial: Vector3 = (wp - crown_center).normalized()
+			var wn: Vector3 = Vector3.UP.lerp(radial, 0.68).normalized()
+			grid_p.append(wp)
+			grid_n.append(wn)
+			grid_uv.append(Vector2(0.02 + float(col) * 0.48, v_uv))
+
+	for ry in range(2):
+		for cx in range(2):
+			var i00: int = ry * 3 + cx
+			var i10: int = i00 + 1
+			var i01: int = i00 + 3
+			var i11: int = i01 + 1
+			st.set_color(Color.WHITE)
+			st.set_normal(grid_n[i00]); st.set_uv(grid_uv[i00]); st.add_vertex(grid_p[i00])
+			st.set_normal(grid_n[i10]); st.set_uv(grid_uv[i10]); st.add_vertex(grid_p[i10])
+			st.set_normal(grid_n[i11]); st.set_uv(grid_uv[i11]); st.add_vertex(grid_p[i11])
+
+			st.set_normal(grid_n[i00]); st.set_uv(grid_uv[i00]); st.add_vertex(grid_p[i00])
+			st.set_normal(grid_n[i11]); st.set_uv(grid_uv[i11]); st.add_vertex(grid_p[i11])
+			st.set_normal(grid_n[i01]); st.set_uv(grid_uv[i01]); st.add_vertex(grid_p[i01])
+
+
+func _st_add_hanging_curtain_sheet(
+	st: SurfaceTool,
+	top_center: Vector3,
+	yaw_rad: float,
+	width: float,
+	drop_h: float,
+	wave_amp: float,
+	crown_center: Vector3
+) -> void:
+	# Multi-segment gently S-undulating hanging vine curtain: V=0.0 at top anchor, V=1.0 at trailing tips!
+	var b := Basis(Vector3.UP, yaw_rad)
+	var grid_p: Array[Vector3] = []
+	var grid_n: Array[Vector3] = []
+	var grid_uv: Array[Vector2] = []
+	for ry in range(4):
+		var fy: float = float(ry) / 3.0
+		var ly: float = -fy * drop_h
+		var bulge_z: float = sin(fy * PI) * wave_amp
+		for cx in range(3):
+			var fx: float = float(cx) * 0.5
+			var lx: float = (fx - 0.5) * width
+			var ripple_z: float = cos(fx * PI * 2.0) * (wave_amp * 0.45)
+			var wp: Vector3 = top_center + b * Vector3(lx, ly, bulge_z + ripple_z)
+			var radial: Vector3 = (wp - crown_center).normalized()
+			var wn: Vector3 = (b.z).lerp(radial, 0.55).normalized()
+			grid_p.append(wp)
+			grid_n.append(wn)
+			grid_uv.append(Vector2(0.01 + fx * 0.98, 0.01 + fy * 0.98))
+
+	for ry in range(3):
+		for cx in range(2):
+			var i00: int = ry * 3 + cx
+			var i10: int = i00 + 1
+			var i01: int = i00 + 3
+			var i11: int = i01 + 1
+			st.set_color(Color.WHITE)
+			st.set_normal(grid_n[i00]); st.set_uv(grid_uv[i00]); st.add_vertex(grid_p[i00])
+			st.set_normal(grid_n[i10]); st.set_uv(grid_uv[i10]); st.add_vertex(grid_p[i10])
+			st.set_normal(grid_n[i11]); st.set_uv(grid_uv[i11]); st.add_vertex(grid_p[i11])
+
+			st.set_normal(grid_n[i00]); st.set_uv(grid_uv[i00]); st.add_vertex(grid_p[i00])
+			st.set_normal(grid_n[i11]); st.set_uv(grid_uv[i11]); st.add_vertex(grid_p[i11])
+			st.set_normal(grid_n[i01]); st.set_uv(grid_uv[i01]); st.add_vertex(grid_p[i01])
+

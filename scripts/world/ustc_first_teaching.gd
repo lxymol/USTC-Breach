@@ -68,6 +68,55 @@ func _build_forecourt() -> void:
 	# Raised rectangular green lawn beds flanking central drive in forecourt
 	_add_raised_lawn_bed(Vector3(-19.0, 0.0, -32.0), Vector3(26.0, 0.38, 17.5))
 	_add_raised_lawn_bed(Vector3(19.5, 0.0, -32.0), Vector3(27.0, 0.38, 17.5))
+	_build_forecourt_summer_gardens()
+
+
+func _build_forecourt_summer_gardens() -> void:
+	if _al == null or not _al.has_method("get_summer_shrub_mesh"):
+		return
+	var sphere_mesh: Mesh = _al.call("get_summer_shrub_mesh", "boxwood_sphere") as Mesh
+	var loro_mesh: Mesh = _al.call("get_summer_shrub_mesh", "loropetalum_hedge") as Mesh
+	if sphere_mesh != null:
+		# Sculpted boxwood globes framing the South central portico steps & forecourt lawn corners!
+		var s_pts: Array[Vector3] = [
+			Vector3(-9.2, 0.0, -49.6), Vector3(9.8, 0.0, -49.6),
+			Vector3(-7.0, 0.40, -24.2), Vector3(-7.0, 0.40, -39.8),
+			Vector3(7.0, 0.40, -24.2), Vector3(7.0, 0.40, -39.8),
+			Vector3(-31.0, 0.40, -24.2), Vector3(-31.0, 0.40, -39.8),
+			Vector3(32.0, 0.40, -24.2), Vector3(32.0, 0.40, -39.8),
+		]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = sphere_mesh
+		mm.instance_count = s_pts.size()
+		for i in range(s_pts.size()):
+			var sc: float = 0.94 if i < 2 else 0.84
+			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc * 0.92, sc)), s_pts[i]))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "FirstTeachingForecourtBoxwood"
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi.visibility_range_end = 130.0
+		_decor_root.add_child(mmi)
+
+	if loro_mesh != null:
+		# Low manicured burgundy 红花继木 accent hedges lining the central approach edges of both forecourt lawns!
+		var l_xforms: Array[Transform3D] = []
+		for tz in [-27.6, -32.0, -36.4]:
+			l_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.15, 0.78, 0.85)), Vector3(-6.8, 0.40, tz)))
+			l_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.15, 0.78, 0.85)), Vector3(6.8, 0.40, tz)))
+		var mm2 := MultiMesh.new()
+		mm2.transform_format = MultiMesh.TRANSFORM_3D
+		mm2.mesh = loro_mesh
+		mm2.instance_count = l_xforms.size()
+		for i in range(l_xforms.size()):
+			mm2.set_instance_transform(i, l_xforms[i])
+		var mmi2 := MultiMeshInstance3D.new()
+		mmi2.name = "FirstTeachingForecourtLoropetalum"
+		mmi2.multimesh = mm2
+		mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi2.visibility_range_end = 130.0
+		_decor_root.add_child(mmi2)
 
 
 func _add_raised_lawn_bed(pos: Vector3, size: Vector3) -> void:

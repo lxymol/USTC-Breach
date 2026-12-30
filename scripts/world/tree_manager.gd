@@ -180,11 +180,12 @@ func _physics_process(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Authentic williamjoe-hub/USTC v6.0.0 East Campus Forest & Boulevard Canopy!
-#   - Loads res://assets/models/ustc_ext/ustc_nature_manifest.json (971 real trees aligned to (0,0,0)!)
-#   - Tier A (~80-95 inner combat-zone trees): real destructible individual Jolt trees using ustc_tree_00..10.scn!
-#   - Tier B (~500-600 boulevard, 樱花大道, 眼镜湖 & surrounding campus trees <= 265m):
-#     ultra-fast GPU-instanced MultiMeshInstance3D (<= 11 draw calls, SHADOW_CASTING_SETTING_OFF!)
+# Photorealistic Summer USTC Corridor Forest & Boulevard Canopy!
+#   - Uses #227 AssetLibrary.get_summer_tree_mesh(...) (platanus, camphor, cedar, cherry_summer, willow)
+#   - Strictly culls ~1,200+ far unseen trees outside our L-shaped corridor (+18m foliage rim)
+#   - Tier A (~90 active combat-zone trees): individual destructible Jolt toppling trees (deterministic IDs!)
+#   - Tier B (corridor avenues, 樱花大道, 眼镜湖, 中直路): 5 ultra-fast GPU MultiMeshInstance3D layers!
+#   - Plus 68 floating emerald summer lotus pads (荷叶) & pink-white lotus blossoms (荷花) on 眼镜湖!
 # ---------------------------------------------------------------------------
 func _populate_authentic_ustc_trees() -> void:
 	var al := _assets()
@@ -192,18 +193,10 @@ func _populate_authentic_ustc_trees() -> void:
 	var manifest_trees: Array = manifest.get("trees", []) as Array
 
 	# Always guarantee the iconic twin Old Library front Himalayan Cedars (雪松) at (-15, 114) & (+17, 114)!
-	var cedar_key: String = "ustc_tree_09" if (al != null and al.call("load_ustc_tree_mesh", 9) != null) else "cedar_tree"
-	_place_tree("cedar_lib_west", cedar_key, Vector3(-15.0, 0.0, 114.0), Vector3(1.12, 1.38, 1.12), false, true, false, 0.4)
-	_place_tree("cedar_lib_east", cedar_key, Vector3(17.0, 0.0, 114.0), Vector3(1.12, 1.38, 1.12), false, true, false, 2.1)
+	_place_tree("cedar_lib_west", "cedar", Vector3(-15.0, 0.0, 114.0), Vector3(1.08, 1.16, 1.08), false, true, false, 0.4)
+	_place_tree("cedar_lib_east", "cedar", Vector3(17.0, 0.0, 114.0), Vector3(1.08, 1.16, 1.08), false, true, false, 2.1)
 
-	if manifest_trees.is_empty():
-		# Graceful fallback if manifest missing
-		_place_tree("fallback_plane_1", "plane_tree", Vector3(69.2, 0.0, 22.0), Vector3.ONE, true, true)
-		_place_tree("fallback_sakura_1", "sakura_tree", Vector3(-32.5, 0.0, -25.0), Vector3.ONE, false, true)
-		return
-
-	# Tight exclusion zones ONLY for our 3 enterable hero buildings, H2O Pond water & plaza monuments!
-	# Leaves 100% of outer campus trees (樱花大道, 眼镜湖 shore, dorms, sports fields, avenues) at exact planting.json spots!
+	# Tight exclusion zones for our 4 enterable hero buildings, H2O Pond water, 1958 Café, and plaza monuments!
 	var excl_rects: Array[Rect2] = [
 		Rect2(-62.5, -78.8, 126.0, 20.6),  # 一教 Main Spine
 		Rect2(-17.0, -59.2, 34.6, 11.0),   # 一教 South Portico & Steps
@@ -211,7 +204,8 @@ func _populate_authentic_ustc_trees() -> void:
 		Rect2(41.5, -59.2, 21.8, 37.6),    # 一教 East Wing & Pavilion
 		Rect2(-56.8, 118.0, 119.4, 34.2),  # 老图书馆
 		Rect2(81.8, 3.8, 41.8, 36.4),      # 水上报告厅 + Pond water
-		Rect2(-55.4, -2.8, 22.0, 14.5),    # 1958 咖啡馆 + wooden patio
+		Rect2(87.2, 49.0, 18.8, 51.0),     # 少年班学院 204#
+		Rect2(-55.4, -2.8, 22.0, 16.8),    # 1958 咖啡馆 + wooden patio
 		Rect2(-10.6, -7.6, 21.2, 12.8),    # 郭沫若像 terrace
 		Rect2(-3.2, 10.2, 6.4, 20.2),      # 倒影水池
 		Rect2(-8.8, 73.8, 18.4, 18.4),     # 国旗台 terrace
@@ -221,6 +215,9 @@ func _populate_authentic_ustc_trees() -> void:
 		Rect2(-61.8, 45.2, 7.6, 5.6),      # West Lawn Rest Pergola
 		Rect2(55.2, 42.2, 7.6, 5.6),       # East Lawn Rest Pergola
 		Rect2(48.8, 8.8, 6.2, 4.6),        # 校风纪念碑
+		Rect2(-192.5, 40.0, 9.0, 9.0),     # 3D I❤科大 monument pad
+		Rect2(-212.0, 21.0, 14.0, 16.0),   # West Gate portal clearance
+		Rect2(-12.0, -248.0, 22.0, 14.0),  # Old North Gate portal clearance
 	]
 	var raised_plaza_lawns: Array[Rect2] = [
 		Rect2(-67.0, 15.0, 36.0, 12.0), Rect2(-67.0, 33.0, 36.0, 29.0), Rect2(-67.0, 68.0, 36.0, 20.0),
@@ -234,26 +231,41 @@ func _populate_authentic_ustc_trees() -> void:
 		Rect2(6.0, -40.8, 27.0, 17.5),
 	]
 
-	# Prototype batches for Tier B ultra-fast GPU-instanced trees (<= 11 draw calls for ALL ~1,900+ campus trees!)
-	var proto_xforms: Dictionary = {} # int(proto) -> Array[Transform3D]
-	var destructible_cap: int = 95
+	# 5 photorealistic summer species MultiMesh batches for all non-destructible corridor trees!
+	var species_xforms: Dictionary = {
+		"platanus": [] as Array[Transform3D],
+		"camphor": [] as Array[Transform3D],
+		"cedar": [] as Array[Transform3D],
+		"cherry_summer": [] as Array[Transform3D],
+		"willow": [] as Array[Transform3D],
+	}
+	var destructible_cap: int = 92
 	var destructible_placed: int = 0
 
 	for idx in range(manifest_trees.size()):
 		var td: Dictionary = manifest_trees[idx]
 		var tx: float = float(td.get("x", 0.0))
 		var tz: float = float(td.get("z", 0.0))
+		# Outer-campus memory diet: cull ~1,200+ far unseen trees outside L-shaped corridor + 18m rim!
+		if not _is_in_summer_corridor(tx, tz, 18.0):
+			continue
 		if _tree_pt_excluded(tx, tz, excl_rects):
 			continue
-		# Keep playable plaza road carriageways clear of tree trunks (outer planting.json already avoids outer roads!)
-		if tx >= -84.0 and tx <= 128.0 and tz >= -88.0 and tz <= 156.0 and _is_on_road_lane(tx, tz):
+		if _is_on_road_lane(tx, tz):
 			continue
 
 		var proto: int = clampi(int(td.get("p", 3)), 0, 10)
 		var ry: float = float(td.get("ry", 0.0))
-		var sx: float = clampf(float(td.get("sx", 1.0)), 0.55, 1.85)
-		var sy: float = clampf(float(td.get("sy", 1.0)), 0.55, 1.95)
-		var sz: float = clampf(float(td.get("sz", 1.0)), 0.55, 1.85)
+		var species: String = _pick_summer_species(tx, tz, proto, idx)
+		var s_base: float = clampf((float(td.get("sx", 1.0)) + float(td.get("sy", 1.0))) * 0.5, 0.80, 1.24)
+		var sx: float = s_base * _rng.randf_range(0.94, 1.06)
+		var sy: float = s_base * _rng.randf_range(0.94, 1.12)
+		if species == "cedar":
+			sy = clampf(sy * 1.06, 0.90, 1.22)
+		elif species == "platanus":
+			sx = clampf(sx * 1.04, 0.88, 1.24)
+			sy = clampf(sy * 1.04, 0.90, 1.22)
+
 		var base_y: float = 0.0
 		if _tree_pt_in_rects(tx, tz, raised_plaza_lawns):
 			base_y = 0.55
@@ -261,39 +273,379 @@ func _populate_authentic_ustc_trees() -> void:
 			base_y = 0.38
 
 		var in_combat_core: bool = (tx >= -78.0 and tx <= 122.0 and tz >= -82.0 and tz <= 146.0)
+		# Keep the Water Auditorium South bridge crosswalk (Z=32.0) 100% clear of overhanging roadside branches!
+		if absf(tx - 69.25) < 1.5 and absf(tz - 34.0) < 2.0:
+			tz = 37.8
+			ry += 1.25
 		if in_combat_core and destructible_placed < destructible_cap:
-			var skey: String = "ustc_tree_%02d" % proto
-			_place_tree("ustc_m_%03d" % idx, skey, Vector3(tx, base_y, tz), Vector3(sx, sy, sz), false, true, false, ry)
+			_place_tree("ustc_m_%03d" % idx, species, Vector3(tx, base_y, tz), Vector3(sx, sy, sx), false, true, false, ry)
 			destructible_placed += 1
 		else:
-			if not proto_xforms.has(proto):
-				proto_xforms[proto] = [] as Array[Transform3D]
-			var basis := Basis(Vector3.UP, ry).scaled(Vector3(sx, sy, sz))
-			(proto_xforms[proto] as Array).append(Transform3D(basis, Vector3(tx, base_y, tz)))
+			var basis := Basis(Vector3.UP, ry).scaled(Vector3(sx, sy, sx))
+			(species_xforms[species] as Array).append(Transform3D(basis, Vector3(tx, base_y, tz)))
 
-	# Build <= 11 GPU-instanced MultiMeshInstance3D canopy layers for ALL boulevard, 樱花大道, 眼镜湖 & full campus trees!
-	for proto_k in proto_xforms.keys():
-		var p_idx: int = int(proto_k)
-		var xforms: Array = proto_xforms[p_idx]
+	# Curated Corridor Guarantees:
+	# 1. Lush weeping willows draping along Glasses Lake DRY shoreline banks framing crimson 一鉴亭!
+	var willow_spots: Array[Vector3] = [
+		Vector3(-12.0, 0.0, -176.0), Vector3(14.5, 0.0, -176.5), Vector3(28.0, 0.0, -177.0),
+		Vector3(58.5, 0.0, -166.0), Vector3(59.5, 0.0, -148.0), Vector3(44.0, 0.0, -124.0),
+		Vector3(16.0, 0.0, -122.0), Vector3(-16.0, 0.0, -124.0), Vector3(42.0, 0.0, -178.5),
+	]
+	for wi in range(willow_spots.size()):
+		var wp: Vector3 = willow_spots[wi]
+		var wb := Basis(Vector3.UP, float(wi) * 1.15).scaled(Vector3.ONE * _rng.randf_range(0.95, 1.22))
+		(species_xforms["willow"] as Array).append(Transform3D(wb, wp))
+
+	# 2. Towering summer French Sycamores (法国梧桐) & Camphors shading 中直路 (West Gate -> Plaza)!
+	for zx_i in range(7):
+		var bx: float = -168.0 + float(zx_i) * 14.0
+		for side in [-1.0, 1.0]:
+			var bz: float = 44.2 + side * 6.4
+			var sp_k: String = "platanus" if (zx_i % 2 == 0) else "camphor"
+			var sc: float = _rng.randf_range(0.96, 1.18)
+			var bb := Basis(Vector3.UP, float(zx_i) * 1.7 + side).scaled(Vector3(sc, sc * 1.04, sc))
+			(species_xforms[sp_k] as Array).append(Transform3D(bb, Vector3(bx, 0.0, bz)))
+
+	# 3. Lush summer-emerald Cherry Avenue (樱花大道) arching from 一教 North toward 老北门!
+	for ci in range(9):
+		var cz: float = -98.0 - float(ci) * 15.0
+		for side in [-1.0, 1.0]:
+			var cx: float = side * 6.8
+			var sc: float = _rng.randf_range(0.95, 1.15)
+			var cb := Basis(Vector3.UP, float(ci) * 1.4 + side).scaled(Vector3(sc, sc, sc))
+			(species_xforms["cherry_summer"] as Array).append(Transform3D(cb, Vector3(cx, 0.0, cz)))
+
+	# Build 5 ultra-fast GPU-instanced photorealistic summer tree MultiMesh layers!
+	for sp_name in species_xforms.keys():
+		var xforms: Array = species_xforms[sp_name]
 		if xforms.is_empty():
 			continue
-		var tmesh: Mesh = al.call("load_ustc_tree_mesh", p_idx) if al != null else null
+		var tmesh: Mesh = al.call("get_summer_tree_mesh", str(sp_name)) if (al != null and al.has_method("get_summer_tree_mesh")) else null
 		if tmesh == null:
 			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = false # Preserve baked per-vertex canopy & whitewashed bark shading on ustc_tree_00..10.res!
+		mm.use_colors = false
 		mm.mesh = tmesh
 		mm.instance_count = xforms.size()
 		for i in range(xforms.size()):
 			mm.set_instance_transform(i, xforms[i] as Transform3D)
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "USTCTreeCanopy_P%02d" % p_idx
+		mmi.name = "SummerUSTCTrees_%s" % str(sp_name)
 		mmi.multimesh = mm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 780.0
+		# Real dappled summer leaf shadows across avenues & plaza (< 5 batched draw calls total!)
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi.visibility_range_end = 285.0
 		_vista_root.add_child(mmi)
 		_total_tree_count += xforms.size()
+
+	# 4. Floating Summer Notched Emerald Lotus Pads (荷叶) & Multi-Petal Cupped Blooms (荷花) across 眼镜湖!
+	_build_glasses_lake_summer_lotus()
+
+	# 5. Zero-Shadow Perimeter Summer Treeline Belt (~96 GPU-instanced trees) hiding outer culled pads!
+	_build_outer_perimeter_treeline_belt()
+
+
+## Lush zero-shadow GPU-instanced perimeter summer treeline belt strictly outside our L-shaped corridor airwalls,
+## seamlessly disguising culled outer residential/dorm footprint pads into the 360° panoramic skyline ring!
+func _build_outer_perimeter_treeline_belt() -> void:
+	var al := _assets()
+	if al == null or not al.has_method("get_summer_tree_mesh"):
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 19580799
+	var belt_xforms: Dictionary = {
+		"platanus": [] as Array[Transform3D],
+		"camphor": [] as Array[Transform3D],
+		"cedar": [] as Array[Transform3D],
+	}
+	# Dense outer forest zones strictly OUTSIDE corridor airwalls & clear of 二教/食堂/专家楼!
+	var zones: Array[Dictionary] = [
+		# NE behind 水上报告厅 & 一教 (top-right of aerial panorama — hides all culled East apartment pads!)
+		{"rect": Rect2(98.0, -210.0, 138.0, 122.0), "count": 32},
+		{"rect": Rect2(142.0, -82.0, 102.0, 122.0), "count": 22},
+		# Far-East behind 二教 & 食堂
+		{"rect": Rect2(186.0, 48.0, 62.0, 155.0), "count": 14},
+		# Far-NW outside 西大门 / West of 樱花大道
+		{"rect": Rect2(-236.0, -224.0, 138.0, 158.0), "count": 24},
+		# SW South of 中直路
+		{"rect": Rect2(-232.0, 96.0, 134.0, 125.0), "count": 18},
+		# South behind 新图书馆
+		{"rect": Rect2(-110.0, 194.0, 220.0, 52.0), "count": 14},
+	]
+	var sp_cycle: Array[String] = ["platanus", "camphor", "cedar", "camphor", "platanus"]
+	var total_belt: int = 0
+	for zspec in zones:
+		var r: Rect2 = zspec["rect"] as Rect2
+		var cnt: int = int(zspec["count"])
+		for i in range(cnt):
+			var tx: float = rng.randf_range(r.position.x, r.end.x)
+			var tz: float = rng.randf_range(r.position.y, r.end.y)
+			# Keep clear of 专家楼 (59.4,-211), 高科技北一座 (-155,-59), 北二座 (-61,-195)
+			if Vector2(tx - 59.4, tz - (-211.0)).length() < 42.0:
+				continue
+			if Vector2(tx - (-154.8), tz - (-59.2)).length() < 40.0:
+				continue
+			var sp: String = sp_cycle[(total_belt + i) % sp_cycle.size()]
+			var sc: float = rng.randf_range(1.12, 1.48)
+			var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.96, 1.15), sc))
+			(belt_xforms[sp] as Array).append(Transform3D(b, Vector3(tx, 0.05, tz)))
+			total_belt += 1
+
+	for sp_name in belt_xforms.keys():
+		var xforms: Array = belt_xforms[sp_name]
+		if xforms.is_empty():
+			continue
+		var tmesh: Mesh = al.call("get_summer_tree_mesh", str(sp_name)) as Mesh
+		if tmesh == null:
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = false
+		mm.mesh = tmesh
+		mm.instance_count = xforms.size()
+		for i in range(xforms.size()):
+			mm.set_instance_transform(i, xforms[i] as Transform3D)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "OuterPerimeterForest_%s" % str(sp_name)
+		mmi.multimesh = mm
+		# Zero shadow rasterization cost for outer horizon forest belt!
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 390.0
+		_vista_root.add_child(mmi)
+		_total_tree_count += xforms.size()
+
+
+func _is_in_summer_corridor(x: float, z: float, margin: float = 18.0) -> bool:
+	# Central Hero Core: X[-88..+138], Z[-82..+164]
+	if x >= -88.0 - margin and x <= 138.0 + margin and z >= -82.0 - margin and z <= 164.0 + margin:
+		return true
+	# North Approach (老北门 -> 樱花大道 -> 眼镜湖 -> 一教): X[-92..+88], Z[-252..-75]
+	if x >= -92.0 - margin and x <= 88.0 + margin and z >= -252.0 - margin and z <= -75.0 + margin:
+		return true
+	# West Approach (东区西大门 -> 中直路 -> 1958 Café): X[-216..-72], Z[-52..+88]
+	if x >= -216.0 - margin and x <= -72.0 + margin and z >= -52.0 - margin and z <= 88.0 + margin:
+		return true
+	return false
+
+
+func _pick_summer_species(x: float, z: float, proto: int, idx: int) -> String:
+	# 眼镜湖 shore -> graceful weeping willows!
+	if x >= -26.0 and x <= 68.0 and z >= -192.0 and z <= -118.0 and absf(x) > 9.0:
+		return "willow" if (idx % 3 != 0) else "camphor"
+	# 樱花大道 corridor -> lush emerald summer cherry canopy!
+	if absf(x) <= 17.0 and z <= -82.0 and z >= -238.0:
+		return "cherry_summer"
+	# Manifest conifer / cedar spots flanking Guo Moruo Plaza, 一教 & 老图书馆
+	if proto == 9 or proto == 2:
+		return "cedar"
+	# Iconic plaza flanks & road avenues -> French Sycamore (platanus) & Camphor (camphor)!
+	if absf(z - 44.5) <= 14.0 and x < -70.0:
+		return "platanus" if (idx % 2 == 0) else "camphor"
+	if absf(x - 75.3) <= 14.0 or absf(x - (-77.6)) <= 14.0 or absf(z - (-11.5)) <= 12.0 or absf(z - 93.0) <= 12.0:
+		return "platanus" if (idx % 3 != 2) else "camphor"
+	# General courtyard & lawn trees: rich summer blend of camphor, platanus, and stately cedar accents
+	var m: int = idx % 5
+	if m == 0:
+		return "cedar"
+	if m == 1 or m == 3:
+		return "platanus"
+	return "camphor"
+
+
+func _build_glasses_lake_summer_lotus() -> void:
+	# Floating July emerald lotus pads (荷叶) & delicate pink-white lotus blossoms (荷花) across 眼镜湖 around 一鉴亭!
+	var pad_xforms: Array[Transform3D] = []
+	var bloom_xforms: Array[Transform3D] = []
+	var lrng := RandomNumberGenerator.new()
+	lrng.seed = 19580715
+	# Curated water cluster centers across East & West basins of Glasses Lake (water surface Y = +0.12m!)
+	var cluster_centers: Array[Vector2] = [
+		Vector2(28.5, -155.0), Vector2(35.0, -148.0), Vector2(48.0, -151.0),
+		Vector2(26.0, -164.0), Vector2(33.5, -169.5), Vector2(51.5, -163.0),
+		Vector2(43.0, -145.0), Vector2(21.0, -156.0), Vector2(-18.0, -158.0),
+		Vector2(-26.0, -148.0), Vector2(-14.0, -142.0),
+	]
+	for cc in cluster_centers:
+		for k in range(8):
+			var ang: float = lrng.randf_range(0.0, TAU)
+			var dist: float = lrng.randf_range(0.5, 4.6)
+			var px: float = cc.x + cos(ang) * dist
+			var pz: float = cc.y + sin(ang) * dist
+			# Keep clear of central Cherry Avenue bridge & 一鉴亭 pavilion island (R=7.2m around (42.6,-163.2))
+			if absf(px) < 7.5 or Vector2(px - 42.6, pz - (-163.2)).length() < 7.2:
+				continue
+			var s_pad: float = lrng.randf_range(0.42, 0.74)
+			var pb := Basis(Vector3.UP, lrng.randf_range(0.0, TAU)).scaled(Vector3(s_pad, 1.0, s_pad))
+			pad_xforms.append(Transform3D(pb, Vector3(px, 0.168, pz)))
+			if k % 3 == 0:
+				var sb: float = lrng.randf_range(0.30, 0.44)
+				var bb := Basis(Vector3.UP, lrng.randf_range(0.0, TAU)).scaled(Vector3(sb, sb * 1.12, sb))
+				bloom_xforms.append(Transform3D(bb, Vector3(px + lrng.randf_range(-0.10, 0.10), 0.186, pz + lrng.randf_range(-0.10, 0.10))))
+
+	if not pad_xforms.is_empty():
+		var pad_mesh: ArrayMesh = create_summer_lotus_pad_mesh()
+		var pmm := MultiMesh.new()
+		pmm.transform_format = MultiMesh.TRANSFORM_3D
+		pmm.mesh = pad_mesh
+		pmm.instance_count = pad_xforms.size()
+		for i in range(pad_xforms.size()):
+			pmm.set_instance_transform(i, pad_xforms[i])
+		var pmmi := MultiMeshInstance3D.new()
+		pmmi.name = "GlassesLakeLotusPads"
+		pmmi.multimesh = pmm
+		pmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pmmi.visibility_range_end = 185.0
+		_vista_root.add_child(pmmi)
+
+	if not bloom_xforms.is_empty():
+		var bloom_mesh: ArrayMesh = create_summer_lotus_bloom_mesh()
+		var bmm := MultiMesh.new()
+		bmm.transform_format = MultiMesh.TRANSFORM_3D
+		bmm.mesh = bloom_mesh
+		bmm.instance_count = bloom_xforms.size()
+		for i in range(bloom_xforms.size()):
+			bmm.set_instance_transform(i, bloom_xforms[i])
+		var bmmi := MultiMeshInstance3D.new()
+		bmmi.name = "GlassesLakeLotusBlooms"
+		bmmi.multimesh = bmm
+		bmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bmmi.visibility_range_end = 160.0
+		_vista_root.add_child(bmmi)
+
+
+## Builds a botanical notched, slightly cupped deep-emerald radial-veined summer lotus pad (荷叶) ArrayMesh!
+## Unit radius ~1.0m, 1 single surface with vertex-colored radial leaf veins (zero textures needed, 1 MultiMesh draw call!).
+static func create_summer_lotus_pad_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SEGS: int = 16
+	# Leave a crisp iconic V-notch spanning 1.35 sectors (from 0.0 to ~30 deg)
+	var a_start: float = 0.24
+	var a_end: float = TAU - 0.24
+	var col_core := Color(0.05, 0.26, 0.06, 1.0)
+	var col_vein := Color(0.22, 0.56, 0.16, 1.0)
+	var col_rim := Color(0.09, 0.38, 0.09, 1.0)
+	var col_edge := Color(0.14, 0.46, 0.13, 1.0)
+	var ctr := Vector3(0.0, 0.004, 0.0)
+	for i in range(SEGS):
+		var t0: float = float(i) / float(SEGS)
+		var t1: float = float(i + 1) / float(SEGS)
+		var a0: float = lerpf(a_start, a_end, t0)
+		var a1: float = lerpf(a_start, a_end, t1)
+		var r0: float = 0.96 + 0.06 * sin(float(i) * 2.1)
+		var r1: float = 0.96 + 0.06 * sin(float(i + 1) * 2.1)
+		var mid_r0: float = r0 * 0.56
+		var mid_r1: float = r1 * 0.56
+		var m0 := Vector3(cos(a0) * mid_r0, 0.016, sin(a0) * mid_r0)
+		var m1 := Vector3(cos(a1) * mid_r1, 0.016, sin(a1) * mid_r1)
+		var e0 := Vector3(cos(a0) * r0, 0.042 + 0.012 * sin(float(i) * 3.0), sin(a0) * r0)
+		var e1 := Vector3(cos(a1) * r1, 0.042 + 0.012 * sin(float(i + 1) * 3.0), sin(a1) * r1)
+		var cm0: Color = col_vein if (i % 2 == 0) else col_rim
+		var cm1: Color = col_vein if ((i + 1) % 2 == 0) else col_rim
+		# Inner fan triangle (center -> mid ring)
+		st.set_normal(Vector3.UP); st.set_color(col_core); st.add_vertex(ctr)
+		st.set_normal(Vector3.UP); st.set_color(cm1); st.add_vertex(m1)
+		st.set_normal(Vector3.UP); st.set_color(cm0); st.add_vertex(m0)
+		# Outer cupped ring quad (mid -> ruffled edge)
+		st.set_normal(Vector3.UP); st.set_color(cm0); st.add_vertex(m0)
+		st.set_normal(Vector3.UP); st.set_color(cm1); st.add_vertex(m1)
+		st.set_normal(Vector3.UP); st.set_color(col_edge); st.add_vertex(e1)
+		st.set_normal(Vector3.UP); st.set_color(cm0); st.add_vertex(m0)
+		st.set_normal(Vector3.UP); st.set_color(col_edge); st.add_vertex(e1)
+		st.set_normal(Vector3.UP); st.set_color(col_edge); st.add_vertex(e0)
+	var mesh: ArrayMesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 0.64
+	mat.metallic_specular = 0.10
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+## Builds a sculpted multi-petal cupped pink-white summer lotus flower (荷花) with golden stamen heart!
+## Radius ~0.9m, height ~0.78m (scaled per instance in MultiMesh), 1 single vertex-colored surface!
+static func create_summer_lotus_bloom_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Helper closure via inline loops: 2 rings of cupped curved lotus petals (8 outer + 6 inner)!
+	var rings: Array[Dictionary] = [
+		{"count": 8, "ang_off": 0.0,  "r_base": 0.14, "r_mid": 0.62, "r_tip": 0.96, "y_mid": 0.22, "y_tip": 0.52, "w_mid": 0.28, "c_base": Color(0.99, 0.92, 0.94), "c_mid": Color(0.98, 0.64, 0.78), "c_tip": Color(0.92, 0.30, 0.56)},
+		{"count": 6, "ang_off": 0.52, "r_base": 0.10, "r_mid": 0.42, "r_tip": 0.60, "y_mid": 0.34, "y_tip": 0.74, "w_mid": 0.22, "c_base": Color(1.00, 0.95, 0.96), "c_mid": Color(0.98, 0.58, 0.74), "c_tip": Color(0.90, 0.24, 0.52)},
+	]
+	for rd in rings:
+		var cnt: int = int(rd["count"])
+		var a_off: float = float(rd["ang_off"])
+		var rb: float = float(rd["r_base"])
+		var rm: float = float(rd["r_mid"])
+		var rt: float = float(rd["r_tip"])
+		var ym: float = float(rd["y_mid"])
+		var yt: float = float(rd["y_tip"])
+		var wm: float = float(rd["w_mid"])
+		var cb: Color = rd["c_base"] as Color
+		var cm: Color = rd["c_mid"] as Color
+		var ct: Color = rd["c_tip"] as Color
+		for i in range(cnt):
+			var a: float = a_off + float(i) * (TAU / float(cnt))
+			var dir := Vector3(cos(a), 0.0, sin(a))
+			var side := Vector3(-sin(a), 0.0, cos(a))
+			var p_base := dir * rb + Vector3(0.0, 0.02, 0.0)
+			var p_ml := dir * rm - side * wm + Vector3(0.0, ym + 0.05, 0.0)
+			var p_mc := dir * (rm * 0.96) + Vector3(0.0, ym - 0.03, 0.0)
+			var p_mr := dir * rm + side * wm + Vector3(0.0, ym + 0.05, 0.0)
+			var p_tip := dir * rt + Vector3(0.0, yt, 0.0)
+			var nrm := (Vector3.UP * 0.65 - dir * 0.35).normalized()
+			# Cupped 4-triangle lotus petal (left lower, right lower, left upper, right upper)
+			st.set_normal(nrm); st.set_color(cb); st.add_vertex(p_base)
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_ml)
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_mc)
+
+			st.set_normal(nrm); st.set_color(cb); st.add_vertex(p_base)
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_mc)
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_mr)
+
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_ml)
+			st.set_normal(nrm); st.set_color(ct); st.add_vertex(p_tip)
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_mc)
+
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_mc)
+			st.set_normal(nrm); st.set_color(ct); st.add_vertex(p_tip)
+			st.set_normal(nrm); st.set_color(cm); st.add_vertex(p_mr)
+
+	# Sculpted Golden Stamen & Seedpod Heart nestled inside the petals!
+	var col_pod := Color(0.98, 0.78, 0.10, 1.0)
+	var col_stamen := Color(1.00, 0.88, 0.18, 1.0)
+	var top_ctr := Vector3(0.0, 0.38, 0.0)
+	const P_SEGS: int = 8
+	for i in range(P_SEGS):
+		var a0: float = float(i) * (TAU / float(P_SEGS))
+		var a1: float = float(i + 1) * (TAU / float(P_SEGS))
+		var q0 := Vector3(cos(a0) * 0.25, 0.32, sin(a0) * 0.25)
+		var q1 := Vector3(cos(a1) * 0.25, 0.32, sin(a1) * 0.25)
+		var b0 := Vector3(cos(a0) * 0.15, 0.06, sin(a0) * 0.15)
+		var b1 := Vector3(cos(a1) * 0.15, 0.06, sin(a1) * 0.15)
+		st.set_normal(Vector3.UP); st.set_color(col_pod); st.add_vertex(top_ctr)
+		st.set_normal(Vector3.UP); st.set_color(col_stamen); st.add_vertex(q1)
+		st.set_normal(Vector3.UP); st.set_color(col_stamen); st.add_vertex(q0)
+		st.set_normal(Vector3(cos(a0), 0.2, sin(a0)).normalized()); st.set_color(col_pod); st.add_vertex(b0)
+		st.set_normal(Vector3(cos(a0), 0.2, sin(a0)).normalized()); st.set_color(col_stamen); st.add_vertex(q0)
+		st.set_normal(Vector3(cos(a1), 0.2, sin(a1)).normalized()); st.set_color(col_stamen); st.add_vertex(q1)
+		st.set_normal(Vector3(cos(a0), 0.2, sin(a0)).normalized()); st.set_color(col_pod); st.add_vertex(b0)
+		st.set_normal(Vector3(cos(a1), 0.2, sin(a1)).normalized()); st.set_color(col_stamen); st.add_vertex(q1)
+		st.set_normal(Vector3(cos(a1), 0.2, sin(a1)).normalized()); st.set_color(col_pod); st.add_vertex(b1)
+
+	var mesh: ArrayMesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 0.42
+	mat.metallic_specular = 0.16
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, mat)
+	return mesh
 
 
 func _tree_pt_excluded(x: float, z: float, rects: Array[Rect2]) -> bool:
@@ -353,47 +705,23 @@ func _place_tree(
 	var al := _assets()
 	if al == null:
 		return
-	var visual: Node3D = al.call("instantiate_scene", scene_key)
+	var visual: Node3D = _instantiate_summer_tree_visual(al, scene_key, tree_scale)
 	if visual == null:
 		return
-	visual.scale = tree_scale
 	intact_holder.add_child(visual)
 
-	# Iconic pale-green 御衣黄 rare sakura tree on Cherry Avenue!
-	if green_sakura_variant:
-		var foliage := visual.get_node_or_null("Foliage") as MeshInstance3D
-		if foliage != null and foliage.mesh != null:
-			var gmat := StandardMaterial3D.new()
-			gmat.albedo_color = Color(0.76, 0.89, 0.66, 1.0)
-			gmat.roughness = 0.72
-			gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-			foliage.material_override = gmat
-
-	# Iconic USTC whitewashed lower 0-1.2m lime-painted trunk band on French Plane Trees (法国梧桐)!
 	var trunk_radius: float = _get_trunk_radius(scene_key) * ((tree_scale.x + tree_scale.z) * 0.5)
-	if whitewash_band:
-		var band := MeshInstance3D.new()
-		band.name = "USTCWhitewashBand"
-		var cyl := CylinderMesh.new()
-		cyl.bottom_radius = trunk_radius * 1.16
-		cyl.top_radius = trunk_radius * 1.02
-		cyl.height = 1.24
-		cyl.radial_segments = 12
-		band.mesh = cyl
-		band.material_override = al.call("get_material", "bark_whitewash")
-		band.position = Vector3(0.0, 0.62, 0.0)
-		intact_holder.add_child(band)
+	var has_whitewash: bool = whitewash_band or (scene_key == "platanus" or scene_key == "camphor" or scene_key == "cherry_summer")
 
 	_total_tree_count += 1
 	if not is_destructible:
-		# Disable expensive CSM shadow casting on distant North Vista trees (Z < -95m)
 		_disable_shadows_recursive(visual)
 		return
 
 	_playable_tree_count += 1
 
 	# Hidden splintered stump revealed when tree is felled
-	var stump := _build_splintered_stump(trunk_radius, whitewash_band)
+	var stump := _build_splintered_stump(trunk_radius, has_whitewash)
 	stump.visible = false
 	root.add_child(stump)
 
@@ -415,7 +743,7 @@ func _place_tree(
 	trunk_body.add_child(cshape)
 
 	var max_hp: float = float(GameConfigScript.DESTRUCTION.get("tree_trunk_hp", 90.0))
-	if scene_key == "cedar_tree":
+	if scene_key == "cedar" or scene_key == "cedar_tree":
 		max_hp *= 1.35
 
 	_trees[tree_id] = {
@@ -434,14 +762,33 @@ func _place_tree(
 		"alive": true,
 	}
 	_tree_order.append(tree_id)
+	var _unused_green := green_sakura_variant
+
+
+func _instantiate_summer_tree_visual(al: Node, species_key: String, tree_scale: Vector3) -> Node3D:
+	if al != null and al.has_method("get_summer_tree_mesh"):
+		var mesh: Variant = al.call("get_summer_tree_mesh", species_key)
+		if mesh is Mesh:
+			var mi := MeshInstance3D.new()
+			mi.name = "SummerTreeMesh"
+			mi.mesh = mesh as Mesh
+			mi.scale = tree_scale
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			return mi
+	var fallback: Node3D = al.call("instantiate_scene", species_key) if al != null else null
+	if fallback != null:
+		fallback.scale = tree_scale
+	return fallback
 
 
 func _get_trunk_radius(scene_key: String) -> float:
 	match scene_key:
-		"cedar_tree", "ustc_tree_09":
-			return 0.40
-		"plane_tree", "ustc_tree_03", "ustc_tree_04", "ustc_tree_05", "ustc_tree_06", "ustc_tree_07", "ustc_tree_08", "ustc_tree_10":
-			return 0.34
+		"cedar", "cedar_tree", "ustc_tree_09":
+			return 0.42
+		"platanus", "camphor", "plane_tree":
+			return 0.36
+		"willow":
+			return 0.32
 		_:
 			return 0.28
 
@@ -637,14 +984,13 @@ func _fell_tree(
 	var scene_key: String = tree["scene_key"]
 	var t_scale: Vector3 = tree["scale"]
 	var al := _assets()
-	var vis: Node3D = al.call("instantiate_scene", scene_key) if al != null else null
+	var vis: Node3D = _instantiate_summer_tree_visual(al, scene_key, t_scale)
 	if vis != null:
-		vis.scale = t_scale
-		# Offset visual so center of mass sits cleanly around mid-trunk (~4.2m above snap)
-		vis.position = Vector3(0.0, -4.2, 0.0)
+		# Offset visual so center of mass sits cleanly around mid-trunk (~4.5m above snap)
+		vis.position = Vector3(0.0, -4.5, 0.0)
 		rb.add_child(vis)
 
-	var trunk_h: float = 9.2 if (scene_key == "cedar_tree" or scene_key == "ustc_tree_09") else (7.6 if (scene_key == "plane_tree" or scene_key.begins_with("ustc_tree_0") and scene_key > "ustc_tree_02" or scene_key == "ustc_tree_10") else 5.8)
+	var trunk_h: float = 9.4 if (scene_key == "cedar" or scene_key == "cedar_tree") else (8.0 if (scene_key == "platanus" or scene_key == "camphor") else 6.2)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = clampf(float(tree["trunk_radius"]) * 1.4, 0.35, 0.72)

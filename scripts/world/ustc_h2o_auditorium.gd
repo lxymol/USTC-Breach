@@ -22,6 +22,7 @@ const POND_FLOOR_Y: float = -1.15
 
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 const DestructionSystemScript = preload("res://scripts/world/destruction_system.gd")
+const TreeManagerScript = preload("res://scripts/world/tree_manager.gd")
 
 var _destruction: DestructionSystemScript
 var _static_root: Node3D
@@ -43,6 +44,7 @@ func build(destruction: DestructionSystemScript) -> void:
 	add_child(_decor_root)
 
 	_build_reflecting_pond_and_bridges()
+	_build_h2o_summer_pond_gardens()
 	_build_west_cantilevered_auditorium()
 	_build_east_lobby_and_curtain_wall()
 	_build_auditorium_interior_and_roof_stairs()
@@ -96,6 +98,82 @@ func _build_reflecting_pond_and_bridges() -> void:
 	_add_five_bar_railing(Vector3(87.9, DECK_Y, 12.2), Vector3(87.9, DECK_Y, 29.6))
 	_add_five_bar_railing(Vector3(87.9, DECK_Y, 7.6), Vector3(106.5, DECK_Y, 7.6))
 	_add_five_bar_railing(Vector3(87.9, DECK_Y, 34.4), Vector3(106.5, DECK_Y, 34.4))
+
+
+## Photorealistic July summer lotus pads (荷叶), delicate pink-white lotus blossoms (荷花) on H2O pond
+## & manicured boxwood globe accents framing both stone entry bridges (ZERO impact on destructible panels/wings!)
+func _build_h2o_summer_pond_gardens() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 19580715
+	var pad_xforms: Array[Transform3D] = []
+	var bloom_xforms: Array[Transform3D] = []
+	var clusters: Array[Vector2] = [
+		Vector2(84.8, 17.5), Vector2(85.2, 24.5), Vector2(84.2, 37.2),
+		Vector2(84.6, 5.8), Vector2(94.0, 5.6), Vector2(101.5, 5.8),
+		Vector2(94.5, 37.4), Vector2(102.0, 37.2),
+	]
+	for cl in clusters:
+		for _i in range(4):
+			var ang: float = rng.randf_range(0.0, TAU)
+			var rad: float = rng.randf_range(0.35, 1.85)
+			var px: float = clampf(cl.x + cos(ang) * rad, 82.4, 105.5)
+			var pz: float = clampf(cl.y + sin(ang) * rad, 4.8, 39.2)
+			var sc: float = rng.randf_range(0.32, 0.52)
+			pad_xforms.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, 1.0, sc)), Vector3(px, POND_WATER_Y + 0.025, pz)))
+			if rng.randf() < 0.42:
+				var bs: float = rng.randf_range(0.18, 0.28)
+				bloom_xforms.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(bs, bs * 1.08, bs)), Vector3(px, POND_WATER_Y + 0.055, pz)))
+
+	if not pad_xforms.is_empty():
+		var pad_mesh: ArrayMesh = TreeManagerScript.create_summer_lotus_pad_mesh()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = pad_mesh
+		mm.instance_count = pad_xforms.size()
+		for i in range(pad_xforms.size()):
+			mm.set_instance_transform(i, pad_xforms[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "H2OPondSummerLotusPads"
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 125.0
+		_decor_root.add_child(mmi)
+
+	if not bloom_xforms.is_empty():
+		var bl_mesh: ArrayMesh = TreeManagerScript.create_summer_lotus_bloom_mesh()
+		var mm2 := MultiMesh.new()
+		mm2.transform_format = MultiMesh.TRANSFORM_3D
+		mm2.mesh = bl_mesh
+		mm2.instance_count = bloom_xforms.size()
+		for i in range(bloom_xforms.size()):
+			mm2.set_instance_transform(i, bloom_xforms[i])
+		var mmi2 := MultiMeshInstance3D.new()
+		mmi2.name = "H2OPondSummerLotusBlooms"
+		mmi2.multimesh = mm2
+		mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi2.visibility_range_end = 115.0
+		_decor_root.add_child(mmi2)
+
+	# Manicured boxwood globe accents framing both stone bridge entrances off 天使路!
+	if _al != null and _al.has_method("get_summer_shrub_mesh"):
+		var bx_mesh: Mesh = _al.call("get_summer_shrub_mesh", "boxwood_sphere") as Mesh
+		if bx_mesh != null:
+			var pts: Array[Vector3] = [
+				Vector3(78.6, 0.0, 6.8), Vector3(78.6, 0.0, 12.8),
+				Vector3(78.6, 0.0, 29.0), Vector3(78.6, 0.0, 35.0),
+			]
+			var mm3 := MultiMesh.new()
+			mm3.transform_format = MultiMesh.TRANSFORM_3D
+			mm3.mesh = bx_mesh
+			mm3.instance_count = pts.size()
+			for i in range(pts.size()):
+				mm3.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(0.84, 0.82, 0.84)), pts[i]))
+			var mmi3 := MultiMeshInstance3D.new()
+			mmi3.name = "H2OBridgeBoxwoodGlobes"
+			mmi3.multimesh = mm3
+			mmi3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mmi3.visibility_range_end = 115.0
+			_decor_root.add_child(mmi3)
 
 
 func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
