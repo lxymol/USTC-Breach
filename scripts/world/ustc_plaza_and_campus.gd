@@ -665,20 +665,24 @@ func _build_ustc_1958_cafe() -> void:
 			_decor_root.add_child(bs)
 			_destruction.register_wing_static_node("cafe_1958", bs, null, 0)
 
-	# Warm interior café seating clusters & glowing pendant lights (all wing-bound!)
+	# Warm interior café seating clusters & glowing pendant lights (blastable physics + wing-bound!)
 	for tx in [-50.5, -45.5, -39.5]:
 		for tz in [3.2, 6.2]:
 			var desk: Node3D = _al.call("instantiate_scene", "school_desk")
 			if desk != null:
 				desk.position = Vector3(tx, FLOOR_Y, tz)
 				_decor_root.add_child(desk)
-				_destruction.register_wing_static_node("cafe_1958", desk, null, 0)
+				var d_body := _create_prop_body(Vector3(tx, FLOOR_Y + 0.42, tz), Vector3(1.15, 0.84, 0.72), 0.0)
+				_destruction.register_launchable_prop(CAFE_ID, d_body, desk, 20.0, "wood", Vector3(1.15, 0.84, 0.72), 20.0, Vector3(0.0, 0.42, 0.0), "wood")
+				_destruction.register_wing_prop("cafe_1958", d_body, 0, false, 0)
 			var ch: Node3D = _al.call("instantiate_scene", "school_chair")
 			if ch != null:
 				ch.position = Vector3(tx, FLOOR_Y, tz + 0.55)
 				ch.rotation.y = PI
 				_decor_root.add_child(ch)
-				_destruction.register_wing_static_node("cafe_1958", ch, null, 0)
+				var c_body := _create_prop_body(Vector3(tx, FLOOR_Y + 0.44, tz + 0.55), Vector3(0.56, 0.88, 0.56), PI)
+				_destruction.register_launchable_prop(CAFE_ID, c_body, ch, 14.0, "wood", Vector3(0.56, 0.88, 0.56), 12.0, Vector3(0.0, 0.44, 0.0), "wood")
+				_destruction.register_wing_prop("cafe_1958", c_body, 0, false, 0)
 
 	for lx in [-50.0, -44.45, -39.0]:
 		var lamp_root := Node3D.new()
@@ -706,17 +710,8 @@ func _build_ustc_1958_cafe() -> void:
 		_add_sculpt_cyl(p_root, Vector3(0.0, 0.78, 0.0), 0.62, 0.62, 0.06, Vector3.ZERO, _al.call("get_material", "wood"))
 		_add_sculpt_cyl(p_root, Vector3(0.0, 1.45, 0.0), 0.035, 0.035, 2.30, Vector3.ZERO, _al.call("get_material", "steel_silver"))
 		_add_sculpt_cyl(p_root, Vector3(0.0, 2.48, 0.0), 0.12, 1.45, 0.42, Vector3.ZERO, cream_mat)
-		var p_body := StaticBody3D.new()
-		p_body.collision_mask = 0
-		p_body.position = Vector3(px, 1.35, 11.4)
-		var p_cs := CollisionShape3D.new()
-		var p_sh := CylinderShape3D.new()
-		p_sh.radius = 0.68
-		p_sh.height = 2.35
-		p_cs.shape = p_sh
-		p_body.add_child(p_cs)
-		_static_root.add_child(p_body)
-		_destruction.register_destructible_prop(CAFE_ID, p_body, p_root, 26.0, "wood", Vector3(0.8, 0.8, 0.8), 22.0)
+		var p_body := _create_prop_body(Vector3(px, 1.54, 11.4), Vector3(1.38, 2.55, 1.38), 0.0)
+		_destruction.register_launchable_prop(CAFE_ID, p_body, p_root, 22.0, "wood", Vector3(1.38, 2.55, 1.38), 22.0, Vector3(0.0, 1.30, 0.0), "wood")
 
 	# Fine 0.42m destructible low brick patio screen walls flanking the 1958 Café deck for tactical CQB!
 	_destruction.register_wall_box(CAFE_ID, Vector3(-33.6, 0.72, 6.8), Vector3(4.6, 1.35, 0.32), "red_brick", PI * 0.5, 0.42, 0.34)
@@ -897,7 +892,7 @@ func _build_streetscape_and_perimeter() -> void:
 	_build_campus_rest_pergola(Vector3(-58.0, 0.55, 48.0), 0.0, "pergola_west")
 	_build_campus_rest_pergola(Vector3(59.0, 0.55, 45.0), PI, "pergola_east")
 
-	# 4. Real Poly Haven Street Lamps (street_lamp_01) lining Plaza Walkways & Roads!
+	# 4. Real Poly Haven Street Lamps (street_lamp_01) lining Plaza Walkways & Roads — ALL blastable dynamic physics!
 	var lamp_positions: Array[Vector3] = [
 		Vector3(-12.5, 0.0, 8.0), Vector3(13.0, 0.0, 8.0),
 		Vector3(-12.5, 0.0, 34.0), Vector3(13.0, 0.0, 34.0),
@@ -912,8 +907,10 @@ func _build_streetscape_and_perimeter() -> void:
 		if lamp != null:
 			lamp.position = lp
 			_decor_root.add_child(lamp)
+			var l_body := _create_prop_body(lp + Vector3(0.0, 2.1, 0.0), Vector3(0.58, 4.2, 0.58), 0.0)
+			_destruction.register_launchable_prop(PLAZA_ID, l_body, lamp, 30.0, "steel_silver", Vector3(0.58, 4.2, 0.58), 46.0, Vector3(0.0, 2.1, 0.0), "metal")
 
-	# 5. Real Poly Haven Wooden Benches (painted_wooden_bench) along Plaza & Lawns!
+	# 5. Real Poly Haven Wooden Benches (painted_wooden_bench) along Plaza & Lawns — ALL blastable dynamic physics!
 	var bench_specs: Array[Dictionary] = [
 		{"pos": Vector3(-13.5, 0.0, 20.0), "yaw": PI * 0.5},
 		{"pos": Vector3(14.0, 0.0, 20.0), "yaw": -PI * 0.5},
@@ -927,11 +924,15 @@ func _build_streetscape_and_perimeter() -> void:
 		{"pos": Vector3(18.0, 0.0, -19.0), "yaw": 0.0},
 	]
 	for bs in bench_specs:
+		var bpos: Vector3 = bs["pos"] as Vector3
+		var byaw: float = float(bs["yaw"])
 		var bench: Node3D = _al.call("instantiate_scene", "bench")
 		if bench != null:
-			bench.position = bs["pos"] as Vector3
-			bench.rotation.y = float(bs["yaw"])
+			bench.position = bpos
+			bench.rotation.y = byaw
 			_decor_root.add_child(bench)
+			var b_body := _create_prop_body(bpos + Vector3(0.0, 0.45, 0.0), Vector3(1.85, 0.90, 0.74), byaw)
+			_destruction.register_launchable_prop(PLAZA_ID, b_body, bench, 22.0, "wood", Vector3(1.85, 0.90, 0.74), 30.0, Vector3(0.0, 0.45, 0.0), "wood")
 
 	# 6. Expanded Open-Campus Invisible Boundary Walls enclosing X[-255..+255], Z[-265..+310]!
 	#    Allows players to freely explore & grapple into 樱花大道, 眼镜湖, 老北门, 西大门, 少年班学院, 二教, 东区食堂, 专家公寓 & 行政楼!
@@ -949,24 +950,45 @@ func _build_streetscape_and_perimeter() -> void:
 ##   - Dual-compartment campus recycling/waste bins along walkways
 ##   - Soft pink fallen cherry blossom petals beneath playable sakura trees!
 func _build_batched_campus_life_props() -> void:
-	# A. Granite Pedestrian Bollards (44 bollards -> 1 MultiMesh draw call!)
+	# A. Granite Pedestrian Bollards (44 bollards -> 1 GPU MultiMesh + blastable flying physics!)
 	var bollard_xforms: Array[Transform3D] = []
+	var bollard_origins: Array[Vector3] = []
+	var bollard_yaws := PackedFloat32Array()
 	for gx in range(-22, 26, 4):
 		if abs(gx) <= 2:
 			continue
-		bollard_xforms.append(Transform3D(Basis.IDENTITY, Vector3(float(gx), 0.36, -7.2)))
-		bollard_xforms.append(Transform3D(Basis.IDENTITY, Vector3(float(gx), 0.36, 88.8)))
+		var p1 := Vector3(float(gx), 0.36, -7.2)
+		var p2 := Vector3(float(gx), 0.36, 88.8)
+		bollard_xforms.append(Transform3D(Basis.IDENTITY, p1))
+		bollard_origins.append(p1)
+		bollard_yaws.append(0.0)
+		bollard_xforms.append(Transform3D(Basis.IDENTITY, p2))
+		bollard_origins.append(p2)
+		bollard_yaws.append(0.0)
 	for gz in [6.0, 14.0, 22.0, 30.0, 38.0, 56.0, 64.0, 72.0, 80.0]:
-		bollard_xforms.append(Transform3D(Basis.IDENTITY, Vector3(70.6, 0.36, float(gz))))
-		bollard_xforms.append(Transform3D(Basis.IDENTITY, Vector3(-69.5, 0.36, float(gz))))
+		var p3 := Vector3(70.6, 0.36, float(gz))
+		var p4 := Vector3(-69.5, 0.36, float(gz))
+		bollard_xforms.append(Transform3D(Basis.IDENTITY, p3))
+		bollard_origins.append(p3)
+		bollard_yaws.append(0.0)
+		bollard_xforms.append(Transform3D(Basis.IDENTITY, p4))
+		bollard_origins.append(p4)
+		bollard_yaws.append(0.0)
 	var bol_mesh := CylinderMesh.new()
 	bol_mesh.top_radius = 0.11
 	bol_mesh.bottom_radius = 0.13
 	bol_mesh.height = 0.72
 	bol_mesh.radial_segments = 10
-	_spawn_batched_multimesh("CampusGraniteBollards", bol_mesh, _al.call("get_material", "concrete_dark"), bollard_xforms, true, 90.0)
+	var bol_mat: Material = _al.call("get_material", "concrete_dark")
+	var bol_mmi := _spawn_batched_multimesh("CampusGraniteBollards", bol_mesh, bol_mat, bollard_xforms, true, 90.0)
+	if bol_mmi != null:
+		_destruction.register_batched_launchable_group(
+			"campus_bollards", PLAZA_ID, [bol_mmi], [1], bollard_origins, bollard_yaws,
+			Vector3(0.26, 0.72, 0.26), 42.0, "concrete_dark",
+			[{"mesh": bol_mesh, "material": bol_mat, "local_pos": Vector3.ZERO, "local_rot": Vector3.ZERO}]
+		)
 
-	# B. Dual-Compartment Campus Waste & Recycling Bins (18 bins -> 2 MultiMeshes!)
+	# B. Dual-Compartment Campus Waste & Recycling Bins (18 bins -> 2 GPU MultiMeshes + blastable flying physics!)
 	var bin_spots: Array[Vector3] = [
 		Vector3(-12.2, 0.0, 14.0), Vector3(12.8, 0.0, 14.0),
 		Vector3(-12.2, 0.0, 42.0), Vector3(12.8, 0.0, 42.0),
@@ -980,9 +1002,13 @@ func _build_batched_campus_life_props() -> void:
 	]
 	var bin_body_xf: Array[Transform3D] = []
 	var bin_lid_xf: Array[Transform3D] = []
+	var bin_origins: Array[Vector3] = []
+	var bin_yaws := PackedFloat32Array()
 	for bp in bin_spots:
 		bin_body_xf.append(Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.44, 0.0)))
 		bin_lid_xf.append(Transform3D(Basis.IDENTITY, bp + Vector3(0.0, 0.90, 0.0)))
+		bin_origins.append(bp + Vector3(0.0, 0.48, 0.0))
+		bin_yaws.append(0.0)
 	var bin_box := BoxMesh.new()
 	bin_box.size = Vector3(0.84, 0.88, 0.42)
 	var lid_box := BoxMesh.new()
@@ -991,10 +1017,20 @@ func _build_batched_campus_life_props() -> void:
 	bin_mat.albedo_color = Color(0.16, 0.34, 0.24, 1.0)
 	bin_mat.roughness = 0.52
 	bin_mat.metallic = 0.35
-	_spawn_batched_multimesh("CampusWasteBinsBody", bin_box, bin_mat, bin_body_xf, true, 85.0)
-	_spawn_batched_multimesh("CampusWasteBinsLid", lid_box, _al.call("get_material", "steel_silver"), bin_lid_xf, false, 85.0)
+	var steel_mat: Material = _al.call("get_material", "steel_silver")
+	var bin_body_mmi := _spawn_batched_multimesh("CampusWasteBinsBody", bin_box, bin_mat, bin_body_xf, true, 85.0)
+	var bin_lid_mmi := _spawn_batched_multimesh("CampusWasteBinsLid", lid_box, steel_mat, bin_lid_xf, false, 85.0)
+	if bin_body_mmi != null and bin_lid_mmi != null:
+		_destruction.register_batched_launchable_group(
+			"campus_waste_bins", PLAZA_ID, [bin_body_mmi, bin_lid_mmi], [1, 1], bin_origins, bin_yaws,
+			Vector3(0.88, 0.96, 0.46), 24.0, "steel_silver",
+			[
+				{"mesh": bin_box, "material": bin_mat, "local_pos": Vector3(0.0, -0.04, 0.0), "local_rot": Vector3.ZERO},
+				{"mesh": lid_box, "material": steel_mat, "local_pos": Vector3(0.0, 0.42, 0.0), "local_rot": Vector3.ZERO},
+			]
+		)
 
-	# C. Rows of Iconic USTC Student Bicycles in Bike Racks (56 bikes -> 3 MultiMeshes!)
+	# C. Rows of Iconic USTC Student Bicycles in Bike Racks (56 bikes -> 3 GPU MultiMeshes + blastable flying bikes!)
 	var rack_origins: Array[Dictionary] = [
 		{"origin": Vector3(-34.5, 0.0, -48.5), "yaw": 0.0, "count": 10},       # 一教 West Forecourt
 		{"origin": Vector3(26.5, 0.0, -48.5), "yaw": 0.0, "count": 10},        # 一教 East Forecourt
@@ -1006,6 +1042,8 @@ func _build_batched_campus_life_props() -> void:
 	var wheel_xf: Array[Transform3D] = []
 	var frame_xf: Array[Transform3D] = []
 	var bar_xf: Array[Transform3D] = []
+	var bike_origins: Array[Vector3] = []
+	var bike_yaws := PackedFloat32Array()
 	for rspec in rack_origins:
 		var ro: Vector3 = rspec["origin"] as Vector3
 		var ryaw: float = float(rspec["yaw"])
@@ -1025,6 +1063,8 @@ func _build_batched_campus_life_props() -> void:
 			frame_xf.append(Transform3D(bb, bpos + bb * Vector3(0.0, 0.68, 0.0)))
 			# Handlebars + front basket
 			bar_xf.append(Transform3D(bb, bpos + bb * Vector3(0.0, 0.96, -0.44)))
+			bike_origins.append(bpos + Vector3(0.0, 0.56, 0.0))
+			bike_yaws.append(jitter_yaw)
 
 	var wheel_mesh := CylinderMesh.new()
 	wheel_mesh.top_radius = 0.32
@@ -1039,9 +1079,21 @@ func _build_batched_campus_life_props() -> void:
 	bike_frame_mat.albedo_color = Color(0.14, 0.48, 0.78, 1.0) # Classic campus shared-bike blue!
 	bike_frame_mat.metallic = 0.45
 	bike_frame_mat.roughness = 0.38
-	_spawn_batched_multimesh("CampusBikeWheels", wheel_mesh, _al.call("get_material", "mullion_black"), wheel_xf, false, 80.0)
-	_spawn_batched_multimesh("CampusBikeFrames", frame_mesh, bike_frame_mat, frame_xf, true, 80.0)
-	_spawn_batched_multimesh("CampusBikeHandlebars", bar_mesh, _al.call("get_material", "steel_silver"), bar_xf, false, 80.0)
+	var tire_mat: Material = _al.call("get_material", "mullion_black")
+	var wheel_mmi := _spawn_batched_multimesh("CampusBikeWheels", wheel_mesh, tire_mat, wheel_xf, false, 80.0)
+	var frame_mmi := _spawn_batched_multimesh("CampusBikeFrames", frame_mesh, bike_frame_mat, frame_xf, true, 80.0)
+	var bar_mmi := _spawn_batched_multimesh("CampusBikeHandlebars", bar_mesh, steel_mat, bar_xf, false, 80.0)
+	if wheel_mmi != null and frame_mmi != null and bar_mmi != null:
+		_destruction.register_batched_launchable_group(
+			"campus_bicycles", PLAZA_ID, [wheel_mmi, frame_mmi, bar_mmi], [2, 1, 1], bike_origins, bike_yaws,
+			Vector3(0.54, 1.02, 1.56), 16.0, "steel_silver",
+			[
+				{"mesh": wheel_mesh, "material": tire_mat, "local_pos": Vector3(0.0, -0.22, -0.52), "local_rot": Vector3(0.0, 0.0, PI * 0.5)},
+				{"mesh": wheel_mesh, "material": tire_mat, "local_pos": Vector3(0.0, -0.22, 0.52), "local_rot": Vector3(0.0, 0.0, PI * 0.5)},
+				{"mesh": frame_mesh, "material": bike_frame_mat, "local_pos": Vector3(0.0, 0.12, 0.0), "local_rot": Vector3.ZERO},
+				{"mesh": bar_mesh, "material": steel_mat, "local_pos": Vector3(0.0, 0.40, -0.44), "local_rot": Vector3.ZERO},
+			]
+		)
 
 	# D. Drifted Pink Sakura Blossom Ground Petals under Playable Cherry Trees (180 quads -> 1 MultiMesh!)
 	var sakura_centers: Array[Vector3] = [
@@ -1069,9 +1121,9 @@ func _build_batched_campus_life_props() -> void:
 	_spawn_batched_multimesh("SakuraGroundPetals", petal_mesh, petal_mat, petal_xf, false, 65.0)
 
 
-func _spawn_batched_multimesh(mm_name: String, mesh: Mesh, mat: Material, xforms: Array[Transform3D], cast_shadows: bool, max_dist: float) -> void:
+func _spawn_batched_multimesh(mm_name: String, mesh: Mesh, mat: Material, xforms: Array[Transform3D], cast_shadows: bool, max_dist: float) -> MultiMeshInstance3D:
 	if xforms.is_empty():
-		return
+		return null
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
@@ -1085,10 +1137,31 @@ func _spawn_batched_multimesh(mm_name: String, mesh: Mesh, mat: Material, xforms
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_end = max_dist
 	_decor_root.add_child(mmi)
+	return mmi
+
+
+func _create_prop_body(center: Vector3, size: Vector3, yaw_rad: float) -> StaticBody3D:
+	var sb := StaticBody3D.new()
+	sb.collision_mask = 0
+	sb.position = center
+	sb.rotation.y = yaw_rad
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+	return sb
 
 
 func _build_ustc_street_sign(pos: Vector3, yaw: float, title: String, pinyin: String) -> void:
-	_add_static_cylinder(pos + Vector3(0.0, 1.45, 0.0), 0.045, 2.9, "steel_silver")
+	var sign_root := Node3D.new()
+	sign_root.name = "USTCStreetSign"
+	sign_root.position = pos
+	sign_root.rotation.y = yaw
+	_decor_root.add_child(sign_root)
+
+	_add_sculpt_cyl(sign_root, Vector3(0.0, 1.45, 0.0), 0.045, 0.045, 2.9, Vector3.ZERO, _al.call("get_material", "steel_silver"))
 	var sign_node: Node3D = _al.call("create_sign_node",
 		title,
 		pinyin,
@@ -1098,13 +1171,20 @@ func _build_ustc_street_sign(pos: Vector3, yaw: float, title: String, pinyin: St
 		Color(0.86, 0.90, 0.88, 1.0),
 		true
 	)
-	sign_node.position = pos + Vector3(0.0, 2.75, 0.0)
-	sign_node.rotation.y = yaw
-	_decor_root.add_child(sign_node)
+	sign_node.position = Vector3(0.0, 2.75, 0.0)
+	sign_root.add_child(sign_node)
+
+	var body := _create_prop_body(pos + Vector3(0.0, 1.50, 0.0), Vector3(1.45, 3.00, 0.34), yaw)
+	_destruction.register_launchable_prop(PLAZA_ID, body, sign_root, 24.0, "steel_silver", Vector3(1.45, 3.00, 0.34), 26.0, Vector3(0.0, 1.50, 0.0), "metal")
 
 
 func _build_directional_signpost(pos: Vector3, blades: Array[String]) -> void:
-	_add_static_cylinder(pos + Vector3(0.0, 1.65, 0.0), 0.055, 3.3, "steel_silver")
+	var post_root := Node3D.new()
+	post_root.name = "USTCDirectionalSignpost"
+	post_root.position = pos
+	_decor_root.add_child(post_root)
+
+	_add_sculpt_cyl(post_root, Vector3(0.0, 1.65, 0.0), 0.055, 0.055, 3.3, Vector3.ZERO, _al.call("get_material", "steel_silver"))
 	for i in range(blades.size()):
 		var b_yaw: float = float(i) * (PI * 0.5)
 		var blade: Node3D = _al.call("create_sign_node",
@@ -1117,20 +1197,32 @@ func _build_directional_signpost(pos: Vector3, blades: Array[String]) -> void:
 			true
 		)
 		var dir := Basis(Vector3.UP, b_yaw) * Vector3(0.62, 0.0, 0.0)
-		blade.position = pos + Vector3(0.0, 3.05 - float(i) * 0.36, 0.0) + dir
+		blade.position = Vector3(0.0, 3.05 - float(i) * 0.36, 0.0) + dir
 		blade.rotation.y = b_yaw
-		_decor_root.add_child(blade)
+		post_root.add_child(blade)
+
+	var body := _create_prop_body(pos + Vector3(0.0, 1.65, 0.0), Vector3(1.42, 3.30, 1.42), 0.0)
+	_destruction.register_launchable_prop(PLAZA_ID, body, post_root, 28.0, "steel_silver", Vector3(1.42, 3.30, 1.42), 34.0, Vector3(0.0, 1.65, 0.0), "metal")
 
 
 func _build_bulletin_board(pos: Vector3, yaw: float, header: String, body_txt: String) -> void:
-	var b := Basis(Vector3.UP, yaw)
-	_add_static_box_rotated(pos + b * Vector3(-1.8, 1.15, 0.0), Vector3(0.14, 2.3, 0.14), yaw, "steel_silver", true)
-	_add_static_box_rotated(pos + b * Vector3(1.8, 1.15, 0.0), Vector3(0.14, 2.3, 0.14), yaw, "steel_silver", true)
-	_add_static_box_rotated(pos + Vector3(0.0, 2.35, 0.0), Vector3(4.1, 0.22, 0.65), yaw, "terracotta_tower", false)
+	var bb_root := Node3D.new()
+	bb_root.name = "USTCBulletinBoard"
+	bb_root.position = pos
+	bb_root.rotation.y = yaw
+	_decor_root.add_child(bb_root)
+
+	var steel_mat: Material = _al.call("get_material", "steel_silver")
+	var roof_mat: Material = _al.call("get_material", "terracotta_tower")
+	_add_sculpt_box(bb_root, Vector3(-1.8, 1.15, 0.0), Vector3(0.14, 2.3, 0.14), Vector3.ZERO, steel_mat)
+	_add_sculpt_box(bb_root, Vector3(1.8, 1.15, 0.0), Vector3(0.14, 2.3, 0.14), Vector3.ZERO, steel_mat)
+	_add_sculpt_box(bb_root, Vector3(0.0, 2.35, 0.0), Vector3(4.1, 0.22, 0.65), Vector3.ZERO, roof_mat)
 	var board: Node3D = _al.call("create_sign_node", header, body_txt, Vector2(3.5, 1.35), Color(0.95, 0.94, 0.90), Color(0.68, 0.14, 0.12), Color(0.75, 0.18, 0.16), true)
-	board.position = pos + Vector3(0.0, 1.48, 0.0)
-	board.rotation.y = yaw
-	_decor_root.add_child(board)
+	board.position = Vector3(0.0, 1.48, 0.0)
+	bb_root.add_child(board)
+
+	var body := _create_prop_body(pos + Vector3(0.0, 1.24, 0.0), Vector3(4.1, 2.46, 0.66), yaw)
+	_destruction.register_launchable_prop(PLAZA_ID, body, bb_root, 40.0, "steel_silver", Vector3(4.1, 2.46, 0.66), 66.0, Vector3(0.0, 1.24, 0.0), "metal")
 
 
 func _build_campus_rest_pergola(base_pos: Vector3, yaw: float, tag: String) -> void:
@@ -1149,13 +1241,17 @@ func _build_campus_rest_pergola(base_pos: Vector3, yaw: float, tag: String) -> v
 		_destruction.register_structural_column("", PLAZA_ID, "%s_col_%d" % [tag, ci], wpos, 0.42, col_h, 0.42, "concrete", 0, false, yaw)
 	# Timber canopy beams + slatted shade roof (destructible wood panel!)
 	_destruction.register_wall_box(PLAZA_ID, base_pos + Vector3(0.0, col_h + 0.16, 0.0), Vector3(half_x * 2.0 + 0.9, 0.28, half_z * 2.0 + 0.9), "wood", yaw, 0.65, 0.28, false, true)
-	# Paired wooden rest benches inside pergola
+	# Paired wooden rest benches inside pergola — ALL blastable dynamic physics!
 	for side in [-1.0, 1.0]:
 		var bench: Node3D = _al.call("instantiate_scene", "bench")
 		if bench != null:
-			bench.position = base_pos + b * Vector3(0.0, 0.0, side * 0.72)
-			bench.rotation.y = yaw + (PI if side > 0.0 else 0.0)
+			var pbpos: Vector3 = base_pos + b * Vector3(0.0, 0.0, side * 0.72)
+			var pbyaw: float = yaw + (PI if side > 0.0 else 0.0)
+			bench.position = pbpos
+			bench.rotation.y = pbyaw
 			_decor_root.add_child(bench)
+			var pb_body := _create_prop_body(pbpos + Vector3(0.0, 0.45, 0.0), Vector3(1.85, 0.90, 0.74), pbyaw)
+			_destruction.register_launchable_prop(PLAZA_ID, pb_body, bench, 22.0, "wood", Vector3(1.85, 0.90, 0.74), 30.0, Vector3(0.0, 0.45, 0.0), "wood")
 
 
 # ---------------------------------------------------------------------------

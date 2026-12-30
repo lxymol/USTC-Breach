@@ -13,9 +13,11 @@ const MAX_FALLING_TREES: int = 8
 const TOPPLE_LIFETIME: float = 12.0
 const SETTLE_SPEED_SQ: float = 0.0625
 const SETTLE_TIME: float = 1.5
-const CRUSH_MIN_SPEED: float = 3.0
-const CRUSH_MIN_DAMAGE: float = 18.0
-const CRUSH_MAX_DAMAGE: float = 85.0
+const TREE_CRUSH_MIN_OWN_SPEED: float = 4.8
+const TREE_CRUSH_MIN_IMPACT_SPEED: float = 4.2
+const TREE_CRUSH_ACTIVE_WINDOW: float = 2.4
+const CRUSH_MIN_DAMAGE: float = 14.0
+const CRUSH_MAX_DAMAGE: float = 58.0
 const CRUSH_COOLDOWN_SEC: float = 0.45
 
 var _trees: Dictionary = {}             # tree_id -> Dictionary
@@ -150,11 +152,15 @@ func _physics_process(delta: float) -> void:
 			var av: Vector3 = rb.angular_velocity
 			entry["prev_velocity"] = lv
 			entry["prev_angular"] = av
+			var tip_speed: float = lv.length() + av.length() * 2.2
+			if bool(entry.get("can_damage", false)) and (age > TREE_CRUSH_ACTIVE_WINDOW or (age >= 0.25 and tip_speed < 2.5 and lv.y > -2.0)):
+				entry["can_damage"] = false
 			if lv.length_squared() < SETTLE_SPEED_SQ and av.length_squared() < 0.08:
 				var st: float = float(entry.get("settle_time", 0.0)) + delta
 				entry["settle_time"] = st
 				if st >= SETTLE_TIME:
 					entry["settled"] = true
+					entry["can_damage"] = false
 					rb.contact_monitor = false
 					rb.max_contacts_reported = 0
 					rb.linear_velocity = Vector3.ZERO
@@ -672,6 +678,9 @@ func _fell_tree(
 		"lifetime": TOPPLE_LIFETIME,
 		"settle_time": 0.0,
 		"settled": false,
+		"can_damage": true,
+		"ground_hits": 0,
+		"hit_victims": {},
 		"prev_velocity": rb.linear_velocity,
 		"prev_angular": rb.angular_velocity,
 		"attacker_id": attacker_id,
@@ -710,25 +719,55 @@ func _on_falling_tree_body_entered(other: Variant, entry: Dictionary) -> void:
 	elif other_node is Node3D and (other_node.is_in_group("combatants") or other_node.is_in_group("player") or other_node.is_in_group("bots") or other_node.has_method("take_damage")):
 		victim = other_node as Node3D
 	if victim == null:
+		# Track ground landings -> permanently disarm once fallen trunk bounces on ground twice!
+		if other_node is StaticBody3D:
+			var gh: int = int(entry.get("ground_hits", 0)) + 1
+			entry["ground_hits"] = gh
+			if gh >= 2:
+				entry["can_damage"] = false
 		return
 
+	if not bool(entry.get("can_damage", false)):
+		return
+	var age: float = float(entry.get("age", 0.0))
+	if age > TREE_CRUSH_ACTIVE_WINDOW:
+		entry["can_damage"] = false
+		return
+
+	# Strict velocity-only check: compute trunk's OWN point velocity at impact height (NEVER player running speed!)
+	var victim_center: Vector3 = victim.global_position + Vector3(0.0, 0.9, 0.0)
+	var r_vec: Vector3 = victim_center - rb.global_position
+	var r_len: float = r_vec.length()
+	var to_victim: Vector3 = (r_vec / r_len) if r_len > 0.001 else Vector3.DOWN
+	var r_clamped: Vector3 = to_victim * minf(r_len, 4.5)
+
+	var cur_pt_vel: Vector3 = rb.linear_velocity + rb.angular_velocity.cross(r_clamped)
 	var prev_lin: Vector3 = entry.get("prev_velocity", rb.linear_velocity)
 	var prev_ang: Vector3 = entry.get("prev_angular", rb.angular_velocity)
-	var speed_now: float = rb.linear_velocity.length() + rb.angular_velocity.length() * 2.5
-	var speed_pre: float = prev_lin.length() + prev_ang.length() * 2.5
-	var speed: float = maxf(speed_now, speed_pre)
-	if speed <= CRUSH_MIN_SPEED:
+	var prev_pt_vel: Vector3 = prev_lin + prev_ang.cross(r_clamped)
+
+	var own_speed: float = maxf(cur_pt_vel.length(), prev_pt_vel.length())
+	if own_speed < TREE_CRUSH_MIN_OWN_SPEED:
+		return
+	var impact_speed: float = maxf(cur_pt_vel.dot(to_victim), prev_pt_vel.dot(to_victim))
+	if impact_speed < TREE_CRUSH_MIN_IMPACT_SPEED:
 		return
 
-	var now: float = Time.get_ticks_msec() * 0.001
+	# Max 1 crush hit per felled tree per victim
 	var vid: int = victim.get_instance_id()
+	var hit_victims: Dictionary = entry.get("hit_victims", {})
+	if hit_victims.has(vid):
+		return
+	var now: float = Time.get_ticks_msec() * 0.001
 	if _victim_crush_times.has(vid) and (now - float(_victim_crush_times[vid])) < CRUSH_COOLDOWN_SEC:
 		return
+	hit_victims[vid] = true
 	_victim_crush_times[vid] = now
 
-	var dmg: float = clampf(speed * 11.5, CRUSH_MIN_DAMAGE, CRUSH_MAX_DAMAGE)
+	var dmg: float = clampf(impact_speed * 8.5, CRUSH_MIN_DAMAGE, CRUSH_MAX_DAMAGE)
 	var contact_pos: Vector3 = victim.global_position + Vector3(0.0, 1.0, 0.0)
-	var impulse: Vector3 = (rb.linear_velocity + Vector3(0.0, -3.0, 0.0)).normalized() * 12.0
+	var best_vel: Vector3 = prev_pt_vel if prev_pt_vel.length_squared() >= cur_pt_vel.length_squared() else cur_pt_vel
+	var impulse: Vector3 = (best_vel.normalized() if best_vel.length_squared() > 0.001 else to_victim) * 11.0
 	var att_id: String = str(entry["attacker_id"])
 	var att_name: String = str(entry["attacker_name"])
 	var att_obj_id: int = int(entry.get("attacker_obj_id", 0))

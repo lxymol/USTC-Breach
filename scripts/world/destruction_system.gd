@@ -18,13 +18,18 @@ const GameConfigScript = preload("res://scripts/core/game_config.gd")
 const MAX_ACTIVE_DEBRIS_HIGH: int = 56
 const MAX_ACTIVE_DEBRIS_PERF: int = 36
 const MAX_DEBRIS_PER_EXPLOSION: int = 16
+const MAX_LAUNCHED_PROPS_PER_EXPLOSION: int = 10
+const MAX_LAUNCHED_BATCHED_PER_EXPLOSION: int = 10
 const DEBRIS_LIFETIME: float = 12.0
 const DEBRIS_SETTLE_SPEED_SQ: float = 0.0625 # 0.25^2 m/s
 const DEBRIS_SETTLE_TIME: float = 1.5
-const CRUSH_MIN_SPEED: float = 3.0
+const CRUSH_MIN_OWN_SPEED: float = 5.8       # Debris's OWN speed required (NEVER victim walk/run speed!)
+const CRUSH_MIN_IMPACT_SPEED: float = 4.6    # Directional velocity directly TOWARD victim required!
+const CRUSH_ACTIVE_WINDOW_SEC: float = 3.0   # Post-blast active kinetic damage window
+const CRUSH_FALL_SPEED_Y: float = -5.5       # Active downward fall threshold for upper-story collapse
 const CRUSH_MIN_MASS: float = 14.0
-const CRUSH_MIN_DAMAGE: float = 14.0
-const CRUSH_MAX_DAMAGE: float = 85.0
+const CRUSH_MIN_DAMAGE: float = 10.0
+const CRUSH_MAX_DAMAGE: float = 58.0
 const CRUSH_COOLDOWN_SEC: float = 0.35
 
 const SUPPORT_COST_UP: int = 1
@@ -39,6 +44,7 @@ var _panels: Array[Dictionary] = []
 var _body_to_panel: Dictionary = {}        # int(instance_id) -> int(panel_idx)
 var _props: Dictionary = {}               # int(body_instance_id) -> Dictionary
 var _prop_id_to_body_iid: Dictionary = {} # int(deterministic prop id) -> int(body_instance_id)
+var _batched_groups: Array[Dictionary] = [] # GPU-instanced MultiMesh micro-props (bollards, bins, bikes) that blast into RigidBody3Ds!
 var _wings: Dictionary = {}               # String(wing_id) -> Dictionary
 var _panel_to_wing: Dictionary = {}       # int(panel_idx) -> Dictionary {wing_id, is_ground_support, floor_index}
 var _panel_to_column: Dictionary = {}     # int(panel_idx) -> Dictionary {wing_id, col_id, world_pos, floor, is_ground, severed}
@@ -60,6 +66,7 @@ var _rubble_root: Node3D
 var _total_block_count: int = 0
 var _destroyed_block_count: int = 0
 var _next_prop_id: int = 1
+var _next_launch_uid: int = 1
 
 var _instanced_materials: Dictionary = {} # material_key -> StandardMaterial3D (vertex_color_use_as_albedo=true)
 var _fracture_materials: Dictionary = {}  # material_key -> StandardMaterial3D (exposed fractured core)
@@ -917,10 +924,97 @@ func register_destructible_prop(
 		"mass": mass,
 		"support_panel_id": support_panel_id,
 		"ring_cells": ring_cells,
+		"is_launchable": false,
+		"collider_size": chunk_size,
+		"local_center_offset": Vector3.ZERO,
+		"sfx_tag": "brick_crumble",
 	}
 	_prop_id_to_body_iid[pid] = body_iid
 	_total_block_count += 1
 	return pid
+
+
+## Registers an intact campus streetscape / courtyard prop (road sign, directional signpost,
+## bulletin board, bench, street lamp, patio parasol/table) as a zero-cost StaticBody3D while intact
+## that snaps off and launches as a spinning dynamic Jolt RigidBody3D when blasted or shot!
+func register_launchable_prop(
+	building_id: String,
+	body: StaticBody3D,
+	visual_node: Node3D,
+	hp: float,
+	material_key: String,
+	collider_size: Vector3,
+	mass: float = 34.0,
+	local_center_offset: Vector3 = Vector3.ZERO,
+	sfx_tag: String = "brick_crumble"
+) -> int:
+	var pid: int = register_destructible_prop(building_id, body, visual_node, hp, material_key, collider_size, mass)
+	var body_iid: int = body.get_instance_id()
+	if _props.has(body_iid):
+		var p: Dictionary = _props[body_iid]
+		p["is_launchable"] = true
+		p["collider_size"] = collider_size
+		p["local_center_offset"] = local_center_offset
+		p["sfx_tag"] = sfx_tag
+	return pid
+
+
+## Registers a GPU-instanced MultiMeshInstance3D micro-prop group (granite bollards, waste bins,
+## campus bicycles) so intact props stay 1-draw-call GPU instanced while explosions zero out hit
+## instances and launch dynamic tumbling Jolt RigidBody3D proxy props across the plaza!
+func register_batched_launchable_group(
+	group_id: String,
+	building_id: String,
+	multimeshes: Array,
+	instances_per_item: Array,
+	item_origins: Array[Vector3],
+	item_yaws: PackedFloat32Array,
+	collider_size: Vector3,
+	mass: float,
+	material_key: String,
+	proxy_parts: Array
+) -> int:
+	var item_count: int = item_origins.size()
+	if item_count <= 0 or multimeshes.is_empty():
+		return -1
+	var orig_xforms_per_mm: Array = []
+	for m_idx in range(multimeshes.size()):
+		var raw_mm: Variant = multimeshes[m_idx]
+		var mm: MultiMesh = null
+		if is_instance_valid(raw_mm) and raw_mm is MultiMeshInstance3D:
+			mm = (raw_mm as MultiMeshInstance3D).multimesh
+		elif is_instance_valid(raw_mm) and raw_mm is MultiMesh:
+			mm = raw_mm as MultiMesh
+		var xf_arr: Array[Transform3D] = []
+		if mm != null:
+			xf_arr.resize(mm.instance_count)
+			for i in range(mm.instance_count):
+				xf_arr[i] = mm.get_instance_transform(i)
+		orig_xforms_per_mm.append(xf_arr)
+
+	var alive_arr := PackedByteArray()
+	alive_arr.resize(item_count)
+	alive_arr.fill(1)
+
+	var gid: int = _batched_groups.size()
+	_batched_groups.append({
+		"id": gid,
+		"group_id": group_id,
+		"building_id": building_id,
+		"multimeshes": multimeshes,
+		"instances_per_item": instances_per_item,
+		"orig_xforms_per_mm": orig_xforms_per_mm,
+		"item_origins": item_origins,
+		"item_yaws": item_yaws,
+		"item_alive": alive_arr,
+		"collider_size": collider_size,
+		"mass": mass,
+		"material_key": material_key,
+		"surface_tag": _get_material_surface_tag(material_key),
+		"proxy_parts": proxy_parts,
+	})
+	_total_block_count += item_count
+	return gid
 
 
 # ---------------------------------------------------------------------------
@@ -2007,7 +2101,8 @@ func apply_explosion(
 		affected_buildings[b_id] = int(affected_buildings.get(b_id, 0)) + panel_destroyed_cells.size()
 		total_collapsed += _check_panel_structural_support(panel, center, attacker_id, attacker_name, safe_source, eff_silent)
 
-	# 2. Damage standalone destructible props inside blast radius (accounting for prop extent & debris budget!)
+	# 2. Damage standalone destructible & launchable streetscape props inside blast radius!
+	var launched_props_budget: int = 0 if eff_silent else MAX_LAUNCHED_PROPS_PER_EXPLOSION
 	for pid_key in _props.keys():
 		var prop: Dictionary = _props[pid_key]
 		if not bool(prop["alive"]):
@@ -2016,19 +2111,86 @@ func apply_explosion(
 		if body == null:
 			continue
 		var ppos: Vector3 = body.global_position
+		var is_launch: bool = bool(prop.get("is_launchable", false))
 		var csize: Vector3 = prop["chunk_size"]
 		var half_ext: float = maxf(csize.x, maxf(csize.y, csize.z)) * 0.65
 		var eff_dist: float = maxf(0.0, ppos.distance_to(center) - half_ext)
-		if eff_dist > radius * 1.15:
+		var blast_reach: float = (radius + 2.2) if is_launch else (radius * 1.15)
+		if eff_dist > blast_reach:
 			continue
-		var falloff: float = clampf(1.0 - eff_dist / (radius * 1.15), 0.15, 1.0)
+		var falloff: float = clampf(1.0 - eff_dist / blast_reach, 0.22 if is_launch else 0.15, 1.0)
 		var out_dir: Vector3 = (ppos - center)
 		out_dir = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3.UP
-		var prop_chunk_cap: int = 0 if eff_silent else mini(1, explosion_debris_budget)
-		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, safe_source, prop_chunk_cap, true, eff_silent)
+		var prop_chunk_cap: int = 0
+		if not eff_silent:
+			if is_launch:
+				prop_chunk_cap = 1 if launched_props_budget > 0 else 0
+			else:
+				prop_chunk_cap = mini(1, explosion_debris_budget)
+		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, safe_source, prop_chunk_cap, true, eff_silent, center, radius)
 		if int(res.get("destroyed", 0)) > 0:
 			total_destroyed += int(res.get("destroyed", 0))
-			explosion_debris_budget = maxi(0, explosion_debris_budget - prop_chunk_cap)
+			if is_launch:
+				launched_props_budget = maxi(0, launched_props_budget - prop_chunk_cap)
+			else:
+				explosion_debris_budget = maxi(0, explosion_debris_budget - prop_chunk_cap)
+
+	# 2B. Blast GPU-instanced campus micro-props (granite bollards, waste bins, shared bicycles!)
+	var batched_budget: int = 0 if eff_silent else MAX_LAUNCHED_BATCHED_PER_EXPLOSION
+	var batched_reach: float = radius + 2.2
+	var batched_reach_sq: float = batched_reach * batched_reach
+	for grp in _batched_groups:
+		var origins: Array[Vector3] = grp["item_origins"]
+		var yaws: PackedFloat32Array = grp["item_yaws"]
+		var alive_arr: PackedByteArray = grp["item_alive"]
+		var mms: Array = grp["multimeshes"]
+		var per_item: Array = grp["instances_per_item"]
+		var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
+		for idx in range(origins.size()):
+			if alive_arr[idx] == 0:
+				continue
+			var ipos: Vector3 = origins[idx]
+			var d2: float = ipos.distance_squared_to(center)
+			if d2 > batched_reach_sq:
+				continue
+			alive_arr[idx] = 0
+			_destroyed_block_count += 1
+			total_destroyed += 1
+			for m_i in range(mms.size()):
+				var raw_m: Variant = mms[m_i]
+				var mm: MultiMesh = null
+				if is_instance_valid(raw_m) and raw_m is MultiMeshInstance3D:
+					mm = (raw_m as MultiMeshInstance3D).multimesh
+				elif is_instance_valid(raw_m) and raw_m is MultiMesh:
+					mm = raw_m as MultiMesh
+				if mm == null:
+					continue
+				var stride_i: int = int(per_item[m_i])
+				var base_i: int = idx * stride_i
+				for sub in range(stride_i):
+					if base_i + sub < mm.instance_count:
+						mm.set_instance_transform(base_i + sub, hidden_xf)
+			if not eff_silent and batched_budget > 0:
+				batched_budget -= 1
+				var dist_b: float = sqrt(d2)
+				var b_falloff: float = clampf(1.0 - dist_b / batched_reach, 0.25, 1.0)
+				var out_b: Vector3 = ipos - center
+				out_b.y = 0.0
+				out_b = out_b.normalized() if out_b.length_squared() > 0.001 else Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)).normalized()
+				var mass_b: float = float(grp["mass"])
+				var mass_scale: float = clampf(30.0 / maxf(mass_b, 12.0), 0.65, 1.35)
+				var spd_b: float = clampf(rng.randf_range(10.5, 19.5) * b_falloff * mass_scale, 9.0, 22.0)
+				var up_b: float = rng.randf_range(5.2, 10.5) * clampf(b_falloff + 0.25, 0.5, 1.15)
+				var launch_v := out_b * spd_b + Vector3(rng.randf_range(-1.4, 1.4), up_b, rng.randf_range(-1.4, 1.4))
+				var spin_v := Vector3(rng.randf_range(-12.5, 12.5), rng.randf_range(-10.5, 10.5), rng.randf_range(-12.5, 12.5))
+				if spin_v.length() < 5.5:
+					spin_v = spin_v.normalized() * 7.5 if spin_v.length_squared() > 0.01 else Vector3(6.5, 4.0, -5.5)
+				_spawn_batched_proxy_body(grp, ipos, yaws[idx], launch_v, spin_v, attacker_id, attacker_name, safe_source)
+				var ge_b := _events()
+				if ge_b != null:
+					ge_b.impact_vfx_requested.emit(ipos, Vector3.UP, str(grp["surface_tag"]), 0.85)
+					if batched_budget % 3 == 0:
+						ge_b.sfx_requested.emit("brick_crumble", ipos, -2.0, rng.randf_range(0.92, 1.24))
 
 	# 3. Blast nearby active unfrozen RigidBody3D debris outward (skipped on silent_replay!)
 	if not eff_silent:
@@ -2635,7 +2797,9 @@ func _damage_prop(
 	attacker_node: Variant,
 	max_chunks: int = 2,
 	track_wing_support: bool = true,
-	silent_replay: bool = false
+	silent_replay: bool = false,
+	blast_center: Vector3 = Vector3.INF,
+	blast_radius: float = 0.0
 ) -> Dictionary:
 	if not bool(prop["alive"]):
 		return {"hit": false, "destroyed": 0}
@@ -2663,14 +2827,38 @@ func _damage_prop(
 		var safe_att: Node3D = _safe_node3d(attacker_node)
 		var rng := _get_rng()
 		if not silent_replay:
-			for k in range(maxi(0, max_chunks)):
-				var off := Vector3(rng.randf_range(-0.35, 0.35), rng.randf_range(0.1, 0.65), rng.randf_range(-0.35, 0.35))
-				var v := (hit_dir.normalized() + Vector3(rng.randf_range(-0.5, 0.5), 0.45, rng.randf_range(-0.5, 0.5))).normalized() * rng.randf_range(4.0, 10.5)
-				var ang := Vector3(rng.randf_range(-5.0, 5.0), rng.randf_range(-5.0, 5.0), rng.randf_range(-5.0, 5.0))
-				spawn_debris_chunk(base_pos + off, csize * rng.randf_range(0.65, 0.95), str(prop["material_key"]), total_mass * 0.45, v, ang, attacker_id, attacker_name, safe_att)
-			if ge != null:
-				ge.blocks_destroyed.emit(building_id, 1, base_pos, surface_tag)
-				ge.sfx_requested.emit("brick_crumble", base_pos, 0.0, rng.randf_range(0.82, 1.05))
+			if bool(prop.get("is_launchable", false)) and max_chunks > 0 and visual != null:
+				var col_size: Vector3 = prop.get("collider_size", csize) as Vector3
+				var center_off: Vector3 = prop.get("local_center_offset", Vector3.ZERO) as Vector3
+				var horiz_dir: Vector3 = (base_pos - blast_center) if blast_center != Vector3.INF else hit_dir
+				horiz_dir.y = 0.0
+				if horiz_dir.length_squared() < 0.001:
+					horiz_dir = Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
+				horiz_dir = horiz_dir.normalized()
+				var falloff_l: float = 1.0
+				if blast_center != Vector3.INF and blast_radius > 0.1:
+					falloff_l = clampf(1.0 - base_pos.distance_to(blast_center) / (blast_radius + 2.4), 0.35, 1.0)
+				var mass_scale: float = clampf(38.0 / maxf(total_mass, 14.0), 0.68, 1.32)
+				var horiz_spd: float = clampf(rng.randf_range(9.5, 17.5) * falloff_l * mass_scale, 8.8, 21.5)
+				var up_spd: float = rng.randf_range(5.2, 9.8) * clampf(falloff_l + 0.2, 0.55, 1.15)
+				var launch_vel := horiz_dir * horiz_spd + Vector3(rng.randf_range(-1.2, 1.2), up_spd, rng.randf_range(-1.2, 1.2))
+				var spin_axis: Vector3 = Vector3.UP.cross(horiz_dir)
+				spin_axis = spin_axis.normalized() if spin_axis.length_squared() > 0.001 else Vector3.RIGHT
+				var ang_vel := spin_axis * rng.randf_range(5.5, 10.5) + Vector3(rng.randf_range(-4.5, 4.5), rng.randf_range(-6.5, 6.5), rng.randf_range(-4.5, 4.5))
+				_spawn_launchable_prop_body(visual, col_size, center_off, total_mass, launch_vel, ang_vel, attacker_id, attacker_name, safe_att)
+				if ge != null:
+					ge.impact_vfx_requested.emit(base_pos, Vector3.UP, surface_tag, 1.15)
+					ge.blocks_destroyed.emit(building_id, 1, base_pos, surface_tag)
+					ge.sfx_requested.emit("brick_crumble", base_pos, 0.5, rng.randf_range(0.88, 1.20))
+			else:
+				for k in range(maxi(0, max_chunks)):
+					var off := Vector3(rng.randf_range(-0.35, 0.35), rng.randf_range(0.1, 0.65), rng.randf_range(-0.35, 0.35))
+					var v := (hit_dir.normalized() + Vector3(rng.randf_range(-0.5, 0.5), 0.45, rng.randf_range(-0.5, 0.5))).normalized() * rng.randf_range(4.0, 10.5)
+					var ang := Vector3(rng.randf_range(-5.0, 5.0), rng.randf_range(-5.0, 5.0), rng.randf_range(-5.0, 5.0))
+					spawn_debris_chunk(base_pos + off, csize * rng.randf_range(0.65, 0.95), str(prop["material_key"]), total_mass * 0.45, v, ang, attacker_id, attacker_name, safe_att)
+				if ge != null:
+					ge.blocks_destroyed.emit(building_id, 1, base_pos, surface_tag)
+					ge.sfx_requested.emit("brick_crumble", base_pos, 0.0, rng.randf_range(0.82, 1.05))
 		if track_wing_support and not silent_replay and body_iid > 0 and _prop_to_wing.has(body_iid):
 			var pw: Dictionary = _prop_to_wing[body_iid]
 			if bool(pw["is_ground"]):
@@ -2678,6 +2866,185 @@ func _damage_prop(
 		return {"hit": true, "destroyed": 1, "surface": surface_tag}
 
 	return {"hit": true, "destroyed": 0, "surface": surface_tag}
+
+
+func _strip_physics_bodies_recursive(node: Node) -> void:
+	var children := node.get_children()
+	for ch in children:
+		if ch is CollisionObject3D:
+			node.remove_child(ch)
+			ch.free()
+		else:
+			_strip_physics_bodies_recursive(ch)
+
+
+func _spawn_launchable_prop_body(
+	src_visual: Node3D,
+	collider_size: Vector3,
+	local_center_offset: Vector3,
+	mass: float,
+	velocity: Vector3,
+	ang_vel: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Variant
+) -> RigidBody3D:
+	if not is_instance_valid(src_visual):
+		return null
+	while _active_debris.size() >= _max_active_debris:
+		_retire_oldest_debris()
+
+	var rng := _get_rng()
+	var rb := RigidBody3D.new()
+	rb.name = "LaunchedProp_%d" % _next_launch_uid
+	_next_launch_uid += 1
+	rb.collision_layer = GameConfigScript.LAYER_DEBRIS
+	rb.collision_mask = GameConfigScript.LAYER_WORLD | GameConfigScript.LAYER_DESTRUCTIBLE | GameConfigScript.LAYER_DEBRIS | GameConfigScript.LAYER_PLAYER | GameConfigScript.LAYER_BOT
+	rb.mass = clampf(mass, 10.0, 260.0)
+	rb.gravity_scale = 1.0
+	rb.linear_damp = 0.08
+	rb.angular_damp = 0.14
+	rb.contact_monitor = true
+	rb.max_contacts_reported = 4
+	rb.can_sleep = true
+
+	var pivot := Node3D.new()
+	pivot.name = "VisualPivot"
+	var clone: Node = src_visual.duplicate(0)
+	if clone is Node3D:
+		var clone_n3 := clone as Node3D
+		_strip_physics_bodies_recursive(clone_n3)
+		clone_n3.visible = true
+		clone_n3.position = -local_center_offset
+		clone_n3.rotation = Vector3.ZERO
+		clone_n3.scale = src_visual.scale
+		pivot.add_child(clone_n3)
+	elif clone != null:
+		clone.free()
+	rb.add_child(pivot)
+
+	var cs := CollisionShape3D.new()
+	var cbox := BoxShape3D.new()
+	cbox.size = Vector3(
+		maxf(0.18, collider_size.x * 0.90),
+		maxf(0.18, collider_size.y * 0.90),
+		maxf(0.18, collider_size.z * 0.90)
+	)
+	cs.shape = cbox
+	rb.add_child(cs)
+
+	var src_basis: Basis = src_visual.global_basis.orthonormalized()
+	var spawn_pos: Vector3 = src_visual.global_position + src_basis * local_center_offset + Vector3(0.0, 0.08, 0.0)
+	_debris_root.add_child(rb)
+	rb.global_transform = Transform3D(src_basis, spawn_pos)
+	rb.linear_velocity = velocity
+	rb.angular_velocity = ang_vel
+
+	var entry: Dictionary = {
+		"body": rb,
+		"mesh_node": pivot,
+		"base_scale": Vector3.ONE,
+		"age": 0.0,
+		"lifetime": DEBRIS_LIFETIME + rng.randf_range(-0.5, 2.0),
+		"settle_time": 0.0,
+		"settled": false,
+		"can_damage": true,
+		"ground_hits": 0,
+		"hit_victims": {},
+		"spawn_y": spawn_pos.y,
+		"mass": rb.mass,
+		"prev_velocity": velocity,
+		"attacker_id": attacker_id,
+		"attacker_name": attacker_name,
+		"attacker_obj_id": _obj_id(attacker_node),
+		"body_entered_cb": null,
+	}
+	var cb := _on_debris_body_entered.bind(entry)
+	entry["body_entered_cb"] = cb
+	_active_debris.append(entry)
+	rb.body_entered.connect(cb)
+	return rb
+
+
+func _spawn_batched_proxy_body(
+	grp: Dictionary,
+	world_pos: Vector3,
+	yaw: float,
+	velocity: Vector3,
+	ang_vel: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Variant
+) -> RigidBody3D:
+	while _active_debris.size() >= _max_active_debris:
+		_retire_oldest_debris()
+
+	var rng := _get_rng()
+	var rb := RigidBody3D.new()
+	rb.name = "LaunchedMicroProp_%s_%d" % [str(grp["group_id"]), _next_launch_uid]
+	_next_launch_uid += 1
+	rb.collision_layer = GameConfigScript.LAYER_DEBRIS
+	rb.collision_mask = GameConfigScript.LAYER_WORLD | GameConfigScript.LAYER_DESTRUCTIBLE | GameConfigScript.LAYER_DEBRIS | GameConfigScript.LAYER_PLAYER | GameConfigScript.LAYER_BOT
+	rb.mass = clampf(float(grp["mass"]), 8.0, 180.0)
+	rb.gravity_scale = 1.0
+	rb.linear_damp = 0.08
+	rb.angular_damp = 0.14
+	rb.contact_monitor = true
+	rb.max_contacts_reported = 4
+	rb.can_sleep = true
+
+	var pivot := Node3D.new()
+	pivot.name = "ProxyPivot"
+	for part_v in (grp["proxy_parts"] as Array):
+		if not (part_v is Dictionary):
+			continue
+		var pd: Dictionary = part_v as Dictionary
+		var pmi := MeshInstance3D.new()
+		pmi.mesh = pd.get("mesh", null) as Mesh
+		pmi.material_override = pd.get("material", null) as Material
+		pmi.position = pd.get("local_pos", Vector3.ZERO) as Vector3
+		pmi.rotation = pd.get("local_rot", Vector3.ZERO) as Vector3
+		pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		pivot.add_child(pmi)
+	rb.add_child(pivot)
+
+	var col_sz: Vector3 = grp["collider_size"] as Vector3
+	var cs := CollisionShape3D.new()
+	var cbox := BoxShape3D.new()
+	cbox.size = col_sz * 0.90
+	cs.shape = cbox
+	rb.add_child(cs)
+
+	var spawn_pos: Vector3 = world_pos + Vector3(0.0, 0.10, 0.0)
+	_debris_root.add_child(rb)
+	rb.global_transform = Transform3D(Basis(Vector3.UP, yaw), spawn_pos)
+	rb.linear_velocity = velocity
+	rb.angular_velocity = ang_vel
+
+	var entry: Dictionary = {
+		"body": rb,
+		"mesh_node": pivot,
+		"base_scale": Vector3.ONE,
+		"age": 0.0,
+		"lifetime": DEBRIS_LIFETIME + rng.randf_range(-0.5, 1.8),
+		"settle_time": 0.0,
+		"settled": false,
+		"can_damage": true,
+		"ground_hits": 0,
+		"hit_victims": {},
+		"spawn_y": spawn_pos.y,
+		"mass": rb.mass,
+		"prev_velocity": velocity,
+		"attacker_id": attacker_id,
+		"attacker_name": attacker_name,
+		"attacker_obj_id": _obj_id(attacker_node),
+		"body_entered_cb": null,
+	}
+	var cb := _on_debris_body_entered.bind(entry)
+	entry["body_entered_cb"] = cb
+	_active_debris.append(entry)
+	rb.body_entered.connect(cb)
+	return rb
 
 
 # ---------------------------------------------------------------------------
@@ -2746,6 +3113,9 @@ func spawn_debris_chunk(
 		"lifetime": DEBRIS_LIFETIME + rng.randf_range(-1.2, 1.5),
 		"settle_time": 0.0,
 		"settled": false,
+		"can_damage": true,
+		"ground_hits": 0,
+		"hit_victims": {},
 		"spawn_y": world_pos.y,
 		"mass": rb.mass,
 		"prev_velocity": velocity,
@@ -2773,36 +3143,61 @@ func _on_debris_body_entered(other: Variant, entry: Dictionary) -> void:
 	if rb == null:
 		return
 
+	# Resolve combatant victim FIRST (head hitboxes are StaticBody3D with bot_owner meta!)
 	var victim: Node3D = _resolve_crush_victim(other)
 	if victim == null:
+		# Track ground/world bounces -> permanently disarm once chunk has landed/bounced twice!
+		if other is StaticBody3D:
+			var gh: int = int(entry.get("ground_hits", 0)) + 1
+			entry["ground_hits"] = gh
+			if gh >= 2:
+				entry["can_damage"] = false
+		return
+
+	if not bool(entry.get("can_damage", false)):
 		return
 
 	var mass: float = float(entry["mass"])
 	if mass < CRUSH_MIN_MASS:
 		return
 
-	var victim_vel := Vector3.ZERO
-	if victim is CharacterBody3D:
-		victim_vel = (victim as CharacterBody3D).velocity
-	# Use pre-impact closing velocity because Jolt resolves bounce impulse before emitting body_entered!
-	var prev_vel: Vector3 = entry.get("prev_velocity", rb.linear_velocity)
-	var rel_now: Vector3 = rb.linear_velocity - victim_vel
-	var rel_pre: Vector3 = prev_vel - victim_vel
-	var best_rel: Vector3 = rel_pre if rel_pre.length_squared() >= rel_now.length_squared() else rel_now
-	var speed: float = best_rel.length()
-	if speed <= CRUSH_MIN_SPEED:
+	# Strict velocity-only kinetic check: ONLY the debris chunk's OWN velocity counts (NEVER victim walk/run speed!)
+	var cur_vel: Vector3 = rb.linear_velocity
+	var prev_vel: Vector3 = entry.get("prev_velocity", cur_vel)
+	var age: float = float(entry.get("age", 0.0))
+	var min_vy: float = minf(cur_vel.y, prev_vel.y)
+	if age > CRUSH_ACTIVE_WINDOW_SEC and min_vy > CRUSH_FALL_SPEED_Y:
+		entry["can_damage"] = false
 		return
 
-	var now: float = Time.get_ticks_msec() * 0.001
+	var debris_own_speed: float = maxf(cur_vel.length(), prev_vel.length())
+	if debris_own_speed < CRUSH_MIN_OWN_SPEED:
+		return
+
+	# Require directional velocity pointing TOWARD the victim (walking into a resting or perpendicular chunk = 0 HP!)
+	var to_vec: Vector3 = (victim.global_position + Vector3(0.0, 0.9, 0.0)) - rb.global_position
+	if to_vec.length_squared() < 0.0001:
+		return
+	var to_victim: Vector3 = to_vec.normalized()
+	var impact_speed: float = maxf(cur_vel.dot(to_victim), prev_vel.dot(to_victim))
+	if impact_speed < CRUSH_MIN_IMPACT_SPEED:
+		return
+
+	# Max 1 hit per chunk per victim + brief per-victim crush cooldown
 	var vid: int = victim.get_instance_id()
+	var hit_victims: Dictionary = entry.get("hit_victims", {})
+	if hit_victims.has(vid):
+		return
+	var now: float = Time.get_ticks_msec() * 0.001
 	if _victim_crush_times.has(vid) and (now - float(_victim_crush_times[vid])) < CRUSH_COOLDOWN_SEC:
 		return
+	hit_victims[vid] = true
 	_victim_crush_times[vid] = now
 
-	var fall_bonus: float = clampf(maxf(0.0, float(entry["spawn_y"]) - victim.global_position.y) * 2.5, 0.0, 20.0)
-	var dmg: float = clampf(mass * speed * 0.16 + fall_bonus, CRUSH_MIN_DAMAGE, CRUSH_MAX_DAMAGE)
+	var dmg: float = clampf(mass * impact_speed * 0.11, CRUSH_MIN_DAMAGE, CRUSH_MAX_DAMAGE)
 	var contact_pos: Vector3 = (rb.global_position + victim.global_position) * 0.5
-	var impulse: Vector3 = best_rel.normalized() * clampf(mass * speed * 0.05, 3.0, 14.0)
+	var best_vel: Vector3 = prev_vel if prev_vel.length_squared() >= cur_vel.length_squared() else cur_vel
+	var impulse: Vector3 = (best_vel.normalized() if best_vel.length_squared() > 0.001 else to_victim) * clampf(mass * impact_speed * 0.045, 3.0, 12.0)
 	var att_id: String = str(entry["attacker_id"])
 	var att_name: String = str(entry["attacker_name"])
 	var att_obj_id: int = int(entry.get("attacker_obj_id", 0))
@@ -2878,14 +3273,18 @@ func _process_active_debris(delta: float) -> void:
 		var life: float = float(entry["lifetime"])
 
 		# Auto-sleep & freeze settled rubble chunks (speed < 0.25 m/s for 1.5s) to zero out Jolt solver cost!
+		# Also permanently disarm landed/slow rolling chunks (after 0.18s, speed < 3.0 and not falling fast)!
 		if not bool(entry["settled"]):
 			var lv: Vector3 = rb.linear_velocity
 			entry["prev_velocity"] = lv
+			if bool(entry.get("can_damage", false)) and age >= 0.18 and lv.length() < 3.0 and lv.y > -2.5:
+				entry["can_damage"] = false
 			if lv.length_squared() < DEBRIS_SETTLE_SPEED_SQ and rb.angular_velocity.length_squared() < 0.25:
 				var st: float = float(entry["settle_time"]) + delta
 				entry["settle_time"] = st
 				if st >= DEBRIS_SETTLE_TIME:
 					entry["settled"] = true
+					entry["can_damage"] = false
 					rb.contact_monitor = false
 					rb.max_contacts_reported = 0
 					rb.linear_velocity = Vector3.ZERO
@@ -2894,12 +3293,12 @@ func _process_active_debris(delta: float) -> void:
 			else:
 				entry["settle_time"] = 0.0
 
-		# Cleanly shrink & fade out during final 1.0s
+		# Cleanly shrink & fade out during final 1.0s (works for both MeshInstance3D chunks and Node3D launched props!)
 		if age >= life - 1.0:
 			var t: float = clampf((life - age) / 1.0, 0.01, 1.0)
-			var mi: MeshInstance3D = _safe_mesh_instance(entry.get("mesh_node", null))
-			if mi != null:
-				mi.scale = (entry["base_scale"] as Vector3) * t
+			var vis_node: Node3D = _safe_node3d(entry.get("mesh_node", null))
+			if vis_node != null:
+				vis_node.scale = (entry["base_scale"] as Vector3) * t
 
 		if age >= life or rb.global_position.y < -25.0:
 			_dispose_debris_entry(entry)
@@ -3015,7 +3414,7 @@ func reset() -> void:
 		if needs_rebuild:
 			_rebuild_panel_collider(panel)
 
-	# Restore all destructible props
+	# Restore all destructible & launchable props
 	for pid_key in _props.keys():
 		var prop: Dictionary = _props[pid_key]
 		prop["alive"] = true
@@ -3026,5 +3425,25 @@ func reset() -> void:
 			body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
 		if visual != null:
 			visual.visible = true
+
+	# Restore all GPU-instanced batched launchable micro-props (bollards, waste bins, campus bicycles!)
+	for grp in _batched_groups:
+		var alive_arr: PackedByteArray = grp["item_alive"]
+		alive_arr.fill(1)
+		var mms: Array = grp["multimeshes"]
+		var orig_per_mm: Array = grp["orig_xforms_per_mm"]
+		for m_i in range(mms.size()):
+			var raw_m: Variant = mms[m_i]
+			var mm: MultiMesh = null
+			if is_instance_valid(raw_m) and raw_m is MultiMeshInstance3D:
+				mm = (raw_m as MultiMeshInstance3D).multimesh
+			elif is_instance_valid(raw_m) and raw_m is MultiMesh:
+				mm = raw_m as MultiMesh
+			if mm == null:
+				continue
+			var xfs: Array = orig_per_mm[m_i]
+			var cnt: int = mini(mm.instance_count, xfs.size())
+			for idx in range(cnt):
+				mm.set_instance_transform(idx, xfs[idx] as Transform3D)
 
 	_destroyed_block_count = 0

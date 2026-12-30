@@ -19,7 +19,8 @@ const SWING_ACCEL: float = 15.5
 const SPRING_STIFFNESS: float = 11.5
 const SPRING_DAMPING: float = 1.15
 const COOLDOWN_TIME: float = 1.6
-const DETACH_DISTANCE: float = 2.6
+const DETACH_DISTANCE: float = 2.05
+const POST_INERTIA_DURATION: float = 0.70
 const MAX_GRAPPLE_DURATION: float = 3.2
 const FALL_PROTECTION_DURATION: float = 2.5
 const EXTEND_SPEED: float = 195.0
@@ -56,6 +57,10 @@ var cooldown_timer: float:
 		_cooldown_remaining = maxf(0.0, v)
 var fall_protection_timer: float = 0.0
 var pull_speed: float = 0.0
+var post_grapple_inertia_timer: float = 0.0
+var _post_grapple_dir: Vector3 = Vector3.ZERO
+var _post_grapple_is_rooftop: bool = false
+var _post_grapple_target_y: float = 0.0
 
 var _player: CharacterBody3D = null
 var _anchor_collider_ref: WeakRef = null
@@ -283,6 +288,27 @@ func get_anchor_point() -> Vector3:
 	return anchor_point if is_grappling else Vector3.ZERO
 
 
+func has_post_grapple_inertia() -> bool:
+	return not is_grappling and post_grapple_inertia_timer > 0.0
+
+
+func get_post_grapple_dir() -> Vector3:
+	return _post_grapple_dir
+
+
+func is_post_grapple_rooftop() -> bool:
+	return _post_grapple_is_rooftop
+
+
+func get_post_grapple_target_y() -> float:
+	return _post_grapple_target_y
+
+
+func clear_post_grapple_inertia() -> void:
+	post_grapple_inertia_timer = 0.0
+	_post_grapple_is_rooftop = false
+
+
 func get_cooldown_remaining() -> float:
 	return _cooldown_remaining
 
@@ -311,6 +337,8 @@ func update_targeting(cam: Camera3D, delta: float) -> void:
 
 	if fall_protection_timer > 0.0 and not is_grappling:
 		fall_protection_timer = maxf(0.0, fall_protection_timer - delta)
+	if post_grapple_inertia_timer > 0.0 and not is_grappling:
+		post_grapple_inertia_timer = maxf(0.0, post_grapple_inertia_timer - delta)
 
 	if _bite_spark_timer > 0.0:
 		_bite_spark_timer = maxf(0.0, _bite_spark_timer - delta)
@@ -385,6 +413,8 @@ func try_fire_grapple(cam: Camera3D) -> bool:
 	_grapple_elapsed = 0.0
 	_rumble_accum = 0.0
 	fall_protection_timer = FALL_PROTECTION_DURATION
+	post_grapple_inertia_timer = 0.0
+	_post_grapple_is_rooftop = false
 
 	var initial_dist: float = _player.global_position.distance_to(anchor_point)
 	_rest_length = maxf(DETACH_DISTANCE, initial_dist * 0.22)
@@ -488,18 +518,57 @@ func apply_grapple_physics(
 	var to_anchor: Vector3 = anchor_point - player_center
 	var dist: float = to_anchor.length()
 
-	# Natural Speed-Proportional Automatic Arrival Vault (glides smoothly onto roofs without huge spike!)
+	# Calibrated Rooftop-Capable Arrival Inertia (smooth arc onto roofs — NO sudden brake & NO 23 m/s moon-rocket!)
 	if dist <= DETACH_DISTANCE or _grapple_elapsed >= MAX_GRAPPLE_DURATION:
 		var carry_speed: float = maxf(pull_speed, _player.velocity.length())
 		var mantle_dir := Vector3(to_anchor.x, 0.0, to_anchor.z)
 		if mantle_dir.length_squared() > 0.01:
 			mantle_dir = mantle_dir.normalized()
-			var target_horiz_spd: float = clampf(carry_speed * 0.46, 4.8, 10.2)
-			_player.velocity.x = lerpf(_player.velocity.x, mantle_dir.x * target_horiz_spd, 0.55)
-			_player.velocity.z = lerpf(_player.velocity.z, mantle_dir.z * target_horiz_spd, 0.55)
-		# Modest speed-proportional upward arc: clamp(carry_speed * 0.24, 3.0, 6.2), NEVER 15-23 m/s!
-		var arrival_lift: float = clampf(carry_speed * 0.24, 3.0, 6.2)
-		_player.velocity.y = clampf(maxf(minf(_player.velocity.y, 6.4), arrival_lift), 3.0, 6.4)
+		else:
+			var vel_h := Vector3(_player.velocity.x, 0.0, _player.velocity.z)
+			if vel_h.length_squared() > 0.04:
+				mantle_dir = vel_h.normalized()
+			else:
+				mantle_dir = Vector3(-_player.global_basis.z.x, 0.0, -_player.global_basis.z.z).normalized()
+
+		var is_rooftop: bool = _is_rooftop_or_ledge_arrival(mantle_dir)
+		if is_rooftop:
+			# Strong forward roof-deck carry + height-aware upward cresting arc:
+			# Effortlessly clears 1.25m parapets & cornices while landing squarely ON TOP of roofs (never overshooting!).
+			var target_horiz_spd: float = clampf(carry_speed * 0.56, 9.5, 13.2)
+			var blended_h := Vector2(
+				lerpf(_player.velocity.x, mantle_dir.x * target_horiz_spd, 0.78),
+				lerpf(_player.velocity.z, mantle_dir.z * target_horiz_spd, 0.78)
+			)
+			if blended_h.length() > 13.5:
+				blended_h = blended_h.normalized() * 13.5
+			_player.velocity.x = blended_h.x
+			_player.velocity.z = blended_h.y
+			var vertical_gap: float = anchor_point.y - _player.global_position.y
+			var arrival_lift: float
+			if vertical_gap >= 1.35 or _player.velocity.y >= 10.0:
+				arrival_lift = clampf(maxf(_player.velocity.y * 0.88, carry_speed * 0.44), 9.8, 12.8)
+			else:
+				# Compact / low-rise roof (e.g. 1958 Café): crisp hop over parapet without overshooting roof width!
+				arrival_lift = clampf(maxf(_player.velocity.y * 0.88, carry_speed * 0.36), 9.6, 10.4)
+			_player.velocity.y = arrival_lift
+		else:
+			# Crisp horizontal/low-angle glide preserving exhilarating traversal momentum!
+			var target_horiz_spd: float = clampf(carry_speed * 0.76, 9.5, 17.5)
+			var blended_h := Vector2(
+				lerpf(_player.velocity.x, mantle_dir.x * target_horiz_spd, 0.68),
+				lerpf(_player.velocity.z, mantle_dir.z * target_horiz_spd, 0.68)
+			)
+			if blended_h.length() > 17.5:
+				blended_h = blended_h.normalized() * 17.5
+			_player.velocity.x = blended_h.x
+			_player.velocity.z = blended_h.y
+			_player.velocity.y = clampf(maxf(_player.velocity.y * 0.78, 5.6), 5.6, 9.2)
+
+		post_grapple_inertia_timer = POST_INERTIA_DURATION
+		_post_grapple_dir = mantle_dir
+		_post_grapple_is_rooftop = is_rooftop
+		_post_grapple_target_y = anchor_point.y
 		release_grapple(false)
 		return
 
@@ -595,13 +664,59 @@ func update_visual_retract(hand_source_world_pos: Vector3, delta: float) -> void
 	_update_visual_cable(hand_source_world_pos, tip_pos, dir, 0.0, 0.0, 1.0 - frac)
 
 
-## Space pressed mid-grapple -> Clean momentum-preserving detach (NO oversized rocket spike!).
-## Preserves horizontal velocity smoothly and gives at most a gentle hop (vy clamped to [4.0, 6.5]).
+## Smart rooftop / ledge detector on arrival:
+## Returns true when grappling upward toward a higher anchor OR when open roof sky exists 1.35m above anchor.
+func _is_rooftop_or_ledge_arrival(mantle_dir: Vector3) -> bool:
+	if _player == null or not is_instance_valid(_player):
+		return false
+	if anchor_point.y > _player.global_position.y + 0.55:
+		return true
+	if anchor_normal.y > 0.55:
+		return true
+	if not _player.is_inside_tree():
+		return false
+	var world3d := _player.get_world_3d()
+	if world3d == null or world3d.direct_space_state == null:
+		return false
+	var dir_h := Vector3(mantle_dir.x, 0.0, mantle_dir.z)
+	if dir_h.length_squared() < 0.001:
+		return false
+	dir_h = dir_h.normalized()
+	var probe_from: Vector3 = anchor_point + Vector3(0.0, 1.35, 0.0) - dir_h * 0.40
+	var probe_to: Vector3 = anchor_point + Vector3(0.0, 1.35, 0.0) + dir_h * 1.85
+	var q := PhysicsRayQueryParameters3D.create(probe_from, probe_to, _GameConfig.MASK_SOLID_WORLD)
+	q.collide_with_bodies = true
+	q.collide_with_areas = false
+	q.exclude = [_player.get_rid()]
+	return world3d.direct_space_state.intersect_ray(q).is_empty()
+
+
+## Space pressed mid-grapple -> Crisp momentum-preserving rooftop slingshot detach!
+## Preserves 100% of current horizontal speed (floor 9.5 m/s) + calibrated upward arc [7.6, 11.8].
 func release_with_vault_boost() -> void:
 	if not is_grappling or _player == null or not is_instance_valid(_player):
 		return
-	# Clean momentum detach: keep horizontal momentum, at most a gentle hop (never 15-23 m/s spike!)
-	_player.velocity.y = clampf(maxf(_player.velocity.y, 4.0), 4.0, 6.5)
+	var cur_horiz := Vector3(_player.velocity.x, 0.0, _player.velocity.z)
+	var cur_horiz_spd: float = cur_horiz.length()
+	var to_anchor_h := Vector3(anchor_point.x - _player.global_position.x, 0.0, anchor_point.z - _player.global_position.z)
+	var slingshot_dir: Vector3 = Vector3.ZERO
+	if cur_horiz_spd > 0.6:
+		slingshot_dir = cur_horiz / cur_horiz_spd
+	elif to_anchor_h.length_squared() > 0.01:
+		slingshot_dir = to_anchor_h.normalized()
+	else:
+		slingshot_dir = Vector3(-_player.global_basis.z.x, 0.0, -_player.global_basis.z.z).normalized()
+
+	var keep_horiz_spd: float = maxf(cur_horiz_spd, 9.5)
+	_player.velocity.x = slingshot_dir.x * keep_horiz_spd
+	_player.velocity.z = slingshot_dir.z * keep_horiz_spd
+	_player.velocity.y = clampf(maxf(_player.velocity.y * 0.88, 7.6), 7.6, 11.8)
+
+	post_grapple_inertia_timer = POST_INERTIA_DURATION
+	_post_grapple_dir = slingshot_dir
+	_post_grapple_is_rooftop = _is_rooftop_or_ledge_arrival(slingshot_dir)
+	_post_grapple_target_y = anchor_point.y
+
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("sfx_requested", "grapple_detach", _player.global_position, 0.2, 1.06)
@@ -624,8 +739,16 @@ func release_grapple(apply_small_boost: bool = true) -> void:
 	fall_protection_timer = FALL_PROTECTION_DURATION
 
 	if apply_small_boost and _player != null and is_instance_valid(_player):
-		# Gentle modest hop if falling; cap cleanly so manual detach never rockets vertically
-		_player.velocity.y = clampf(maxf(_player.velocity.y, 3.2), 3.2, 6.4)
+		# Preserve horizontal momentum on manual E release + clean arc
+		var cur_h := Vector3(_player.velocity.x, 0.0, _player.velocity.z)
+		if cur_h.length_squared() > 0.25:
+			_post_grapple_dir = cur_h.normalized()
+		else:
+			_post_grapple_dir = Vector3(-_player.global_basis.z.x, 0.0, -_player.global_basis.z.z).normalized()
+		_post_grapple_is_rooftop = anchor_point.y > (_player.global_position.y + 0.55)
+		_post_grapple_target_y = anchor_point.y
+		post_grapple_inertia_timer = 0.50
+		_player.velocity.y = clampf(maxf(_player.velocity.y * 0.85, 4.4), 4.4, 9.2)
 
 	_anchor_collider_ref = null
 
@@ -650,6 +773,8 @@ func force_reset() -> void:
 	_phase = PHASE_IDLE
 	_cooldown_remaining = 0.0
 	fall_protection_timer = 0.0
+	post_grapple_inertia_timer = 0.0
+	_post_grapple_is_rooftop = false
 	pull_speed = 0.0
 	_bite_spark_timer = 0.0
 	if _visual_root != null and is_instance_valid(_visual_root):

@@ -91,6 +91,8 @@ var _headbob_phase: float = 0.0
 var _headbob_y: float = 0.0
 var _strafe_roll_deg: float = 0.0
 var _pitch_rad: float = 0.0
+var _parapet_wall_slide_timer: float = 0.0
+var _parapet_mantle_dir: Vector3 = Vector3.ZERO
 
 # Camera Recoil & Trauma Shake (adapted from Jeheno & Godot TPS Demo)
 var _recoil_target: Vector3 = Vector3.ZERO
@@ -737,6 +739,11 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 		target_speed *= ADS_SPEED_MULT
 
 	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
+	var has_grapple_inertia: bool = (
+		grapple_controller != null
+		and grapple_controller.has_method("has_post_grapple_inertia")
+		and bool(grapple_controller.call("has_post_grapple_inertia"))
+	)
 	if is_on_floor():
 		if wish_dir.length_squared() > 0.001:
 			horiz_vel = horiz_vel.move_toward(wish_dir * target_speed, GROUND_ACCEL * delta)
@@ -744,11 +751,24 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 			horiz_vel = horiz_vel.move_toward(Vector3.ZERO, GROUND_DECEL * delta)
 	else:
 		if wish_dir.length_squared() > 0.001:
-			var air_cap: float = maxf(target_speed, horiz_vel.length())
-			var desired_air: Vector3 = horiz_vel + wish_dir * (AIR_ACCEL * delta)
-			if desired_air.length() > air_cap:
-				desired_air = desired_air.normalized() * air_cap
-			horiz_vel = desired_air
+			var cur_spd: float = horiz_vel.length()
+			var air_cap: float = maxf(target_speed, cur_spd)
+			if has_grapple_inertia and cur_spd > target_speed:
+				# Preserve high post-grapple slingshot speed while allowing smooth lateral/forward air steering!
+				var steer_accel: float = AIR_ACCEL * 0.85
+				var desired_air: Vector3 = horiz_vel + wish_dir * (steer_accel * delta)
+				var desired_len: float = desired_air.length()
+				if desired_len > air_cap:
+					desired_air = desired_air * (air_cap / desired_len)
+				elif desired_len > 0.01 and wish_dir.dot(horiz_vel / cur_spd) > -0.35:
+					# Prevent diagonal steering from scrubbing launch inertia!
+					desired_air = desired_air * (cur_spd / desired_len)
+				horiz_vel = desired_air
+			else:
+				var desired_air: Vector3 = horiz_vel + wish_dir * (AIR_ACCEL * delta)
+				if desired_air.length() > air_cap:
+					desired_air = desired_air.normalized() * air_cap
+				horiz_vel = desired_air
 		velocity.y -= _GameConfig.GRAVITY * delta
 
 	velocity.x = horiz_vel.x
@@ -784,21 +804,31 @@ func _set_sprinting(val: bool) -> void:
 			ev.emit_signal("sprint_state_changed", is_sprinting)
 
 
-## Smooth stair step-up helper (0.42m walking, 0.85m obstacle step-over while grappling!)
-## so stairs, 0.55m plaza borders, crater rims, and rubble mounds NEVER snag the player!
+## Smooth stair step-up helper (0.42m walking, 0.85m obstacle/parapet step-over while grappling or cresting!)
+## so stairs, 0.55m plaza borders, crater rims, and rooftop parapet cornices NEVER snag the player!
 func _move_with_stair_step(delta: float) -> void:
 	var horiz := Vector3(velocity.x, 0.0, velocity.z)
 	var pre_y: float = global_position.y
 	var grappling_now: bool = grapple_controller != null and bool(grapple_controller.get("is_grappling"))
-	var max_step: float = GRAPPLE_STEP_MAX if grappling_now else STAIR_MAX_STEP
+	var has_grapple_inertia: bool = (
+		not grappling_now
+		and grapple_controller != null
+		and grapple_controller.has_method("has_post_grapple_inertia")
+		and bool(grapple_controller.call("has_post_grapple_inertia"))
+	)
+	var max_step: float = GRAPPLE_STEP_MAX if (grappling_now or has_grapple_inertia) else STAIR_MAX_STEP
 	var can_try_step: bool = (
 		horiz.length() > 0.35
-		and (grappling_now or (is_on_floor() and velocity.y <= 0.6))
+		and (
+			grappling_now
+			or (has_grapple_inertia and velocity.y > -3.5)
+			or (is_on_floor() and velocity.y <= 0.6)
+		)
 	)
 
 	if can_try_step:
 		var step_motion: Vector3 = horiz * delta
-		var probe_len: float = maxf(step_motion.length(), 0.22 if grappling_now else 0.14)
+		var probe_len: float = maxf(step_motion.length(), 0.28 if (grappling_now or has_grapple_inertia) else 0.14)
 		var probe_vec: Vector3 = horiz.normalized() * probe_len
 		if test_move(global_transform, probe_vec, _stair_col_hit):
 			var nrm: Vector3 = _stair_col_hit.get_normal()
@@ -813,14 +843,114 @@ func _move_with_stair_step(delta: float) -> void:
 							var step_rise: float = (max_step + 0.04) - _stair_col_down.get_travel().length()
 							if step_normal.y >= 0.68 and step_rise > 0.02 and step_rise <= max_step + 0.02:
 								global_position.y += step_rise + 0.02
-								if not grappling_now:
+								if not grappling_now and not has_grapple_inertia:
 									_step_cam_offset -= step_rise
 
 	move_and_slide()
 
+	if has_grapple_inertia and not is_on_floor():
+		_apply_post_grapple_parapet_mantle(delta)
+	elif is_on_floor():
+		_parapet_wall_slide_timer = 0.0
+
 	var actual_dy: float = global_position.y - pre_y
-	if not grappling_now and actual_dy > 0.05 and actual_dy <= STAIR_MAX_STEP + 0.06 and is_on_floor():
+	if not grappling_now and not has_grapple_inertia and actual_dy > 0.05 and actual_dy <= STAIR_MAX_STEP + 0.06 and is_on_floor():
 		_step_cam_offset = clampf(_step_cam_offset, -STAIR_MAX_STEP, STAIR_MAX_STEP)
+
+
+## Automatic Roof-Lip / Parapet Mantle Assist (active during 0.70s post-grapple inertia window):
+## 1) When contacting a building facade/parapet wall while open roof sky lies 1.35m–1.85m above feet,
+##    smoothly clears projecting cornices & boosts upward over the lip.
+## 2) The instant feet crest above the parapet (even if wall-sliding scrubbed inward velocity to 0!),
+##    restores clean forward roof-landing carry so the player lands ON TOP of the roof deck!
+func _apply_post_grapple_parapet_mantle(delta: float) -> void:
+	if not is_inside_tree():
+		return
+	var world3d := get_world_3d()
+	if world3d == null or world3d.direct_space_state == null:
+		return
+	var space := world3d.direct_space_state
+
+	var mantle_dir: Vector3 = Vector3.ZERO
+	var is_rooftop_grapple: bool = false
+	if grapple_controller != null:
+		if grapple_controller.has_method("get_post_grapple_dir"):
+			mantle_dir = grapple_controller.call("get_post_grapple_dir") as Vector3
+		if grapple_controller.has_method("is_post_grapple_rooftop"):
+			is_rooftop_grapple = bool(grapple_controller.call("is_post_grapple_rooftop"))
+	if mantle_dir.length_squared() < 0.01:
+		var hv := Vector3(velocity.x, 0.0, velocity.z)
+		mantle_dir = hv.normalized() if hv.length_squared() > 0.04 else Vector3(-global_basis.z.x, 0.0, -global_basis.z.z).normalized()
+	mantle_dir.y = 0.0
+	if mantle_dir.length_squared() < 0.001:
+		return
+	mantle_dir = mantle_dir.normalized()
+
+	var exclude_arr: Array[RID] = [get_rid()]
+	if is_on_wall():
+		var wn := get_wall_normal()
+		var into_wall := Vector3(-wn.x, 0.0, -wn.z)
+		if into_wall.length_squared() > 0.01 and mantle_dir.dot(into_wall.normalized()) > 0.12:
+			# Remember that wall-sliding scrubbed our inward horizontal inertia!
+			_parapet_wall_slide_timer = 0.55
+			_parapet_mantle_dir = mantle_dir
+
+			# Check if open sky exists above the parapet lip (probe from 0.35m back to avoid cornice self-clip)
+			var back_base: Vector3 = global_position - mantle_dir * 0.35
+			var open_above: bool = false
+			for probe_h in [1.35, 1.85]:
+				var sky_from: Vector3 = back_base + Vector3(0.0, probe_h, 0.0)
+				var sky_q := PhysicsRayQueryParameters3D.create(sky_from, sky_from + mantle_dir * 1.75, _GameConfig.MASK_SOLID_WORLD)
+				sky_q.exclude = exclude_arr
+				if space.intersect_ray(sky_q).is_empty():
+					open_above = true
+					break
+
+			if open_above:
+				# Check headroom directly above head vs 0.40m back (detects narrow projecting roof cornice overhang!)
+				var head_from: Vector3 = global_position + Vector3(0.0, _current_height - 0.12, 0.0)
+				var head_q := PhysicsRayQueryParameters3D.create(head_from, head_from + Vector3(0.0, 0.70, 0.0), _GameConfig.MASK_SOLID_WORLD)
+				head_q.exclude = exclude_arr
+				var straight_head_clear: bool = space.intersect_ray(head_q).is_empty()
+
+				if straight_head_clear:
+					velocity.y = maxf(velocity.y, 7.8)
+					var horiz_now := Vector3(velocity.x, 0.0, velocity.z)
+					var fwd_dot: float = horiz_now.dot(mantle_dir)
+					if fwd_dot < 6.8:
+						horiz_now += mantle_dir * (6.8 - fwd_dot)
+						velocity.x = horiz_now.x
+						velocity.z = horiz_now.z
+				else:
+					# Narrow projecting cornice right above head: check if 0.45m back has open sky, and slip cleanly around it!
+					var back_head: Vector3 = head_from - mantle_dir * 0.45
+					var back_q := PhysicsRayQueryParameters3D.create(back_head, back_head + Vector3(0.0, 1.10, 0.0), _GameConfig.MASK_SOLID_WORLD)
+					back_q.exclude = exclude_arr
+					if space.intersect_ray(back_q).is_empty():
+						velocity.y = maxf(velocity.y, 8.6)
+						velocity.x = -mantle_dir.x * 2.8
+						velocity.z = -mantle_dir.z * 2.8
+		return
+
+	# Right after cresting a parapet/cornice (or whenever rooftop inward velocity was scrubbed by wall contact):
+	# restore clean forward carry once BOTH feet (+0.22m) and upper body (+1.45m) have open path onto the roof!
+	if _parapet_wall_slide_timer > 0.0 or is_rooftop_grapple:
+		if _parapet_wall_slide_timer > 0.0:
+			_parapet_wall_slide_timer = maxf(0.0, _parapet_wall_slide_timer - delta)
+		var carry_dir: Vector3 = _parapet_mantle_dir if _parapet_mantle_dir.length_squared() > 0.01 else mantle_dir
+		var horiz_now := Vector3(velocity.x, 0.0, velocity.z)
+		if horiz_now.dot(carry_dir) < 7.2:
+			var feet_from: Vector3 = global_position + Vector3(0.0, 0.22, 0.0)
+			var body_from: Vector3 = global_position + Vector3(0.0, 1.45, 0.0)
+			var feet_q := PhysicsRayQueryParameters3D.create(feet_from, feet_from + carry_dir * 1.45, _GameConfig.MASK_SOLID_WORLD)
+			feet_q.exclude = exclude_arr
+			var body_q := PhysicsRayQueryParameters3D.create(body_from, body_from + carry_dir * 1.45, _GameConfig.MASK_SOLID_WORLD)
+			body_q.exclude = exclude_arr
+			if space.intersect_ray(feet_q).is_empty() and space.intersect_ray(body_q).is_empty():
+				var boost_spd: float = maxf(horiz_now.length(), 8.8)
+				velocity.x = carry_dir.x * boost_spd
+				velocity.z = carry_dir.z * boost_spd
+				_parapet_wall_slide_timer = 0.0
 
 
 func _process_landing_and_footsteps(delta: float) -> void:
@@ -829,6 +959,9 @@ func _process_landing_and_footsteps(delta: float) -> void:
 	if not on_floor_now:
 		_fall_peak_vy = minf(_fall_peak_vy, velocity.y)
 	elif not _was_on_floor:
+		if grapple_controller != null and grapple_controller.has_method("clear_post_grapple_inertia"):
+			grapple_controller.call("clear_post_grapple_inertia")
+		_parapet_wall_slide_timer = 0.0
 		var impact_speed: float = -_fall_peak_vy
 		_fall_peak_vy = 0.0
 		if impact_speed > 7.5:
@@ -1296,6 +1429,8 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_recoil_current = Vector3.ZERO
 	_shake_trauma = 0.0
 	_tps_flinch_timer = 0.0
+	_parapet_wall_slide_timer = 0.0
+	_parapet_mantle_dir = Vector3.ZERO
 	_net_firing_timer = 0.0
 	_net_send_accum = NET_STATE_SEND_INTERVAL
 	movement_state = "IDLE"
