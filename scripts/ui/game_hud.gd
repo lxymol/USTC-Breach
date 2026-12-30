@@ -1134,13 +1134,13 @@ func set_hero_preview_mode(mode: String) -> void:
 	if _loadout_preview_hint != null:
 		match normalized:
 			"rifle":
-				_loadout_preview_hint.text = "当前预览: QBZ-191 突击步枪 · 均衡中远程压制"
+				_loadout_preview_hint.text = "装备详情: QBZ-191 突击步枪 · 均衡中远程压制"
 			"shotgun":
-				_loadout_preview_hint.text = "当前预览: 半自动战术霰弹枪 · 近战高爆破门"
+				_loadout_preview_hint.text = "装备详情: 半自动战术霰弹枪 · 近战高爆破门"
 			"magic":
-				_loadout_preview_hint.text = "当前预览: 量子奥术爆破 · 双手聚能3.8m外科破墙"
+				_loadout_preview_hint.text = "装备详情: 量子奥术爆破 · 双手聚能3.8m外科破墙"
 			"grapple":
-				_loadout_preview_hint.text = "当前预览: 立体钢索抓钩 · 46m高速飞楼机动"
+				_loadout_preview_hint.text = "装备详情: 立体钢索抓钩 · 46m高速飞楼机动"
 	menu_hero_preview_changed.emit(normalized)
 
 
@@ -2398,7 +2398,7 @@ func _build_main_menu() -> void:
 
 	var sk_hdr := _Kit.SectionHeader.new()
 	sk_hdr.title_text = "战术技能装配"
-	sk_hdr.right_text = "点击实时切换右侧角色预览"
+	sk_hdr.right_text = "点击查看武器与技能详情"
 	sk_hdr.cjk_font = _cjk_font
 	_loadout_view.add_child(sk_hdr)
 
@@ -2408,7 +2408,7 @@ func _build_main_menu() -> void:
 	_rebuild_loadout_skill_cards()
 
 	_loadout_preview_hint = Label.new()
-	_loadout_preview_hint.text = "当前预览: QBZ-191 突击步枪 · 均衡中远程压制"
+	_loadout_preview_hint.text = "装备详情: QBZ-191 突击步枪 · 均衡中远程压制"
 	_loadout_preview_hint.add_theme_font_size_override("font_size", 11)
 	_loadout_preview_hint.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
 	_loadout_view.add_child(_loadout_preview_hint)
