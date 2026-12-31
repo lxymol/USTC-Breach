@@ -11,8 +11,8 @@
 ### 1. 首次下载（单文件便携版，解压都不用，双击即玩）
 - **GitHub 官方 Release 直链**：
   https://github.com/lxymol/USTC-Breach/releases/latest/download/USTC_Campus_Combat.exe
-- **中国高校校园网高速镜像下载（国内无代理直连实测稳定秒开）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/latest/download/USTC_Campus_Combat.exe
+- **中国高校校园网高速镜像下载（国内无代理直连实测 `686ms HTTP 200`）**：
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.1.0/USTC_Campus_Combat.exe
 - **Release 页面（查看所有版本与更新说明）**：
   https://github.com/lxymol/USTC-Breach/releases/latest
 

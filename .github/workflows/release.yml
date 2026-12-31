@@ -162,6 +162,8 @@ jobs:
           "base_tag=$selectedTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "has_base=$hasBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host "Baseline tag=$selectedTag, has_base=$hasBase"
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Export full .exe, baseline .pck, delta patch & update_manifest.json
         shell: pwsh
