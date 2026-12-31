@@ -165,7 +165,33 @@ jobs:
           $global:LASTEXITCODE = 0
           exit 0
 
-      - name: Export full .exe, baseline .pck, delta patch & update_manifest.json
+      - name: Inject Epic EOS credentials from GitHub Secrets (if configured)
+        shell: pwsh
+        env:
+          EOS_PRODUCT_ID: ${{ secrets.EOS_PRODUCT_ID }}
+          EOS_SANDBOX_ID: ${{ secrets.EOS_SANDBOX_ID }}
+          EOS_DEPLOYMENT_ID: ${{ secrets.EOS_DEPLOYMENT_ID }}
+          EOS_CLIENT_ID: ${{ secrets.EOS_CLIENT_ID }}
+          EOS_CLIENT_SECRET: ${{ secrets.EOS_CLIENT_SECRET }}
+        run: |
+          if ($env:EOS_PRODUCT_ID -and $env:EOS_CLIENT_ID -and $env:EOS_CLIENT_SECRET) {
+            $creds = @{
+              product_name = "USTC Breach"
+              product_version = "${{ steps.meta.outputs.version }}"
+              product_id = $env:EOS_PRODUCT_ID
+              sandbox_id = $env:EOS_SANDBOX_ID
+              deployment_id = $env:EOS_DEPLOYMENT_ID
+              client_id = $env:EOS_CLIENT_ID
+              client_secret = $env:EOS_CLIENT_SECRET
+              encryption_key = ""
+            } | ConvertTo-Json -Depth 4
+            $creds | Out-File -FilePath "data/eos_credentials.local.json" -Encoding utf8
+            Write-Host "Injected data/eos_credentials.local.json from GitHub Secrets."
+          } else {
+            Write-Host "No EOS secrets configured; building without baked EOS credentials."
+          }
+
+      - name: Export full .exe + EOS DLLs, portable Win64 .zip, baseline .pck, delta patch & update_manifest.json
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -197,6 +223,18 @@ jobs:
           & python @pyArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          # Assemble portable Win64 folder zip (exe + EOS native DLLs + firewall helper)
+          $pkgDir = "build/USTC_Campus_Combat"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $pkgDir
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          Copy-Item "build/USTC_Campus_Combat.exe" -Destination $pkgDir -Force
+          Get-ChildItem "build" -Filter "*.dll" | Copy-Item -Destination $pkgDir -Force
+          Copy-Item "Fix_Multiplayer_Firewall.bat" -Destination $pkgDir -Force
+          $zipOut = "build/USTC_Campus_Combat_Win64.zip"
+          Remove-Item -Force -ErrorAction SilentlyContinue $zipOut
+          Compress-Archive -Path $pkgDir -DestinationPath $zipOut -CompressionLevel Optimal
+          Write-Host "Portable folder archive ready: $zipOut"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -204,6 +242,7 @@ jobs:
           name: "USTC: BREACH ${{ steps.meta.outputs.tag }}"
           generate_release_notes: true
           files: |
+            build/USTC_Campus_Combat_Win64.zip
             build/USTC_Campus_Combat.exe
             build/USTC_Base.pck
             build/update_manifest.json

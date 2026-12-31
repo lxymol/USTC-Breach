@@ -20,6 +20,9 @@ _dl_tmp/
 __pycache__/
 *.py[cod]
 
+# Local secret EOS credentials (injected at build/CI time, NEVER committed publicly!)
+data/eos_credentials.local.json
+
 # OS / Editor
 .DS_Store
 Thumbs.db

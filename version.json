@@ -1,4 +1,6 @@
 {
-  "version": "4.1.0",
-  "version_code": 40100
+	"version": "4.2.0",
+	"version_code": 40200,
+	"min_base_version": "4.2.0",
+	"product": "USTC: BREACH"
 }

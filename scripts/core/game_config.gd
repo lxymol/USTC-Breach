@@ -4,8 +4,8 @@ extends Node
 ##   Origin (0, 0, 0) = Guo Moruo Statue (郭沫若先生像)
 ##   +X = Campus East, +Z = Campus South (-Z = Campus North), +Y = Up (1 unit = 1 meter)
 
-const APP_VERSION := "4.1.0"
-const APP_VERSION_CODE := 40100
+const APP_VERSION := "4.2.0"
+const APP_VERSION_CODE := 40200
 
 # ---------------------------------------------------------------------------
 # 1:1 Metric Player & Physics Scale

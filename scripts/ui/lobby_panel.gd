@@ -173,6 +173,9 @@ func set_active_tab(tab_key: String) -> void:
 	_active_tab = normalized
 	refresh_local_addresses()
 	var nm := _get_net()
+	if nm != null and nm.has_method("is_eos_available") and bool(nm.call("is_eos_available")):
+		if nm.has_method("prewarm_eos_async"):
+			nm.call("prewarm_eos_async")
 	var is_mp := nm != null and bool(nm.call("is_multiplayer"))
 	if not is_mp:
 		if _active_tab == "join":
@@ -257,8 +260,14 @@ func _build_nat_diagnostic_summary(nm: Node) -> String:
 			var nat_type := str(ns.get("nat_type", "unknown")).to_lower()
 			var pub_v4 := str(ns.get("pub_ipv4", ""))
 			var pub_p := int(ns.get("pub_port", 0))
-			if bool(ns.get("relay_mode", false)):
+			if bool(ns.get("eos_mode", false)):
+				parts.append("Epic EOS 全球中继已在线（免登免配）")
+			elif bool(ns.get("relay_mode", false)):
 				parts.append("443 云中继防屏蔽已在线")
+			elif bool(ns.get("eos_ready", false)):
+				parts.append("Epic EOS 全球节点就绪（匿名免登）")
+			elif bool(ns.get("eos_available", false)):
+				parts.append("Epic EOS 全球节点可用（开房即连）")
 			elif upnp_ok and pub_v4 != "":
 				parts.append("UPnP 已映射 (%s:%d)" % [pub_v4, pub_p])
 			elif nat_type == "cone" and pub_v4 != "":
@@ -325,6 +334,7 @@ func get_host_form_settings() -> Dictionary:
 		"bot_count": _host_bot_count,
 		"target_score": _host_target_score,
 		"difficulty": "normal",
+		"use_eos": _host_transport_mode == "eos",
 		"use_relay": _host_transport_mode == "relay",
 		"relay_url": relay_url_val,
 	}
@@ -567,8 +577,9 @@ func _build_host_setup_view() -> void:
 	)
 
 	_add_chip_row(_host_setup_view, "联机通道", [
-		{"key": "direct", "label": "IPv6 双向打洞 / 直连"},
-		{"key": "relay", "label": "443 云中继 (校园网防屏蔽)"},
+		{"key": "eos", "label": "Epic EOS 全球节点"},
+		{"key": "direct", "label": "IPv6 双向打洞"},
+		{"key": "relay", "label": "443 自建中继"},
 	], _host_transport_btns, func(k: String) -> void:
 		_host_transport_mode = k
 		_refresh_chips(_host_transport_btns, k)
@@ -587,6 +598,7 @@ func _build_host_setup_view() -> void:
 	_host_relay_edit = LineEdit.new()
 	var nm_init := _get_net()
 	var def_relay := str(nm_init.call("get_configured_relay_url")) if (nm_init != null and nm_init.has_method("get_configured_relay_url")) else ""
+	var eos_avail := bool(nm_init.call("is_eos_available")) if (nm_init != null and nm_init.has_method("is_eos_available")) else false
 	_host_relay_edit.text = def_relay
 	_host_relay_edit.placeholder_text = "wss://你的443中继域名 (详见 tools/relay_worker)"
 	_host_relay_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -598,10 +610,18 @@ func _build_host_setup_view() -> void:
 			nm_s.call("set_custom_relay_url", t, true)
 	)
 	_host_relay_row.add_child(_host_relay_edit)
-	if def_relay != "":
+	if eos_avail:
+		_host_transport_mode = "eos"
+		_refresh_chips(_host_transport_btns, "eos")
+		_host_relay_row.visible = false
+	elif def_relay != "":
 		_host_transport_mode = "relay"
 		_refresh_chips(_host_transport_btns, "relay")
 		_host_relay_row.visible = true
+	else:
+		_host_transport_mode = "direct"
+		_refresh_chips(_host_transport_btns, "direct")
+		_host_relay_row.visible = false
 
 	# 本机联机坐标盒 (Brushed-Brass Copy Chips!)
 	_host_setup_view.add_child(_make_section_header("本机联机地址"))
@@ -767,13 +787,13 @@ func _build_join_browser_view() -> void:
 	_lan_empty_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	_lan_list_box.add_child(_lan_empty_label)
 
-	# Manual Direct Connect (USTC3 云中继 / USTC2 房间码 / IPv4 / 校园网 IPv6)
-	_join_browser_view.add_child(_make_section_header("直连房间 (USTC3 / USTC2 房间码 / IPv4 / IPv6)"))
+	# Manual Direct Connect (USTCE Epic EOS / USTC3 云中继 / USTC2 房间码 / IPv4 / 校园网 IPv6)
+	_join_browser_view.add_child(_make_section_header("直连房间 (USTCE / USTC3 / USTC2 房间码 / IPv4 / IPv6)"))
 
 	var addr_row := HBoxContainer.new()
 	addr_row.add_theme_constant_override("separation", 8)
 	_join_browser_view.add_child(addr_row)
-	_join_addr_edit = _make_labeled_input(addr_row, "房间码或房主地址 (支持 USTC3- / USTC2- / IPv4 / [IPv6])", "127.0.0.1", 1.60)
+	_join_addr_edit = _make_labeled_input(addr_row, "房间码或房主地址 (支持 USTCE- / USTC3- / USTC2- / IPv4 / [IPv6])", "127.0.0.1", 1.60)
 	_join_port_edit = _make_labeled_input(addr_row, "端口", "7777", 0.45)
 
 	_join_diag_label = Label.new()
@@ -1344,6 +1364,8 @@ func _get_current_room_code() -> String:
 
 func _default_room_code_btn_label() -> String:
 	var rc := _cached_room_code if _cached_room_code != "" else _get_current_room_code()
+	if rc.begins_with("USTCE-"):
+		return "复制 Epic EOS 房间码 USTCE (校园网穿透)"
 	if rc.begins_with("USTC3-"):
 		return "复制云中继房间码 USTC3 (443 全校园网必通)"
 	if rc.begins_with("USTC2-"):

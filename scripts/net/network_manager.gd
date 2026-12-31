@@ -21,6 +21,7 @@ const StunClientScript = preload("res://scripts/net/stun_client.gd")
 const NatTraversalScript = preload("res://scripts/net/nat_traversal.gd")
 const ZeroCostSignalingScript = preload("res://scripts/net/zero_cost_signaling.gd")
 const WssRelayPeerScript = preload("res://scripts/net/wss_relay_peer.gd")
+const EosTransportScript = preload("res://scripts/net/eos_transport.gd")
 
 const DEFAULT_PORT: int = 7777
 const LAN_DISCOVERY_PORT: int = 7778
@@ -31,6 +32,7 @@ const LAN_PROBE_MAGIC: String = "USTC_DISCOVER_V1"
 const ROOM_CODE_PREFIX: String = "USTC-"
 const ROOM_CODE_V2_PREFIX: String = "USTC2-"
 const ROOM_CODE_V3_PREFIX: String = "USTC3-"
+const ROOM_CODE_EOS_PREFIX: String = "USTCE-"
 const NETWORK_CFG_JSON_PATH: String = "res://data/network_config.json"
 const USER_NET_CFG_PATH: String = "user://network.cfg"
 const ENET_BIND_RETRY_MAX: int = 5
@@ -98,6 +100,11 @@ var local_ping_ms: int = 0
 # Internal Networking Handles
 var _enet_peer: ENetMultiplayerPeer = null
 var _relay_peer: WssRelayMultiplayerPeer = null
+var _eos_peer: MultiplayerPeer = null
+var _eos_transport: EosTransportScript = null
+var _eos_socket_id: String = ""
+var _eos_host_puid: String = ""
+var _eos_op_serial: int = 0
 var _active_relay_url: String = ""
 var _custom_relay_url: String = ""
 var _network_config_cache: Dictionary = {}
@@ -158,6 +165,43 @@ func reload_patchable_modules() -> void:
 	var ucfg := ConfigFile.new()
 	if ucfg.load(USER_NET_CFG_PATH) == OK:
 		_custom_relay_url = str(ucfg.get_value("network", "relay_url", "")).strip_edges()
+	if is_instance_valid(_eos_transport):
+		_eos_transport.reload_credentials()
+
+
+func is_eos_available() -> bool:
+	_ensure_nat_subsystems()
+	return is_instance_valid(_eos_transport) and _eos_transport.is_available()
+
+
+func is_eos_extension_loaded() -> bool:
+	_ensure_nat_subsystems()
+	return is_instance_valid(_eos_transport) and _eos_transport.is_extension_loaded()
+
+
+func is_eos_mode() -> bool:
+	return _eos_peer != null and is_instance_valid(_eos_peer)
+
+
+func get_eos_status() -> Dictionary:
+	_ensure_nat_subsystems()
+	if not is_instance_valid(_eos_transport):
+		return {"available": false, "extension_loaded": false, "ready": false, "status": "unconfigured", "detail": "未初始化 EOS", "puid": ""}
+	return {
+		"available": _eos_transport.is_available(),
+		"extension_loaded": _eos_transport.is_extension_loaded(),
+		"ready": _eos_transport.is_ready(),
+		"status": _eos_transport.get_status(),
+		"detail": _eos_transport.get_status_detail(),
+		"puid": _eos_transport.get_local_product_user_id(),
+	}
+
+
+func prewarm_eos_async() -> void:
+	_ensure_nat_subsystems()
+	if is_instance_valid(_eos_transport) and _eos_transport.is_available() and not _eos_transport.is_ready():
+		await _eos_transport.ensure_ready_async(local_nickname)
+		nat_status_updated.emit(get_nat_status())
 
 
 func get_configured_relay_url() -> String:
@@ -182,10 +226,12 @@ func set_custom_relay_url(url: String, persist: bool = true) -> void:
 
 
 func is_relay_mode() -> bool:
-	return _relay_peer != null and is_instance_valid(_relay_peer)
+	return (_relay_peer != null and is_instance_valid(_relay_peer)) or is_eos_mode()
 
 
 func _get_active_mp_peer() -> MultiplayerPeer:
+	if _eos_peer != null and is_instance_valid(_eos_peer):
+		return _eos_peer
 	if _relay_peer != null and is_instance_valid(_relay_peer):
 		return _relay_peer
 	return _enet_peer
@@ -203,6 +249,10 @@ func _ensure_nat_subsystems() -> void:
 		_signaling.name = "ZeroCostSignaling"
 		add_child(_signaling)
 		_signaling.punch_signal_received.connect(_on_signaling_punch_received)
+	if _eos_transport == null or not is_instance_valid(_eos_transport):
+		_eos_transport = EosTransportScript.new()
+		_eos_transport.name = "EosTransport"
+		add_child(_eos_transport)
 
 
 func _exit_tree() -> void:
@@ -212,6 +262,8 @@ func _exit_tree() -> void:
 		_nat_traversal.cleanup_all()
 	if is_instance_valid(_signaling):
 		_signaling.stop()
+	if is_instance_valid(_eos_transport):
+		_eos_transport.shutdown()
 
 
 func _mp() -> MultiplayerAPI:
@@ -761,6 +813,15 @@ static func encode_room_code_v3(relay_url: String, room_token: String) -> String
 	return ROOM_CODE_V3_PREFIX + _raw_to_b64url(payload)
 
 
+static func encode_room_code_eos(host_puid: String, socket_id: String) -> String:
+	var clean_puid := host_puid.strip_edges()
+	var clean_sock := socket_id.strip_edges()
+	if clean_puid == "" or clean_sock == "":
+		return ""
+	var payload := JSON.stringify({"p": clean_puid, "s": clean_sock}).to_utf8_buffer()
+	return ROOM_CODE_EOS_PREFIX + _raw_to_b64url(payload)
+
+
 static func decode_room_code(code: String) -> Dictionary:
 	var fail := {
 		"valid": false,
@@ -774,9 +835,42 @@ static func decode_room_code(code: String) -> Dictionary:
 		"upnp_ok": false,
 		"room_token": "",
 		"relay_url": "",
+		"eos_puid": "",
+		"eos_socket": "",
 	}
 	var s := code.strip_edges()
 	var upper_s := s.to_upper()
+
+	# Room Code v4 ("USTCE-...") — Epic Online Services Global P2P + Automatic Official Relay!
+	if upper_s.begins_with(ROOM_CODE_EOS_PREFIX):
+		if s.length() < ROOM_CODE_EOS_PREFIX.length() + 8:
+			return fail
+		var raw_e := _b64url_to_raw(s.substr(ROOM_CODE_EOS_PREFIX.length()).strip_edges())
+		if raw_e.is_empty():
+			return fail
+		var parsed_e: Variant = JSON.parse_string(raw_e.get_string_from_utf8())
+		if not (parsed_e is Dictionary):
+			return fail
+		var de := parsed_e as Dictionary
+		var e_puid := str(de.get("p", "")).strip_edges()
+		var e_sock := str(de.get("s", "")).strip_edges()
+		if e_puid == "" or e_sock == "":
+			return fail
+		return {
+			"valid": true,
+			"version": 4,
+			"ipv4": "",
+			"ipv6": "",
+			"port": DEFAULT_PORT,
+			"pub_ipv4": "",
+			"pub_port": 0,
+			"is_cone": false,
+			"upnp_ok": false,
+			"room_token": e_sock,
+			"relay_url": "",
+			"eos_puid": e_puid,
+			"eos_socket": e_sock,
+		}
 
 	# Room Code v3 ("USTC3-...") — Port-443 WSS Cloud Relay (100% Campus-Proof!)
 	if upper_s.begins_with(ROOM_CODE_V3_PREFIX):
@@ -903,7 +997,9 @@ static func decode_room_code(code: String) -> Dictionary:
 
 
 func get_room_code() -> String:
-	if is_relay_mode() and _active_relay_url != "" and _host_room_token != "":
+	if is_eos_mode() and _eos_host_puid != "" and _eos_socket_id != "":
+		return encode_room_code_eos(_eos_host_puid, _eos_socket_id)
+	if _relay_peer != null and is_instance_valid(_relay_peer) and _active_relay_url != "" and _host_room_token != "":
 		return encode_room_code_v3(_active_relay_url, _host_room_token)
 	var addrs := get_local_addresses()
 	var v4: String = str(addrs.get("primary_ipv4", ""))
@@ -1051,7 +1147,12 @@ func get_nat_status() -> Dictionary:
 		"virtual_lan_name": str(addrs.get("virtual_lan_name", "")),
 		"campus_cgnat": bool(addrs.get("campus_cgnat", false)),
 		"relay_mode": is_relay_mode(),
-		"relay_url": _active_relay_url if is_relay_mode() else get_configured_relay_url(),
+		"relay_url": _active_relay_url if (_relay_peer != null and is_instance_valid(_relay_peer)) else get_configured_relay_url(),
+		"eos_mode": is_eos_mode(),
+		"eos_available": is_eos_available(),
+		"eos_ready": is_instance_valid(_eos_transport) and _eos_transport.is_ready(),
+		"eos_status": _eos_transport.get_status() if is_instance_valid(_eos_transport) else "unconfigured",
+		"eos_detail": _eos_transport.get_status_detail() if is_instance_valid(_eos_transport) else "",
 	}
 
 
@@ -1084,6 +1185,35 @@ func host_room(settings: Dictionary = {}) -> Error:
 	_host_nat_type = "unknown"
 	_host_upnp_ok = false
 	_host_external_ip = ""
+
+	# Option 0: Epic Online Services (EOS) Global P2P + Automatic Official Relay (Zero-Server Campus-Proof!)
+	if bool(settings.get("use_eos", false)):
+		if not is_eos_available():
+			var emsg := "Epic EOS 尚未配置免费密钥（请按指南填入 5 串 Epic ID）"
+			push_warning("[NetworkManager] " + emsg)
+			connection_failed.emit(emsg)
+			return ERR_UNAVAILABLE
+		_eos_op_serial += 1
+		var op_id := _eos_op_serial
+		var sock_name := "USTC" + _host_room_token.substr(0, 10)
+		var mode_str_e := str(room_settings.get("mode", "tdm")).to_lower()
+		role = NetRole.HOST
+		_room_id = "%d_%d" % [OS.get_process_id(), Time.get_ticks_msec()]
+		_destruction_log.clear()
+		_last_spawn_map.clear()
+		local_ping_ms = 0
+		peers.clear()
+		peers[1] = _make_peer_record(1, host_name, "ffa" if mode_str_e == "ffa" else "blue")
+		if _eos_transport.is_ready():
+			var ok_sync := _attach_eos_host_peer(sock_name)
+			if not ok_sync:
+				leave_room(false)
+				return ERR_CANT_CREATE
+			return OK
+		# Background anonymous DeviceID login (~0.5s), then automatically attach EOSGMultiplayerPeer!
+		connection_progress.emit("正在匿名接入 Epic EOS 全球节点...")
+		_finish_eos_host_async(op_id, sock_name, host_name)
+		return OK
 
 	# Option A: Port-443 WSS Cloud Relay Host Mode (100% immune to Campus AP Isolation & Symmetric NAT!)
 	if bool(settings.get("use_relay", false)):
@@ -1208,16 +1338,26 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 	var upper_in := raw_input.to_upper()
 	_last_nat_diag = ""
 
-	# 1. Room Code v3 ("USTC3-..." Port-443 WSS Relay), v2 ("USTC2-..."), or v1 ("USTC-...")
-	if upper_in.begins_with(ROOM_CODE_V3_PREFIX) or upper_in.begins_with(ROOM_CODE_V2_PREFIX) or upper_in.begins_with(ROOM_CODE_PREFIX):
+	# 1. Room Code v4 ("USTCE-..."), v3 ("USTC3-..."), v2 ("USTC2-..."), or v1 ("USTC-...")
+	if upper_in.begins_with(ROOM_CODE_EOS_PREFIX) or upper_in.begins_with(ROOM_CODE_V3_PREFIX) or upper_in.begins_with(ROOM_CODE_V2_PREFIX) or upper_in.begins_with(ROOM_CODE_PREFIX):
 		var dec := decode_room_code(raw_input)
 		if not bool(dec.get("valid", false)):
-			var err_msg := "房间码格式无效，请完整复制以 USTC3- / USTC2- / USTC- 开头的房间码"
+			var err_msg := "房间码格式无效，请完整复制以 USTCE- / USTC3- / USTC2- / USTC- 开头的房间码"
 			push_warning("[NetworkManager] " + err_msg)
 			connection_failed.emit(err_msg)
 			return ERR_INVALID_PARAMETER
 
-		if int(dec.get("version", 0)) == 3:
+		if int(dec.get("version", 0)) == 4:
+			candidates.append({
+				"ip": "",
+				"port": DEFAULT_PORT,
+				"is_ipv6": false,
+				"label": "Epic EOS 全球中继",
+				"mode": "eos_p2p",
+				"eos_puid": str(dec.get("eos_puid", "")),
+				"eos_socket": str(dec.get("eos_socket", "")),
+			})
+		elif int(dec.get("version", 0)) == 3:
 			candidates.append({
 				"ip": "",
 				"port": DEFAULT_PORT,
@@ -1311,6 +1451,11 @@ func _begin_connect_candidate(idx: int) -> Error:
 	if _relay_peer != null:
 		_relay_peer.close()
 		_relay_peer = null
+	if _eos_peer != null:
+		_eos_peer.close()
+		_eos_peer = null
+	_eos_socket_id = ""
+	_eos_host_puid = ""
 	_active_relay_url = ""
 	var mp := _mp()
 	if mp == null:
@@ -1334,6 +1479,34 @@ func _begin_connect_candidate(idx: int) -> Error:
 	else:
 		var prev_label: String = str(_connect_candidates[idx - 1].get("label", "首选地址"))
 		connection_progress.emit("%s 未响应，自动切换 %s..." % [prev_label, label])
+
+	if mode == "eos_p2p":
+		if not is_eos_available():
+			var emsg := "Epic EOS 尚未配置免费密钥，无法解析 USTCE- 房间码"
+			_fail_connection_with_diagnosis(emsg)
+			return ERR_UNAVAILABLE
+		var host_puid := str(cand.get("eos_puid", "")).strip_edges()
+		var sock_id := str(cand.get("eos_socket", "")).strip_edges()
+		_eos_op_serial += 1
+		var op_id := _eos_op_serial
+		role = NetRole.CLIENT
+		peers.clear()
+		_destruction_log.clear()
+		_last_spawn_map.clear()
+		_ping_accum = 0.0
+		local_ping_ms = 0
+		_connect_elapsed = 0.0
+		_connect_timeout_sec = 18.0
+		_connecting_active = true
+		_emit_network_status()
+		if _eos_transport.is_ready():
+			if not _attach_eos_client_peer(sock_id, host_puid):
+				_fail_connection_with_diagnosis("无法建立 Epic EOS 联机通道（请检查网络连接）")
+				return ERR_CANT_CONNECT
+			return OK
+		connection_progress.emit("正在匿名接入 Epic EOS 全球节点...")
+		_finish_eos_client_async(op_id, sock_id, host_puid)
+		return OK
 
 	if mode == "wss_relay":
 		var r_url := str(cand.get("relay_url", "")).strip_edges()
@@ -1593,6 +1766,7 @@ func leave_room(emit_disconnect_signal: bool = true, reason: String = "left") ->
 	if is_instance_valid(_signaling):
 		_signaling.stop()
 
+	_eos_op_serial += 1
 	_stop_lan_beacon()
 	_disconnect_mp_signals()
 	if _enet_peer != null:
@@ -1601,6 +1775,11 @@ func leave_room(emit_disconnect_signal: bool = true, reason: String = "left") ->
 	if _relay_peer != null:
 		_relay_peer.close()
 		_relay_peer = null
+	if _eos_peer != null:
+		_eos_peer.close()
+		_eos_peer = null
+	_eos_socket_id = ""
+	_eos_host_puid = ""
 	_active_relay_url = ""
 	var mp := _mp()
 	if mp != null and mp.has_multiplayer_peer():
@@ -1617,6 +1796,74 @@ func leave_room(emit_disconnect_signal: bool = true, reason: String = "left") ->
 
 	if was_mp and emit_disconnect_signal:
 		disconnected_from_network.emit(reason)
+
+
+func _attach_eos_host_peer(sock_name: String) -> bool:
+	var mp := _mp()
+	if mp == null or not is_instance_valid(_eos_transport) or not _eos_transport.is_ready():
+		return false
+	var peer := _eos_transport.create_host_peer(sock_name)
+	if peer == null:
+		return false
+	_eos_peer = peer
+	_eos_socket_id = sock_name
+	_eos_host_puid = _eos_transport.get_local_product_user_id()
+	_connect_mp_signals()
+	mp.multiplayer_peer = _eos_peer
+	_emit_network_status()
+	nat_status_updated.emit(get_nat_status())
+	lobby_updated.emit(peers.duplicate(true), room_settings.duplicate(true))
+	print("[NetworkManager] Hosting Epic EOS Room '%s' (socket=%s, code=%s)" % [
+		str(room_settings.get("room_name", "")), _eos_socket_id, get_room_code()
+	])
+	return true
+
+
+func _finish_eos_host_async(op_id: int, sock_name: String, host_name: String) -> void:
+	if not is_instance_valid(_eos_transport):
+		return
+	var res: Dictionary = await _eos_transport.ensure_ready_async(host_name)
+	if op_id != _eos_op_serial or role != NetRole.HOST:
+		return
+	if not bool(res.get("ok", false)):
+		var err_s := str(res.get("error", "Epic EOS 节点初始化失败"))
+		leave_room(false)
+		connection_failed.emit(err_s)
+		return
+	if not _attach_eos_host_peer(sock_name):
+		leave_room(false)
+		connection_failed.emit("无法创建 Epic EOS P2P 房间（请稍后重试）")
+
+
+func _attach_eos_client_peer(sock_name: String, host_puid: String) -> bool:
+	var mp := _mp()
+	if mp == null or not is_instance_valid(_eos_transport) or not _eos_transport.is_ready():
+		return false
+	var peer := _eos_transport.create_client_peer(sock_name, host_puid)
+	if peer == null:
+		return false
+	_eos_peer = peer
+	_eos_socket_id = sock_name
+	_eos_host_puid = host_puid
+	_connect_mp_signals()
+	mp.multiplayer_peer = _eos_peer
+	connection_progress.emit("正在通过 Epic EOS 全球节点连接房主...")
+	_emit_network_status()
+	return true
+
+
+func _finish_eos_client_async(op_id: int, sock_name: String, host_puid: String) -> void:
+	if not is_instance_valid(_eos_transport):
+		return
+	var res: Dictionary = await _eos_transport.ensure_ready_async(local_nickname)
+	if op_id != _eos_op_serial or role != NetRole.CLIENT or not _connecting_active:
+		return
+	if not bool(res.get("ok", false)):
+		var err_s := str(res.get("error", "Epic EOS 匿名接入失败"))
+		_fail_connection_with_diagnosis(err_s)
+		return
+	if not _attach_eos_client_peer(sock_name, host_puid):
+		_fail_connection_with_diagnosis("无法通过 Epic EOS 连接房主（请核对完整 USTCE- 房间码）")
 
 
 func _connect_mp_signals() -> void:
