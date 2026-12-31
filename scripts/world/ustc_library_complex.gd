@@ -87,9 +87,19 @@ func _build_forecourt_and_topiary() -> void:
 				Transform3D(Basis.IDENTITY.scaled(Vector3(0.88, 0.86, 0.88)), Vector3(-13.8, 0.0, 118.2)),
 				Transform3D(Basis.IDENTITY.scaled(Vector3(0.88, 0.86, 0.88)), Vector3(17.8, 0.0, 118.2)),
 			]
+			var s_origins: Array[Vector3] = [
+				Vector3(-9.5, 0.0, 121.0), Vector3(13.5, 0.0, 121.0),
+				Vector3(-13.8, 0.0, 118.2), Vector3(17.8, 0.0, 118.2),
+			]
+			var s_radii := PackedFloat32Array([0.60, 0.60, 0.52, 0.52])
+			var s_heights := PackedFloat32Array([0.96, 0.96, 0.86, 0.86])
 			for k in range(6):
 				var a: float = float(k) * (TAU / 6.0)
-				s_xforms.append(Transform3D(Basis(Vector3.UP, a).scaled(Vector3(0.76, 0.72, 0.76)), Vector3(tpos.x + cos(a) * 2.85, 0.42, tpos.z + sin(a) * 2.85)))
+				var sp_k := Vector3(tpos.x + cos(a) * 2.85, 0.42, tpos.z + sin(a) * 2.85)
+				s_xforms.append(Transform3D(Basis(Vector3.UP, a).scaled(Vector3(0.76, 0.72, 0.76)), sp_k))
+				s_origins.append(sp_k)
+				s_radii.append(0.46)
+				s_heights.append(0.74)
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = sphere_mesh
@@ -102,11 +112,19 @@ func _build_forecourt_and_topiary() -> void:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			mmi.visibility_range_end = 130.0
 			_decor_root.add_child(mmi)
+			_destruction.register_batched_foliage_group("OldLibraryTopiaryBoxwood", mmi, s_origins, s_radii, s_heights, "")
 		if loro_mesh != null:
 			var l_xforms: Array[Transform3D] = []
+			var l_origins: Array[Vector3] = []
+			var l_radii := PackedFloat32Array()
+			var l_heights := PackedFloat32Array()
 			for k in range(6):
 				var a: float = float(k) * (TAU / 6.0) + (PI / 6.0)
-				l_xforms.append(Transform3D(Basis(Vector3.UP, -a).scaled(Vector3(0.68, 0.66, 0.72)), Vector3(tpos.x + cos(a) * 3.05, 0.42, tpos.z + sin(a) * 3.05)))
+				var lp_k := Vector3(tpos.x + cos(a) * 3.05, 0.42, tpos.z + sin(a) * 3.05)
+				l_xforms.append(Transform3D(Basis(Vector3.UP, -a).scaled(Vector3(0.68, 0.66, 0.72)), lp_k))
+				l_origins.append(lp_k)
+				l_radii.append(0.56)
+				l_heights.append(0.68)
 			var mm2 := MultiMesh.new()
 			mm2.transform_format = MultiMesh.TRANSFORM_3D
 			mm2.mesh = loro_mesh
@@ -119,6 +137,7 @@ func _build_forecourt_and_topiary() -> void:
 			mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			mmi2.visibility_range_end = 130.0
 			_decor_root.add_child(mmi2)
+			_destruction.register_batched_foliage_group("OldLibraryTopiaryLoropetalum", mmi2, l_origins, l_radii, l_heights, "")
 
 
 # ---------------------------------------------------------------------------
@@ -345,12 +364,18 @@ func _build_brick_pilaster_bay(
 			# Destructible white window frame bound to wall panel so craters NEVER leave floating frames!
 			_add_rect_white_window_frame(wpos, win_w, win_h, thickness + 0.05, yaw_rad, panel_id, openings[i] as Rect2, wing_id, floor_idx)
 
-			# Crisp DESTRUCTIBLE white vertical pilaster between windows (tracks ground column physics!)
+			# Crisp DESTRUCTIBLE white vertical pilaster + sculpted classical stone capital between windows!
 			var pil_base := origin + b * Vector3(float(i) * step, 0.0, -0.06)
 			_destruction.register_structural_column(wing_id, BUILDING_ID, "%s_f%d_p%d" % [wing_id, floor_idx, i], pil_base, 0.42, height, thickness + 0.16, "mullion_white", floor_idx, is_ground_support, yaw_rad)
+			var cap_mi := _add_decor_box_rotated(pil_base + Vector3(0.0, height - 0.10, 0.0), Vector3(0.58, 0.16, thickness + 0.24), yaw_rad, "mullion_white")
+			if wing_id != "":
+				_destruction.register_wing_static_node(wing_id, cap_mi, null, floor_idx)
 
 		var end_pil_base := origin + b * Vector3(width, 0.0, -0.06)
 		_destruction.register_structural_column(wing_id, BUILDING_ID, "%s_f%d_pend" % [wing_id, floor_idx], end_pil_base, 0.42, height, thickness + 0.16, "mullion_white", floor_idx, is_ground_support, yaw_rad)
+		var end_cap := _add_decor_box_rotated(end_pil_base + Vector3(0.0, height - 0.10, 0.0), Vector3(0.58, 0.16, thickness + 0.24), yaw_rad, "mullion_white")
+		if wing_id != "":
+			_destruction.register_wing_static_node(wing_id, end_cap, null, floor_idx)
 		var g_pid: int = _destruction.register_window_glass_batch(BUILDING_ID, origin, b, width, height, openings, "glass_window", 0.42, 0.38)
 		if wing_id != "":
 			_destruction.register_wing_panel(wing_id, g_pid, false, floor_idx)
@@ -456,6 +481,11 @@ func _add_semi_circular_arched_window(
 		seg_mi.position = Vector3(lx, ly, 0.0)
 		seg_mi.basis = Basis(Vector3.FORWARD, am - PI * 0.5)
 		frame_root.add_child(seg_mi)
+
+	# Protruding classical stone keystone crowning the semi-circular arch apex + flanking impost caps!
+	_add_child_box(frame_root, Vector3(0.0, arch_cy + radius + 0.04, -0.04), Vector3(0.24, 0.34, d + 0.16), "mullion_white")
+	_add_child_box(frame_root, Vector3(-radius - 0.04, arch_cy, 0.0), Vector3(0.24, 0.12, d + 0.10), "mullion_white")
+	_add_child_box(frame_root, Vector3(radius + 0.04, arch_cy, 0.0), Vector3(0.24, 0.12, d + 0.10), "mullion_white")
 
 	var body := StaticBody3D.new()
 	body.collision_mask = 0
@@ -567,28 +597,37 @@ func _build_old_library_interiors() -> void:
 				var bz: float = 126.5 + float(row) * 7.2
 				_place_bookshelf(Vector3(bx, fy, bz), 0.0, "lib_east_wing", f)
 				_place_bookshelf(Vector3(bx + 1.4, fy, bz), PI, "lib_east_wing", f)
-		# Central study tables & chairs in atrium
+		# Central study tables & chairs in atrium (launchable + wing-bound!)
 		for sx in [-8.5, 9.5]:
 			for sz in [131.0, 135.5]:
+				var d_pos := Vector3(sx, fy, sz)
 				var desk: Node3D = _al.call("instantiate_scene", "school_desk")
 				if desk != null:
-					desk.position = Vector3(sx, fy, sz)
+					desk.position = d_pos
 					_decor_root.add_child(desk)
-					_destruction.register_wing_static_node("lib_center_hall", desk, null, f)
+					var d_body := _create_prop_body(d_pos + Vector3(0.0, 0.42, 0.0), Vector3(1.15, 0.84, 0.72), 0.0)
+					_destruction.register_launchable_prop(BUILDING_ID, d_body, desk, 20.0, "wood", Vector3(1.15, 0.84, 0.72), 20.0, Vector3(0.0, 0.42, 0.0), "wood")
+					_destruction.register_wing_prop("lib_center_hall", d_body, f, false, 0)
+				var c_pos := Vector3(sx, fy, sz - 0.5)
 				var chair: Node3D = _al.call("instantiate_scene", "school_chair")
 				if chair != null:
-					chair.position = Vector3(sx, fy, sz - 0.5)
+					chair.position = c_pos
 					_decor_root.add_child(chair)
-					_destruction.register_wing_static_node("lib_center_hall", chair, null, f)
+					var c_body := _create_prop_body(c_pos + Vector3(0.0, 0.44, 0.0), Vector3(0.56, 0.88, 0.56), 0.0)
+					_destruction.register_launchable_prop(BUILDING_ID, c_body, chair, 14.0, "wood", Vector3(0.56, 0.88, 0.56), 12.0, Vector3(0.0, 0.44, 0.0), "wood")
+					_destruction.register_wing_prop("lib_center_hall", c_body, f, false, 0)
 
-	# 4F Arched Gallery Reading Hall desks (bound to lib_center_hall floor 3!)
+	# 4F Arched Gallery Reading Hall desks (launchable + bound to lib_center_hall floor 3!)
 	var f4_y: float = BASE_Y + 3.0 * FLOOR_H
 	for sx in [-9.0, 0.5, 10.5]:
+		var d4_pos := Vector3(sx, f4_y, 132.0)
 		var desk: Node3D = _al.call("instantiate_scene", "school_desk")
 		if desk != null:
-			desk.position = Vector3(sx, f4_y, 132.0)
+			desk.position = d4_pos
 			_decor_root.add_child(desk)
-			_destruction.register_wing_static_node("lib_center_hall", desk, null, 3)
+			var d4_body := _create_prop_body(d4_pos + Vector3(0.0, 0.42, 0.0), Vector3(1.15, 0.84, 0.72), 0.0)
+			_destruction.register_launchable_prop(BUILDING_ID, d4_body, desk, 20.0, "wood", Vector3(1.15, 0.84, 0.72), 20.0, Vector3(0.0, 0.42, 0.0), "wood")
+			_destruction.register_wing_prop("lib_center_hall", d4_body, 3, false, 0)
 
 	# Interior lobby circulation desk & sign
 	_add_wing_box("lib_center_hall", 0, Vector3(0.5, BASE_Y + 0.55, 134.5), Vector3(6.2, 1.1, 1.2), "wood", true)
@@ -605,9 +644,8 @@ func _place_bookshelf(pos: Vector3, yaw: float, wing_id: String = "", floor_idx:
 		bs.position = pos
 		bs.rotation.y = yaw
 		_decor_root.add_child(bs)
-	# Solid low-cost box collider so players & bots can use library bookshelves as tactical CQB cover!
+	# Destructible bookshelf prop (wood debris on blast!) + wing-bound
 	var sb := StaticBody3D.new()
-	sb.collision_layer = GameConfigScript.LAYER_WORLD
 	sb.collision_mask = 0
 	sb.position = pos + Vector3(0.0, 1.02, 0.0)
 	sb.rotation.y = yaw
@@ -617,8 +655,24 @@ func _place_bookshelf(pos: Vector3, yaw: float, wing_id: String = "", floor_idx:
 	cs.shape = bsh
 	sb.add_child(cs)
 	_static_root.add_child(sb)
+	if bs != null:
+		_destruction.register_destructible_prop(BUILDING_ID, sb, bs, 42.0, "wood", Vector3(1.15, 1.85, 0.46), 45.0)
 	if wing_id != "":
-		_destruction.register_wing_static_node(wing_id, bs, sb, floor_idx)
+		_destruction.register_wing_prop(wing_id, sb, floor_idx, false, 0)
+
+
+func _create_prop_body(center: Vector3, size: Vector3, yaw_rad: float) -> StaticBody3D:
+	var sb := StaticBody3D.new()
+	sb.collision_mask = 0
+	sb.position = center
+	sb.rotation.y = yaw_rad
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+	return sb
 
 
 # ---------------------------------------------------------------------------

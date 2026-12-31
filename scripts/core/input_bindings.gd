@@ -18,6 +18,7 @@ const ACTION_DEFS: Array[Dictionary] = [
 	{"action": "aim", "label_zh": "瞄准 (ADS)", "category": "战斗", "type": "mouse", "code": MOUSE_BUTTON_RIGHT},
 	{"action": "grapple", "label_zh": "抓钩飞楼", "category": "战斗", "type": "key", "code": KEY_E},
 	{"action": "skill_toggle", "label_zh": "量子奥术爆破", "category": "战斗", "type": "key", "code": KEY_Q},
+	{"action": "skill_wall", "label_zh": "构筑物理墙体", "category": "战斗", "type": "key", "code": KEY_F},
 	{"action": "reload", "label_zh": "换弹", "category": "战斗", "type": "key", "code": KEY_R},
 	{"action": "weapon_1", "label_zh": "突击步枪", "category": "武器", "type": "key", "code": KEY_1},
 	{"action": "weapon_2", "label_zh": "战术霰弹枪", "category": "武器", "type": "key", "code": KEY_2},

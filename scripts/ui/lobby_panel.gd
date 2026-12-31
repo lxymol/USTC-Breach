@@ -1,11 +1,12 @@
 class_name LobbyPanel
 extends VBoxContainer
-## AAA Tactical Multiplayer Room Creator, LAN Radar Browser & Live Squad Roster
-## Warm Obsidian + Brushed Satin Gold + Champagne Rim + Faction Shields + 3-Bar Ping Signal
-## Works seamlessly with NetworkManager autoload (ENet dual-stack IPv4/IPv6 + UDP 7778 LAN discovery)
-## while compiling 100% standalone via --check-only (zero bare autoload identifiers).
+## Modern Tactical Multiplayer Room Creator, LAN Radar Browser & Live Squad Roster
+## Matte Gunmetal + Tactical Slate + Cobalt/Cyan Technical Frames + Squad Roster + Ping Signal
+## Supports Room Code v2 (USTC2-), Virtual-LAN (EasyTier/Tailscale), NAT/IPv6 diagnostics,
+## and bidirectional PlayerProfile nickname sync + live active-lobby rename.
 
 const _Kit := preload("res://scripts/ui/aaa_ui_kit.gd")
+const _PlayerProfileScript := preload("res://scripts/core/player_profile.gd")
 
 signal multiplayer_match_start_requested(settings: Dictionary)
 signal multiplayer_leave_requested()
@@ -40,6 +41,10 @@ var _ipv4_copy_btn: _Kit.KineticButton = null
 var _ipv6_row: HBoxContainer = null
 var _ipv6_value_label: Label = null
 var _ipv6_copy_btn: _Kit.KineticButton = null
+var _host_vlan_row: HBoxContainer = null
+var _host_vlan_label: Label = null
+var _host_vlan_copy_btn: _Kit.KineticButton = null
+var _host_nat_label: Label = null
 var _host_status_label: Label = null
 
 # Join Browser Widgets
@@ -48,18 +53,25 @@ var _lan_list_box: VBoxContainer = null
 var _lan_empty_label: Label = null
 var _join_addr_edit: LineEdit = null
 var _join_port_edit: LineEdit = null
+var _join_diag_label: Label = null
 var _join_status_label: Label = null
 var _join_connect_btn: _Kit.KineticButton = null
 
 # Active Lobby Widgets (Host & Client)
 var _lobby_header_label: Label = null
 var _lobby_sub_label: Label = null
+var _lobby_nick_edit: LineEdit = null
+var _lobby_rename_btn: _Kit.KineticButton = null
 var _lobby_addr_strip: VBoxContainer = null
 var _lobby_ipv4_label: Label = null
 var _lobby_ipv4_copy: _Kit.KineticButton = null
 var _lobby_ipv6_row: HBoxContainer = null
 var _lobby_ipv6_label: Label = null
 var _lobby_ipv6_copy: _Kit.KineticButton = null
+var _lobby_vlan_row: HBoxContainer = null
+var _lobby_vlan_label: Label = null
+var _lobby_vlan_copy: _Kit.KineticButton = null
+var _lobby_nat_label: Label = null
 var _lobby_room_code_btn: _Kit.KineticButton = null
 var _roster_box: VBoxContainer = null
 var _lobby_wait_label: Label = null
@@ -70,14 +82,38 @@ var _lobby_leave_btn: _Kit.KineticButton = null
 var _copy_feedback_timer: float = 0.0
 var _cached_ipv4: String = "127.0.0.1"
 var _cached_ipv6: String = ""
+var _cached_vlan_ip: String = ""
+var _cached_vlan_name: String = ""
+var _cached_nat_summary: String = ""
 var _cached_room_code: String = ""
 var _active_lobby_port: int = 7777
 var _net_connected: bool = false
+var _events_connected: bool = false
 var _was_active_lobby: bool = false
 
 
 func _get_net() -> Node:
 	return get_node_or_null("/root/NetworkManager")
+
+
+func _get_profile() -> Node:
+	return get_node_or_null("/root/PlayerProfile")
+
+
+func _get_events() -> Node:
+	return get_node_or_null("/root/GameEvents")
+
+
+func _resolve_default_nick() -> String:
+	var prof := _get_profile()
+	if prof != null and prof.has_method("get_nickname"):
+		return str(prof.call("get_nickname"))
+	var nm := _get_net()
+	if nm != null:
+		var ln := str(nm.get("local_nickname")).strip_edges()
+		if ln != "":
+			return ln
+	return _PlayerProfileScript.DEFAULT_NICKNAME
 
 
 func _ready() -> void:
@@ -87,13 +123,16 @@ func _ready() -> void:
 	var al := get_node_or_null("/root/AssetLibrary")
 	_cjk_font = al.call("get_cjk_font") as Font if al != null else ThemeDB.fallback_font
 	_build_ui()
+	_sync_nick_fields(_resolve_default_nick())
 	_connect_net_signals()
+	_connect_event_signals()
 	refresh_local_addresses()
 	sync_view_from_network()
 
 
 func _exit_tree() -> void:
 	_disconnect_net_signals()
+	_disconnect_event_signals()
 	var nm := _get_net()
 	if nm != null and nm.has_method("stop_lan_discovery"):
 		nm.call("stop_lan_discovery")
@@ -107,10 +146,14 @@ func _process(delta: float) -> void:
 				_ipv4_copy_btn.set_label("复制")
 			if _ipv6_copy_btn != null:
 				_ipv6_copy_btn.set_label("复制")
+			if _host_vlan_copy_btn != null:
+				_host_vlan_copy_btn.set_label("复制")
 			if _lobby_ipv4_copy != null:
 				_lobby_ipv4_copy.set_label("复制 IPv4")
 			if _lobby_ipv6_copy != null:
 				_lobby_ipv6_copy.set_label("复制 IPv6")
+			if _lobby_vlan_copy != null:
+				_lobby_vlan_copy.set_label("复制虚拟网")
 			if _lobby_room_code_btn != null:
 				_lobby_room_code_btn.set_label(_default_room_code_btn_label())
 	if _lobby_wait_label != null and _lobby_wait_label.visible:
@@ -143,13 +186,19 @@ func refresh_local_addresses() -> void:
 	var setup_port := _read_port(_host_port_edit, 7777)
 	var lobby_port := _get_effective_host_port()
 	var nm := _get_net()
+	_cached_vlan_ip = ""
+	_cached_vlan_name = ""
+	_cached_nat_summary = ""
 	if nm != null and nm.has_method("get_local_addresses"):
 		var addrs: Variant = nm.call("get_local_addresses")
 		if addrs is Dictionary:
 			var d := addrs as Dictionary
 			_cached_ipv4 = str(d.get("primary_ipv4", "127.0.0.1"))
 			_cached_ipv6 = str(d.get("primary_ipv6", ""))
+			_cached_vlan_ip = str(d.get("virtual_lan_ipv4", ""))
+			_cached_vlan_name = str(d.get("virtual_lan_name", ""))
 	_cached_room_code = _get_current_room_code()
+	_cached_nat_summary = _build_nat_diagnostic_summary(nm)
 
 	if _ipv4_value_label != null:
 		_ipv4_value_label.text = "%s:%d" % [_cached_ipv4, setup_port]
@@ -159,6 +208,15 @@ func refresh_local_addresses() -> void:
 			_ipv6_value_label.text = "[%s]:%d" % [_cached_ipv6, setup_port]
 		else:
 			_ipv6_row.visible = false
+	if _host_vlan_row != null and _host_vlan_label != null:
+		if _cached_vlan_ip != "":
+			_host_vlan_row.visible = true
+			var vtag := _cached_vlan_name if _cached_vlan_name != "" else "Virtual-LAN"
+			_host_vlan_label.text = "%s:%d (%s 已就绪)" % [_cached_vlan_ip, setup_port, vtag]
+		else:
+			_host_vlan_row.visible = false
+	if _host_nat_label != null:
+		_host_nat_label.text = _cached_nat_summary
 
 	if _lobby_ipv4_label != null:
 		_lobby_ipv4_label.text = "%s:%d" % [_cached_ipv4, lobby_port]
@@ -170,8 +228,49 @@ func refresh_local_addresses() -> void:
 			_lobby_ipv6_row.visible = false
 	if _lobby_ipv6_copy != null:
 		_lobby_ipv6_copy.visible = _cached_ipv6 != ""
+	if _lobby_vlan_row != null and _lobby_vlan_label != null:
+		if _cached_vlan_ip != "":
+			_lobby_vlan_row.visible = true
+			var lvtag := _cached_vlan_name if _cached_vlan_name != "" else "Virtual-LAN"
+			_lobby_vlan_label.text = "%s:%d (%s)" % [_cached_vlan_ip, lobby_port, lvtag]
+		else:
+			_lobby_vlan_row.visible = false
+	if _lobby_nat_label != null:
+		_lobby_nat_label.text = _cached_nat_summary
+	if _join_diag_label != null:
+		_join_diag_label.text = _cached_nat_summary
 	if _lobby_room_code_btn != null and _copy_feedback_timer <= 0.0:
 		_lobby_room_code_btn.set_label(_default_room_code_btn_label())
+
+
+func _build_nat_diagnostic_summary(nm: Node) -> String:
+	var parts: Array[String] = []
+	if nm != null and nm.has_method("get_nat_status"):
+		var ns_v: Variant = nm.call("get_nat_status")
+		if ns_v is Dictionary:
+			var ns := ns_v as Dictionary
+			var upnp_ok := bool(ns.get("upnp_ok", false))
+			var nat_type := str(ns.get("nat_type", "unknown")).to_lower()
+			var pub_v4 := str(ns.get("pub_ipv4", ""))
+			var pub_p := int(ns.get("pub_port", 0))
+			if upnp_ok and pub_v4 != "":
+				parts.append("UPnP 已映射 (%s:%d)" % [pub_v4, pub_p])
+			elif nat_type == "cone" and pub_v4 != "":
+				parts.append("STUN Cone NAT 打洞就绪 (%s:%d)" % [pub_v4, pub_p])
+			elif nat_type == "symmetric":
+				parts.append("Symmetric NAT (建议 IPv6 或 EasyTier/Tailscale)")
+			elif pub_v4 != "":
+				parts.append("STUN 公网 %s:%d" % [pub_v4, pub_p])
+	if _cached_vlan_ip != "":
+		var vname := _cached_vlan_name if _cached_vlan_name != "" else "EasyTier/Tailscale"
+		parts.append("虚拟局域网 %s 在线" % vname)
+	if _cached_ipv6 != "":
+		parts.append("IPv6 直连就绪")
+	elif nm != null and nm.has_method("is_campus_cgnat_network") and bool(nm.call("is_campus_cgnat_network")):
+		parts.append("校园网 CGNAT · 推荐 USTC2 房间码")
+	if parts.is_empty():
+		return "同路由自动搜房 · 跨校/跨市支持 USTC2 房间码 / IPv6 / EasyTier"
+	return " · ".join(parts)
 
 
 func sync_view_from_network() -> void:
@@ -198,9 +297,11 @@ func sync_view_from_network() -> void:
 
 
 func get_host_form_settings() -> Dictionary:
-	var nick := _host_nick_edit.text.strip_edges() if _host_nick_edit != null else "科大战士"
-	if nick == "":
-		nick = "科大战士"
+	var fallback_nick := _resolve_default_nick()
+	var raw_nick := _host_nick_edit.text if _host_nick_edit != null else fallback_nick
+	var nick := _PlayerProfileScript.sanitize_nickname(raw_nick)
+	if raw_nick.strip_edges() == "":
+		nick = fallback_nick
 	var rname := _host_room_edit.text.strip_edges() if _host_room_edit != null else "中科大东区战局"
 	if rname == "":
 		rname = "%s的房间" % nick
@@ -227,13 +328,14 @@ func get_lobby_state() -> Dictionary:
 		"role": role_str,
 		"primary_ipv4": _cached_ipv4,
 		"primary_ipv6": _cached_ipv6,
+		"virtual_lan_ipv4": _cached_vlan_ip,
 		"room_code": _get_current_room_code(),
 		"host_settings": get_host_form_settings(),
 	}
 
 
 # ---------------------------------------------------------------------------
-# NetworkManager Signal Wiring
+# NetworkManager & PlayerProfile Signal Wiring
 # ---------------------------------------------------------------------------
 func _connect_net_signals() -> void:
 	if _net_connected:
@@ -249,6 +351,8 @@ func _connect_net_signals() -> void:
 		["connection_failed", _on_connection_failed],
 		["connection_progress", _on_connection_progress],
 		["disconnected_from_network", _on_disconnected_from_network],
+		["net_peer_renamed", _on_net_peer_renamed],
+		["nat_status_updated", _on_nat_status_updated],
 	]
 	for pair: Array in pairs:
 		var sig_name: String = pair[0]
@@ -271,12 +375,57 @@ func _disconnect_net_signals() -> void:
 		["connection_failed", _on_connection_failed],
 		["connection_progress", _on_connection_progress],
 		["disconnected_from_network", _on_disconnected_from_network],
+		["net_peer_renamed", _on_net_peer_renamed],
+		["nat_status_updated", _on_nat_status_updated],
 	]
 	for pair: Array in pairs:
 		var sig_name: String = pair[0]
 		var cb: Callable = pair[1]
 		if nm.has_signal(sig_name) and nm.is_connected(sig_name, cb):
 			nm.disconnect(sig_name, cb)
+
+
+func _connect_event_signals() -> void:
+	if _events_connected:
+		return
+	var ev := _get_events()
+	if ev == null:
+		return
+	_events_connected = true
+	if ev.has_signal("player_nickname_changed") and not ev.is_connected("player_nickname_changed", _on_profile_nickname_changed):
+		ev.connect("player_nickname_changed", _on_profile_nickname_changed)
+
+
+func _disconnect_event_signals() -> void:
+	if not _events_connected:
+		return
+	_events_connected = false
+	var ev := _get_events()
+	if ev == null:
+		return
+	if ev.has_signal("player_nickname_changed") and ev.is_connected("player_nickname_changed", _on_profile_nickname_changed):
+		ev.disconnect("player_nickname_changed", _on_profile_nickname_changed)
+
+
+func _sync_nick_fields(clean_name: String) -> void:
+	if _host_nick_edit != null and _host_nick_edit.text != clean_name:
+		_host_nick_edit.text = clean_name
+	if _join_nick_edit != null and _join_nick_edit.text != clean_name:
+		_join_nick_edit.text = clean_name
+	if _lobby_nick_edit != null and _lobby_nick_edit.text != clean_name:
+		_lobby_nick_edit.text = clean_name
+
+
+func _on_profile_nickname_changed(new_name: String) -> void:
+	_sync_nick_fields(new_name)
+
+
+func _on_net_peer_renamed(_peer_id: int, _new_name: String) -> void:
+	sync_view_from_network()
+
+
+func _on_nat_status_updated(_status: Dictionary) -> void:
+	refresh_local_addresses()
 
 
 func _on_lobby_updated(peers_dict: Dictionary, settings_dict: Dictionary) -> void:
@@ -349,7 +498,8 @@ func _build_host_setup_view() -> void:
 	var row1 := HBoxContainer.new()
 	row1.add_theme_constant_override("separation", 10)
 	_host_setup_view.add_child(row1)
-	_host_nick_edit = _make_labeled_input(row1, "干员呼号", "科大战士", 1.0)
+	_host_nick_edit = _make_labeled_input(row1, "干员呼号", _PlayerProfileScript.DEFAULT_NICKNAME, 1.0)
+	_host_nick_edit.text_submitted.connect(func(t: String) -> void: _commit_nick_from_input(t))
 	_host_room_edit = _make_labeled_input(row1, "房间名称", "中科大东区战局", 1.35)
 
 	var row2 := HBoxContainer.new()
@@ -407,16 +557,16 @@ func _build_host_setup_view() -> void:
 	_host_setup_view.add_child(_make_section_header("本机联机地址"))
 
 	var addr_card := _Kit.ChamferPanel.new()
-	addr_card.bg_color = Color(0.045, 0.055, 0.078, 0.84)
-	addr_card.cut_tr = 10.0
-	addr_card.cut_bl = 10.0
+	addr_card.bg_color = _Kit.COL_GUNMETAL
+	addr_card.cut_tr = 4.0
+	addr_card.cut_bl = 4.0
 	addr_card.show_header_stripes = false
 	addr_card.show_shadow = false
 	addr_card.configure_margins(12.0, 8.0, 12.0, 8.0)
 	_host_setup_view.add_child(addr_card)
 
 	var av := VBoxContainer.new()
-	av.add_theme_constant_override("separation", 6)
+	av.add_theme_constant_override("separation", 5)
 	addr_card.add_child(av)
 
 	var v4_row := HBoxContainer.new()
@@ -431,11 +581,30 @@ func _build_host_setup_view() -> void:
 	_ipv4_value_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_ipv4_value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ipv4_value_label.add_theme_font_size_override("font_size", 12)
-	_ipv4_value_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	_ipv4_value_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
 	v4_row.add_child(_ipv4_value_label)
 	_ipv4_copy_btn = _make_brass_btn("复制", 62.0)
 	_ipv4_copy_btn.pressed.connect(_on_copy_ipv4)
 	v4_row.add_child(_ipv4_copy_btn)
+
+	_host_vlan_row = HBoxContainer.new()
+	_host_vlan_row.add_theme_constant_override("separation", 8)
+	_host_vlan_row.visible = false
+	av.add_child(_host_vlan_row)
+	var vlan_tag := _make_dim_label("虚拟局域网", 11)
+	vlan_tag.custom_minimum_size.x = 76.0
+	_host_vlan_row.add_child(vlan_tag)
+	_host_vlan_label = Label.new()
+	_host_vlan_label.text = ""
+	_host_vlan_label.clip_text = true
+	_host_vlan_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_host_vlan_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_host_vlan_label.add_theme_font_size_override("font_size", 11)
+	_host_vlan_label.add_theme_color_override("font_color", _Kit.COL_EMERALD)
+	_host_vlan_row.add_child(_host_vlan_label)
+	_host_vlan_copy_btn = _make_brass_btn("复制", 62.0)
+	_host_vlan_copy_btn.pressed.connect(_on_copy_vlan)
+	_host_vlan_row.add_child(_host_vlan_copy_btn)
 
 	_ipv6_row = HBoxContainer.new()
 	_ipv6_row.add_theme_constant_override("separation", 8)
@@ -449,18 +618,18 @@ func _build_host_setup_view() -> void:
 	_ipv6_value_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_ipv6_value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ipv6_value_label.add_theme_font_size_override("font_size", 11)
-	_ipv6_value_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
+	_ipv6_value_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
 	_ipv6_row.add_child(_ipv6_value_label)
 	_ipv6_copy_btn = _make_brass_btn("复制", 62.0)
 	_ipv6_copy_btn.pressed.connect(_on_copy_ipv6)
 	_ipv6_row.add_child(_ipv6_copy_btn)
 
-	var tip := Label.new()
-	tip.text = "同路由器自动搜房 · 校园网 (eduroam/ustcnet) 请用房间码或 IPv6 直连"
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.add_theme_font_size_override("font_size", 10)
-	tip.add_theme_color_override("font_color", Color(0.72, 0.70, 0.65, 0.84))
-	av.add_child(tip)
+	_host_nat_label = Label.new()
+	_host_nat_label.text = "同路由自动搜房 · 跨校/跨市支持 USTC2 房间码 / IPv6 / EasyTier"
+	_host_nat_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_host_nat_label.add_theme_font_size_override("font_size", 10)
+	_host_nat_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
+	av.add_child(_host_nat_label)
 
 	_host_status_label = Label.new()
 	_host_status_label.text = ""
@@ -493,7 +662,8 @@ func _build_join_browser_view() -> void:
 
 	var nick_row := HBoxContainer.new()
 	_join_browser_view.add_child(nick_row)
-	_join_nick_edit = _make_labeled_input(nick_row, "干员呼号", "科大校友", 1.0)
+	_join_nick_edit = _make_labeled_input(nick_row, "干员呼号", _PlayerProfileScript.DEFAULT_NICKNAME, 1.0)
+	_join_nick_edit.text_submitted.connect(func(t: String) -> void: _commit_nick_from_input(t))
 
 	# Animated Pulsing Emerald LAN Radar Header
 	var lan_hdr := HBoxContainer.new()
@@ -516,15 +686,15 @@ func _build_join_browser_view() -> void:
 	refresh_btn.pressed.connect(_on_refresh_lan_pressed)
 	lan_hdr.add_child(refresh_btn)
 
-	# Chamfered Server List Box
+	# Technical Server List Box
 	var lan_panel := _Kit.ChamferPanel.new()
-	lan_panel.bg_color = Color(0.042, 0.052, 0.072, 0.86)
-	lan_panel.cut_tr = 10.0
-	lan_panel.cut_bl = 10.0
+	lan_panel.bg_color = _Kit.COL_GUNMETAL
+	lan_panel.cut_tr = 4.0
+	lan_panel.cut_bl = 4.0
 	lan_panel.show_header_stripes = false
 	lan_panel.show_shadow = false
 	lan_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lan_panel.custom_minimum_size.y = 175.0
+	lan_panel.custom_minimum_size.y = 162.0
 	lan_panel.configure_margins(10.0, 8.0, 10.0, 8.0)
 	_join_browser_view.add_child(lan_panel)
 
@@ -543,17 +713,24 @@ func _build_join_browser_view() -> void:
 	_lan_empty_label.text = _get_empty_lan_hint_text()
 	_lan_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lan_empty_label.add_theme_font_size_override("font_size", 11)
-	_lan_empty_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
+	_lan_empty_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	_lan_list_box.add_child(_lan_empty_label)
 
-	# Manual Direct Connect (房间码 / IPv4 / 校园网 IPv6)
-	_join_browser_view.add_child(_make_section_header("直连房间 (房间码 / IPv4 / 校园网 IPv6)"))
+	# Manual Direct Connect (USTC2 房间码 / IPv4 / 校园网 IPv6)
+	_join_browser_view.add_child(_make_section_header("直连房间 (USTC2 房间码 / IPv4 / IPv6)"))
 
 	var addr_row := HBoxContainer.new()
 	addr_row.add_theme_constant_override("separation", 8)
 	_join_browser_view.add_child(addr_row)
-	_join_addr_edit = _make_labeled_input(addr_row, "房间码或房主地址 (支持 USTC-xxx / IPv4 / [IPv6])", "127.0.0.1", 1.60)
+	_join_addr_edit = _make_labeled_input(addr_row, "房间码或房主地址 (支持 USTC2- / USTC- / IPv4 / [IPv6])", "127.0.0.1", 1.60)
 	_join_port_edit = _make_labeled_input(addr_row, "端口", "7777", 0.45)
+
+	_join_diag_label = Label.new()
+	_join_diag_label.text = ""
+	_join_diag_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_join_diag_label.add_theme_font_size_override("font_size", 10)
+	_join_diag_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
+	_join_browser_view.add_child(_join_diag_label)
 
 	_join_status_label = Label.new()
 	_join_status_label.text = ""
@@ -580,9 +757,9 @@ func _build_active_lobby_view() -> void:
 
 	# Room Briefing Header
 	var hdr_card := _Kit.ChamferPanel.new()
-	hdr_card.bg_color = Color(0.045, 0.056, 0.080, 0.88)
-	hdr_card.cut_tr = 10.0
-	hdr_card.cut_bl = 10.0
+	hdr_card.bg_color = _Kit.COL_GUNMETAL
+	hdr_card.cut_tr = 4.0
+	hdr_card.cut_bl = 4.0
 	hdr_card.show_header_stripes = false
 	hdr_card.show_shadow = false
 	hdr_card.configure_margins(12.0, 9.0, 12.0, 9.0)
@@ -595,14 +772,36 @@ func _build_active_lobby_view() -> void:
 	_lobby_header_label = Label.new()
 	_lobby_header_label.text = "中科大东区战局"
 	_lobby_header_label.add_theme_font_size_override("font_size", 17)
-	_lobby_header_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	_lobby_header_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
 	hv.add_child(_lobby_header_label)
 
 	_lobby_sub_label = Label.new()
 	_lobby_sub_label.text = "东区广场 · 红蓝对抗 TDM · 1/8人 · AI 补位 4 · 目标 25"
 	_lobby_sub_label.add_theme_font_size_override("font_size", 11)
-	_lobby_sub_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
+	_lobby_sub_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
 	hv.add_child(_lobby_sub_label)
+
+	# Active Lobby Callsign Inline Rename Bar
+	var nick_bar := HBoxContainer.new()
+	nick_bar.add_theme_constant_override("separation", 6)
+	hv.add_child(nick_bar)
+	var ln_tag := _make_dim_label("干员呼号", 11)
+	ln_tag.custom_minimum_size.x = 56.0
+	ln_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	nick_bar.add_child(ln_tag)
+	_lobby_nick_edit = LineEdit.new()
+	_lobby_nick_edit.text = _resolve_default_nick()
+	_lobby_nick_edit.placeholder_text = "输入干员呼号 (1-16字)"
+	_lobby_nick_edit.max_length = 16
+	_lobby_nick_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_Kit.style_line_edit(_lobby_nick_edit)
+	_lobby_nick_edit.custom_minimum_size.y = 26.0
+	_lobby_nick_edit.text_submitted.connect(func(_t: String) -> void: _on_lobby_rename_pressed())
+	nick_bar.add_child(_lobby_nick_edit)
+	_lobby_rename_btn = _make_brass_btn("改名", 58.0)
+	_lobby_rename_btn.custom_minimum_size.y = 26.0
+	_lobby_rename_btn.pressed.connect(_on_lobby_rename_pressed)
+	nick_bar.add_child(_lobby_rename_btn)
 
 	_lobby_addr_strip = VBoxContainer.new()
 	_lobby_addr_strip.add_theme_constant_override("separation", 5)
@@ -613,7 +812,7 @@ func _build_active_lobby_view() -> void:
 	lobby_v4_row.add_theme_constant_override("separation", 6)
 	_lobby_addr_strip.add_child(lobby_v4_row)
 	var lv4_tag := _make_dim_label("IPv4", 11)
-	lv4_tag.custom_minimum_size.x = 34.0
+	lv4_tag.custom_minimum_size.x = 38.0
 	lv4_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lobby_v4_row.add_child(lv4_tag)
 	_lobby_ipv4_label = Label.new()
@@ -623,19 +822,42 @@ func _build_active_lobby_view() -> void:
 	_lobby_ipv4_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lobby_ipv4_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lobby_ipv4_label.add_theme_font_size_override("font_size", 11)
-	_lobby_ipv4_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	_lobby_ipv4_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
 	lobby_v4_row.add_child(_lobby_ipv4_label)
 	_lobby_ipv4_copy = _make_brass_btn("复制 IPv4", 74.0)
 	_lobby_ipv4_copy.custom_minimum_size.y = 24.0
 	_lobby_ipv4_copy.pressed.connect(_on_copy_ipv4)
 	lobby_v4_row.add_child(_lobby_ipv4_copy)
 
+	# Virtual-LAN Line (EasyTier / Tailscale) when detected
+	_lobby_vlan_row = HBoxContainer.new()
+	_lobby_vlan_row.add_theme_constant_override("separation", 6)
+	_lobby_vlan_row.visible = false
+	_lobby_addr_strip.add_child(_lobby_vlan_row)
+	var lvlan_tag := _make_dim_label("虚拟网", 11)
+	lvlan_tag.custom_minimum_size.x = 38.0
+	lvlan_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lobby_vlan_row.add_child(lvlan_tag)
+	_lobby_vlan_label = Label.new()
+	_lobby_vlan_label.text = ""
+	_lobby_vlan_label.clip_text = true
+	_lobby_vlan_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lobby_vlan_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_vlan_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lobby_vlan_label.add_theme_font_size_override("font_size", 11)
+	_lobby_vlan_label.add_theme_color_override("font_color", _Kit.COL_EMERALD)
+	_lobby_vlan_row.add_child(_lobby_vlan_label)
+	_lobby_vlan_copy = _make_brass_btn("复制虚拟网", 74.0)
+	_lobby_vlan_copy.custom_minimum_size.y = 24.0
+	_lobby_vlan_copy.pressed.connect(_on_copy_vlan)
+	_lobby_vlan_row.add_child(_lobby_vlan_copy)
+
 	# Readable IPv6 Line + Copy Button (visible when campus IPv6 available)
 	_lobby_ipv6_row = HBoxContainer.new()
 	_lobby_ipv6_row.add_theme_constant_override("separation", 6)
 	_lobby_addr_strip.add_child(_lobby_ipv6_row)
 	var lv6_tag := _make_dim_label("IPv6", 11)
-	lv6_tag.custom_minimum_size.x = 34.0
+	lv6_tag.custom_minimum_size.x = 38.0
 	lv6_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lobby_ipv6_row.add_child(lv6_tag)
 	_lobby_ipv6_label = Label.new()
@@ -645,15 +867,22 @@ func _build_active_lobby_view() -> void:
 	_lobby_ipv6_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lobby_ipv6_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lobby_ipv6_label.add_theme_font_size_override("font_size", 11)
-	_lobby_ipv6_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
+	_lobby_ipv6_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
 	_lobby_ipv6_row.add_child(_lobby_ipv6_label)
 	_lobby_ipv6_copy = _make_brass_btn("复制 IPv6", 74.0)
 	_lobby_ipv6_copy.custom_minimum_size.y = 24.0
 	_lobby_ipv6_copy.pressed.connect(_on_copy_ipv6)
 	_lobby_ipv6_row.add_child(_lobby_ipv6_copy)
 
-	# Prominent One-Click Room Code Copy (Bundles IPv4 + IPv6 for eduroam/ustcnet!)
-	_lobby_room_code_btn = _make_brass_btn("复制房间码 (含 IPv4+IPv6)", 180.0)
+	_lobby_nat_label = Label.new()
+	_lobby_nat_label.text = ""
+	_lobby_nat_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lobby_nat_label.add_theme_font_size_override("font_size", 10)
+	_lobby_nat_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
+	_lobby_addr_strip.add_child(_lobby_nat_label)
+
+	# Prominent One-Click Room Code Copy (USTC2 / USTC)
+	_lobby_room_code_btn = _make_brass_btn("复制房间码 (USTC2 跨网直连)", 180.0)
 	_lobby_room_code_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lobby_room_code_btn.custom_minimum_size.y = 28.0
 	_lobby_room_code_btn.pressed.connect(_on_copy_room_code)
@@ -663,13 +892,13 @@ func _build_active_lobby_view() -> void:
 
 	# Squad Roster Scroll Area
 	var roster_panel := _Kit.ChamferPanel.new()
-	roster_panel.bg_color = Color(0.042, 0.052, 0.072, 0.84)
-	roster_panel.cut_tr = 10.0
-	roster_panel.cut_bl = 10.0
+	roster_panel.bg_color = _Kit.COL_GUNMETAL
+	roster_panel.cut_tr = 4.0
+	roster_panel.cut_bl = 4.0
 	roster_panel.show_header_stripes = false
 	roster_panel.show_shadow = false
 	roster_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	roster_panel.custom_minimum_size.y = 200.0
+	roster_panel.custom_minimum_size.y = 172.0
 	roster_panel.configure_margins(8.0, 8.0, 8.0, 8.0)
 	_active_lobby_view.add_child(roster_panel)
 
@@ -743,11 +972,11 @@ func _populate_lan_rooms(rooms: Array) -> void:
 		var in_match := bool(r.get("in_match", false))
 
 		var card := _Kit.ChamferPanel.new()
-		card.bg_color = _Kit.COL_OBSIDIAN_CARD
-		card.rim_color = _Kit.COL_GOLD_BRIGHT if in_match else Color(0.22, 0.86, 0.48, 0.55)
-		card.top_accent_color = _Kit.COL_GOLD_BRIGHT if in_match else _Kit.COL_EMERALD
-		card.cut_tr = 8.0
-		card.cut_bl = 8.0
+		card.bg_color = _Kit.COL_SLATE
+		card.rim_color = _Kit.COL_AMBER if in_match else _Kit.COL_CYAN
+		card.top_accent_color = _Kit.COL_AMBER if in_match else _Kit.COL_EMERALD
+		card.cut_tr = 4.0
+		card.cut_bl = 4.0
 		card.show_header_stripes = false
 		card.show_shadow = false
 		card.configure_margins(10.0, 6.0, 8.0, 6.0)
@@ -826,6 +1055,12 @@ func _populate_active_lobby(peers_dict: Dictionary, settings_dict: Dictionary, i
 
 	var nm := _get_net()
 	var local_pid := int(nm.call("get_local_peer_id")) if (nm != null and nm.has_method("get_local_peer_id")) else 1
+	if _lobby_nick_edit != null and not _lobby_nick_edit.has_focus():
+		var local_p: Variant = peers_dict.get(local_pid, null)
+		if local_p is Dictionary:
+			_lobby_nick_edit.text = str((local_p as Dictionary).get("name", _resolve_default_nick()))
+		else:
+			_lobby_nick_edit.text = _resolve_default_nick()
 
 	var sorted_pids: Array = peers_dict.keys()
 	sorted_pids.sort()
@@ -848,11 +1083,51 @@ func _populate_active_lobby(peers_dict: Dictionary, settings_dict: Dictionary, i
 # ---------------------------------------------------------------------------
 # Actions & Handlers
 # ---------------------------------------------------------------------------
+func _commit_nick_from_input(raw_nick: String) -> String:
+	var clean := _PlayerProfileScript.sanitize_nickname(raw_nick)
+	_sync_nick_fields(clean)
+	var prof := _get_profile()
+	if prof != null and prof.has_method("set_nickname"):
+		var persist := true
+		if prof.has_method("has_session_override") and bool(prof.call("has_session_override")):
+			persist = false
+		prof.call("set_nickname", clean, persist)
+	else:
+		var nm := _get_net()
+		if nm != null:
+			nm.set("local_nickname", clean)
+	return clean
+
+
+func _on_lobby_rename_pressed() -> void:
+	if _lobby_nick_edit == null:
+		return
+	var clean := _PlayerProfileScript.sanitize_nickname(_lobby_nick_edit.text)
+	_sync_nick_fields(clean)
+	var prof := _get_profile()
+	if prof != null and prof.has_method("set_nickname"):
+		var persist := true
+		if prof.has_method("has_session_override") and bool(prof.call("has_session_override")):
+			persist = false
+		prof.call("set_nickname", clean, persist)
+	var nm := _get_net()
+	if nm != null:
+		if nm.has_method("request_nickname_change"):
+			nm.call("request_nickname_change", clean)
+		else:
+			nm.set("local_nickname", clean)
+
+
 func _on_create_room_pressed() -> void:
 	var nm := _get_net()
 	if nm == null or not nm.has_method("host_room"):
 		_set_host_status("网络模块未加载", _Kit.COL_CRIMSON)
 		return
+	if _host_nick_edit != null and _host_nick_edit.text.strip_edges() != "":
+		var cur := _resolve_default_nick()
+		var typed := _PlayerProfileScript.sanitize_nickname(_host_nick_edit.text)
+		if typed != cur:
+			_commit_nick_from_input(typed)
 	var settings := get_host_form_settings()
 	var err: int = int(nm.call("host_room", settings))
 	if err != OK:
@@ -882,9 +1157,9 @@ func _join_address(raw_addr: String, port: int) -> void:
 	var cleaned_addr := raw_addr.replace("\r", "").replace("\n", "").replace("\t", "").strip_edges()
 	if cleaned_addr == "":
 		cleaned_addr = "127.0.0.1"
-	var nick := _join_nick_edit.text.strip_edges() if _join_nick_edit != null else "科大校友"
-	if nick == "":
-		nick = "科大校友"
+	var nick := _PlayerProfileScript.sanitize_nickname(_join_nick_edit.text) if (_join_nick_edit != null and _join_nick_edit.text.strip_edges() != "") else _resolve_default_nick()
+	if nick != _resolve_default_nick():
+		_commit_nick_from_input(nick)
 	if _join_connect_btn != null:
 		_join_connect_btn.disabled = true
 		_join_connect_btn.set_label("连接中...")
@@ -947,6 +1222,20 @@ func _on_copy_ipv6() -> void:
 	_copy_feedback_timer = 1.6
 
 
+func _on_copy_vlan() -> void:
+	if _cached_vlan_ip == "":
+		return
+	var port := _get_effective_host_port()
+	var txt := "%s:%d" % [_cached_vlan_ip, port]
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.clipboard_set(txt)
+	if _host_vlan_copy_btn != null:
+		_host_vlan_copy_btn.set_label("已复制")
+	if _lobby_vlan_copy != null:
+		_lobby_vlan_copy.set_label("已复制虚拟网")
+	_copy_feedback_timer = 1.6
+
+
 func _on_copy_room_code() -> void:
 	var code := _get_current_room_code()
 	if code == "":
@@ -995,6 +1284,9 @@ func _get_current_room_code() -> String:
 
 
 func _default_room_code_btn_label() -> String:
+	var rc := _cached_room_code if _cached_room_code != "" else _get_current_room_code()
+	if rc.begins_with("USTC2-"):
+		return "复制房间码 USTC2 (跨网直连 / IPv6)"
 	if _cached_ipv6 != "":
 		return "复制房间码 (含 IPv4+IPv6)"
 	return "复制房间码 (含 IPv4)"

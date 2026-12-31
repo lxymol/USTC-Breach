@@ -81,8 +81,15 @@ func _build_courtyard_summer_beds() -> void:
 
 	if bx_hedge != null:
 		var g_xforms: Array[Transform3D] = []
+		var g_origins: Array[Vector3] = []
+		var g_radii := PackedFloat32Array()
+		var g_heights := PackedFloat32Array()
 		for wz in [54.0, 58.2, 62.4, 86.4, 90.6, 94.8]:
-			g_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.12, 0.84, 0.86)), Vector3(X_MIN - 1.45, 0.0, wz)))
+			var gp := Vector3(X_MIN - 1.45, 0.0, wz)
+			g_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.12, 0.84, 0.86)), gp))
+			g_origins.append(gp)
+			g_radii.append(0.78)
+			g_heights.append(0.78)
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = bx_hedge
@@ -95,11 +102,19 @@ func _build_courtyard_summer_beds() -> void:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mmi.visibility_range_end = 125.0
 		_decor_root.add_child(mmi)
+		_destruction.register_batched_foliage_group("SGYWestBoxwoodHedges", mmi, g_origins, g_radii, g_heights, "")
 
 	if loro_hedge != null:
 		var r_xforms: Array[Transform3D] = []
+		var r_origins: Array[Vector3] = []
+		var r_radii := PackedFloat32Array()
+		var r_heights := PackedFloat32Array()
 		for wz in [56.1, 60.3, 88.5, 92.7]:
-			r_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.02, 0.80, 0.82)), Vector3(X_MIN - 2.45, 0.0, wz)))
+			var rp := Vector3(X_MIN - 2.45, 0.0, wz)
+			r_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.02, 0.80, 0.82)), rp))
+			r_origins.append(rp)
+			r_radii.append(0.74)
+			r_heights.append(0.74)
 		var mm2 := MultiMesh.new()
 		mm2.transform_format = MultiMesh.TRANSFORM_3D
 		mm2.mesh = loro_hedge
@@ -112,24 +127,30 @@ func _build_courtyard_summer_beds() -> void:
 		mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mmi2.visibility_range_end = 125.0
 		_decor_root.add_child(mmi2)
+		_destruction.register_batched_foliage_group("SGYWestLoropetalumHedges", mmi2, r_origins, r_radii, r_heights, "")
 
 	if bx_sphere != null:
 		var sp_pts: Array[Vector3] = [
 			Vector3(X_MIN - 2.2, 0.0, 67.2), Vector3(X_MIN - 2.2, 0.0, 81.6),
 			Vector3(X_MIN - 1.5, 0.0, 50.8), Vector3(X_MIN - 1.5, 0.0, 98.0),
 		]
+		var sp_radii := PackedFloat32Array()
+		var sp_heights := PackedFloat32Array()
 		var mm3 := MultiMesh.new()
 		mm3.transform_format = MultiMesh.TRANSFORM_3D
 		mm3.mesh = bx_sphere
 		mm3.instance_count = sp_pts.size()
 		for i in range(sp_pts.size()):
 			mm3.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(0.92, 0.88, 0.92)), sp_pts[i]))
+			sp_radii.append(0.54)
+			sp_heights.append(0.90)
 		var mmi3 := MultiMeshInstance3D.new()
 		mmi3.name = "SGYEntranceBoxwoodGlobes"
 		mmi3.multimesh = mm3
 		mmi3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mmi3.visibility_range_end = 125.0
 		_decor_root.add_child(mmi3)
+		_destruction.register_batched_foliage_group("SGYEntranceBoxwoodGlobes", mmi3, sp_pts, sp_radii, sp_heights, "")
 
 
 # ---------------------------------------------------------------------------
@@ -349,14 +370,39 @@ func _add_3d_recessed_window_frame(
 # West Atrium Entrance Canopy ("少年班学院 204#") & Open-Shaft Double-Return Stairs (1F->Roof!)
 # ---------------------------------------------------------------------------
 func _build_west_atrium_entrance_and_stairs() -> void:
-	# Wide Granite Steps ascending from 天使路 Sidewalk (X=85.5, Y=0.0) to Lobby (X=88.5, Y=BASE_Y)
+	# Wide Granite Steps ascending from 天使路 Sidewalk (X=85.5, Y=0.0) to Lobby (X=88.5, Y=BASE_Y) with step nosings!
 	_add_stair_ramp(Vector3(85.5, 0.0, Z_MID), Vector3(88.5, BASE_Y, Z_MID), 6.2)
 	for s in range(4):
 		var sh: float = BASE_Y * (float(s + 1) / 4.0)
-		_add_decor_box_rotated(Vector3(86.1 + float(s) * 0.62, sh * 0.5, Z_MID), Vector3(0.64, sh, 6.2), 0.0, "granite_plaza")
+		var sx_step: float = 86.1 + float(s) * 0.62
+		_add_decor_box_rotated(Vector3(sx_step, sh * 0.5, Z_MID), Vector3(0.64, sh, 6.2), 0.0, "granite_plaza")
+		_add_decor_box_rotated(Vector3(sx_step - 0.28, sh + 0.008, Z_MID), Vector3(0.08, 0.018, 6.22), 0.0, "concrete_dark")
 
-	# Projecting Entrance Canopy & Destructible Canopy Piers
+	# Projecting Glass-and-Steel Entrance Canopy, Structural Tension Rods & Destructible Canopy Piers
 	_destruction.register_floor_slab(BUILDING_ID, Vector3(86.6, BASE_Y + 3.65, Z_MID), 3.8, 9.6, 0.34, "concrete", 0.72)
+	_add_decor_box_rotated(Vector3(86.4, BASE_Y + 3.84, Z_MID), Vector3(3.4, 0.05, 9.2), 0.0, "glass_clear")
+	for tz in [70.2, 74.4, 78.6]:
+		_add_decor_box_rotated(Vector3(86.5, BASE_Y + 3.84, tz), Vector3(3.6, 0.09, 0.10), 0.0, "mullion_black")
+		# Angled structural steel tension tie-rod from upper facade to canopy rim
+		var rod_p0 := Vector3(88.45, BASE_Y + 5.75, tz)
+		var rod_p1 := Vector3(85.15, BASE_Y + 3.88, tz)
+		var rod_mid := (rod_p0 + rod_p1) * 0.5
+		var rod_vec := rod_p1 - rod_p0
+		var rod_mi := MeshInstance3D.new()
+		var rod_cm := CylinderMesh.new()
+		rod_cm.top_radius = 0.028
+		rod_cm.bottom_radius = 0.028
+		rod_cm.height = rod_vec.length()
+		rod_cm.radial_segments = 8
+		rod_mi.mesh = rod_cm
+		rod_mi.material_override = _al.call("get_material", "steel_silver")
+		rod_mi.position = rod_mid
+		var up_d := rod_vec.normalized()
+		var rx_d := Vector3.FORWARD.cross(up_d).normalized()
+		var rz_d := rx_d.cross(up_d).normalized()
+		rod_mi.basis = Basis(rx_d, up_d, rz_d)
+		_decor_root.add_child(rod_mi)
+		_add_decor_box_rotated(rod_p0, Vector3(0.12, 0.18, 0.18), 0.0, "mullion_black")
 	_destruction.register_structural_column("", BUILDING_ID, "sgy_canopy_n", Vector3(85.1, BASE_Y, 70.2), 0.44, 3.6, 0.44, "concrete", 0, false)
 	_destruction.register_structural_column("", BUILDING_ID, "sgy_canopy_s", Vector3(85.1, BASE_Y, 78.6), 0.44, 3.6, 0.44, "concrete", 0, false)
 
@@ -441,16 +487,22 @@ func _build_interiors_and_classrooms() -> void:
 					for col in range(2):
 						var dx: float = (float(col) - 0.5) * 2.4
 						var dz: float = (float(row) - 0.5) * 2.0
+						var d_pos := Vector3(rc.x + dx, rc.y, rc.z + dz)
 						var desk: Node3D = _al.call("instantiate_scene", "school_desk")
 						if desk != null:
-							desk.position = Vector3(rc.x + dx, rc.y, rc.z + dz)
+							desk.position = d_pos
 							_decor_root.add_child(desk)
-							_destruction.register_wing_static_node(rw, desk, null, f)
+							var d_body := _create_prop_body(d_pos + Vector3(0.0, 0.42, 0.0), Vector3(1.15, 0.84, 0.72), 0.0)
+							_destruction.register_launchable_prop(BUILDING_ID, d_body, desk, 20.0, "wood", Vector3(1.15, 0.84, 0.72), 20.0, Vector3(0.0, 0.42, 0.0), "wood")
+							_destruction.register_wing_prop(rw, d_body, f, false, 0)
+						var c_pos := Vector3(rc.x + dx, rc.y, rc.z + dz + 0.45)
 						var chair: Node3D = _al.call("instantiate_scene", "school_chair")
 						if chair != null:
-							chair.position = Vector3(rc.x + dx, rc.y, rc.z + dz + 0.45)
+							chair.position = c_pos
 							_decor_root.add_child(chair)
-							_destruction.register_wing_static_node(rw, chair, null, f)
+							var c_body := _create_prop_body(c_pos + Vector3(0.0, 0.44, 0.0), Vector3(0.56, 0.88, 0.56), 0.0)
+							_destruction.register_launchable_prop(BUILDING_ID, c_body, chair, 14.0, "wood", Vector3(0.56, 0.88, 0.56), 12.0, Vector3(0.0, 0.44, 0.0), "wood")
+							_destruction.register_wing_prop(rw, c_body, f, false, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +574,20 @@ func _add_collider_box(body: StaticBody3D, local_pos: Vector3, size: Vector3) ->
 	cs.shape = bsh
 	cs.position = local_pos
 	body.add_child(cs)
+
+
+func _create_prop_body(center: Vector3, size: Vector3, yaw_rad: float) -> StaticBody3D:
+	var sb := StaticBody3D.new()
+	sb.collision_mask = 0
+	sb.position = center
+	sb.rotation.y = yaw_rad
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+	return sb
 
 
 func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float) -> void:

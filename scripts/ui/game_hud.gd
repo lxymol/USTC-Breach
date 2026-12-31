@@ -6,13 +6,14 @@ const MinimapScript = preload("res://scripts/ui/minimap_control.gd")
 const KeybindPanelScript = preload("res://scripts/ui/keybind_panel.gd")
 const LobbyPanelScript = preload("res://scripts/ui/lobby_panel.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
-## AAA Tactical Hero-Shooter Homepage, Multiplayer Lobby & Combat HUD (USTC Campus Combat)
-## Design Language: Overwatch 2 / Valorant / Battlefield / PvZ:GW
-## - Open-Canvas Live 3D Hero Stage Homepage with Sculpted USTC Crest + Kinetic Floating Menu
-## - Warm Obsidian Chamfered Glass + Brushed Satin Gold (#EAB848 -> #C98A22) + Champagne Hairlines
-## - Interactive 3D Hero Loadout Showcase (menu_view_changed & menu_hero_preview_changed signals)
-## - Winged Chamfered Match Scoreboard, PvZ:GW 3-Slot Extensible Ability Dock, Hex Shield HP Gauge,
-##   Vector Weapon Gauge, Vanquish Callout, and Pre-Allocated 16-Slot Floating Damage Numbers
+const _PlayerProfileScript := preload("res://scripts/core/player_profile.gd")
+## Modern Tactical Military FPS Homepage, Multiplayer Lobby & Combat HUD
+## Title: 《科大战境 // USTC: BREACH》 (EAST CAMPUS TACTICAL OPERATIONS)
+## - Matte Gunmetal + Tactical Slate + Hairline Grid + Friendly Cobalt / Signal Cyan / Tactical Amber
+## - 3-Slot Live Ability Dock (E Grapple, Q Arcane Blast, F Barrier Wall — zero "敬请期待" placeholder)
+## - Inline Operator Callsign Rename synced with PlayerProfile & LobbyPanel
+## - Version Badge + Delta Updater Control wired to UpdaterManager
+## - Pre-Allocated 16-Slot Floating Damage Numbers & Strict _draw() Polygon/Bar Guards
 
 signal start_match_requested(settings: Dictionary)
 signal resume_requested()
@@ -32,22 +33,19 @@ signal menu_hero_preview_changed(preview_mode: String)
 const MAX_DAMAGE_NUMBERS: int = 16
 
 
-## Custom Title Underline Wedge & Crest Lockup Accent (Zero "|" Pipes!)
+## Custom Tactical Datum Accent Rule (Zero "|" Pipes!)
 class GoldUnderlineWedge extends Control:
 	func _ready() -> void:
-		custom_minimum_size = Vector2(204.0, 5.0)
+		custom_minimum_size = Vector2(228.0, 5.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
 		if size.x < 24.0:
 			return
-		_Kit.Poly.safe_fill(self, PackedVector2Array([
-			Vector2(0.0, 0.0), Vector2(118.0, 0.0), Vector2(112.0, 3.5), Vector2(0.0, 3.5),
-		]), _Kit.COL_GOLD_BRIGHT)
-		_Kit.Poly.safe_fill(self, PackedVector2Array([
-			Vector2(124.0, 0.5), Vector2(168.0, 0.5), Vector2(164.0, 3.0), Vector2(121.0, 3.0),
-		]), Color(0.875, 0.761, 0.471, 0.65))
-		draw_line(Vector2(174.0, 2.0), Vector2(size.x, 2.0), Color(0.875, 0.761, 0.471, 0.25), 1.0, true)
+		draw_rect(Rect2(0.0, 0.5, 96.0, 3.0), _Kit.COL_COBALT, true)
+		draw_rect(Rect2(102.0, 0.5, 34.0, 3.0), _Kit.COL_CYAN, true)
+		draw_rect(Rect2(142.0, 0.5, 12.0, 3.0), _Kit.COL_AMBER, true)
+		draw_line(Vector2(160.0, 2.0), Vector2(size.x, 2.0), _Kit.COL_GRID_LINE, 1.0, true)
 
 
 ## Clickable Interactive Loadout Showcase Card (Weapons & Skills -> live 3D Hero preview!)
@@ -119,6 +117,10 @@ class ShowcaseGearCard extends Button:
 					ic + Vector2(0.0, -9.0), ic + Vector2(9.0, 0.0), ic + Vector2(0.0, 9.0), ic + Vector2(-9.0, 0.0)
 				]), gcol, 1.7)
 				draw_circle(ic, 3.2, gcol)
+			"barrier", "barrier_wall":
+				draw_rect(Rect2(ic.x - 10.0, ic.y - 8.0, 20.0, 6.5), gcol, true)
+				draw_rect(Rect2(ic.x - 10.0, ic.y + 1.5, 9.0, 6.5), gcol, true)
+				draw_rect(Rect2(ic.x + 1.0, ic.y + 1.5, 9.0, 6.5), gcol, true)
 			"plus", "extensible_slot":
 				draw_arc(ic, 8.5, 0.0, TAU, 8, Color(gcol.r, gcol.g, gcol.b, 0.45), 1.2, true)
 				draw_line(ic + Vector2(-5.0, 0.0), ic + Vector2(5.0, 0.0), gcol, 1.8, true)
@@ -202,6 +204,10 @@ class HomeSkillMedallion extends Button:
 				c + Vector2(0.0, -11.0), c + Vector2(11.0, 0.0), c + Vector2(0.0, 11.0), c + Vector2(-11.0, 0.0)
 			]), ic, 1.8)
 			draw_circle(c, 3.6, ic)
+		elif icon_kind in ["barrier", "barrier_wall"]:
+			draw_rect(Rect2(c.x - 11.0, c.y - 9.0, 22.0, 7.5), ic, true)
+			draw_rect(Rect2(c.x - 11.0, c.y + 1.5, 10.0, 7.5), ic, true)
+			draw_rect(Rect2(c.x + 1.0, c.y + 1.5, 10.0, 7.5), ic, true)
 		else:
 			draw_arc(c, 10.5, 0.0, TAU, 8, Color(ic.r, ic.g, ic.b, 0.45), 1.2, true)
 			draw_line(c + Vector2(-6.0, 0.0), c + Vector2(6.0, 0.0), ic, 2.0, true)
@@ -210,16 +216,17 @@ class HomeSkillMedallion extends Button:
 		if f != null:
 			# Crisp key badge tucked at bottom-right of medallion
 			var cap_r := Rect2(bx + sz - 18.0, by + sz - 14.0, 19.0, 15.0)
-			_Kit.Poly.safe_fill(self, _Kit.Poly.chamfer(cap_r, 3.0, 3.0), _Kit.COL_GOLD_BRIGHT if not is_coming_soon else Color(0.16, 0.18, 0.22, 0.92))
-			draw_string(f, Vector2(cap_r.position.x, cap_r.position.y + 11.5), key_text, HORIZONTAL_ALIGNMENT_CENTER, cap_r.size.x, 10, _Kit.COL_DARK_INK if not is_coming_soon else _Kit.COL_IVORY_MUTED)
+			draw_rect(cap_r, _Kit.COL_COBALT if not is_coming_soon else Color(0.16, 0.18, 0.22, 0.92), true)
+			draw_rect(cap_r, _Kit.COL_CYAN if not is_coming_soon else _Kit.COL_GRID_LINE, false, 1.0)
+			draw_string(f, Vector2(cap_r.position.x, cap_r.position.y + 11.5), key_text, HORIZONTAL_ALIGNMENT_CENTER, cap_r.size.x, 10, _Kit.COL_TEXT_PRIMARY if not is_coming_soon else _Kit.COL_TEXT_MUTED)
 			# Clean micro-label underneath
 			draw_string(f, Vector2(0.0, by + sz + 18.0), short_label, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, Color(0.0, 0.0, 0.0, 0.72))
-			draw_string(f, Vector2(0.0, by + sz + 17.0), short_label, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, _Kit.COL_IVORY if not is_coming_soon else _Kit.COL_IVORY_MUTED)
+			draw_string(f, Vector2(0.0, by + sz + 17.0), short_label, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, _Kit.COL_TEXT_PRIMARY if not is_coming_soon else _Kit.COL_TEXT_MUTED)
 
 
-## PvZ:GW Bottom-Left Hexagonal USTC Defender Shield Crest + Bold Slanted Vivid Health Bar
+## Bottom-Left Tactical Shield Emblem + Flat Precision Health Gauge
 class PvZHealthGauge extends Control:
-	const SLANT: float = 8.0
+	const SLANT: float = 0.0
 
 	var cjk_font: Font = null
 	var current_hp: float = 100.0
@@ -243,98 +250,83 @@ class PvZHealthGauge extends Control:
 		var ratio := current_hp / max_hp
 		var trail_ratio := trail_hp / max_hp
 
-		# 1. Hexagonal USTC Defender Shield Crest
-		var sc := Vector2(26.0, 34.0)
-		var shield := PackedVector2Array([
-			sc + Vector2(0.0, -24.0), sc + Vector2(21.0, -14.0), sc + Vector2(19.0, 10.0),
-			sc + Vector2(0.0, 24.0), sc + Vector2(-19.0, 10.0), sc + Vector2(-21.0, -14.0),
+		# 1. Tactical Octagonal Crest
+		var sc := Vector2(24.0, 34.0)
+		var oct := PackedVector2Array([
+			sc + Vector2(-10.0, -21.0), sc + Vector2(10.0, -21.0),
+			sc + Vector2(20.0, -11.0), sc + Vector2(20.0, 11.0),
+			sc + Vector2(10.0, 21.0), sc + Vector2(-10.0, 21.0),
+			sc + Vector2(-20.0, 11.0), sc + Vector2(-20.0, -11.0),
 		])
-		var shield_shadow := PackedVector2Array()
-		for pt in shield:
-			shield_shadow.append(pt + Vector2(1.5, 2.5))
-		_Kit.Poly.safe_fill(self, shield_shadow, Color(0.0, 0.0, 0.0, 0.45))
-		_Kit.Poly.safe_fill(self, shield, Color(0.09, 0.24, 0.48, 0.96))
-		_Kit.Poly.safe_fill(self, PackedVector2Array([
-			sc + Vector2(0.0, -21.0), sc + Vector2(18.0, -12.0), sc + Vector2(16.0, -2.0),
-			sc + Vector2(-16.0, -2.0), sc + Vector2(-18.0, -12.0),
-		]), Color(0.18, 0.44, 0.80, 0.42))
-		_Kit.Poly.outline(self, shield, _Kit.COL_GOLD_BRIGHT, 2.2)
-		_Kit.Poly.safe_fill(self, PackedVector2Array([
-			sc + Vector2(0.0, -11.0), sc + Vector2(3.5, -3.5), sc + Vector2(11.0, 0.0),
-			sc + Vector2(3.5, 3.5), sc + Vector2(0.0, 11.0), sc + Vector2(-3.5, 3.5),
-			sc + Vector2(-11.0, 0.0), sc + Vector2(-3.5, -3.5),
-		]), _Kit.COL_IVORY)
+		_Kit.Poly.safe_fill(self, oct, Color(0.045, 0.060, 0.082, 0.94))
+		_Kit.Poly.outline(self, oct, _Kit.COL_COBALT, 1.8)
+		draw_line(sc + Vector2(-7.0, 0.0), sc + Vector2(7.0, 0.0), _Kit.COL_CYAN, 2.8, true)
+		draw_line(sc + Vector2(0.0, -7.0), sc + Vector2(0.0, 7.0), _Kit.COL_CYAN, 2.8, true)
 
-		# 2. Bold Slanted Health Bar
+		# 2. Modern Tactical Flat Health Bar (guarded >= 1.5px!)
 		var bx := 50.0
-		var by := 32.0
+		var by := 33.0
 		var bw := 214.0
-		var bh := 18.0
-		var bg_poly := _slant_quad(bx, by, bw, bh, SLANT)
-		_Kit.Poly.safe_fill(self, _slant_quad(bx + 1.5, by + 2.5, bw, bh, SLANT), Color(0.0, 0.0, 0.0, 0.50))
-		_Kit.Poly.safe_fill(self, bg_poly, Color(0.052, 0.064, 0.088, 0.90))
+		var bh := 16.0
+		var bg_rect := Rect2(bx, by, bw, bh)
+		draw_rect(Rect2(bx + 1.5, by + 2.0, bw, bh), Color(0.0, 0.0, 0.0, 0.50), true)
+		draw_rect(bg_rect, Color(0.045, 0.060, 0.082, 0.92), true)
 
-		var fill_col := _Kit.COL_EMERALD
+		var fill_col := _Kit.COL_CYAN
 		if ratio <= 0.28:
 			var p := 0.78 + 0.22 * sin(Time.get_ticks_msec() * 0.018)
-			fill_col = Color(0.95, 0.24, 0.22, p)
+			fill_col = Color(_Kit.COL_CRIMSON.r, _Kit.COL_CRIMSON.g, _Kit.COL_CRIMSON.b, p)
 		elif ratio <= 0.55:
-			fill_col = _Kit.COL_GOLD_BRIGHT
+			fill_col = _Kit.COL_AMBER
 
-		var pad := 2.5
+		var pad := 2.0
 		var inner_w := bw - pad * 2.0
 		var inner_h := bh - pad * 2.0
 
 		var trail_w := inner_w * trail_ratio
 		if trail_ratio > ratio + 0.005 and trail_w >= 1.5:
-			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad, by + pad, trail_w, inner_h, SLANT * 0.78), Color(1.0, 0.88, 0.80, 0.78))
+			draw_rect(Rect2(bx + pad, by + pad, trail_w, inner_h), Color(1.0, 0.88, 0.80, 0.75), true)
 
 		var fw := inner_w * ratio
 		if fw >= 1.5:
-			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad, by + pad, fw, inner_h, SLANT * 0.78), fill_col)
-			_Kit.Poly.safe_fill(self, _slant_quad(bx + pad + 1.2, by + pad, fw, inner_h * 0.36, SLANT * 0.30), Color(1.0, 1.0, 1.0, 0.28))
+			draw_rect(Rect2(bx + pad, by + pad, fw, inner_h), fill_col, true)
+			draw_rect(Rect2(bx + pad, by + pad, fw, maxf(1.5, inner_h * 0.30)), Color(1.0, 1.0, 1.0, 0.26), true)
 			if heal_pulse > 0.01:
-				var shimmer_col := Color(0.34, 0.98, 0.68, 0.34 * heal_pulse)
-				_Kit.Poly.safe_fill(self, _slant_quad(bx + pad, by + pad, fw, inner_h, SLANT * 0.78), shimmer_col)
-				var tip_w := minf(fw, 18.0)
+				draw_rect(Rect2(bx + pad, by + pad, fw, inner_h), Color(0.20, 0.92, 0.62, 0.34 * heal_pulse), true)
+				var tip_w := minf(fw, 16.0)
 				if tip_w >= 2.0:
-					_Kit.Poly.safe_fill(self, _slant_quad(bx + pad + fw - tip_w, by + pad, tip_w, inner_h, SLANT * 0.78), Color(0.76, 1.0, 0.88, 0.42 * heal_pulse))
+					draw_rect(Rect2(bx + pad + fw - tip_w, by + pad, tip_w, inner_h), Color(0.76, 1.0, 0.88, 0.45 * heal_pulse), true)
 
 		for q in range(1, 4):
 			var nx := bx + pad + inner_w * (float(q) * 0.25)
-			draw_line(Vector2(nx + SLANT * 0.78, by + pad), Vector2(nx, by + bh - pad), Color(0.04, 0.05, 0.08, 0.42), 1.6, true)
+			draw_line(Vector2(nx, by + pad), Vector2(nx, by + bh - pad), Color(0.03, 0.04, 0.06, 0.55), 1.5, true)
 
-		var bar_rim := Color(0.875, 0.761, 0.471, 0.62).lerp(Color(0.32, 0.96, 0.66, 0.92), heal_pulse * 0.72)
-		_Kit.Poly.outline(self, bg_poly, bar_rim, 1.5 + 0.5 * heal_pulse)
+		var bar_rim := _Kit.COL_GRID_LINE.lerp(Color(0.24, 0.92, 0.64, 0.92), heal_pulse * 0.72)
+		draw_rect(bg_rect, bar_rim, false, 1.2 + 0.5 * heal_pulse)
 
 		if cjk_font != null:
 			var hp_str := "%d" % int(ceil(current_hp))
-			var num_col := _Kit.COL_IVORY if ratio > 0.28 else Color(1.0, 0.40, 0.36, 1.0)
+			var num_col := _Kit.COL_TEXT_PRIMARY if ratio > 0.28 else _Kit.COL_CRIMSON
 			if heal_pulse > 0.02:
-				num_col = num_col.lerp(Color(0.56, 1.0, 0.78, 1.0), heal_pulse * 0.55)
-			draw_string(cjk_font, Vector2(58.0, 27.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, Color(0.0, 0.0, 0.0, 0.75))
-			draw_string(cjk_font, Vector2(58.0, 25.5), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, num_col)
+				num_col = num_col.lerp(Color(0.42, 1.0, 0.72, 1.0), heal_pulse * 0.55)
+			draw_string(cjk_font, Vector2(54.0, 27.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, Color(0.0, 0.0, 0.0, 0.75))
+			draw_string(cjk_font, Vector2(54.0, 25.5), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 100.0, 28, num_col)
 			var num_w := cjk_font.get_string_size(hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
-			var mx_x := 58.0 + num_w + 6.0
+			var mx_x := 54.0 + num_w + 6.0
 			var mx_str := "/ %d" % int(round(max_hp))
 			draw_string(cjk_font, Vector2(mx_x, 26.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, Color(0.0, 0.0, 0.0, 0.65))
-			draw_string(cjk_font, Vector2(mx_x, 25.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, Color(0.84, 0.82, 0.76, 0.84))
+			draw_string(cjk_font, Vector2(mx_x, 25.0), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 64.0, 13, _Kit.COL_TEXT_MUTED)
 			if heal_pulse > 0.05:
-				draw_string(cjk_font, Vector2(mx_x + 48.0, 25.0), "+ 回血", HORIZONTAL_ALIGNMENT_LEFT, 60.0, 11, Color(0.32, 0.96, 0.66, clampf(heal_pulse, 0.0, 0.92)))
-
-	func _slant_quad(x: float, y: float, w: float, h: float, sl: float) -> PackedVector2Array:
-		return PackedVector2Array([
-			Vector2(x + sl, y), Vector2(x + sl + w, y), Vector2(x + w, y + h), Vector2(x, y + h),
-		])
+				draw_string(cjk_font, Vector2(mx_x + 48.0, 25.0), "+ 回血", HORIZONTAL_ALIGNMENT_LEFT, 60.0, 11, Color(0.24, 0.94, 0.64, clampf(heal_pulse, 0.0, 0.92)))
 
 
-## Iconic PvZ:GW Chamfered Polygonal Extensible Ability Emblem Slot + Tilted Keycap Pill
+## Tactical 3-Slot Live Ability Module + Keycap Badge
 class PvZAbilitySlotWidget extends Control:
 	var slot_id: String = "grapple"
 	var icon_kind: String = "grapple"
-	var display_name: String = "抓钩"
+	var display_name: String = "战术钩索"
 	var key_text: String = "E"
-	var accent_color: Color = Color(0.28, 0.78, 0.98, 1.0)
+	var accent_color: Color = Color(0.133, 0.722, 0.812, 1.0)
 	var cjk_font: Font = null
 
 	var is_hero_center: bool = false
@@ -352,29 +344,27 @@ class PvZAbilitySlotWidget extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		var badge_sz := 64.0 if is_hero_center else 56.0
-		var y_lift := -8.0 if is_hero_center else 0.0
+		var badge_sz := 62.0 if is_hero_center else 54.0
+		var y_lift := -6.0 if is_hero_center else 0.0
 		var cx := size.x * 0.5
 		var top_y := 22.0 + y_lift
 		var cy := top_y + badge_sz * 0.5
 		var half := badge_sz * 0.5
-		var ch := 10.0 if is_hero_center else 8.5
+		var ch := 4.0
 
 		var usable := (not is_extensible_placeholder) and (ready_ratio >= 0.995 if max_charges <= 1 else (charges > 0))
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.009)
 
 		var tag_str := micro_tag
-		if tag_str == "" and is_extensible_placeholder:
-			tag_str = "扩展槽"
 		if tag_str != "" and cjk_font != null:
 			var tw := clampf(float(tag_str.length()) * 9.5 + 12.0, 38.0, size.x)
 			var tx := cx - tw * 0.5
 			var ty := top_y - 19.0
-			var pill_bg := Color(0.058, 0.070, 0.098, 0.86) if not is_active else Color(accent_color.r * 0.24, accent_color.g * 0.20, accent_color.b * 0.12, 0.92)
+			var pill_bg := _Kit.COL_GUNMETAL if not is_active else Color(accent_color.r * 0.24, accent_color.g * 0.22, accent_color.b * 0.18, 0.94)
 			draw_rect(Rect2(tx, ty, tw, 15.0), pill_bg, true)
-			var pill_border := accent_color if (is_active or is_locked) else Color(0.875, 0.761, 0.471, 0.28)
+			var pill_border := accent_color if (is_active or is_locked) else _Kit.COL_GRID_LINE
 			draw_rect(Rect2(tx, ty, tw, 15.0), pill_border, false, 1.0)
-			var tag_col := accent_color if is_active else (_Kit.COL_IVORY if not is_extensible_placeholder else _Kit.COL_IVORY_MUTED)
+			var tag_col := accent_color if is_active else _Kit.COL_TEXT_PRIMARY
 			draw_string(cjk_font, Vector2(tx, ty + 11.5), tag_str, HORIZONTAL_ALIGNMENT_CENTER, tw, 10, tag_col)
 
 		var poly := _Kit.Poly.chamfer(Rect2(cx - half, top_y, badge_sz, badge_sz), ch, ch, ch, ch)
@@ -384,40 +374,38 @@ class PvZAbilitySlotWidget extends Control:
 		_Kit.Poly.safe_fill(self, shadow_poly, Color(0.0, 0.0, 0.0, 0.48))
 
 		if is_active:
-			var halo_poly := _Kit.Poly.chamfer(Rect2(cx - half - 3.5, top_y - 3.5, badge_sz + 7.0, badge_sz + 7.0), ch + 2.0, ch + 2.0, ch + 2.0, ch + 2.0)
-			_Kit.Poly.safe_fill(self, halo_poly, Color(accent_color.r, accent_color.g, accent_color.b, 0.20 + 0.16 * pulse))
+			var halo_poly := _Kit.Poly.chamfer(Rect2(cx - half - 3.0, top_y - 3.0, badge_sz + 6.0, badge_sz + 6.0), ch + 1.0, ch + 1.0, ch + 1.0, ch + 1.0)
+			_Kit.Poly.safe_fill(self, halo_poly, Color(accent_color.r, accent_color.g, accent_color.b, 0.18 + 0.16 * pulse))
 
-		var bg := Color(0.055, 0.068, 0.095, 0.88)
-		if is_extensible_placeholder:
-			bg = Color(0.05, 0.062, 0.086, 0.64)
-		elif is_active:
-			bg = Color(accent_color.r * 0.22, accent_color.g * 0.20, accent_color.b * 0.16, 0.94)
+		var bg := _Kit.COL_GUNMETAL
+		if is_active:
+			bg = Color(accent_color.r * 0.22, accent_color.g * 0.22, accent_color.b * 0.20, 0.94)
 		elif usable:
-			bg = Color(0.072, 0.086, 0.120, 0.90)
+			bg = _Kit.COL_SLATE
 		_Kit.Poly.safe_fill(self, poly, bg)
 
 		if usable and not is_extensible_placeholder:
-			_Kit.Poly.safe_fill(self, PackedVector2Array([
-				Vector2(cx - half + ch, top_y + 2.0), Vector2(cx + half - ch, top_y + 2.0),
-				Vector2(cx + half - 2.0, top_y + ch + 8.0), Vector2(cx - half + 2.0, top_y + ch + 8.0),
-			]), Color(accent_color.r, accent_color.g, accent_color.b, 0.14 if not is_active else 0.28))
+			draw_rect(Rect2(cx - half + 2.0, top_y + 2.0, badge_sz - 4.0, 3.0), Color(accent_color.r, accent_color.g, accent_color.b, 0.65 if is_active else 0.35), true)
 
 		if not is_extensible_placeholder and ready_ratio < 0.995:
 			var rem := clampf(1.0 - ready_ratio, 0.0, 1.0)
 			var dark_h := badge_sz * rem
-			draw_rect(Rect2(cx - half + 3.0, top_y + 3.0, badge_sz - 6.0, maxf(0.0, dark_h - 3.0)), Color(0.02, 0.03, 0.05, 0.56), true)
+			if dark_h > 4.0:
+				draw_rect(Rect2(cx - half + 2.0, top_y + 2.0, badge_sz - 4.0, maxf(1.5, dark_h - 2.0)), Color(0.02, 0.03, 0.05, 0.62), true)
 			var line_y := top_y + dark_h
 			if line_y > top_y + 4.0 and line_y < top_y + badge_sz - 4.0:
-				draw_line(Vector2(cx - half + 4.0, line_y), Vector2(cx + half - 4.0, line_y), Color(accent_color.r, accent_color.g, accent_color.b, 0.85), 1.6, true)
+				draw_line(Vector2(cx - half + 3.0, line_y), Vector2(cx + half - 3.0, line_y), Color(accent_color.r, accent_color.g, accent_color.b, 0.88), 1.6, true)
 
 		var icon_c := Vector2(cx, cy - (2.0 if max_charges > 1 else 0.0))
-		var icon_col := accent_color if (is_active or is_locked) else (_Kit.COL_IVORY if usable else Color(0.62, 0.65, 0.70, 0.55))
-		if is_extensible_placeholder or icon_kind in ["plus", "extensible", "extensible_slot"]:
-			_draw_extensible_icon(icon_c, Color(0.72, 0.70, 0.66, 0.68))
-		elif icon_kind == "grapple":
+		var icon_col := accent_color if (is_active or is_locked) else (_Kit.COL_TEXT_PRIMARY if usable else Color(0.55, 0.60, 0.68, 0.50))
+		if icon_kind == "grapple":
 			_draw_grapple_icon(icon_c, icon_col)
 		elif icon_kind in ["arcane", "arcane_blast", "demolition_bomb"]:
 			_draw_arcane_icon(icon_c, icon_col, is_active)
+		elif icon_kind in ["barrier", "barrier_wall"]:
+			_draw_barrier_icon(icon_c, icon_col)
+		elif is_extensible_placeholder or icon_kind in ["plus", "extensible", "extensible_slot"]:
+			_draw_extensible_icon(icon_c, _Kit.COL_TEXT_MUTED)
 		else:
 			draw_arc(icon_c, 12.0, 0.0, TAU, 6, icon_col, 2.0, true)
 			draw_circle(icon_c, 4.0, icon_col)
@@ -425,45 +413,39 @@ class PvZAbilitySlotWidget extends Control:
 		if not is_extensible_placeholder and cooldown_seconds > 0.08 and (max_charges <= 1 or charges <= 0) and cjk_font != null:
 			var cd_txt := "%.1f" % cooldown_seconds
 			draw_string(cjk_font, Vector2(cx - half, cy + 7.0), cd_txt, HORIZONTAL_ALIGNMENT_CENTER, badge_sz, 16, Color(0.0, 0.0, 0.0, 0.88))
-			draw_string(cjk_font, Vector2(cx - half, cy + 6.0), cd_txt, HORIZONTAL_ALIGNMENT_CENTER, badge_sz, 16, Color(1.0, 0.95, 0.78, 0.98))
+			draw_string(cjk_font, Vector2(cx - half, cy + 6.0), cd_txt, HORIZONTAL_ALIGNMENT_CENTER, badge_sz, 16, _Kit.COL_TEXT_PRIMARY)
 
 		if max_charges > 1 and not is_extensible_placeholder:
 			var pip_w := 16.0 if is_hero_center else 13.0
 			var pip_gap := 4.0
 			var tot_w := float(max_charges) * pip_w + float(max_charges - 1) * pip_gap
 			var px := cx - tot_w * 0.5
-			var py := top_y + badge_sz - 9.0
+			var py := top_y + badge_sz - 8.0
 			for i in range(max_charges):
-				var p_col := accent_color if i < charges else Color(1.0, 1.0, 1.0, 0.20)
-				draw_rect(Rect2(px + float(i) * (pip_w + pip_gap), py, pip_w, 3.5), p_col, true)
+				var p_col := accent_color if i < charges else Color(1.0, 1.0, 1.0, 0.18)
+				draw_rect(Rect2(px + float(i) * (pip_w + pip_gap), py, pip_w, 3.0), p_col, true)
 
-		var rim_col := Color(0.875, 0.761, 0.471, 0.26)
-		var rim_w := 1.4
-		if is_extensible_placeholder:
-			rim_col = Color(0.72, 0.70, 0.66, 0.34)
-			rim_w = 1.2
-		elif is_active:
+		var rim_col := _Kit.COL_GRID_LINE
+		var rim_w := 1.2
+		if is_active:
 			rim_col = accent_color
-			rim_w = 2.6
+			rim_w = 2.2
 		elif is_locked or usable:
-			rim_col = accent_color.lerp(Color.WHITE, 0.30) if is_locked else Color(accent_color.r, accent_color.g, accent_color.b, 0.82)
-			rim_w = 2.0
+			rim_col = accent_color.lerp(Color.WHITE, 0.25) if is_locked else Color(accent_color.r, accent_color.g, accent_color.b, 0.78)
+			rim_w = 1.5
 		_Kit.Poly.outline(self, poly, rim_col, rim_w)
 
 		var kw := maxf(28.0, float(key_text.length()) * 7.5 + 12.0)
-		var kh := 19.0
+		var kh := 18.0
 		var kx := cx - kw * 0.5
 		var ky := top_y + badge_sz + 6.0
-		var sl := 3.5
-		var cap := PackedVector2Array([
-			Vector2(kx + sl, ky), Vector2(kx + sl + kw, ky), Vector2(kx + kw, ky + kh), Vector2(kx, ky + kh),
-		])
-		var cap_bg := accent_color if is_active else (Color(0.06, 0.072, 0.10, 0.72) if is_extensible_placeholder else Color(0.08, 0.095, 0.13, 0.92))
-		_Kit.Poly.safe_fill(self, cap, cap_bg)
-		_Kit.Poly.outline(self, cap, Color.WHITE if is_active else (Color(1.0, 1.0, 1.0, 0.22) if is_extensible_placeholder else Color(0.875, 0.761, 0.471, 0.55)), 1.2)
+		var cap_rect := Rect2(kx, ky, kw, kh)
+		var cap_bg := accent_color if is_active else _Kit.COL_GUNMETAL
+		draw_rect(cap_rect, cap_bg, true)
+		draw_rect(cap_rect, Color.WHITE if is_active else _Kit.COL_GRID_LINE, false, 1.0)
 		if cjk_font != null:
-			var kcol := _Kit.COL_DARK_INK if is_active else (_Kit.COL_IVORY_MUTED if is_extensible_placeholder else _Kit.COL_IVORY)
-			draw_string(cjk_font, Vector2(kx + 1.5, ky + 13.8), key_text, HORIZONTAL_ALIGNMENT_CENTER, kw, 11, kcol)
+			var kcol := _Kit.COL_DARK_INK if is_active else _Kit.COL_TEXT_PRIMARY
+			draw_string(cjk_font, Vector2(kx, ky + 13.0), key_text, HORIZONTAL_ALIGNMENT_CENTER, kw, 11, kcol)
 
 	func _draw_grapple_icon(c: Vector2, col: Color) -> void:
 		var base := c + Vector2(-10.0, 12.0)
@@ -491,15 +473,21 @@ class PvZAbilitySlotWidget extends Control:
 		draw_circle(c, 4.0, col)
 		draw_circle(c, 2.0, Color(1.0, 0.99, 0.94, 0.98))
 
+	func _draw_barrier_icon(c: Vector2, col: Color) -> void:
+		draw_rect(Rect2(c.x - 13.0, c.y - 10.0, 26.0, 7.5), col, true)
+		draw_rect(Rect2(c.x - 13.0, c.y - 0.5, 12.0, 7.5), col, true)
+		draw_rect(Rect2(c.x + 1.0, c.y - 0.5, 12.0, 7.5), col, true)
+		draw_rect(Rect2(c.x - 13.0, c.y + 9.0, 26.0, 3.0), Color(col.r, col.g, col.b, 0.68), true)
+
 	func _draw_extensible_icon(c: Vector2, col: Color) -> void:
 		draw_arc(c, 13.5, 0.0, TAU, 8, Color(col.r, col.g, col.b, 0.45), 1.3, true)
 		draw_line(c + Vector2(-7.5, 0.0), c + Vector2(7.5, 0.0), col, 2.2, true)
 		draw_line(c + Vector2(0.0, -7.5), c + Vector2(0.0, 7.5), col, 2.2, true)
 
 
-## PvZ:GW Bottom-Right Vector Weapon Silhouette + Slanted Magazine Ammo Gauge
+## Bottom-Right Vector Weapon Silhouette + Flat Tactical Magazine Ammo Gauge
 class PvZWeaponGauge extends Control:
-	const SLANT: float = 8.0
+	const SLANT: float = 0.0
 
 	var weapon_id: String = "rifle"
 	var mag_ratio: float = 1.0
@@ -522,7 +510,7 @@ class PvZWeaponGauge extends Control:
 	func _draw() -> void:
 		if size.x < 40.0 or size.y < 20.0:
 			return
-		var icon_col := _Kit.COL_GOLD_BRIGHT if is_skill_mode else _Kit.COL_IVORY
+		var icon_col := _Kit.COL_AMBER if is_skill_mode else _Kit.COL_TEXT_PRIMARY
 		var ic := Vector2(size.x - 42.0, 14.0)
 		if is_skill_mode:
 			draw_arc(ic, 9.5, 0.0, TAU, 20, icon_col, 1.8, true)
@@ -551,18 +539,18 @@ class PvZWeaponGauge extends Control:
 		var bx := 12.0
 		var by := 29.0
 		var bw := size.x - 22.0
-		var bh := 12.0
-		var bg := _slant_quad(bx, by, bw, bh, -SLANT)
-		_Kit.Poly.safe_fill(self, _slant_quad(bx + 1.5, by + 2.0, bw, bh, -SLANT), Color(0.0, 0.0, 0.0, 0.45))
-		_Kit.Poly.safe_fill(self, bg, Color(0.052, 0.064, 0.088, 0.90))
+		var bh := 11.0
+		var bg_rect := Rect2(bx, by, bw, bh)
+		draw_rect(Rect2(bx + 1.0, by + 1.5, bw, bh), Color(0.0, 0.0, 0.0, 0.45), true)
+		draw_rect(bg_rect, Color(0.045, 0.060, 0.082, 0.92), true)
 
-		var fill_col := _Kit.COL_CHAMPAGNE
+		var fill_col := _Kit.COL_CYAN
 		if is_skill_mode:
-			fill_col = _Kit.COL_GOLD_BRIGHT
+			fill_col = _Kit.COL_AMBER
 		elif is_empty:
 			fill_col = _Kit.COL_CRIMSON
 		elif is_low:
-			fill_col = Color(0.96, 0.58, 0.18, 0.96)
+			fill_col = _Kit.COL_AMBER
 
 		var pad := 2.0
 		var iw := bw - pad * 2.0
@@ -570,15 +558,10 @@ class PvZWeaponGauge extends Control:
 		var fw := iw * mag_ratio
 		if fw >= 1.5:
 			var fx := bx + pad + (iw - fw)
-			_Kit.Poly.safe_fill(self, _slant_quad(fx, by + pad, fw, ih, -SLANT * 0.75), fill_col)
-			_Kit.Poly.safe_fill(self, _slant_quad(fx, by + pad, fw, ih * 0.36, -SLANT * 0.28), Color(1.0, 1.0, 1.0, 0.28))
+			draw_rect(Rect2(fx, by + pad, fw, ih), fill_col, true)
+			draw_rect(Rect2(fx, by + pad, fw, maxf(1.5, ih * 0.32)), Color(1.0, 1.0, 1.0, 0.24), true)
 
-		_Kit.Poly.outline(self, bg, Color(0.875, 0.761, 0.471, 0.58), 1.4)
-
-	func _slant_quad(x: float, y: float, w: float, h: float, sl: float) -> PackedVector2Array:
-		return PackedVector2Array([
-			Vector2(x + sl, y), Vector2(x + sl + w, y), Vector2(x + w, y + h), Vector2(x, y + h),
-		])
+		draw_rect(bg_rect, _Kit.COL_GRID_LINE, false, 1.1)
 
 
 ## Center Tactical Reticle
@@ -858,6 +841,18 @@ var _ability_slot_defs: Array[Dictionary] = []
 var _ability_widgets: Dictionary = {}
 var _grapple_tile: PvZAbilitySlotWidget = null
 var _skill_tile: PvZAbilitySlotWidget = null
+var _barrier_tile: PvZAbilitySlotWidget = null
+
+# Homepage Operator Callsign & Version/Updater Controls
+var _home_nick_edit: LineEdit = null
+var _home_nick_apply_btn: _Kit.KineticButton = null
+var _home_nick_feedback: Label = null
+var _home_nick_feedback_timer: float = 0.0
+var _version_label: Label = null
+var _update_status_label: Label = null
+var _update_btn: _Kit.KineticButton = null
+var _updater_ref: Node = null
+var _update_state: String = "idle" # "idle" | "checking" | "available" | "downloading" | "ready"
 
 var _weapon_gauge: PvZWeaponGauge = null
 var _weapon_name_label: Label = null
@@ -912,6 +907,10 @@ var _is_skill_equipped: bool = false
 var _skill_charges: int = 2
 var _skill_max_charges: int = 2
 var _skill_recharge: float = 1.0
+var _barrier_charges: int = 2
+var _barrier_max_charges: int = 2
+var _barrier_recharge: float = 1.0
+var _barrier_deploy_flash: float = 0.0
 var _is_third_person: bool = false
 var _is_sprinting: bool = false
 var _destroyed_blocks_total: int = 0
@@ -939,6 +938,33 @@ func _get_input_bindings() -> Node:
 
 func _get_net() -> Node:
 	return get_node_or_null("/root/NetworkManager")
+
+
+func _get_profile() -> Node:
+	return get_node_or_null("/root/PlayerProfile")
+
+
+func _resolve_local_nickname() -> String:
+	var prof := _get_profile()
+	if prof != null and prof.has_method("get_nickname"):
+		return str(prof.call("get_nickname"))
+	var nm := _get_net()
+	if nm != null:
+		var ln := str(nm.get("local_nickname")).strip_edges()
+		if ln != "":
+			return ln
+	return _PlayerProfileScript.DEFAULT_NICKNAME
+
+
+func _resolve_app_version() -> String:
+	if is_instance_valid(_updater_ref) and _updater_ref.has_method("get_current_version"):
+		return str(_updater_ref.call("get_current_version"))
+	var cfg := _get_config()
+	if cfg != null:
+		var v: Variant = cfg.get("APP_VERSION")
+		if v != null and str(v) != "":
+			return str(v)
+	return "4.0.0"
 
 
 func _ready() -> void:
@@ -969,6 +995,17 @@ func _process(delta: float) -> void:
 
 	if _is_skill_equipped and _skill_tile != null and _skill_tile.is_visible_in_tree():
 		_skill_tile.queue_redraw()
+	if _barrier_deploy_flash > 0.0:
+		_barrier_deploy_flash = maxf(_barrier_deploy_flash - delta, 0.0)
+		if _barrier_deploy_flash <= 0.0 and _barrier_tile != null:
+			_barrier_tile.micro_tag = ""
+			_barrier_tile.queue_redraw()
+	if _home_nick_feedback_timer > 0.0:
+		_home_nick_feedback_timer = maxf(_home_nick_feedback_timer - delta, 0.0)
+		if _home_nick_feedback != null:
+			_home_nick_feedback.modulate.a = clampf(_home_nick_feedback_timer * 1.5, 0.0, 1.0)
+			if _home_nick_feedback_timer <= 0.0:
+				_home_nick_feedback.visible = false
 
 	var low_hp_pulse := 0.0
 	if _in_match and _current_hp > 0.0 and _current_hp < 30.0:
@@ -1275,9 +1312,10 @@ func spawn_damage_number(world_pos: Vector3, amount: float, is_headshot: bool = 
 		return
 	var slot: Dictionary = _damage_num_pool[_damage_num_cursor]
 	_damage_num_cursor = (_damage_num_cursor + 1) % _damage_num_pool.size()
-	var lbl := slot["label"] as Label
-	if not is_instance_valid(lbl):
+	var lbl_v: Variant = slot.get("label")
+	if not is_instance_valid(lbl_v) or not (lbl_v is Label):
 		return
+	var lbl := lbl_v as Label
 	var dmg_int := int(round(amount))
 	if is_crush:
 		lbl.text = "%d 碎块!" % dmg_int
@@ -1511,6 +1549,7 @@ func get_hud_state() -> Dictionary:
 		"combat_visible": _combat_root.visible if _combat_root != null else false,
 		"skill_equipped": _is_skill_equipped,
 		"skill_charges": _skill_charges,
+		"barrier_charges": _barrier_charges,
 		"skill_slots_count": _ability_slot_defs.size(),
 		"damage_pool_size": _damage_num_pool.size(),
 		"is_third_person": _is_third_person,
@@ -1522,6 +1561,8 @@ func get_hud_state() -> Dictionary:
 		"hp": _current_hp,
 		"weapon_id": _active_weapon_id,
 		"graphics_preset": _selected_graphics,
+		"nickname": _resolve_local_nickname(),
+		"app_version": _resolve_app_version(),
 	}
 
 
@@ -1547,7 +1588,8 @@ func push_killfeed(killer_name: String, victim_name: String, weapon_label: Strin
 	var k_lbl := Label.new()
 	k_lbl.text = killer_name
 	k_lbl.add_theme_font_size_override("font_size", 12)
-	k_lbl.add_theme_color_override("font_color", _Kit.COL_AZURE if killer_name.contains("科大") else _Kit.COL_IVORY)
+	var is_local_k := (killer_name == _resolve_local_nickname()) or killer_name.contains("科大")
+	k_lbl.add_theme_color_override("font_color", _Kit.COL_AZURE if is_local_k else _Kit.COL_IVORY)
 	hbox.add_child(k_lbl)
 
 	var w_lbl := Label.new()
@@ -1607,6 +1649,9 @@ func _connect_events() -> void:
 		["grapple_state_changed", _on_grapple_state_changed],
 		["skill_equip_toggled", _on_skill_equip_toggled],
 		["skill_charges_changed", _on_skill_charges_changed],
+		["barrier_charges_changed", _on_barrier_charges_changed],
+		["barrier_wall_deployed", _on_barrier_wall_deployed],
+		["player_nickname_changed", _on_player_nickname_changed],
 		["magic_channel_changed", _on_magic_channel_changed],
 		["weapon_fired", _on_weapon_fired_spread],
 		["actor_damaged", _on_actor_damaged],
@@ -1647,6 +1692,9 @@ func _disconnect_events() -> void:
 		["grapple_state_changed", _on_grapple_state_changed],
 		["skill_equip_toggled", _on_skill_equip_toggled],
 		["skill_charges_changed", _on_skill_charges_changed],
+		["barrier_charges_changed", _on_barrier_charges_changed],
+		["barrier_wall_deployed", _on_barrier_wall_deployed],
+		["player_nickname_changed", _on_player_nickname_changed],
 		["magic_channel_changed", _on_magic_channel_changed],
 		["weapon_fired", _on_weapon_fired_spread],
 		["actor_damaged", _on_actor_damaged],
@@ -1860,7 +1908,7 @@ func _on_actor_damaged(victim: Variant, amount: float, hit_pos: Vector3, source:
 	var is_player_attacker := false
 	if source is String:
 		var ss := str(source).to_lower()
-		is_player_attacker = ss == "player" or ss.contains("科大")
+		is_player_attacker = ss == "player" or ss == _resolve_local_nickname().to_lower() or ss.contains("科大")
 	elif is_instance_valid(source) and source is Node:
 		is_player_attacker = (source as Node).is_in_group("player")
 	if not is_player_attacker:
@@ -1876,7 +1924,8 @@ func _on_killfeed_entry(killer_name: String, victim_name: String, weapon_label: 
 
 
 func _on_actor_killed(victim_name: String, _vt: int, killer_name: String, _kt: int, weapon_id: String, is_headshot: bool, is_debris_crush: bool) -> void:
-	var is_player_kill := killer_name.contains("科大") or killer_name.to_lower() == "player"
+	var local_nick := _resolve_local_nickname()
+	var is_player_kill := (killer_name == local_nick) or killer_name.to_lower() == "player" or (local_nick == _PlayerProfileScript.DEFAULT_NICKNAME and killer_name.contains("科大"))
 	if is_player_kill:
 		if is_debris_crush:
 			show_vanquish_callout("碎块砸杀 · %s!" % victim_name, "+150", _Kit.COL_CRIMSON)
@@ -1928,24 +1977,25 @@ func _on_blocks_destroyed(_bid: String, count: int, _center: Vector3, _mat: Stri
 func _load_skill_loadout_defs() -> Array[Dictionary]:
 	var fallback_list: Array[Dictionary] = [
 		{
-			"id": "grapple", "display_name": "立体抓钩", "short_name": "抓钩", "category": "位移",
+			"id": "grapple", "display_name": "战术钩索", "short_name": "战术钩索", "category": "位移",
 			"icon": "grapple", "action": "grapple", "default_key": "E",
 			"cooldown": float(_GameConfig.GRAPPLE.get("cooldown", 1.6)), "max_charges": 1,
-			"hero_slot": false, "accent_color": _Kit.COL_AZURE, "unlocked": true, "coming_soon": false,
+			"hero_slot": false, "accent_color": _Kit.COL_CYAN, "unlocked": true, "coming_soon": false,
 			"description": "46米编织钢索锚钩，自动跃顶并防卡死",
 		},
 		{
-			"id": "arcane_blast", "display_name": "量子奥术爆破", "short_name": "奥术爆破", "category": "主技能",
+			"id": "arcane_blast", "display_name": "奥术爆破", "short_name": "奥术爆破", "category": "主技能",
 			"icon": "arcane", "action": "skill_toggle", "default_key": "Q",
 			"cooldown": float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0)), "max_charges": int(_GameConfig.BOMB_SKILL.get("max_charges", 2)),
-			"hero_slot": true, "accent_color": _Kit.COL_GOLD_BRIGHT, "unlocked": true, "coming_soon": false,
+			"hero_slot": true, "accent_color": _Kit.COL_AMBER, "unlocked": true, "coming_soon": false,
 			"description": "双手凝聚奥术能量球，精准3.8m外科手术式破墙断柱",
 		},
 		{
-			"id": "extensible_slot", "display_name": "自选技能槽", "short_name": "扩展槽", "category": "扩展",
-			"icon": "plus", "action": "", "default_key": "3", "cooldown": 0.0, "max_charges": 0,
-			"hero_slot": false, "accent_color": _Kit.COL_CHAMPAGNE, "unlocked": false, "coming_soon": true,
-			"subtitle": "敬请期待", "description": "预留第三自选战术技能位，支持后续自由装配技能",
+			"id": "barrier_wall", "display_name": "构筑物理墙体", "short_name": "构筑墙体", "category": "防御",
+			"icon": "barrier", "action": "skill_wall", "default_key": "F",
+			"cooldown": 9.0, "max_charges": 2,
+			"hero_slot": false, "accent_color": _Kit.COL_COBALT, "unlocked": true, "coming_soon": false,
+			"description": "地面或空中瞬间在面前构筑可破坏混凝土物理掩体墙",
 		},
 	]
 	var raw_entries: Array = []
@@ -1964,9 +2014,12 @@ func _load_skill_loadout_defs() -> Array[Dictionary]:
 			continue
 		var src := raw_v as Dictionary
 		var sid := str(src.get("id", "slot_%d" % (idx + 1)))
+		if sid == "extensible_slot":
+			src = fallback_list[2]
+			sid = "barrier_wall"
 		var coming_soon := bool(src.get("coming_soon", not bool(src.get("unlocked", true))))
-		var acc_v: Variant = src.get("accent_color", src.get("accent", _Kit.COL_GOLD_BRIGHT if sid == "arcane_blast" else _Kit.COL_AZURE))
-		var acc_col: Color = acc_v as Color if acc_v is Color else _Kit.COL_AZURE
+		var acc_v: Variant = src.get("accent_color", src.get("accent", _Kit.COL_AMBER if sid == "arcane_blast" else _Kit.COL_CYAN))
+		var acc_col: Color = acc_v as Color if acc_v is Color else _Kit.COL_CYAN
 		out.append({
 			"id": sid,
 			"name_zh": str(src.get("display_name", src.get("name_zh", sid))),
@@ -1979,7 +2032,7 @@ func _load_skill_loadout_defs() -> Array[Dictionary]:
 			"max_charges": int(src.get("max_charges", 0)),
 			"accent": acc_col,
 			"coming_soon": coming_soon,
-			"subtitle": str(src.get("subtitle", "敬请期待" if coming_soon else "已装配")),
+			"subtitle": str(src.get("subtitle", "已装配")),
 			"description": str(src.get("description", "")),
 			"hero_center": bool(src.get("hero_slot", src.get("hero_center", idx == 1 and raw_entries.size() == 3))),
 		})
@@ -2093,8 +2146,64 @@ func _build_main_menu() -> void:
 	gear_btn.pressed.connect(open_keybinds)
 	util_dock.add_child(gear_btn)
 
+	# --- TOP-RIGHT VERSION BADGE & DELTA UPDATER MODULE ---
+	var ver_panel := PanelContainer.new()
+	ver_panel.name = "VersionUpdaterBar"
+	ver_panel.anchor_left = 1.0
+	ver_panel.anchor_right = 1.0
+	ver_panel.anchor_top = 0.0
+	ver_panel.offset_left = -456.0
+	ver_panel.offset_right = -158.0
+	ver_panel.offset_top = 20.0
+	ver_panel.offset_bottom = 56.0
+	var vp_sb := StyleBoxFlat.new()
+	vp_sb.bg_color = _Kit.COL_GUNMETAL
+	vp_sb.border_color = _Kit.COL_GRID_LINE
+	vp_sb.set_border_width_all(1)
+	vp_sb.set_corner_radius_all(0)
+	vp_sb.content_margin_left = 10.0
+	vp_sb.content_margin_right = 8.0
+	vp_sb.content_margin_top = 4.0
+	vp_sb.content_margin_bottom = 4.0
+	ver_panel.add_theme_stylebox_override("panel", vp_sb)
+	_menu_root.add_child(ver_panel)
+
+	var ver_row := HBoxContainer.new()
+	ver_row.add_theme_constant_override("separation", 8)
+	ver_panel.add_child(ver_row)
+
+	_version_label = Label.new()
+	_version_label.text = "v%s" % _resolve_app_version()
+	_version_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_version_label.add_theme_font_size_override("font_size", 11)
+	_version_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
+	ver_row.add_child(_version_label)
+
+	_update_status_label = Label.new()
+	_update_status_label.text = "已是最新"
+	_update_status_label.visible = false
+	_update_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_update_status_label.clip_text = true
+	_update_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_update_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_update_status_label.add_theme_font_size_override("font_size", 11)
+	_update_status_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
+	ver_row.add_child(_update_status_label)
+
+	var ver_sp := Control.new()
+	ver_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ver_row.add_child(ver_sp)
+
+	_update_btn = _Kit.KineticButton.new()
+	_update_btn.variant = "brass"
+	_update_btn.label_text = "检查更新"
+	_update_btn.cjk_font = _cjk_font
+	_update_btn.custom_minimum_size = Vector2(84.0, 26.0)
+	_update_btn.pressed.connect(_on_update_btn_pressed)
+	ver_row.add_child(_update_btn)
+
 	# ========================================================================
-	# VIEW A: OPEN-CANVAS AAA HOMEPAGE ("home")
+	# VIEW A: OPEN-CANVAS TACTICAL HOMEPAGE ("home")
 	# ========================================================================
 	_home_overlay = Control.new()
 	_home_overlay.name = "AAAHomeOverlay"
@@ -2102,19 +2211,19 @@ func _build_main_menu() -> void:
 	_home_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_menu_root.add_child(_home_overlay)
 
-	# Top-Left Iconic Crest + Sculpted Title Lockup (ZERO "|" pipe!)
+	# Top-Left Iconic Crest + Rebranded Title Lockup (ZERO "|" pipe!)
 	var lockup_row := HBoxContainer.new()
 	lockup_row.anchor_left = 0.0
 	lockup_row.anchor_top = 0.0
 	lockup_row.offset_left = 48.0
-	lockup_row.offset_top = 42.0
-	lockup_row.offset_right = 460.0
-	lockup_row.offset_bottom = 122.0
+	lockup_row.offset_top = 28.0
+	lockup_row.offset_right = 520.0
+	lockup_row.offset_bottom = 104.0
 	lockup_row.add_theme_constant_override("separation", 14)
 	lockup_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_home_overlay.add_child(lockup_row)
 
-	var crest := _Kit.make_emblem_rect(72.0)
+	var crest := _Kit.make_emblem_rect(66.0)
 	if crest.texture != null:
 		lockup_row.add_child(crest)
 
@@ -2124,24 +2233,83 @@ func _build_main_menu() -> void:
 	title_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lockup_row.add_child(title_stack)
 
-	var main_title := _Kit.make_shadow_label("科大战境", 36, _Kit.COL_IVORY)
+	var main_title := _Kit.make_shadow_label("科大战境 // USTC: BREACH", 28, _Kit.COL_TEXT_PRIMARY)
 	title_stack.add_child(main_title)
 
 	var wedge := GoldUnderlineWedge.new()
 	title_stack.add_child(wedge)
 
-	var sub_title := _Kit.make_shadow_label("USTC EAST CAMPUS · 东区战境", 11, _Kit.COL_CHAMPAGNE)
+	var sub_title := _Kit.make_shadow_label("EAST CAMPUS TACTICAL OPERATIONS", 10, _Kit.COL_CYAN)
 	title_stack.add_child(sub_title)
 
-	# Mid-Left Floating Kinetic AAA Menu Stack (ZERO enclosing card!)
+	# Inline Operator Callsign ("干员呼号") Rename Bar
+	var callsign_panel := PanelContainer.new()
+	callsign_panel.name = "HomeCallsignBar"
+	callsign_panel.anchor_left = 0.0
+	callsign_panel.anchor_top = 0.0
+	callsign_panel.offset_left = 48.0
+	callsign_panel.offset_top = 112.0
+	callsign_panel.offset_right = 364.0
+	callsign_panel.offset_bottom = 148.0
+	var cs_sb := StyleBoxFlat.new()
+	cs_sb.bg_color = _Kit.COL_GUNMETAL
+	cs_sb.border_color = _Kit.COL_GRID_LINE
+	cs_sb.set_border_width_all(1)
+	cs_sb.border_width_left = 3
+	cs_sb.set_corner_radius_all(0)
+	cs_sb.content_margin_left = 10.0
+	cs_sb.content_margin_right = 6.0
+	cs_sb.content_margin_top = 4.0
+	cs_sb.content_margin_bottom = 4.0
+	callsign_panel.add_theme_stylebox_override("panel", cs_sb)
+	_home_overlay.add_child(callsign_panel)
+
+	var cs_row := HBoxContainer.new()
+	cs_row.add_theme_constant_override("separation", 6)
+	callsign_panel.add_child(cs_row)
+
+	var cs_tag := Label.new()
+	cs_tag.text = "干员呼号"
+	cs_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cs_tag.add_theme_font_size_override("font_size", 11)
+	cs_tag.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
+	cs_row.add_child(cs_tag)
+
+	_home_nick_edit = LineEdit.new()
+	_home_nick_edit.text = _resolve_local_nickname()
+	_home_nick_edit.placeholder_text = "输入干员呼号 (1-16字)"
+	_home_nick_edit.max_length = 16
+	_home_nick_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_Kit.style_line_edit(_home_nick_edit)
+	_home_nick_edit.custom_minimum_size.y = 26.0
+	_home_nick_edit.text_submitted.connect(func(_t: String) -> void: _on_home_nick_apply_pressed())
+	cs_row.add_child(_home_nick_edit)
+
+	_home_nick_apply_btn = _Kit.KineticButton.new()
+	_home_nick_apply_btn.variant = "brass"
+	_home_nick_apply_btn.label_text = "应用"
+	_home_nick_apply_btn.cjk_font = _cjk_font
+	_home_nick_apply_btn.custom_minimum_size = Vector2(54.0, 26.0)
+	_home_nick_apply_btn.pressed.connect(_on_home_nick_apply_pressed)
+	cs_row.add_child(_home_nick_apply_btn)
+
+	_home_nick_feedback = Label.new()
+	_home_nick_feedback.text = "已保存"
+	_home_nick_feedback.visible = false
+	_home_nick_feedback.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_home_nick_feedback.add_theme_font_size_override("font_size", 10)
+	_home_nick_feedback.add_theme_color_override("font_color", _Kit.COL_CYAN)
+	cs_row.add_child(_home_nick_feedback)
+
+	# Mid-Left Floating Kinetic Tactical Menu Stack (fits 540px & 720px cleanly!)
 	var menu_stack := VBoxContainer.new()
 	menu_stack.anchor_left = 0.0
 	menu_stack.anchor_top = 0.0
-	menu_stack.offset_left = 50.0
-	menu_stack.offset_top = 186.0
-	menu_stack.offset_right = 382.0
-	menu_stack.offset_bottom = 610.0
-	menu_stack.add_theme_constant_override("separation", 11)
+	menu_stack.offset_left = 48.0
+	menu_stack.offset_top = 160.0
+	menu_stack.offset_right = 380.0
+	menu_stack.offset_bottom = 508.0
+	menu_stack.add_theme_constant_override("separation", 9)
 	menu_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_home_overlay.add_child(menu_stack)
 
@@ -2151,13 +2319,13 @@ func _build_main_menu() -> void:
 	quick_play.label_text = "快速开战"
 	quick_play.sub_text = "东区校园 · 即刻部署"
 	quick_play.cjk_font = _cjk_font
-	quick_play.custom_minimum_size = Vector2(316.0, 58.0)
+	quick_play.custom_minimum_size = Vector2(316.0, 54.0)
 	quick_play.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	quick_play.pressed.connect(_on_deploy_pressed)
 	menu_stack.add_child(quick_play)
 
 	var gap_after_cta := Control.new()
-	gap_after_cta.custom_minimum_size.y = 6.0
+	gap_after_cta.custom_minimum_size.y = 4.0
 	menu_stack.add_child(gap_after_cta)
 
 	var nav_defs := [
@@ -2172,14 +2340,14 @@ func _build_main_menu() -> void:
 		kbtn.label_text = str(nd[0])
 		kbtn.icon_kind = str(nd[1])
 		kbtn.cjk_font = _cjk_font
-		kbtn.custom_minimum_size = Vector2(280.0, 44.0)
+		kbtn.custom_minimum_size = Vector2(280.0, 40.0)
 		kbtn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		var tab_target := str(nd[2])
 		kbtn.pressed.connect(func() -> void: select_menu_tab(tab_target))
 		menu_stack.add_child(kbtn)
 
 	var gap_quit := Control.new()
-	gap_quit.custom_minimum_size.y = 14.0
+	gap_quit.custom_minimum_size.y = 8.0
 	menu_stack.add_child(gap_quit)
 
 	var quit_ghost := _Kit.KineticButton.new()
@@ -2187,7 +2355,7 @@ func _build_main_menu() -> void:
 	quit_ghost.icon_kind = "quit"
 	quit_ghost.label_text = "退出游戏"
 	quit_ghost.cjk_font = _cjk_font
-	quit_ghost.custom_minimum_size = Vector2(160.0, 32.0)
+	quit_ghost.custom_minimum_size = Vector2(160.0, 30.0)
 	quit_ghost.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	quit_ghost.pressed.connect(_on_quit_pressed)
 	menu_stack.add_child(quit_ghost)
@@ -2209,7 +2377,7 @@ func _build_main_menu() -> void:
 	_rebuild_home_medallions()
 
 	# Bottom-Left Single Whisper-Clean Micro Footer (NO 10-keycap dump!)
-	var footer := _Kit.make_shadow_label("中国科学技术大学东区 1:1 实景 · 按 Esc 或右上角图标自定义键位", 11, Color(0.90, 0.88, 0.82, 0.88))
+	var footer := _Kit.make_shadow_label("《科大战境 // USTC: BREACH》 · 中国科学技术大学东区 1:1 实景 · Esc 键位设置", 11, Color(0.84, 0.90, 0.96, 0.88))
 	footer.add_theme_color_override("font_shadow_color", Color(0.02, 0.03, 0.05, 0.92))
 	footer.add_theme_constant_override("shadow_offset_x", 1)
 	footer.add_theme_constant_override("shadow_offset_y", 2)
@@ -2267,12 +2435,12 @@ func _build_main_menu() -> void:
 		nav_ribbon.add_child(tab)
 		_sub_nav_tabs[tk] = tab
 
-	# Left Chamfered Tactical Frame (x: 42..504 — right ~60% wide open for 3D Hero & Squad!)
+	# Left Tactical Frame (x: 42..504)
 	var sub_frame := _Kit.ChamferPanel.new()
 	sub_frame.name = "SubscreenChamferFrame"
 	sub_frame.bg_color = _Kit.COL_OBSIDIAN_GLASS
-	sub_frame.cut_tr = 18.0
-	sub_frame.cut_bl = 18.0
+	sub_frame.cut_tr = 4.0
+	sub_frame.cut_bl = 4.0
 	sub_frame.configure_margins(22.0, 18.0, 22.0, 18.0)
 	sub_frame.anchor_left = 0.0
 	sub_frame.anchor_top = 0.0
@@ -2514,10 +2682,10 @@ func _rebuild_loadout_skill_cards() -> void:
 		var key_disp := _key_label(k_act, k_def) if k_act != "" else k_def
 		var card := ShowcaseGearCard.new()
 		card.title_text = "[%s] %s" % [key_disp, str(def.get("name_zh", sid))]
-		card.subtitle_text = str(def.get("description", "扩展战术技能位"))
-		card.tag_text = str(def.get("subtitle", "敬请期待" if coming_soon else "已装配"))
+		card.subtitle_text = str(def.get("description", "战术技能模块"))
+		card.tag_text = str(def.get("subtitle", "已装配"))
 		card.icon_kind = str(def.get("icon", sid))
-		card.accent_color = def.get("accent", _Kit.COL_GOLD_BRIGHT) as Color
+		card.accent_color = def.get("accent", _Kit.COL_CYAN) as Color
 		card.is_coming_soon = coming_soon
 		card.cjk_font = _cjk_font
 		card.custom_minimum_size.y = 54.0
@@ -2526,10 +2694,15 @@ func _rebuild_loadout_skill_cards() -> void:
 		card.set_selected(pm != "" and pm == _active_preview_mode)
 		if pm != "":
 			card.pressed.connect(func() -> void: set_hero_preview_mode(pm))
+		elif sid == "barrier_wall":
+			card.pressed.connect(func() -> void:
+				if _loadout_preview_hint != null:
+					_loadout_preview_hint.text = "装备详情: 构筑物理墙体 · F 键地面或空中即刻部署可破坏掩体"
+			)
 		else:
 			card.pressed.connect(func() -> void:
 				if _loadout_preview_hint != null:
-					_loadout_preview_hint.text = "自选技能扩展槽 · 后续版本支持自由装配更多战术技能"
+					_loadout_preview_hint.text = "战术技能位 · 已就绪"
 			)
 		_loadout_skill_box.add_child(card)
 
@@ -2580,7 +2753,7 @@ func _build_combat_hud() -> void:
 	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.add_child(_reticle)
 
-	# Top-Left Circular Tactical Radar
+	# Top-Left Tactical Radar + Micro Legend Strip ("◆ 玩家  ● AI")
 	_minimap = MinimapScript.new()
 	_minimap.name = "CampusMinimap"
 	_minimap.anchor_left = 0.0
@@ -2588,7 +2761,7 @@ func _build_combat_hud() -> void:
 	_minimap.offset_left = 20.0
 	_minimap.offset_top = 18.0
 	_minimap.offset_right = 194.0
-	_minimap.offset_bottom = 192.0
+	_minimap.offset_bottom = 212.0
 	_combat_root.add_child(_minimap)
 
 	# Top-Center Custom Winged Chamfered Match Scoreboard + Alerts
@@ -2976,6 +3149,7 @@ func _rebuild_ability_dock() -> void:
 	_ability_widgets.clear()
 	_grapple_tile = null
 	_skill_tile = null
+	_barrier_tile = null
 
 	for def in _ability_slot_defs:
 		var sid := str(def.get("id", ""))
@@ -3000,6 +3174,8 @@ func _rebuild_ability_dock() -> void:
 			_grapple_tile = tile
 		elif sid in ["arcane_blast", "demolition_bomb"] or tile.icon_kind in ["arcane", "arcane_blast"]:
 			_skill_tile = tile
+		elif sid == "barrier_wall" or tile.icon_kind in ["barrier", "barrier_wall"]:
+			_barrier_tile = tile
 
 
 func _init_damage_number_pool() -> void:
@@ -3022,9 +3198,9 @@ func _init_damage_number_pool() -> void:
 func _hide_all_damage_numbers() -> void:
 	for slot in _damage_num_pool:
 		slot["active"] = false
-		var lbl := slot.get("label") as Label
-		if is_instance_valid(lbl):
-			lbl.visible = false
+		var lbl_v: Variant = slot.get("label")
+		if is_instance_valid(lbl_v) and lbl_v is Label:
+			(lbl_v as Label).visible = false
 
 
 func _update_damage_number_pool(delta: float) -> void:
@@ -3033,10 +3209,11 @@ func _update_damage_number_pool(delta: float) -> void:
 	for slot in _damage_num_pool:
 		if not bool(slot["active"]):
 			continue
-		var lbl := slot.get("label") as Label
-		if not is_instance_valid(lbl):
+		var lbl_v: Variant = slot.get("label")
+		if not is_instance_valid(lbl_v) or not (lbl_v is Label):
 			slot["active"] = false
 			continue
+		var lbl := lbl_v as Label
 		var age := float(slot["age"]) + delta
 		var dur := maxf(0.1, float(slot["duration"]))
 		slot["age"] = age
@@ -3074,8 +3251,8 @@ func _build_scoreboard_overlay() -> void:
 
 	var panel := _Kit.ChamferPanel.new()
 	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 18.0
-	panel.cut_bl = 18.0
+	panel.cut_tr = 4.0
+	panel.cut_bl = 4.0
 	panel.configure_margins(26.0, 22.0, 26.0, 22.0)
 	panel.anchor_left = 0.20
 	panel.anchor_right = 0.80
@@ -3124,8 +3301,8 @@ func _build_pause_overlay() -> void:
 
 	var panel := _Kit.ChamferPanel.new()
 	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 20.0
-	panel.cut_bl = 20.0
+	panel.cut_tr = 4.0
+	panel.cut_bl = 4.0
 	panel.configure_margins(30.0, 24.0, 30.0, 24.0)
 	panel.anchor_left = 0.29
 	panel.anchor_right = 0.71
@@ -3316,8 +3493,8 @@ func _build_result_overlay() -> void:
 
 	var panel := _Kit.ChamferPanel.new()
 	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 22.0
-	panel.cut_bl = 22.0
+	panel.cut_tr = 4.0
+	panel.cut_bl = 4.0
 	panel.configure_margins(32.0, 24.0, 32.0, 24.0)
 	panel.anchor_left = 0.17
 	panel.anchor_right = 0.83
@@ -3531,6 +3708,180 @@ func _refresh_skill_tile() -> void:
 	_skill_tile.queue_redraw()
 
 
+func _refresh_barrier_tile() -> void:
+	if _barrier_tile == null:
+		return
+	_barrier_tile.charges = _barrier_charges
+	_barrier_tile.max_charges = _barrier_max_charges
+	_barrier_tile.ready_ratio = 1.0 if _barrier_charges >= _barrier_max_charges else _barrier_recharge
+	var cd_max := 9.0
+	var cfg := _get_config()
+	if cfg != null and cfg.has_method("get_skill_catalog_entry"):
+		var entry: Variant = cfg.call("get_skill_catalog_entry", "barrier_wall")
+		if entry is Dictionary and float((entry as Dictionary).get("cooldown", 0.0)) > 0.1:
+			cd_max = float((entry as Dictionary).get("cooldown", 9.0))
+	_barrier_tile.cooldown_seconds = 0.0 if _barrier_charges >= _barrier_max_charges else (1.0 - _barrier_recharge) * cd_max
+	_barrier_tile.queue_redraw()
+
+
+func _on_barrier_charges_changed(charges: int, max_charges: int, cooldown_remaining: float) -> void:
+	_barrier_charges = charges
+	_barrier_max_charges = maxi(1, max_charges)
+	var cd_max := 9.0
+	var cfg := _get_config()
+	if cfg != null and cfg.has_method("get_skill_catalog_entry"):
+		var entry: Variant = cfg.call("get_skill_catalog_entry", "barrier_wall")
+		if entry is Dictionary and float((entry as Dictionary).get("cooldown", 0.0)) > 0.1:
+			cd_max = float((entry as Dictionary).get("cooldown", 9.0))
+	_barrier_recharge = 1.0 - clampf(cooldown_remaining / maxf(0.1, cd_max), 0.0, 1.0)
+	_refresh_barrier_tile()
+
+
+func _on_barrier_wall_deployed(_actor_id: String, _wall_id: String, _center: Vector3, grounded: bool) -> void:
+	_barrier_deploy_flash = 0.9
+	if _barrier_tile != null:
+		_barrier_tile.micro_tag = "已构筑" if grounded else "空中构筑"
+		_barrier_tile.queue_redraw()
+
+
+func _on_player_nickname_changed(new_name: String) -> void:
+	if _home_nick_edit != null and not _home_nick_edit.has_focus() and _home_nick_edit.text != new_name:
+		_home_nick_edit.text = new_name
+
+
+func _on_home_nick_apply_pressed() -> void:
+	if _home_nick_edit == null:
+		return
+	var clean := _PlayerProfileScript.sanitize_nickname(_home_nick_edit.text)
+	_home_nick_edit.text = clean
+	var prof := _get_profile()
+	if prof != null and prof.has_method("set_nickname"):
+		prof.call("set_nickname", clean, true)
+	else:
+		var nm := _get_net()
+		if nm != null:
+			nm.set("local_nickname", clean)
+	var nm_live := _get_net()
+	if nm_live != null and bool(nm_live.call("is_multiplayer")) and nm_live.has_method("request_nickname_change"):
+		nm_live.call("request_nickname_change", clean)
+	if _home_nick_feedback != null:
+		_home_nick_feedback.visible = true
+		_home_nick_feedback.modulate.a = 1.0
+		_home_nick_feedback_timer = 1.8
+
+
+# ---------------------------------------------------------------------------
+# UpdaterManager Wiring & UI State Machine
+# ---------------------------------------------------------------------------
+func bind_updater(updater: Node) -> void:
+	if not is_instance_valid(updater):
+		return
+	_updater_ref = updater
+	var pairs := [
+		["update_check_completed", _on_update_check_completed],
+		["update_download_progress", _on_update_download_progress],
+		["update_ready", _on_update_ready],
+		["update_failed", _on_update_failed],
+	]
+	for pair: Array in pairs:
+		var sig_name: String = pair[0]
+		var cb: Callable = pair[1]
+		if updater.has_signal(sig_name) and not updater.is_connected(sig_name, cb):
+			updater.connect(sig_name, cb)
+	if _version_label != null and updater.has_method("get_current_version"):
+		_version_label.text = "v%s" % str(updater.call("get_current_version"))
+
+
+func _on_update_btn_pressed() -> void:
+	if not is_instance_valid(_updater_ref) and get_parent() != null:
+		var found := get_parent().get_node_or_null("UpdaterManager")
+		if found != null:
+			bind_updater(found)
+	if not is_instance_valid(_updater_ref):
+		if _update_status_label != null:
+			_update_status_label.text = "离线版本"
+			_update_status_label.visible = true
+		return
+	match _update_state:
+		"idle":
+			_update_state = "checking"
+			if _update_btn != null:
+				_update_btn.disabled = true
+				_update_btn.set_label("检查中...")
+			if _update_status_label != null:
+				_update_status_label.text = "检查更新..."
+				_update_status_label.visible = true
+				_update_status_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
+			if _updater_ref.has_method("check_for_updates"):
+				_updater_ref.call("check_for_updates")
+		"available":
+			_update_state = "downloading"
+			if _update_btn != null:
+				_update_btn.disabled = true
+				_update_btn.set_label("下载中...")
+			if _updater_ref.has_method("download_and_stage_patch"):
+				_updater_ref.call("download_and_stage_patch")
+		"ready":
+			if _updater_ref.has_method("apply_and_relaunch"):
+				_updater_ref.call("apply_and_relaunch")
+
+
+func _on_update_check_completed(has_update: bool, info: Dictionary) -> void:
+	if has_update:
+		_update_state = "available"
+		var new_ver := str(info.get("version", ""))
+		if _update_btn != null:
+			_update_btn.disabled = false
+			_update_btn.set_label("更新 v%s" % new_ver if new_ver != "" else "立即更新")
+		if _update_status_label != null:
+			_update_status_label.text = "发现新版本 v%s" % new_ver if new_ver != "" else "有可用更新"
+			_update_status_label.visible = true
+			_update_status_label.add_theme_color_override("font_color", _Kit.COL_AMBER)
+	else:
+		_update_state = "idle"
+		if _update_btn != null:
+			_update_btn.disabled = false
+			_update_btn.set_label("检查更新")
+		if _update_status_label != null:
+			_update_status_label.text = "已是最新"
+			_update_status_label.visible = true
+			_update_status_label.add_theme_color_override("font_color", _Kit.COL_EMERALD)
+
+
+func _on_update_download_progress(received_bytes: int, total_bytes: int) -> void:
+	if _update_status_label != null:
+		_update_status_label.visible = true
+		if total_bytes > 0:
+			var pct := int(clampf(float(received_bytes) / float(total_bytes) * 100.0, 0.0, 100.0))
+			_update_status_label.text = "下载 %d%%" % pct
+		else:
+			_update_status_label.text = "已下载 %d KB" % int(received_bytes / 1024)
+		_update_status_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
+
+
+func _on_update_ready(version: String, _requires_restart: bool) -> void:
+	_update_state = "ready"
+	if _update_btn != null:
+		_update_btn.disabled = false
+		_update_btn.set_label("重启应用")
+	if _update_status_label != null:
+		_update_status_label.text = "v%s 就绪" % version
+		_update_status_label.visible = true
+		_update_status_label.add_theme_color_override("font_color", _Kit.COL_EMERALD)
+
+
+func _on_update_failed(reason: String) -> void:
+	_update_state = "idle"
+	if _update_btn != null:
+		_update_btn.disabled = false
+		_update_btn.set_label("重试更新")
+	if _update_status_label != null:
+		_update_status_label.text = reason if reason.length() <= 16 else "检查失败"
+		_update_status_label.tooltip_text = reason
+		_update_status_label.visible = true
+		_update_status_label.add_theme_color_override("font_color", _Kit.COL_CRIMSON)
+
+
 func _update_grapple_tile(state: String, distance: float, locked: bool, cd_ratio: float) -> void:
 	var cd_rem := clampf(cd_ratio, 0.0, 1.0)
 	var ready_ratio := 1.0 - cd_rem
@@ -3558,7 +3909,7 @@ func _make_hairline() -> ColorRect:
 	var line := ColorRect.new()
 	line.custom_minimum_size.y = 1.0
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	line.color = Color(0.875, 0.761, 0.471, 0.24)
+	line.color = _Kit.COL_GRID_LINE
 	return line
 
 
@@ -3648,11 +3999,11 @@ func _populate_board_container(container: VBoxContainer, rows: Array) -> void:
 
 		var row_panel := PanelContainer.new()
 		var rsb := StyleBoxFlat.new()
-		rsb.bg_color = Color(0.918, 0.722, 0.282, 0.14) if is_player else Color(1.0, 0.98, 0.92, 0.03)
-		rsb.border_color = _Kit.COL_GOLD_BRIGHT if is_player else Color(0.875, 0.761, 0.471, 0.10)
+		rsb.bg_color = Color(0.169, 0.478, 0.894, 0.20) if is_player else Color(0.082, 0.105, 0.140, 0.45)
+		rsb.border_color = _Kit.COL_CYAN if is_player else _Kit.COL_GRID_LINE
 		rsb.border_width_left = 3 if is_player else 0
 		rsb.border_width_bottom = 1
-		rsb.set_corner_radius_all(2)
+		rsb.set_corner_radius_all(0)
 		rsb.content_margin_left = 8.0
 		rsb.content_margin_right = 8.0
 		rsb.content_margin_top = 4.0

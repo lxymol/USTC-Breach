@@ -28,6 +28,7 @@ var _al: Node = null
 var _rich_lawn_mat: Material = null
 var _physics_building_count: int = 0
 var _env_layer_count: int = 0
+var _planter_seq: int = 0
 
 
 func set_rich_lawn_material(mat: Material) -> void:
@@ -387,12 +388,22 @@ func _populate_planter_shrub_clusters(pos: Vector3, size: Vector3) -> void:
 			for sz_s in [-1.0, 1.0]:
 				sphere_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.88, 0.86, 0.88)), Vector3(pos.x + sx_s * (half_x - 0.15), base_y + 0.04, pos.z + sz_s * (half_z - 0.15))))
 
-	_spawn_summer_shrub_multimesh("PlanterBoxwoodHedge", "boxwood_hedge", green_xforms, true, 125.0)
-	_spawn_summer_shrub_multimesh("PlanterLoropetalumCrown", "loropetalum_hedge", burgundy_xforms, true, 125.0)
-	_spawn_summer_shrub_multimesh("PlanterBoxwoodGlobes", "boxwood_sphere", sphere_xforms, true, 125.0)
+	var p_tag: int = _planter_seq
+	_planter_seq += 1
+	_spawn_summer_shrub_multimesh("PlanterBoxwoodHedge_%d" % p_tag, "boxwood_hedge", green_xforms, true, 125.0, true)
+	_spawn_summer_shrub_multimesh("PlanterLoropetalumCrown_%d" % p_tag, "loropetalum_hedge", burgundy_xforms, true, 125.0, true)
+	_spawn_summer_shrub_multimesh("PlanterBoxwoodGlobes_%d" % p_tag, "boxwood_sphere", sphere_xforms, true, 125.0, true)
 
 
-func _spawn_summer_shrub_multimesh(mm_name: String, shrub_kind: String, xforms: Array[Transform3D], cast_shadows: bool, max_dist: float) -> MultiMeshInstance3D:
+func _spawn_summer_shrub_multimesh(
+	mm_name: String,
+	shrub_kind: String,
+	xforms: Array[Transform3D],
+	cast_shadows: bool,
+	max_dist: float,
+	register_physics: bool = true,
+	wing_id: String = ""
+) -> MultiMeshInstance3D:
 	if xforms.is_empty() or _al == null or not _al.has_method("get_summer_shrub_mesh"):
 		return null
 	var smesh: Mesh = _al.call("get_summer_shrub_mesh", shrub_kind) as Mesh
@@ -412,6 +423,28 @@ func _spawn_summer_shrub_multimesh(mm_name: String, shrub_kind: String, xforms: 
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_end = max_dist
 	_decor_root.add_child(mmi)
+
+	if register_physics and _destruction != null and shrub_kind != "wisteria_curtain":
+		var origins: Array[Vector3] = []
+		var radii := PackedFloat32Array()
+		var heights := PackedFloat32Array()
+		origins.resize(xforms.size())
+		radii.resize(xforms.size())
+		heights.resize(xforms.size())
+		for i in range(xforms.size()):
+			var xf: Transform3D = xforms[i]
+			var sx: float = maxf(xf.basis.x.length(), 0.35)
+			var sy: float = maxf(xf.basis.y.length(), 0.35)
+			var sz: float = maxf(xf.basis.z.length(), 0.35)
+			origins[i] = xf.origin
+			if shrub_kind == "boxwood_sphere":
+				radii[i] = 0.56 * maxf(sx, sz)
+				heights[i] = 0.94 * sy
+			else:
+				radii[i] = 0.72 * maxf(sx, sz)
+				heights[i] = 0.86 * sy
+		_destruction.register_batched_foliage_group(mm_name, mmi, origins, radii, heights, wing_id)
+
 	return mmi
 
 
@@ -521,10 +554,13 @@ func _build_ustc_1958_cafe() -> void:
 	# Register collapsible structural wing "cafe_1958" (6 balanced ground columns: 3 North + 3 South!)
 	_destruction.register_structural_wing("cafe_1958", CAFE_ID, Vector3(XM, 2.5, ZM), Vector3(W, 5.2, D), 0.50, Vector3(0.0, 0.0, 1.0))
 
-	# 1. Foundation Plinth & Warm Timber Café Floor + Outdoor Wooden Patio Deck (Z[+8.6..+13.8])
+	# 1. Foundation Plinth & Warm Timber Café Floor + Outdoor Wooden Patio Deck (Z[+8.6..+13.8]) + Beveled Granite Curbs
 	_add_static_box(Vector3(XM, FLOOR_Y * 0.5, ZM), Vector3(W, FLOOR_Y, D), "concrete_dark", true)
 	_add_decor_box_rotated(Vector3(XM, FLOOR_Y + 0.015, ZM), Vector3(W - 0.4, 0.04, D - 0.4), 0.0, "wood")
 	_add_static_box(Vector3(XM, 0.12, 11.2), Vector3(W + 0.6, 0.24, 5.2), "wood", true)
+	_add_decor_box_rotated(Vector3(XM, 0.07, 13.88), Vector3(W + 0.85, 0.14, 0.24), 0.0, "granite_plaza")
+	_add_decor_box_rotated(Vector3(X0 - 0.36, 0.07, 11.2), Vector3(0.24, 0.14, 5.45), 0.0, "granite_plaza")
+	_add_decor_box_rotated(Vector3(X1 + 0.36, 0.07, 11.2), Vector3(0.24, 0.14, 5.45), 0.0, "granite_plaza")
 	# Smooth transition ramps onto wooden deck & East doorway
 	_add_cafe_step_ramp(Vector3(XM, 0.0, 14.5), Vector3(XM, 0.24, 13.75), 14.0)
 	_add_cafe_step_ramp(Vector3(-33.4, 0.0, 3.35), Vector3(X1, FLOOR_Y, 3.35), 3.6)
@@ -570,6 +606,31 @@ func _build_ustc_1958_cafe() -> void:
 		if pid >= 0:
 			_destruction.register_wing_panel("cafe_1958", pid, false, 1)
 
+	# Exposed dark timber eave rafters & warm glowing bistro string-light bulbs under South porch overhang (wing-bound!)
+	var eave_trim_root := Node3D.new()
+	eave_trim_root.name = "CafeTimberEavesAndStringLights"
+	_decor_root.add_child(eave_trim_root)
+	var wood_eave_mat: Material = _al.call("get_material", "wood")
+	var bulb_mat := StandardMaterial3D.new()
+	bulb_mat.albedo_color = Color(1.0, 0.94, 0.78)
+	bulb_mat.emission_enabled = true
+	bulb_mat.emission = Color(1.0, 0.86, 0.52)
+	bulb_mat.emission_energy_multiplier = 2.4
+	var bulb_sphere := SphereMesh.new()
+	bulb_sphere.radius = 0.055
+	bulb_sphere.height = 0.11
+	for ri in range(9):
+		var rx: float = X0 + 0.8 + float(ri) * ((W - 1.6) / 8.0)
+		_add_sculpt_box(eave_trim_root, Vector3(rx, 3.49, Z1 + 1.05), Vector3(0.11, 0.14, 2.25), Vector3.ZERO, wood_eave_mat)
+		_add_sculpt_box(eave_trim_root, Vector3(rx, 3.28, Z1 + 0.25), Vector3(0.10, 0.42, 0.10), Vector3(0.55, 0.0, 0.0), wood_eave_mat)
+		var b_mi := MeshInstance3D.new()
+		b_mi.mesh = bulb_sphere
+		b_mi.material_override = bulb_mat
+		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		b_mi.position = Vector3(rx, 3.36, Z1 + 2.02)
+		eave_trim_root.add_child(b_mi)
+	_destruction.register_wing_static_node("cafe_1958", eave_trim_root, null, 1)
+
 	# Iconic Illuminated Plaques: USTC 1958 东区咖啡馆 (South & East fascia, bound to wing!)
 	var sign_s: Node3D = _al.call("create_sign_node", "USTC 1958 咖啡馆", "EAST CAMPUS COFFEE & BOOKS", Vector2(5.2, 0.96), Color(0.18, 0.12, 0.09), Color(0.98, 0.86, 0.52), Color(0.86, 0.72, 0.44))
 	sign_s.position = Vector3(XM, ROOF_Y + 0.34, Z1 + 0.10)
@@ -608,13 +669,16 @@ func _build_ustc_1958_cafe() -> void:
 	_decor_root.add_child(menu_board)
 	_destruction.register_wing_static_node("cafe_1958", menu_board, null, 0)
 
-	# Bookshelves along North-East interior wall (wing-bound!)
+	# Bookshelves along North-East interior wall (destructible wood props + wing-bound!)
 	for bx in [-41.2, -39.4, -37.6]:
+		var bs_pos := Vector3(bx, FLOOR_Y, -1.25)
 		var bs: Node3D = _al.call("instantiate_scene", "bookshelf")
 		if bs != null:
-			bs.position = Vector3(bx, FLOOR_Y, -1.25)
+			bs.position = bs_pos
 			_decor_root.add_child(bs)
-			_destruction.register_wing_static_node("cafe_1958", bs, null, 0)
+			var bs_body := _create_prop_body(bs_pos + Vector3(0.0, 1.02, 0.0), Vector3(1.15, 2.04, 0.46), 0.0)
+			_destruction.register_destructible_prop(CAFE_ID, bs_body, bs, 42.0, "wood", Vector3(1.15, 1.85, 0.46), 45.0)
+			_destruction.register_wing_prop("cafe_1958", bs_body, 0, false, 0)
 
 	# Warm interior café seating clusters & glowing pendant lights (blastable physics + wing-bound!)
 	for tx in [-50.5, -45.5, -39.5]:
@@ -972,27 +1036,32 @@ func _build_corridor_landmarks() -> void:
 	# ------------------------------------------------------------------
 	var ng_x: float = -1.16
 	var ng_z: float = -241.1
-	# Prominent Guo Moruo Calligraphy Plaques on South (campus-facing) & North arch lintels!
+	# Authentic Weathered Pale-Stone / Warm-Bronze Guo Moruo Relief Plaques + Carved Lintel Frames!
+	for side_dir in [1.0, -1.0]:
+		var z_face: float = ng_z + side_dir * 5.75
+		_add_decor_box_rotated(Vector3(ng_x, 6.25, z_face - side_dir * 0.05), Vector3(9.1, 1.72, 0.16), 0.0, "weathered_stone")
+		_add_decor_box_rotated(Vector3(ng_x, 7.16, z_face), Vector3(9.35, 0.14, 0.28), 0.0, "concrete")
+		_add_decor_box_rotated(Vector3(ng_x, 5.34, z_face), Vector3(9.35, 0.14, 0.28), 0.0, "concrete")
 	var ng_sign_s: Node3D = _al.call("create_sign_node",
 		"中国科学技术大学",
 		"UNIVERSITY OF SCIENCE AND TECHNOLOGY OF CHINA",
-		Vector2(8.6, 1.48),
-		Color(0.56, 0.10, 0.11, 1.0),
-		Color(0.98, 0.87, 0.48, 1.0),
-		Color(0.92, 0.78, 0.42, 1.0)
+		Vector2(8.6, 1.44),
+		Color(0.76, 0.74, 0.69, 1.0),
+		Color(0.30, 0.22, 0.13, 1.0),
+		Color(0.56, 0.52, 0.46, 1.0)
 	)
-	ng_sign_s.position = Vector3(ng_x, 6.25, ng_z + 5.75)
+	ng_sign_s.position = Vector3(ng_x, 6.25, ng_z + 5.78)
 	_decor_root.add_child(ng_sign_s)
 
 	var ng_sign_n: Node3D = _al.call("create_sign_node",
 		"中国科学技术大学",
 		"USTC · OLD NORTH GATE · 1958",
-		Vector2(8.6, 1.48),
-		Color(0.56, 0.10, 0.11, 1.0),
-		Color(0.98, 0.87, 0.48, 1.0),
-		Color(0.92, 0.78, 0.42, 1.0)
+		Vector2(8.6, 1.44),
+		Color(0.76, 0.74, 0.69, 1.0),
+		Color(0.30, 0.22, 0.13, 1.0),
+		Color(0.56, 0.52, 0.46, 1.0)
 	)
-	ng_sign_n.position = Vector3(ng_x, 6.25, ng_z - 5.75)
+	ng_sign_n.position = Vector3(ng_x, 6.25, ng_z - 5.78)
 	ng_sign_n.rotation.y = PI
 	_decor_root.add_child(ng_sign_n)
 
@@ -1007,20 +1076,17 @@ func _build_corridor_landmarks() -> void:
 			var y_anchor: float = 6.72 if absf(side_z) > 3.5 else 6.45
 			var b := Basis(Vector3.UP, 0.0 if side_z > 0.0 else PI).scaled(Vector3(1.06, h_sc, 1.0))
 			ng_vine_xf.append(Transform3D(b, Vector3(ng_x + gx, y_anchor, ng_z + side_z)))
-	_spawn_summer_shrub_multimesh("OldNorthGateWisteriaCurtains", "wisteria_curtain", ng_vine_xf, true, 165.0)
+	_spawn_summer_shrub_multimesh("OldNorthGateWisteriaCurtains", "wisteria_curtain", ng_vine_xf, true, 165.0, false)
 
-	# Gnarled dark climbing wisteria vine trunks coiling up 老北门's 4 flanking piers!
+	# Organic multi-branch twisted 50-year wisteria trunks coiling up 老北门's 4 flanking piers!
 	var bark_mat: Material = _al.call("get_material", "bark")
 	var pier_pts: Array[Vector2] = [
 		Vector2(ng_x - 8.8, ng_z + 4.4), Vector2(ng_x + 8.8, ng_z + 4.4),
 		Vector2(ng_x - 8.8, ng_z - 4.4), Vector2(ng_x + 8.8, ng_z - 4.4),
 	]
-	for pp in pier_pts:
-		for seg in range(5):
-			var sy: float = 0.65 + float(seg) * 1.18
-			var ang: float = float(seg) * 0.95
-			var v_off := Vector3(cos(ang) * 0.22, sy, sin(ang) * 0.22)
-			_add_sculpt_cyl(_decor_root, Vector3(pp.x, 0.0, pp.y) + v_off, 0.065, 0.085, 1.32, Vector3(0.18 * sin(ang), 0.0, -0.18 * cos(ang)), bark_mat)
+	for pi in range(pier_pts.size()):
+		var pp: Vector2 = pier_pts[pi]
+		_build_twisted_wisteria_trunk(Vector3(pp.x, 0.0, pp.y), float(pi) * 1.4, bark_mat)
 
 	# Flanking classic USTC red-brick + wrought-iron campus perimeter walls extending E/W from 老北门!
 	_build_ustc_brick_iron_wall(Vector3(-32.0, 0.0, ng_z - 1.2), 38.0, 0.0)
@@ -1034,10 +1100,10 @@ func _build_corridor_landmarks() -> void:
 			var sx: float = ng_x + side_x * (11.8 + float(k) * 2.2)
 			ng_shrubs_g.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.05, 0.95, 0.95)), Vector3(sx, 0.0, ng_z + 4.8)))
 			ng_shrubs_r.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.95, 0.88, 0.92)), Vector3(sx, 0.0, ng_z + 6.4)))
-	_spawn_summer_shrub_multimesh("OldNorthGateBoxwood", "boxwood_hedge", ng_shrubs_g, true, 145.0)
-	_spawn_summer_shrub_multimesh("OldNorthGateLoropetalum", "loropetalum_hedge", ng_shrubs_r, true, 145.0)
+	_spawn_summer_shrub_multimesh("OldNorthGateBoxwood", "boxwood_hedge", ng_shrubs_g, true, 145.0, true)
+	_spawn_summer_shrub_multimesh("OldNorthGateLoropetalum", "loropetalum_hedge", ng_shrubs_r, true, 145.0, true)
 
-	# Crisp PBR Asphalt031 carriageway (top Y=+0.176m cleanly above flat GLB walkway maxY=0.151m!) linking 老北门 south down 樱花大道!
+	# Crisp PBR Asphalt031 carriageway + Beveled Granite Curbs & Drainage Grates linking 老北门 south down 樱花大道!
 	var ng_road_mi := MeshInstance3D.new()
 	ng_road_mi.name = "OldNorthGateAsphaltApproach"
 	var ng_road_bm := BoxMesh.new()
@@ -1050,9 +1116,18 @@ func _build_corridor_landmarks() -> void:
 	for side_x in [-4.05, 4.05]:
 		var edge_line := _add_decor_box_rotated(Vector3(-0.35 + side_x, 0.179, -212.0), Vector3(0.14, 0.006, 47.4), 0.0, "mullion_white")
 		edge_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Beveled weathered granite road curb
+		_add_decor_box_rotated(Vector3(-0.35 + signf(side_x) * 4.54, 0.21, -212.0), Vector3(0.28, 0.11, 48.0), 0.0, "granite_plaza")
+		_add_decor_box_rotated(Vector3(-0.35 + signf(side_x) * 4.41, 0.25, -212.0), Vector3(0.06, 0.04, 48.0), 0.0, "weathered_stone")
+	for gz in [-228.0, -212.0, -196.0]:
+		for side_x in [-3.82, 3.82]:
+			_add_decor_box_rotated(Vector3(-0.35 + side_x, 0.178, gz), Vector3(0.42, 0.014, 0.72), 0.0, "mullion_black")
 	for di in range(7):
 		var dash_mi := _add_decor_box_rotated(Vector3(-0.35, 0.180, -233.5 + float(di) * 7.2), Vector3(0.14, 0.006, 3.2), 0.0, "mullion_white")
 		dash_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# 眼镜湖 & 一鉴亭: Continuous Granite Coping Curbs, Stepped Walkway, Stone Benches & Garden Lanterns!
+	_build_glasses_lake_shoreline_polish()
 
 	# 樱花大道 (Z=-96..-226) Summer Boulevard Streetscape: blastable lamps, benches & USTC signs!
 	_build_ustc_street_sign(Vector3(-5.6, 0.0, -108.0), -PI * 0.5, "←南  樱花大道  北→", "Ying Hua Da Dao")
@@ -1103,11 +1178,29 @@ func _build_corridor_landmarks() -> void:
 	_decor_root.add_child(wg_sign_e)
 
 	# Modern Stone-and-Glass Campus Guardhouse (门卫室) right inside the West Gate north curb!
+	# Multi-tier sloped eave trim, window mullions, AC unit & security beacon!
 	var gh_pos := Vector3(-198.2, 0.0, 19.6)
 	_add_static_box(gh_pos + Vector3(0.0, 0.15, 0.0), Vector3(4.2, 0.30, 3.2), "concrete_dark", true)
 	_add_static_box(gh_pos + Vector3(0.0, 1.55, 0.0), Vector3(3.6, 2.50, 2.6), "concrete", true)
 	_add_decor_box_rotated(gh_pos + Vector3(0.0, 1.72, 0.0), Vector3(3.68, 1.35, 2.68), 0.0, "glass_window")
-	_add_static_box(gh_pos + Vector3(0.0, 2.96, 0.0), Vector3(4.5, 0.32, 3.5), "terracotta_tower", true)
+	# Vertical & horizontal dark aluminum window mullions dividing guardhouse glazing
+	for mx in [-1.84, -0.62, 0.62, 1.84]:
+		_add_decor_box_rotated(gh_pos + Vector3(mx, 1.72, 0.0), Vector3(0.07, 1.38, 2.74), 0.0, "mullion_black")
+	for mz in [-1.34, 0.0, 1.34]:
+		_add_decor_box_rotated(gh_pos + Vector3(0.0, 1.72, mz), Vector3(3.74, 1.38, 0.07), 0.0, "mullion_black")
+	# Multi-tier sloped eave trim & overhanging soffit
+	_add_static_box(gh_pos + Vector3(0.0, 2.86, 0.0), Vector3(4.45, 0.14, 3.45), "concrete", true)
+	_add_static_box(gh_pos + Vector3(0.0, 3.04, 0.0), Vector3(4.65, 0.24, 3.65), "terracotta_tower", true)
+	_add_decor_box_rotated(gh_pos + Vector3(0.0, 3.22, 0.0), Vector3(3.8, 0.16, 2.8), 0.0, "terracotta_tower")
+	# Wall-mounted AC condenser unit on North wall + rooftop security beacon
+	_add_decor_box_rotated(gh_pos + Vector3(-0.6, 1.25, -1.48), Vector3(0.76, 0.52, 0.30), 0.0, "mullion_white")
+	_add_decor_box_rotated(gh_pos + Vector3(-0.72, 1.25, -1.64), Vector3(0.36, 0.36, 0.02), 0.0, "concrete_dark")
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.albedo_color = Color(0.18, 0.62, 1.0)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(0.22, 0.68, 1.0)
+	beacon_mat.emission_energy_multiplier = 2.2
+	_add_sculpt_cyl(_decor_root, gh_pos + Vector3(1.1, 3.42, 0.6), 0.11, 0.14, 0.22, Vector3.ZERO, beacon_mat)
 	var gh_sign: Node3D = _al.call("create_sign_node", "保卫处 · 西门值班室", "CAMPUS SECURITY", Vector2(2.4, 0.46), Color(0.10, 0.28, 0.52), Color.WHITE, Color(0.84, 0.90, 0.96))
 	gh_sign.position = gh_pos + Vector3(1.86, 2.48, 0.0)
 	gh_sign.rotation.y = PI * 0.5
@@ -1263,15 +1356,52 @@ func _build_ilove_ustc_3d_monument(center: Vector3, yaw_rad: float) -> void:
 	# Subtle golden "1958" accent band across bottom tip of heart
 	_add_sculpt_box(mon, Vector3(hx, 0.56, 0.0), Vector3(0.46, 0.14, 0.48), Vector3.ZERO, gold_mat)
 
-	# 3D Sculpted "科大" Bold Architectural Monolith (right side X = +1.35) with crisp raised dual-sided 3D typography!
-	_add_sculpt_box(mon, Vector3(1.38, 1.52, 0.0), Vector3(2.48, 2.02, 0.40), Vector3.ZERO, white_enamel)
-	var keda_f: Node3D = _al.call("create_sign_node", "科 大", "USTC", Vector2(2.36, 1.88), Color(0.96, 0.96, 0.95), Color(0.04, 0.30, 0.62), Color(0.82, 0.12, 0.15))
-	keda_f.position = Vector3(1.38, 1.52, 0.21)
-	mon.add_child(keda_f)
-	var keda_b: Node3D = _al.call("create_sign_node", "科 大", "USTC", Vector2(2.36, 1.88), Color(0.96, 0.96, 0.95), Color(0.04, 0.30, 0.62), Color(0.82, 0.12, 0.15))
-	keda_b.position = Vector3(1.38, 1.52, -0.21)
-	keda_b.rotation.y = PI
-	mon.add_child(keda_b)
+	# 3D Sculpted "科 大" Beveled Architectural Monolith Framing + Plinth Uplight + Raised Relief (right side X = +1.38)
+	var ustc_cobalt := StandardMaterial3D.new()
+	ustc_cobalt.albedo_color = Color(0.06, 0.32, 0.64, 1.0)
+	ustc_cobalt.roughness = 0.28
+	ustc_cobalt.metallic = 0.24
+	var plinth_glow := StandardMaterial3D.new()
+	plinth_glow.albedo_color = Color(1.0, 0.96, 0.86)
+	plinth_glow.emission_enabled = true
+	plinth_glow.emission = Color(1.0, 0.90, 0.68)
+	plinth_glow.emission_energy_multiplier = 1.65
+
+	# Stepped beveled architectural monolith piers & cap framing the raised 3D "科 大" tablet
+	_add_sculpt_box(mon, Vector3(1.38, 1.52, 0.0), Vector3(2.58, 2.08, 0.36), Vector3.ZERO, white_enamel)
+	_add_sculpt_box(mon, Vector3(0.14, 1.52, 0.0), Vector3(0.20, 2.22, 0.48), Vector3.ZERO, ustc_cobalt)
+	_add_sculpt_box(mon, Vector3(2.62, 1.52, 0.0), Vector3(0.20, 2.22, 0.48), Vector3.ZERO, ustc_cobalt)
+	_add_sculpt_box(mon, Vector3(1.38, 2.58, 0.0), Vector3(2.74, 0.18, 0.52), Vector3.ZERO, white_enamel)
+	_add_sculpt_box(mon, Vector3(1.38, 2.70, 0.0), Vector3(2.50, 0.10, 0.42), Vector3.ZERO, gold_mat)
+	# Warm recessed uplight strip at plinth base
+	_add_sculpt_box(mon, Vector3(1.38, 0.50, 0.26), Vector3(2.26, 0.06, 0.08), Vector3.ZERO, plinth_glow)
+	_add_sculpt_box(mon, Vector3(1.38, 0.50, -0.26), Vector3(2.26, 0.06, 0.08), Vector3.ZERO, plinth_glow)
+	# Raised dual-sided architectural relief faceplates
+	for face_dir in [1.0, -1.0]:
+		var z_off: float = face_dir * 0.22
+		var ry: float = 0.0 if face_dir > 0.0 else PI
+		_add_sculpt_box(mon, Vector3(1.38, 1.52, face_dir * 0.19), Vector3(2.24, 1.78, 0.06), Vector3.ZERO, white_enamel)
+		var keda_lbl := Label3D.new()
+		keda_lbl.font = _al.call("get_cjk_font")
+		keda_lbl.text = "科 大"
+		keda_lbl.modulate = Color(0.04, 0.30, 0.62, 1.0)
+		keda_lbl.outline_modulate = Color(0.84, 0.12, 0.16, 0.85)
+		keda_lbl.outline_size = 8
+		keda_lbl.font_size = 128
+		keda_lbl.pixel_size = 0.0072
+		keda_lbl.position = Vector3(1.38, 1.66, z_off + face_dir * 0.015)
+		keda_lbl.rotation.y = ry
+		mon.add_child(keda_lbl)
+		var sub_lbl := Label3D.new()
+		sub_lbl.font = _al.call("get_cjk_font")
+		sub_lbl.text = "U S T C"
+		sub_lbl.modulate = Color(0.82, 0.14, 0.16, 1.0)
+		sub_lbl.outline_size = 4
+		sub_lbl.font_size = 54
+		sub_lbl.pixel_size = 0.0052
+		sub_lbl.position = Vector3(1.38, 0.94, z_off + face_dir * 0.015)
+		sub_lbl.rotation.y = ry
+		mon.add_child(sub_lbl)
 
 	# Solid Jolt collider on monument body so players can take tactical cover behind "I ❤ 科大"!
 	var mon_sb := StaticBody3D.new()
@@ -1417,18 +1547,18 @@ func _build_batched_campus_life_props() -> void:
 	wheel_mesh.bottom_radius = 0.32
 	wheel_mesh.height = 0.06
 	wheel_mesh.radial_segments = 12
-	var frame_mesh := BoxMesh.new()
-	frame_mesh.size = Vector3(0.09, 0.36, 1.05)
+	var frame_mesh: Mesh = _al.call("get_bicycle_frame_mesh") if (_al != null and _al.has_method("get_bicycle_frame_mesh")) else null
+	if frame_mesh == null:
+		var fallback_frame := BoxMesh.new()
+		fallback_frame.size = Vector3(0.09, 0.36, 1.05)
+		frame_mesh = fallback_frame
 	var bar_mesh := BoxMesh.new()
-	bar_mesh.size = Vector3(0.54, 0.14, 0.24)
-	var bike_frame_mat := StandardMaterial3D.new()
-	bike_frame_mat.albedo_color = Color(0.14, 0.48, 0.78, 1.0) # Classic campus shared-bike blue!
-	bike_frame_mat.metallic = 0.45
-	bike_frame_mat.roughness = 0.38
+	bar_mesh.size = Vector3(0.42, 0.18, 0.24)
+	var steel_mat_b: Material = _al.call("get_material", "steel_silver")
 	var tire_mat: Material = _al.call("get_material", "mullion_black")
 	var wheel_mmi := _spawn_batched_multimesh("CampusBikeWheels", wheel_mesh, tire_mat, wheel_xf, false, 80.0)
-	var frame_mmi := _spawn_batched_multimesh("CampusBikeFrames", frame_mesh, bike_frame_mat, frame_xf, true, 80.0)
-	var bar_mmi := _spawn_batched_multimesh("CampusBikeHandlebars", bar_mesh, steel_mat, bar_xf, false, 80.0)
+	var frame_mmi := _spawn_batched_multimesh("CampusBikeFrames", frame_mesh, null, frame_xf, true, 80.0)
+	var bar_mmi := _spawn_batched_multimesh("CampusBikeHandlebars", bar_mesh, steel_mat_b, bar_xf, false, 80.0)
 	if wheel_mmi != null and frame_mmi != null and bar_mmi != null:
 		_destruction.register_batched_launchable_group(
 			"campus_bicycles", PLAZA_ID, [wheel_mmi, frame_mmi, bar_mmi], [2, 1, 1], bike_origins, bike_yaws,
@@ -1436,8 +1566,8 @@ func _build_batched_campus_life_props() -> void:
 			[
 				{"mesh": wheel_mesh, "material": tire_mat, "local_pos": Vector3(0.0, -0.22, -0.52), "local_rot": Vector3(0.0, 0.0, PI * 0.5)},
 				{"mesh": wheel_mesh, "material": tire_mat, "local_pos": Vector3(0.0, -0.22, 0.52), "local_rot": Vector3(0.0, 0.0, PI * 0.5)},
-				{"mesh": frame_mesh, "material": bike_frame_mat, "local_pos": Vector3(0.0, 0.12, 0.0), "local_rot": Vector3.ZERO},
-				{"mesh": bar_mesh, "material": steel_mat, "local_pos": Vector3(0.0, 0.40, -0.44), "local_rot": Vector3.ZERO},
+				{"mesh": frame_mesh, "material": null, "local_pos": Vector3(0.0, 0.12, 0.0), "local_rot": Vector3.ZERO},
+				{"mesh": bar_mesh, "material": steel_mat_b, "local_pos": Vector3(0.0, 0.40, -0.44), "local_rot": Vector3.ZERO},
 			]
 		)
 
@@ -1575,7 +1705,7 @@ func _build_campus_rest_pergola(base_pos: Vector3, yaw: float, tag: String) -> v
 		var vpos2: Vector3 = base_pos + b * Vector3(side_x * (half_x + 0.35), col_h + 0.06, 0.0)
 		var vb2: Basis = b * Basis(Vector3.UP, PI * 0.5 if side_x > 0.0 else -PI * 0.5).scaled(Vector3(1.15, 0.74, 1.0))
 		p_vines.append(Transform3D(vb2, vpos2))
-	_spawn_summer_shrub_multimesh("PergolaWisteria_%s" % tag, "wisteria_curtain", p_vines, true, 115.0)
+	_spawn_summer_shrub_multimesh("PergolaWisteria_%s" % tag, "wisteria_curtain", p_vines, true, 115.0, false)
 	# Paired wooden rest benches inside pergola — ALL blastable dynamic physics!
 	for side in [-1.0, 1.0]:
 		var bench: Node3D = _al.call("instantiate_scene", "bench")
@@ -1629,6 +1759,8 @@ func _build_true_coordinate_skyline_vistas() -> void:
 		if env_key == "ustc_env_glasses_lake":
 			_attach_jolt_physics_to_imported(einst, true, "concrete", false)
 			_overlay_glasses_lake_animated_water(einst)
+		elif env_key == "ustc_env_hedges_all":
+			_convert_corridor_env_hedges_to_destructible(einst)
 		_env_layer_count += 1
 
 	# 2. Outer-Campus Memory Diet: Mount ONLY Corridor + Immediate Sightline Buildings (~128 unseen outer buildings cut!)
@@ -2057,3 +2189,288 @@ func _add_sculpt_cyl(parent: Node3D, pos: Vector3, r_top: float, r_bot: float, h
 	mi.position = pos
 	mi.rotation = rot
 	parent.add_child(mi)
+
+
+## Organic multi-branch twisted 50-year wisteria bark trunk coiling up 老北门 piers onto the pergola lintel!
+func _build_twisted_wisteria_trunk(base_pos: Vector3, phase: float, bark_mat: Material) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SEGS: int = 8
+	const SIDES: int = 7
+	var pts: Array[Vector3] = []
+	var rads: Array[float] = []
+	for s in range(SEGS + 1):
+		var t: float = float(s) / float(SEGS)
+		var ang: float = phase + t * TAU * 1.35
+		var helix_r: float = 0.24 * (1.0 - t * 0.35)
+		pts.append(Vector3(cos(ang) * helix_r, t * 6.35, sin(ang) * helix_r))
+		rads.append(lerpf(0.13, 0.045, t))
+
+	# Helper tube segments along main twisted vine + secondary intertwined branch + upper canopy forks
+	for s in range(SEGS):
+		_append_bark_tube(st, pts[s], pts[s + 1], rads[s], rads[s + 1], SIDES)
+		# Intertwined twin Tendril around lower/mid trunk
+		if s < SEGS - 1:
+			var a0: float = phase + PI + float(s) * 0.85
+			var a1: float = phase + PI + float(s + 1) * 0.85
+			var q0 := Vector3(cos(a0) * 0.19, float(s) * 0.78, sin(a0) * 0.19)
+			var q1 := Vector3(cos(a1) * 0.19, float(s + 1) * 0.78, sin(a1) * 0.19)
+			_append_bark_tube(st, q0, q1, 0.055, 0.036, 5)
+	# Upper pergola lateral branches spreading out at Y = 6.2m
+	var top_pt: Vector3 = pts[SEGS]
+	for b_ang in [phase, phase + 2.1, phase + 4.2]:
+		var b_mid := top_pt + Vector3(cos(b_ang) * 0.65, 0.22, sin(b_ang) * 0.65)
+		var b_tip := top_pt + Vector3(cos(b_ang) * 1.35, 0.10, sin(b_ang) * 1.35)
+		_append_bark_tube(st, top_pt, b_mid, 0.045, 0.030, 5)
+		_append_bark_tube(st, b_mid, b_tip, 0.030, 0.015, 5)
+
+	var mesh: ArrayMesh = st.commit()
+	var mi := MeshInstance3D.new()
+	mi.name = "WisteriaTwistedTrunk"
+	mi.mesh = mesh
+	mi.material_override = bark_mat
+	mi.position = base_pos
+	_decor_root.add_child(mi)
+
+
+func _append_bark_tube(st: SurfaceTool, p0: Vector3, p1: Vector3, r0: float, r1: float, sides: int) -> void:
+	var axis := p1 - p0
+	var slen: float = axis.length()
+	if slen < 0.002:
+		return
+	var dir := axis / slen
+	var ref := Vector3.RIGHT if absf(dir.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+	var u_ax := dir.cross(ref).normalized()
+	var w_ax := dir.cross(u_ax).normalized()
+	for i in range(sides):
+		var a0: float = TAU * float(i) / float(sides)
+		var a1: float = TAU * float(i + 1) / float(sides)
+		var n0 := (u_ax * cos(a0) + w_ax * sin(a0)).normalized()
+		var n1 := (u_ax * cos(a1) + w_ax * sin(a1)).normalized()
+		var q00 := p0 + n0 * r0
+		var q10 := p0 + n1 * r0
+		var q01 := p1 + n0 * r1
+		var q11 := p1 + n1 * r1
+		st.set_normal(n0); st.set_uv(Vector2(float(i) / float(sides), 0.0)); st.add_vertex(q00)
+		st.set_normal(n1); st.set_uv(Vector2(float(i + 1) / float(sides), 0.0)); st.add_vertex(q10)
+		st.set_normal(n1); st.set_uv(Vector2(float(i + 1) / float(sides), 1.0)); st.add_vertex(q11)
+		st.set_normal(n0); st.set_uv(Vector2(float(i) / float(sides), 0.0)); st.add_vertex(q00)
+		st.set_normal(n1); st.set_uv(Vector2(float(i + 1) / float(sides), 1.0)); st.add_vertex(q11)
+		st.set_normal(n0); st.set_uv(Vector2(float(i) / float(sides), 1.0)); st.add_vertex(q01)
+
+
+## Continuous weathered granite lakeside coping curbs, stepped walkway, traditional stone benches & carved lanterns
+## framing 眼镜湖 (East & West basins) & 一鉴亭!
+func _build_glasses_lake_shoreline_polish() -> void:
+	# 1. Weathered granite lakeside coping curbs along East & West outer promenades (clear of Cherry Ave X[-6.5..+6.5])
+	for curb_spec in [
+		{"pos": Vector3(33.5, 0.14, -176.2), "size": Vector3(47.0, 0.28, 0.52), "yaw": 0.0},
+		{"pos": Vector3(33.5, 0.14, -124.2), "size": Vector3(47.0, 0.28, 0.52), "yaw": 0.0},
+		{"pos": Vector3(57.2, 0.14, -150.2), "size": Vector3(0.52, 0.28, 52.0), "yaw": 0.0},
+		{"pos": Vector3(-24.5, 0.14, -176.2), "size": Vector3(31.0, 0.28, 0.52), "yaw": 0.0},
+		{"pos": Vector3(-24.5, 0.14, -124.2), "size": Vector3(31.0, 0.28, 0.52), "yaw": 0.0},
+	]:
+		_add_static_box_rotated(curb_spec["pos"] as Vector3, curb_spec["size"] as Vector3, float(curb_spec["yaw"]), "weathered_stone", true)
+
+	# 2. Stepped lakeside stone walkway slabs along East bank leading toward 一鉴亭 approach
+	for wi in range(11):
+		var wx: float = 13.0 + float(wi) * 3.8
+		_add_decor_box_rotated(Vector3(wx, 0.06, -174.6), Vector3(3.1, 0.10, 1.85), 0.0, "granite_plaza")
+		_add_decor_box_rotated(Vector3(wx, 0.06, -125.8), Vector3(3.1, 0.10, 1.85), 0.0, "granite_plaza")
+
+	# 3. Traditional curved/straight granite lakeside stone benches (launchable/solid cover along lakefront!)
+	var stone_bench_specs: Array[Dictionary] = [
+		{"pos": Vector3(21.0, 0.0, -174.8), "yaw": 0.0},
+		{"pos": Vector3(35.0, 0.0, -174.8), "yaw": 0.0},
+		{"pos": Vector3(24.0, 0.0, -125.5), "yaw": PI},
+		{"pos": Vector3(-20.0, 0.0, -174.8), "yaw": 0.0},
+		{"pos": Vector3(-22.0, 0.0, -125.5), "yaw": PI},
+	]
+	for sb_spec in stone_bench_specs:
+		var sp: Vector3 = sb_spec["pos"] as Vector3
+		var syaw: float = float(sb_spec["yaw"])
+		var sb_root := Node3D.new()
+		sb_root.position = sp
+		sb_root.rotation.y = syaw
+		_decor_root.add_child(sb_root)
+		var g_mat: Material = _al.call("get_material", "granite_plaza")
+		var d_mat: Material = _al.call("get_material", "concrete_dark")
+		_add_sculpt_box(sb_root, Vector3(0.0, 0.44, 0.0), Vector3(1.95, 0.11, 0.56), Vector3.ZERO, g_mat)
+		_add_sculpt_box(sb_root, Vector3(-0.68, 0.21, 0.0), Vector3(0.22, 0.42, 0.44), Vector3.ZERO, d_mat)
+		_add_sculpt_box(sb_root, Vector3(0.68, 0.21, 0.0), Vector3(0.22, 0.42, 0.44), Vector3.ZERO, d_mat)
+		var sb_body := _create_prop_body(sp + Vector3(0.0, 0.25, 0.0), Vector3(1.95, 0.50, 0.56), syaw)
+		_destruction.register_launchable_prop(PLAZA_ID, sb_body, sb_root, 42.0, "concrete", Vector3(1.95, 0.50, 0.56), 55.0, Vector3(0.0, 0.25, 0.0), "brick_crumble")
+
+	# 4. Carved Stone Garden Lanterns (石灯笼) with warm amber glowing core around East & West lakefronts!
+	var lantern_glow := StandardMaterial3D.new()
+	lantern_glow.albedo_color = Color(1.0, 0.90, 0.65)
+	lantern_glow.emission_enabled = true
+	lantern_glow.emission = Color(1.0, 0.82, 0.45)
+	lantern_glow.emission_energy_multiplier = 2.0
+	var st_mat: Material = _al.call("get_material", "weathered_stone")
+	var lantern_pts: Array[Vector3] = [
+		Vector3(11.5, 0.0, -174.0), Vector3(48.5, 0.0, -174.0),
+		Vector3(56.2, 0.0, -158.0), Vector3(56.2, 0.0, -138.0),
+		Vector3(11.5, 0.0, -126.5), Vector3(-11.5, 0.0, -174.0),
+		Vector3(-11.5, 0.0, -126.5),
+	]
+	for lp in lantern_pts:
+		var l_root := Node3D.new()
+		l_root.position = lp
+		_decor_root.add_child(l_root)
+		_add_sculpt_box(l_root, Vector3(0.0, 0.12, 0.0), Vector3(0.62, 0.24, 0.62), Vector3.ZERO, st_mat)
+		_add_sculpt_cyl(l_root, Vector3(0.0, 0.66, 0.0), 0.12, 0.16, 0.86, Vector3.ZERO, st_mat)
+		_add_sculpt_box(l_root, Vector3(0.0, 1.14, 0.0), Vector3(0.46, 0.10, 0.46), Vector3.ZERO, st_mat)
+		_add_sculpt_box(l_root, Vector3(0.0, 1.36, 0.0), Vector3(0.28, 0.34, 0.28), Vector3.ZERO, lantern_glow)
+		_add_sculpt_cyl(l_root, Vector3(0.0, 1.62, 0.0), 0.08, 0.44, 0.24, Vector3.ZERO, st_mat)
+		var l_body := _create_prop_body(lp + Vector3(0.0, 0.88, 0.0), Vector3(0.62, 1.76, 0.62), 0.0)
+		_destruction.register_launchable_prop(PLAZA_ID, l_body, l_root, 32.0, "concrete", Vector3(0.62, 1.76, 0.62), 42.0, Vector3(0.0, 0.88, 0.0), "brick_crumble")
+
+
+func _is_in_corridor_hedge_zone(x: float, z: float) -> bool:
+	var in_corridor: bool = false
+	if x >= -88.0 and x <= 136.0 and z >= -82.0 and z <= 162.0:
+		in_corridor = true
+	elif x >= -90.0 and x <= 88.0 and z >= -250.0 and z <= -75.0:
+		in_corridor = true
+	elif x >= -214.0 and x <= -72.0 and z >= -52.0 and z <= 88.0:
+		in_corridor = true
+	if not in_corridor:
+		return false
+	# Skip inside hero building footprints
+	if x >= -62.5 and x <= 63.5 and z >= -78.8 and z <= -22.2:
+		return false
+	if x >= -56.8 and x <= 62.5 and z >= 118.0 and z <= 152.0:
+		return false
+	if x >= 81.5 and x <= 123.5 and z >= 4.0 and z <= 40.0:
+		return false
+	if x >= 87.5 and x <= 105.5 and z >= 49.0 and z <= 100.0:
+		return false
+	if x >= -55.0 and x <= -34.0 and z >= -2.5 and z <= 14.5:
+		return false
+	return true
+
+
+## Converts corridor hedges inside Env_ustc_env_hedges_all into batched destructible summer foliage
+## (MultiMeshInstance3D + unscaled shape_owner Jolt colliders), while keeping outer hedges static!
+func _convert_corridor_env_hedges_to_destructible(einst: Node3D) -> void:
+	if not is_instance_valid(einst) or _destruction == null:
+		return
+	var mesh_nodes: Array[MeshInstance3D] = []
+	var stack: Array[Node] = [einst]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			mesh_nodes.append(cur as MeshInstance3D)
+		for ch in cur.get_children():
+			stack.append(ch)
+	if mesh_nodes.is_empty():
+		return
+
+	var cells: Dictionary = {} # Vector2i(gx, gz) -> {min_p, max_p, cnt, red_acc}
+	const CELL_SZ: float = 2.6
+
+	for mi in mesh_nodes:
+		var src_mesh: Mesh = mi.mesh
+		var rel_xf: Transform3D = _get_relative_xform(mi, einst)
+		var outer_mesh := ArrayMesh.new()
+		for s_idx in range(src_mesh.get_surface_count()):
+			var arrs: Array = src_mesh.surface_get_arrays(s_idx)
+			if arrs.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var raw_v: Variant = arrs[Mesh.ARRAY_VERTEX]
+			if not (raw_v is PackedVector3Array):
+				continue
+			var verts: PackedVector3Array = raw_v as PackedVector3Array
+			var raw_i: Variant = arrs[Mesh.ARRAY_INDEX] if arrs.size() > Mesh.ARRAY_INDEX else null
+			var indices: PackedInt32Array = raw_i as PackedInt32Array if raw_i is PackedInt32Array else PackedInt32Array()
+			var raw_n: Variant = arrs[Mesh.ARRAY_NORMAL] if arrs.size() > Mesh.ARRAY_NORMAL else null
+			var norms: PackedVector3Array = raw_n as PackedVector3Array if raw_n is PackedVector3Array else PackedVector3Array()
+			var raw_c: Variant = arrs[Mesh.ARRAY_COLOR] if arrs.size() > Mesh.ARRAY_COLOR else null
+			var cols: PackedColorArray = raw_c as PackedColorArray if raw_c is PackedColorArray else PackedColorArray()
+			var raw_uv: Variant = arrs[Mesh.ARRAY_TEX_UV] if arrs.size() > Mesh.ARRAY_TEX_UV else null
+			var uvs: PackedVector2Array = raw_uv as PackedVector2Array if raw_uv is PackedVector2Array else PackedVector2Array()
+
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var outer_tris: int = 0
+			var tri_verts_total: int = indices.size() if not indices.is_empty() else verts.size()
+			var k: int = 0
+			while k + 2 < tri_verts_total:
+				var i0: int = indices[k] if not indices.is_empty() else k
+				var i1: int = indices[k + 1] if not indices.is_empty() else (k + 1)
+				var i2: int = indices[k + 2] if not indices.is_empty() else (k + 2)
+				k += 3
+				if i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
+					continue
+				var v0: Vector3 = rel_xf * verts[i0]
+				var v1: Vector3 = rel_xf * verts[i1]
+				var v2: Vector3 = rel_xf * verts[i2]
+				var cent: Vector3 = (v0 + v1 + v2) / 3.0
+				if _is_in_corridor_hedge_zone(cent.x, cent.z):
+					var gx: int = int(floor(cent.x / CELL_SZ))
+					var gz: int = int(floor(cent.z / CELL_SZ))
+					var key := Vector2i(gx, gz)
+					var is_red: float = 0.0
+					if i0 < cols.size() and cols[i0].r > cols[i0].g * 1.15:
+						is_red = 1.0
+					if not cells.has(key):
+						var pmin := Vector3(minf(v0.x, minf(v1.x, v2.x)), minf(v0.y, minf(v1.y, v2.y)), minf(v0.z, minf(v1.z, v2.z)))
+						var pmax := Vector3(maxf(v0.x, maxf(v1.x, v2.x)), maxf(v0.y, maxf(v1.y, v2.y)), maxf(v0.z, maxf(v1.z, v2.z)))
+						cells[key] = {"min_p": pmin, "max_p": pmax, "cnt": 1, "red_acc": is_red}
+					else:
+						var cd: Dictionary = cells[key]
+						var pmin: Vector3 = cd["min_p"] as Vector3
+						var pmax: Vector3 = cd["max_p"] as Vector3
+						cd["min_p"] = Vector3(minf(pmin.x, minf(v0.x, minf(v1.x, v2.x))), minf(pmin.y, minf(v0.y, minf(v1.y, v2.y))), minf(pmin.z, minf(v0.z, minf(v1.z, v2.z))))
+						cd["max_p"] = Vector3(maxf(pmax.x, maxf(v0.x, maxf(v1.x, v2.x))), maxf(pmax.y, maxf(v0.y, maxf(v1.y, v2.y))), maxf(pmax.z, maxf(v0.z, maxf(v1.z, v2.z))))
+						cd["cnt"] = int(cd["cnt"]) + 1
+						cd["red_acc"] = float(cd["red_acc"]) + is_red
+				else:
+					for vi in [i0, i1, i2]:
+						if vi < norms.size():
+							st.set_normal(norms[vi])
+						if vi < cols.size():
+							st.set_color(cols[vi])
+						if vi < uvs.size():
+							st.set_uv(uvs[vi])
+						st.add_vertex(verts[vi])
+					outer_tris += 1
+
+			if outer_tris > 0:
+				var out_s_idx: int = outer_mesh.get_surface_count()
+				st.commit(outer_mesh)
+				var orig_mat: Material = src_mesh.surface_get_material(s_idx)
+				if orig_mat != null:
+					outer_mesh.surface_set_material(out_s_idx, orig_mat)
+
+		mi.mesh = outer_mesh
+		if outer_mesh.get_surface_count() == 0:
+			mi.visible = false
+
+	var env_box_xforms: Array[Transform3D] = []
+	var env_loro_xforms: Array[Transform3D] = []
+	for key in cells.keys():
+		var cd: Dictionary = cells[key]
+		if int(cd["cnt"]) < 3:
+			continue
+		var pmin: Vector3 = cd["min_p"] as Vector3
+		var pmax: Vector3 = cd["max_p"] as Vector3
+		var sz: Vector3 = pmax - pmin
+		if sz.y < 0.20 or pmax.y > 2.5 or pmax.y < 0.15:
+			continue
+		var center_xz := Vector3((pmin.x + pmax.x) * 0.5, maxf(0.0, pmin.y), (pmin.z + pmax.z) * 0.5)
+		var yaw: float = 0.0 if sz.x >= sz.z else (PI * 0.5)
+		var long_dim: float = maxf(sz.x, sz.z)
+		var short_dim: float = minf(sz.x, sz.z)
+		var sx: float = clampf(long_dim / 2.0, 0.55, 1.42)
+		var sy: float = clampf(sz.y / 0.86, 0.55, 1.45)
+		var sz_s: float = clampf(short_dim / 0.96, 0.58, 1.38)
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sz_s)), center_xz)
+		if float(cd["red_acc"]) > float(cd["cnt"]) * 0.45:
+			env_loro_xforms.append(xf)
+		else:
+			env_box_xforms.append(xf)
+
+	_spawn_summer_shrub_multimesh("EnvCorridorBoxwoodHedges", "boxwood_hedge", env_box_xforms, true, 160.0, true)
+	_spawn_summer_shrub_multimesh("EnvCorridorLoropetalumHedges", "loropetalum_hedge", env_loro_xforms, true, 160.0, true)

@@ -89,22 +89,36 @@ func _build_forecourt_summer_gardens() -> void:
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = sphere_mesh
 		mm.instance_count = s_pts.size()
+		var s_radii := PackedFloat32Array()
+		var s_heights := PackedFloat32Array()
 		for i in range(s_pts.size()):
 			var sc: float = 0.94 if i < 2 else 0.84
 			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(sc, sc * 0.92, sc)), s_pts[i]))
+			s_radii.append(0.56 * sc)
+			s_heights.append(0.95 * sc)
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "FirstTeachingForecourtBoxwood"
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mmi.visibility_range_end = 130.0
 		_decor_root.add_child(mmi)
+		_destruction.register_batched_foliage_group("FirstTeachingForecourtBoxwood", mmi, s_pts, s_radii, s_heights, "")
 
 	if loro_mesh != null:
 		# Low manicured burgundy 红花继木 accent hedges lining the central approach edges of both forecourt lawns!
 		var l_xforms: Array[Transform3D] = []
+		var l_origins: Array[Vector3] = []
+		var l_radii := PackedFloat32Array()
+		var l_heights := PackedFloat32Array()
 		for tz in [-27.6, -32.0, -36.4]:
 			l_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.15, 0.78, 0.85)), Vector3(-6.8, 0.40, tz)))
+			l_origins.append(Vector3(-6.8, 0.40, tz))
+			l_radii.append(0.75)
+			l_heights.append(0.74)
 			l_xforms.append(Transform3D(Basis(Vector3.UP, PI * 0.5).scaled(Vector3(1.15, 0.78, 0.85)), Vector3(6.8, 0.40, tz)))
+			l_origins.append(Vector3(6.8, 0.40, tz))
+			l_radii.append(0.75)
+			l_heights.append(0.74)
 		var mm2 := MultiMesh.new()
 		mm2.transform_format = MultiMesh.TRANSFORM_3D
 		mm2.mesh = loro_mesh
@@ -117,6 +131,7 @@ func _build_forecourt_summer_gardens() -> void:
 		mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mmi2.visibility_range_end = 130.0
 		_decor_root.add_child(mmi2)
+		_destruction.register_batched_foliage_group("FirstTeachingForecourtLoropetalum", mmi2, l_origins, l_radii, l_heights, "")
 
 
 func _add_raised_lawn_bed(pos: Vector3, size: Vector3) -> void:
@@ -565,9 +580,11 @@ func _add_destructible_window_mullion_frame(
 	_decor_root.add_child(frame_root)
 
 	var bar: float = 0.09
-	# Projecting stone lintel & angled window sill micro-detail!
-	_add_child_box(frame_root, Vector3(0.0, h * 0.5 + 0.02, 0.03), Vector3(w + 0.22, bar * 1.5, d + 0.10), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 - 0.02, 0.04), Vector3(w + 0.26, bar * 1.7, d + 0.14), "concrete")
+	# Projecting stone cornice lintel + keystone + drip sill relief!
+	_add_child_box(frame_root, Vector3(0.0, h * 0.5 + 0.03, 0.04), Vector3(w + 0.28, bar * 1.65, d + 0.14), "mullion_white")
+	_add_child_box(frame_root, Vector3(0.0, h * 0.5 + 0.10, 0.07), Vector3(0.24, 0.14, d + 0.16), "concrete")
+	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 - 0.03, 0.06), Vector3(w + 0.30, bar * 1.8, d + 0.18), "concrete")
+	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 - 0.11, 0.10), Vector3(w + 0.26, 0.05, 0.14), "concrete_dark")
 	_add_child_box(frame_root, Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
 	_add_child_box(frame_root, Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.75, h, d * 0.85), "mullion_white")
 	_add_child_box(frame_root, Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
@@ -812,22 +829,22 @@ func _build_interiors_and_classrooms() -> void:
 
 	# Furnish iconic classrooms on 1F & 2F with real Poly Haven SchoolDesk_01, SchoolChair_01, standing_chalkboard_01!
 	var classroom_spots: Array[Dictionary] = [
-		{"pos": Vector3(-39.5, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 3.55, "panel_key": "0_-40", "room": "2101", "wing": "", "eq": "iℏ ∂ψ/∂t = Ĥψ\nE = mc²"},
-		{"pos": Vector3(-12.0, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "0_-14", "room": "2102", "wing": "", "eq": "∇ × E = -∂B/∂t\n∇ · B = 0"},
-		{"pos": Vector3(12.0, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "0_14",  "room": "2103", "wing": "", "eq": "∫_{-∞}^{∞} e^{-x²} dx = √π"},
-		{"pos": Vector3(39.5, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 2.55, "panel_key": "0_40",  "room": "2104", "wing": "", "eq": "F = dp/dt · USTC 物理"},
-		{"pos": Vector3(-52.5, BASE_Y, -31.8), "cb_z": -35.84, "cb_u0": 4.05, "panel_key": "0_wing_w", "room": "2111", "wing": "yj_west_pavilion", "eq": "大学物理实验中心"},
-		{"pos": Vector3(53.5, BASE_Y, -30.6),  "cb_z": -34.64, "cb_u0": 0.05, "panel_key": "0_wing_e", "room": "2112", "wing": "yj_east_pavilion", "eq": "量子力学导论"},
-		{"pos": Vector3(-12.0, BASE_Y + FLOOR_H, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "1_-14", "room": "2202", "wing": "", "eq": "S = k_B ln Ω"},
-		{"pos": Vector3(12.0, BASE_Y + FLOOR_H, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "1_14",  "room": "2203", "wing": "", "eq": "det(A - λI) = 0"},
+		{"pos": Vector3(-39.5, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 3.55, "panel_key": "0_-40", "room": "2101", "wing": "", "floor": 0, "eq": "iℏ ∂ψ/∂t = Ĥψ\nE = mc²"},
+		{"pos": Vector3(-12.0, BASE_Y, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "0_-14", "room": "2102", "wing": "", "floor": 0, "eq": "∇ × E = -∂B/∂t\n∇ · B = 0"},
+		{"pos": Vector3(12.0, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "0_14",  "room": "2103", "wing": "", "floor": 0, "eq": "∫_{-∞}^{∞} e^{-x²} dx = √π"},
+		{"pos": Vector3(39.5, BASE_Y, -62.8),  "cb_z": -65.84, "cb_u0": 2.55, "panel_key": "0_40",  "room": "2104", "wing": "", "floor": 0, "eq": "F = dp/dt · USTC 物理"},
+		{"pos": Vector3(-52.5, BASE_Y, -31.8), "cb_z": -35.84, "cb_u0": 4.05, "panel_key": "0_wing_w", "room": "2111", "wing": "yj_west_pavilion", "floor": 0, "eq": "大学物理实验中心"},
+		{"pos": Vector3(53.5, BASE_Y, -30.6),  "cb_z": -34.64, "cb_u0": 0.05, "panel_key": "0_wing_e", "room": "2112", "wing": "yj_east_pavilion", "floor": 0, "eq": "量子力学导论"},
+		{"pos": Vector3(-12.0, BASE_Y + FLOOR_H, -62.8), "cb_z": -65.84, "cb_u0": 5.05, "panel_key": "1_-14", "room": "2202", "wing": "", "floor": 1, "eq": "S = k_B ln Ω"},
+		{"pos": Vector3(12.0, BASE_Y + FLOOR_H, -62.8),  "cb_z": -65.84, "cb_u0": 1.05, "panel_key": "1_14",  "room": "2203", "wing": "", "floor": 1, "eq": "det(A - λI) = 0"},
 	]
 	for cr in classroom_spots:
 		var pkey: String = str(cr["panel_key"])
 		var spid: int = int(partition_panels.get(pkey, -1))
-		_furnish_classroom(cr["pos"] as Vector3, float(cr["cb_z"]), float(cr["cb_u0"]), spid, str(cr["room"]), str(cr["eq"]), str(cr["wing"]))
+		_furnish_classroom(cr["pos"] as Vector3, float(cr["cb_z"]), float(cr["cb_u0"]), spid, str(cr["room"]), str(cr["eq"]), str(cr["wing"]), int(cr["floor"]))
 
 
-func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_panel_id: int, room_code: String, equation_text: String, wing_id: String = "") -> void:
+func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_panel_id: int, room_code: String, equation_text: String, wing_id: String = "", floor_idx: int = 0) -> void:
 	# Authentic 4-panel wall-mounted matte dark-green chalkboard mounted FLUSH on solid partition wall (Z = -65.84)!
 	var cb_pos := Vector3(center.x, center.y + 1.68, cb_z)
 	var cb_root := Node3D.new()
@@ -886,31 +903,40 @@ func _furnish_classroom(center: Vector3, cb_z: float, cb_u0: float, support_pane
 	if room_code == "2101" or room_code == "2111":
 		var stand_cb: Node3D = _al.call("instantiate_scene", "chalkboard")
 		if stand_cb != null:
-			stand_cb.position = Vector3(center.x + 2.35, center.y, cb_z + 1.15)
+			var scb_pos := Vector3(center.x + 2.35, center.y, cb_z + 1.15)
+			stand_cb.position = scb_pos
 			stand_cb.rotation.y = -0.35
 			_decor_root.add_child(stand_cb)
+			var scb_body := _create_prop_body(scb_pos + Vector3(0.0, 0.88, 0.0), Vector3(1.15, 1.75, 0.58), -0.35)
+			_destruction.register_launchable_prop(BUILDING_ID, scb_body, stand_cb, 24.0, "wood", Vector3(1.15, 1.75, 0.58), 26.0, Vector3(0.0, 0.88, 0.0), "wood")
 			if wing_id != "":
-				_destruction.register_wing_static_node(wing_id, stand_cb, null, 0)
+				_destruction.register_wing_prop(wing_id, scb_body, floor_idx, false, 0)
 
-	# Rows of real Poly Haven SchoolDesk_01 + SchoolChair_01!
+	# Rows of real Poly Haven SchoolDesk_01 + SchoolChair_01 (launchable physics + wing-bound!)
 	for row in range(2):
 		for col in range(3):
 			var dx: float = (float(col) - 1.0) * 1.95
 			var dz: float = 0.25 + float(row) * 1.65
+			var d_pos := Vector3(center.x + dx, center.y, center.z + dz)
 			var desk: Node3D = _al.call("instantiate_scene", "school_desk")
 			if desk != null:
-				desk.position = Vector3(center.x + dx, center.y, center.z + dz)
+				desk.position = d_pos
 				desk.rotation.y = PI
 				_decor_root.add_child(desk)
+				var d_body := _create_prop_body(d_pos + Vector3(0.0, 0.42, 0.0), Vector3(1.15, 0.84, 0.72), PI)
+				_destruction.register_launchable_prop(BUILDING_ID, d_body, desk, 20.0, "wood", Vector3(1.15, 0.84, 0.72), 20.0, Vector3(0.0, 0.42, 0.0), "wood")
 				if wing_id != "":
-					_destruction.register_wing_static_node(wing_id, desk, null, 0)
+					_destruction.register_wing_prop(wing_id, d_body, floor_idx, false, 0)
+			var c_pos := Vector3(center.x + dx, center.y, center.z + dz + 0.42)
 			var chair: Node3D = _al.call("instantiate_scene", "school_chair")
 			if chair != null:
-				chair.position = Vector3(center.x + dx, center.y, center.z + dz + 0.42)
+				chair.position = c_pos
 				chair.rotation.y = PI
 				_decor_root.add_child(chair)
+				var c_body := _create_prop_body(c_pos + Vector3(0.0, 0.44, 0.0), Vector3(0.56, 0.88, 0.56), PI)
+				_destruction.register_launchable_prop(BUILDING_ID, c_body, chair, 14.0, "wood", Vector3(0.56, 0.88, 0.56), 12.0, Vector3(0.0, 0.44, 0.0), "wood")
 				if wing_id != "":
-					_destruction.register_wing_static_node(wing_id, chair, null, 0)
+					_destruction.register_wing_prop(wing_id, c_body, floor_idx, false, 0)
 
 	# Hanging Chinese room number plaque mounted cleanly on the corridor face of the partition wall
 	var plaque: Node3D = _al.call("create_sign_node", room_code, "", Vector2(0.78, 0.30), Color(0.12, 0.34, 0.62), Color.WHITE, Color(0.85, 0.85, 0.85), true)
@@ -948,13 +974,30 @@ func _build_architectural_micro_details() -> void:
 				_destruction.register_wing_static_node(pwing, seg_mi, null, f)
 				_destruction.register_wing_static_node(pwing, clamp_mi, null, f)
 
-	# Glass-fronted academic timetable notice boards flanking the South portico steps (bound to yj_center_portico!)
+	# Glass-fronted academic timetable notice boards flanking the South portico steps (launchable + bound to yj_center_portico!)
 	for side in [-1.0, 1.0]:
 		var nx: float = side * 8.4
+		var nb_pos := Vector3(nx, BASE_Y + 1.85, -54.05)
 		var nb: Node3D = _al.call("create_sign_node", "教务公告栏", "第一教学楼 · 课表与讲座通知", Vector2(2.1, 1.15), Color(0.16, 0.24, 0.36), Color.WHITE, Color(0.84, 0.88, 0.94))
-		nb.position = Vector3(nx, BASE_Y + 1.85, -54.05)
+		nb.position = nb_pos
 		_decor_root.add_child(nb)
-		_destruction.register_wing_static_node("yj_center_portico", nb, null, 0)
+		var nb_body := _create_prop_body(nb_pos, Vector3(2.15, 1.20, 0.16), 0.0)
+		_destruction.register_launchable_prop(BUILDING_ID, nb_body, nb, 26.0, "wood", Vector3(2.15, 1.20, 0.16), 24.0, Vector3.ZERO, "wood")
+		_destruction.register_wing_prop("yj_center_portico", nb_body, 0, false, 0)
+
+
+func _create_prop_body(center: Vector3, size: Vector3, yaw_rad: float) -> StaticBody3D:
+	var sb := StaticBody3D.new()
+	sb.collision_mask = 0
+	sb.position = center
+	sb.rotation.y = yaw_rad
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+	return sb
 
 
 # ---------------------------------------------------------------------------

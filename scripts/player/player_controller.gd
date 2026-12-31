@@ -9,6 +9,7 @@ extends CharacterBody3D
 ##                       * Holsters firearm & raises BOTH 2-Bone IK hands around floating Magic Orb & Rune Rings!
 ##                       * LMB (fire) palm-thrust casts STRAIGHT-LINE ZERO-DROP Arcane Energy Orb (40 m/s, gravity = 0)
 ##                       * RMB (aim) enters Magic Focus Zoom (FOV 75° -> 52°) + shimmering Arcane Targeting Sigil!
+##   - skill_wall (F)  : Deploy Destructible Physical Concrete Wall ahead (works on ground AND mid-air!)
 ##   - jump (Space)   : Jump (coyote 0.12s, buffer 0.12s), smooth 0.42m stair step-up, mid-grapple vault boost!
 ##   - crouch (C/Ctrl): Smooth crouch (1.75m -> 1.15m) with ceiling clearance check
 ##   - camera_toggle (V): Smooth toggle 1st-Person View <-> 3rd-Person View (real rigged Soldier.glb!)
@@ -631,6 +632,11 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 			var now_equipped: bool = bool(skill_manager.call("toggle_skill_equip"))
 			if weapon_manager != null:
 				weapon_manager.call("set_skill_equipped_visual", now_equipped)
+
+	# F -> Deploy Destructible Physical Wall ahead (works on ground AND mid-air!)
+	if Input.is_action_just_pressed("skill_wall"):
+		if skill_manager != null and skill_manager.has_method("try_deploy_wall"):
+			skill_manager.call("try_deploy_wall")
 
 	# 1 / 2 -> Weapon slots (also cleanly exit Q Skill Equip State!)
 	if Input.is_action_just_pressed("weapon_1"):
@@ -1593,6 +1599,14 @@ func qa_trigger_grapple() -> bool:
 	return false
 
 
+func qa_trigger_barrier_wall() -> Dictionary:
+	if skill_manager != null and skill_manager.has_method("try_deploy_wall"):
+		var res: Variant = skill_manager.call("try_deploy_wall")
+		if res is Dictionary:
+			return res as Dictionary
+	return {"deployed": false, "reason": "no_skill_manager"}
+
+
 func get_qa_state() -> Dictionary:
 	var ammo: Dictionary = weapon_manager.call("get_current_ammo") if weapon_manager != null else {"mag": 0, "reserve": 0}
 	var cam := get_active_camera()
@@ -1624,6 +1638,8 @@ func get_qa_state() -> Dictionary:
 		"skill_charges": int(skill_manager.get("charges")) if skill_manager != null else 0,
 		"skill_max_charges": int(skill_manager.get("max_charges")) if skill_manager != null else 2,
 		"skill_aim_distance": float(skill_manager.call("get_last_aim_distance")) if skill_manager != null else 0.0,
+		"barrier_charges": int(skill_manager.get("barrier_charges")) if skill_manager != null else 0,
+		"barrier_max_charges": int(skill_manager.get("barrier_max_charges")) if skill_manager != null else 2,
 		"is_grappling": bool(grapple_controller.get("is_grappling")) if grapple_controller != null else false,
 		"grapple_can_attach": bool(grapple_controller.get("can_attach")) if grapple_controller != null else false,
 		"grapple_target_dist": float(grapple_controller.get("target_distance")) if grapple_controller != null else 0.0,

@@ -7,12 +7,19 @@
 tools/godot/
 vendor_ref/
 
-# Exported desktop builds & runtime logs
+# Exported desktop builds, delta staging, QA outputs & runtime logs
 build/
+user_export/
+/qa_*
+qa_*/
 *.log
+*.tmp
+_dl_tmp/
+
+# Python caches
+__pycache__/
+*.py[cod]
 
 # OS / Editor
 .DS_Store
 Thumbs.db
-*.tmp
-_dl_tmp/

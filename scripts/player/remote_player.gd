@@ -8,6 +8,7 @@ extends CharacterBody3D
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const _AssetLibraryScript := preload("res://scripts/core/asset_library.gd")
+const _PlayerProfileScript := preload("res://scripts/core/player_profile.gd")
 
 # Shared Network State Flag Bitmask (synced 30Hz by PlayerController.send_local_player_state)
 const FLAG_GROUNDED: int = 1
@@ -1121,9 +1122,9 @@ func set_team(new_team: String) -> void:
 
 
 func set_nickname(new_name: String) -> void:
-	if new_name.strip_edges() != "":
-		actor_name = new_name.strip_edges()
-		_update_overhead_identity()
+	var clean := _PlayerProfileScript.sanitize_nickname(new_name)
+	actor_name = clean
+	_update_overhead_identity()
 
 
 func trigger_muzzle_flash() -> void:

@@ -68,6 +68,8 @@ func _connect_network_signals() -> void:
 		nm.net_wing_collapse_received.connect(_on_net_wing_collapse_received)
 	if nm.has_signal("net_tree_fell_received") and not nm.net_tree_fell_received.is_connected(_on_net_tree_fell_received):
 		nm.net_tree_fell_received.connect(_on_net_tree_fell_received)
+	if nm.has_signal("net_wall_deployed_received") and not nm.net_wall_deployed_received.is_connected(_on_net_wall_deployed_received):
+		nm.net_wall_deployed_received.connect(_on_net_wall_deployed_received)
 	if nm.has_signal("net_destruction_replay_received") and not nm.net_destruction_replay_received.is_connected(_on_net_destruction_replay_received):
 		nm.net_destruction_replay_received.connect(_on_net_destruction_replay_received)
 
@@ -87,6 +89,8 @@ func _disconnect_network_signals() -> void:
 		nm.net_wing_collapse_received.disconnect(_on_net_wing_collapse_received)
 	if nm.has_signal("net_tree_fell_received") and nm.net_tree_fell_received.is_connected(_on_net_tree_fell_received):
 		nm.net_tree_fell_received.disconnect(_on_net_tree_fell_received)
+	if nm.has_signal("net_wall_deployed_received") and nm.net_wall_deployed_received.is_connected(_on_net_wall_deployed_received):
+		nm.net_wall_deployed_received.disconnect(_on_net_wall_deployed_received)
 	if nm.has_signal("net_destruction_replay_received") and nm.net_destruction_replay_received.is_connected(_on_net_destruction_replay_received):
 		nm.net_destruction_replay_received.disconnect(_on_net_destruction_replay_received)
 
@@ -421,6 +425,7 @@ func get_world_stats() -> Dictionary:
 		"active_debris": destruction_system.get_active_debris_count() if destruction_system != null else 0,
 		"total_trees": tree_manager.get_total_tree_count() if tree_manager != null else 0,
 		"playable_trees": tree_manager.get_playable_tree_count() if tree_manager != null else 0,
+		"physical_trees": tree_manager.get_physical_tree_count() if (tree_manager != null and tree_manager.has_method("get_physical_tree_count")) else 0,
 		"nav_nodes": nav_graph.size(),
 		"grapple_nodes": campus_nav.get_grapple_nodes().size() if campus_nav != null else 0,
 		"nav_connected": campus_nav.is_fully_connected() if campus_nav != null else false,
@@ -475,6 +480,17 @@ func _on_net_tree_fell_received(
 ) -> void:
 	if is_instance_valid(tree_manager):
 		tree_manager.apply_network_tree_fell(tree_id, hit_dir, attacker_id, attacker_name, false)
+
+
+func _on_net_wall_deployed_received(
+	wall_id: String,
+	center: Vector3,
+	yaw_rad: float,
+	owner_id: String,
+	owner_name: String
+) -> void:
+	if is_instance_valid(destruction_system) and destruction_system.has_method("deploy_player_wall"):
+		destruction_system.deploy_player_wall(wall_id, center, yaw_rad, owner_id, owner_name, true)
 
 
 func _on_net_destruction_replay_received(events: Array) -> void:
@@ -552,6 +568,17 @@ func apply_network_replay_events(events: Array) -> int:
 						evt.get("hit_dir", Vector3.RIGHT) as Vector3,
 						str(evt.get("attacker_id", "")),
 						str(evt.get("attacker_name", "")),
+						true
+					)
+					applied += 1
+			"deploy_wall":
+				if is_instance_valid(destruction_system) and destruction_system.has_method("deploy_player_wall"):
+					destruction_system.deploy_player_wall(
+						str(evt.get("wall_id", "")),
+						evt.get("center", Vector3.ZERO) as Vector3,
+						float(evt.get("yaw_rad", 0.0)),
+						str(evt.get("owner_id", "")),
+						str(evt.get("owner_name", "")),
 						true
 					)
 					applied += 1

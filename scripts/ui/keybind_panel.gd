@@ -1,6 +1,6 @@
 class_name KeybindPanel
 extends Control
-## AAA Tactical Keybind Settings Modal (Warm Obsidian ChamferPanel + Brushed Gold + Sculpted Crest)
+## Modern Tactical Keybind Settings Modal (Matte Gunmetal + 1px Technical Frame + Tactical Crest)
 ## Connects seamlessly to InputBindings autoload (persisted to user://keybindings.cfg)
 ## with safe InputMap fallback for standalone verification.
 
@@ -17,8 +17,9 @@ const FALLBACK_ACTIONS: Array[Dictionary] = [
 	{"action": "sprint", "label_zh": "疾跑", "category": "移动"},
 	{"action": "jump", "label_zh": "跳跃 / 立即复活", "category": "移动"},
 	{"action": "crouch", "label_zh": "蹲伏", "category": "移动"},
-	{"action": "grapple", "label_zh": "抓钩飞楼", "category": "技能"},
-	{"action": "skill_toggle", "label_zh": "量子奥术爆破", "category": "技能"},
+	{"action": "grapple", "label_zh": "战术钩索", "category": "技能"},
+	{"action": "skill_toggle", "label_zh": "奥术爆破", "category": "技能"},
+	{"action": "skill_wall", "label_zh": "构筑物理墙体", "category": "技能"},
 	{"action": "fire", "label_zh": "开火 / 施放奥术", "category": "战斗"},
 	{"action": "aim", "label_zh": "开镜瞄准", "category": "战斗"},
 	{"action": "reload", "label_zh": "换弹", "category": "战斗"},
@@ -201,8 +202,8 @@ func _build_ui() -> void:
 
 	var panel := _Kit.ChamferPanel.new()
 	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 20.0
-	panel.cut_bl = 20.0
+	panel.cut_tr = 4.0
+	panel.cut_bl = 4.0
 	panel.configure_margins(30.0, 24.0, 30.0, 22.0)
 	panel.anchor_left = 0.14
 	panel.anchor_right = 0.86
@@ -295,10 +296,10 @@ func _populate_grid(entries: Array) -> void:
 		var row_panel := PanelContainer.new()
 		row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var rsb := StyleBoxFlat.new()
-		rsb.bg_color = Color(1.0, 0.98, 0.92, 0.04)
-		rsb.border_color = Color(0.875, 0.761, 0.471, 0.14)
+		rsb.bg_color = Color(0.082, 0.105, 0.140, 0.45)
+		rsb.border_color = _Kit.COL_GRID_LINE
 		rsb.border_width_bottom = 1
-		rsb.set_corner_radius_all(1)
+		rsb.set_corner_radius_all(0)
 		rsb.content_margin_left = 12.0
 		rsb.content_margin_right = 8.0
 		rsb.content_margin_top = 6.0
@@ -323,7 +324,7 @@ func _populate_grid(entries: Array) -> void:
 			cat_lbl.text = cat
 			cat_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			cat_lbl.add_theme_font_size_override("font_size", 11)
-			cat_lbl.add_theme_color_override("font_color", Color(0.875, 0.761, 0.471, 0.72))
+			cat_lbl.add_theme_color_override("font_color", Color(_Kit.COL_CYAN.r, _Kit.COL_CYAN.g, _Kit.COL_CYAN.b, 0.80))
 			hbox.add_child(cat_lbl)
 
 		var key_btn := Button.new()
@@ -409,27 +410,27 @@ func _update_hint(text: String, col: Color) -> void:
 
 func _style_key_button(btn: Button, is_listening: bool) -> void:
 	if is_listening:
-		var sb := _make_keycap_box(Color(0.28, 0.21, 0.06, 0.96), _Kit.COL_GOLD_BRIGHT, 2)
+		var sb := _make_keycap_box(Color(0.18, 0.12, 0.03, 0.96), _Kit.COL_AMBER, 2)
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", sb)
 		btn.add_theme_stylebox_override("pressed", sb)
-		btn.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+		btn.add_theme_color_override("font_color", _Kit.COL_AMBER)
 	else:
-		var sb := _make_keycap_box(Color(0.10, 0.115, 0.15, 0.95), Color(0.875, 0.761, 0.471, 0.36), 1)
+		var sb := _make_keycap_box(Color(0.06, 0.08, 0.11, 0.95), _Kit.COL_GRID_LINE, 1)
 		sb.border_width_bottom = 2
-		var hover := _make_keycap_box(Color(0.17, 0.19, 0.24, 0.98), _Kit.COL_GOLD_BRIGHT, 1)
+		var hover := _make_keycap_box(Color(0.11, 0.15, 0.21, 0.98), _Kit.COL_CYAN, 1)
 		hover.border_width_bottom = 2
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", hover)
 		btn.add_theme_stylebox_override("pressed", sb)
-		btn.add_theme_color_override("font_color", _Kit.COL_IVORY)
+		btn.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
 
 
 func _make_hairline() -> ColorRect:
 	var line := ColorRect.new()
 	line.custom_minimum_size.y = 1.0
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	line.color = Color(0.875, 0.761, 0.471, 0.24)
+	line.color = _Kit.COL_GRID_LINE
 	return line
 
 
@@ -438,5 +439,5 @@ func _make_keycap_box(bg: Color, border: Color, border_w: int) -> StyleBoxFlat:
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(border_w)
-	sb.set_corner_radius_all(2)
+	sb.set_corner_radius_all(0)
 	return sb

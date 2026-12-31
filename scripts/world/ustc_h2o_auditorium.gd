@@ -57,11 +57,28 @@ func _build_reflecting_pond_and_bridges() -> void:
 	# Solid pond basin floor so players knocked into water never fall out of world + subtle perimeter escape steps
 	_add_static_box(Vector3(102.5, POND_FLOOR_Y - 0.15, 22.0), Vector3(42.5, 0.30, 36.5), "concrete_dark", true)
 
-	# Perimeter dark granite pond retaining curbs
+	# Perimeter dark granite pond retaining curbs + weathered waterline stain band
 	_add_static_box(Vector3(81.5, -0.45, 22.0), Vector3(0.6, 1.35, 36.4), "concrete_dark", true)
 	_add_static_box(Vector3(123.5, -0.45, 22.0), Vector3(0.6, 1.35, 36.4), "concrete_dark", true)
 	_add_static_box(Vector3(102.5, -0.45, 4.0), Vector3(42.6, 1.35, 0.6), "concrete_dark", true)
 	_add_static_box(Vector3(102.5, -0.45, 40.0), Vector3(42.6, 1.35, 0.6), "concrete_dark", true)
+
+	var stain_mat := StandardMaterial3D.new()
+	stain_mat.albedo_color = Color(0.11, 0.16, 0.14, 1.0)
+	stain_mat.roughness = 0.48
+	for st_spec in [
+		{"pos": Vector3(81.82, POND_WATER_Y + 0.04, 22.0), "size": Vector3(0.06, 0.24, 35.8)},
+		{"pos": Vector3(123.18, POND_WATER_Y + 0.04, 22.0), "size": Vector3(0.06, 0.24, 35.8)},
+		{"pos": Vector3(102.5, POND_WATER_Y + 0.04, 4.32), "size": Vector3(41.8, 0.24, 0.06)},
+		{"pos": Vector3(102.5, POND_WATER_Y + 0.04, 39.68), "size": Vector3(41.8, 0.24, 0.06)},
+	]:
+		var smi := MeshInstance3D.new()
+		var sbm := BoxMesh.new()
+		sbm.size = st_spec["size"] as Vector3
+		smi.mesh = sbm
+		smi.material_override = stain_mat
+		smi.position = st_spec["pos"] as Vector3
+		_decor_root.add_child(smi)
 
 	# Gentle underwater escape step shelf along West pond curb so players in water can jump/walk back up easily
 	_add_stair_ramp(Vector3(83.2, POND_FLOOR_Y, 22.0), Vector3(81.5, 0.15, 22.0), 8.0)
@@ -166,14 +183,19 @@ func _build_h2o_summer_pond_gardens() -> void:
 			mm3.transform_format = MultiMesh.TRANSFORM_3D
 			mm3.mesh = bx_mesh
 			mm3.instance_count = pts.size()
+			var bradii := PackedFloat32Array()
+			var bheights := PackedFloat32Array()
 			for i in range(pts.size()):
 				mm3.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(0.84, 0.82, 0.84)), pts[i]))
+				bradii.append(0.50)
+				bheights.append(0.84)
 			var mmi3 := MultiMeshInstance3D.new()
 			mmi3.name = "H2OBridgeBoxwoodGlobes"
 			mmi3.multimesh = mm3
 			mmi3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			mmi3.visibility_range_end = 115.0
 			_decor_root.add_child(mmi3)
+			_destruction.register_batched_foliage_group("H2OBridgeBoxwoodGlobes", mmi3, pts, bradii, bheights, "")
 
 
 func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
@@ -197,7 +219,7 @@ func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
 		mi.rotation.y = yaw
 		_decor_root.add_child(mi)
 
-	# Vertical stanchion posts every ~2.2m
+	# Vertical stanchion posts + welded flange baseplates every ~2.2m & top corner miter endcaps
 	var posts: int = maxi(2, int(ceil(length / 2.2)) + 1)
 	for i in range(posts):
 		var frac: float = float(i) / float(posts - 1)
@@ -210,6 +232,25 @@ func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
 		pmi.position = pos + Vector3(0.0, 0.525, 0.0)
 		pmi.rotation.y = yaw
 		_decor_root.add_child(pmi)
+
+		var base_mi := MeshInstance3D.new()
+		var b_bm := BoxMesh.new()
+		b_bm.size = Vector3(0.13, 0.022, 0.13)
+		base_mi.mesh = b_bm
+		base_mi.material_override = steel
+		base_mi.position = pos + Vector3(0.0, 0.011, 0.0)
+		base_mi.rotation.y = yaw
+		_decor_root.add_child(base_mi)
+
+		if i == 0 or i == posts - 1:
+			var cap_mi := MeshInstance3D.new()
+			var cap_bm := BoxMesh.new()
+			cap_bm.size = Vector3(0.075, 0.07, 0.075)
+			cap_mi.mesh = cap_bm
+			cap_mi.material_override = steel
+			cap_mi.position = pos + Vector3(0.0, 1.045, 0.0)
+			cap_mi.rotation.y = yaw
+			_decor_root.add_child(cap_mi)
 
 
 static func create_animated_water_material(deep_col: Color, shallow_col: Color) -> ShaderMaterial:
@@ -276,6 +317,27 @@ func _build_west_cantilevered_auditorium() -> void:
 	for fpid in [fw, fn, fs]:
 		_destruction.set_panel_block_hp(fpid, 55.0)
 		_destruction.register_wing_panel("h2o_cantilever", fpid, false, 1)
+
+	# Recessed warm LED soffit cove light strips along cantilever perimeter underside (wing-bound!)
+	var cove_mat := StandardMaterial3D.new()
+	cove_mat.albedo_color = Color(1.0, 0.94, 0.80)
+	cove_mat.emission_enabled = true
+	cove_mat.emission = Color(1.0, 0.88, 0.64)
+	cove_mat.emission_energy_multiplier = 1.85
+	for cove_spec in [
+		{"pos": Vector3(88.65, CANTILEVER_Y - 0.45, 21.6), "size": Vector3(0.14, 0.05, 17.6)},
+		{"pos": Vector3(97.35, CANTILEVER_Y - 0.45, 12.65), "size": Vector3(17.2, 0.05, 0.14)},
+		{"pos": Vector3(97.35, CANTILEVER_Y - 0.45, 30.55), "size": Vector3(17.2, 0.05, 0.14)},
+	]:
+		var cmi := MeshInstance3D.new()
+		var cbm := BoxMesh.new()
+		cbm.size = cove_spec["size"] as Vector3
+		cmi.mesh = cbm
+		cmi.material_override = cove_mat
+		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cmi.position = cove_spec["pos"] as Vector3
+		_decor_root.add_child(cmi)
+		_destruction.register_wing_static_node("h2o_cantilever", cmi, null, 1)
 
 	# Bold Cantilevered Upper Volume (Y = 4.0..11.5m, H = 7.5m):
 	# Fine-grained 0.42m x 0.34m destructible warm rust-brown terracotta/wood slat facades!
@@ -417,7 +479,18 @@ func _build_auditorium_interior_and_roof_stairs() -> void:
 
 	# Stage & projection screen on West end (X = +89.5..+93.5)
 	_add_static_box(Vector3(91.4, LOBBY_Y + 0.35, 21.6), Vector3(3.8, 0.70, 11.5), "wood", true)
-	_add_static_box(Vector3(92.6, LOBBY_Y + 1.22, 21.6), Vector3(0.75, 1.05, 1.2), "wood", true) # Speaker lectern
+	# Launchable speaker lectern (wing-bound to h2o_cantilever!)
+	var lec_pos := Vector3(92.6, LOBBY_Y + 1.22, 21.6)
+	var lec_mi := MeshInstance3D.new()
+	var lec_bm := BoxMesh.new()
+	lec_bm.size = Vector3(0.75, 1.05, 1.2)
+	lec_mi.mesh = lec_bm
+	lec_mi.material_override = _al.call("get_material", "wood")
+	lec_mi.position = lec_pos
+	_decor_root.add_child(lec_mi)
+	var lec_body := _create_prop_body(lec_pos, Vector3(0.75, 1.05, 1.2), 0.0)
+	_destruction.register_launchable_prop(BUILDING_ID, lec_body, lec_mi, 26.0, "wood", Vector3(0.75, 1.05, 1.2), 24.0, Vector3.ZERO, "wood")
+	_destruction.register_wing_prop("h2o_cantilever", lec_body, 1, false, 0)
 	# Crisp white cinema/lecture screen (bound to h2o_cantilever so it collapses with the auditorium!)
 	var screen_mi := _add_decor_box_rotated(Vector3(89.1, LOBBY_Y + 3.8, 21.6), Vector3(0.12, 3.8, 8.8), 0.0, "mullion_white")
 	var screen_lbl := Label3D.new()
@@ -440,15 +513,19 @@ func _build_auditorium_interior_and_roof_stairs() -> void:
 		var rx: float = 95.8 + float(r) * 1.75
 		var tier_h: float = 0.22 + float(r) * 0.28
 		_add_static_box(Vector3(rx, LOBBY_Y + tier_h * 0.5, 21.6), Vector3(1.65, tier_h, 13.0), "wood", true)
-		# Split seating blocks left & right of central aisle (Z = 21.6)
+		# Split physical destructible seating blocks left & right of central aisle (Z = 21.6)
 		for side in [-1.0, 1.0]:
+			var s_pos := Vector3(rx + 0.2, LOBBY_Y + tier_h + 0.36, 21.6 + side * 3.6)
 			var bench := MeshInstance3D.new()
 			var bm := BoxMesh.new()
 			bm.size = Vector3(0.55, 0.72, 4.4)
 			bench.mesh = bm
 			bench.material_override = seat_mat
-			bench.position = Vector3(rx + 0.2, LOBBY_Y + tier_h + 0.36, 21.6 + side * 3.6)
+			bench.position = s_pos
 			_decor_root.add_child(bench)
+			var bench_body := _create_prop_body(s_pos, Vector3(0.55, 0.72, 4.4), 0.0)
+			_destruction.register_destructible_prop(BUILDING_ID, bench_body, bench, 32.0, "wood", Vector3(0.55, 0.72, 2.2), 34.0)
+			_destruction.register_wing_prop("h2o_cantilever", bench_body, 1, false, 0)
 
 	# Fine-grained destructible auditorium-to-lobby dividing wall (with 2 wide side entry doors!)
 	var div_openings: Array = [Rect2(1.0, 0.0, 2.6, 2.8), Rect2(14.8, 0.0, 2.6, 2.8)]
@@ -538,6 +615,20 @@ func _add_child_box(parent: Node3D, local_pos: Vector3, size: Vector3, mat_key: 
 	mi.position = local_pos
 	parent.add_child(mi)
 	return mi
+
+
+func _create_prop_body(center: Vector3, size: Vector3, yaw_rad: float) -> StaticBody3D:
+	var sb := StaticBody3D.new()
+	sb.collision_mask = 0
+	sb.position = center
+	sb.rotation.y = yaw_rad
+	var cs := CollisionShape3D.new()
+	var bsh := BoxShape3D.new()
+	bsh.size = size
+	cs.shape = bsh
+	sb.add_child(cs)
+	_static_root.add_child(sb)
+	return sb
 
 
 func _add_wing_box(wing_id: String, floor_idx: int, center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> void:

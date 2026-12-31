@@ -15,6 +15,7 @@ const RemotePlayerScript := preload("res://scripts/player/remote_player.gd")
 const PlayerScene := preload("res://scenes/player/player.tscn")
 const StraightBombScript := preload("res://scripts/player/straight_bomb_projectile.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
+const _PlayerProfileScript := preload("res://scripts/core/player_profile.gd")
 
 # Public Subsystem References (accessible by qa_runner.gd and debugging tools)
 var atmosphere: AtmosphereControllerScript = null
@@ -24,6 +25,7 @@ var audio_manager: AudioManagerScript = null
 var player: PlayerControllerScript = null
 var bot_manager: BotManagerScript = null
 var game_hud: GameHUDScript = null
+var updater_manager: Node = null
 var menu_camera: Camera3D = null
 
 # Match State
@@ -106,6 +108,32 @@ func _net() -> Node:
 	return get_node_or_null("/root/NetworkManager")
 
 
+func _get_profile() -> Node:
+	return get_node_or_null("/root/PlayerProfile")
+
+
+func _resolve_local_nickname() -> String:
+	var prof := _get_profile()
+	if prof != null and prof.has_method("get_nickname"):
+		return str(prof.call("get_nickname"))
+	var cli_nick := str(_cli_opts.get("nick", "")).strip_edges()
+	if cli_nick != "":
+		return _PlayerProfileScript.sanitize_nickname(cli_nick)
+	var nm := _net()
+	if nm != null:
+		var ln := str(nm.get("local_nickname")).strip_edges()
+		if ln != "":
+			return _PlayerProfileScript.sanitize_nickname(ln)
+	return _PlayerProfileScript.DEFAULT_NICKNAME
+
+
+func _update_window_title_for_nick(nick_override: String = "") -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var active_nick := nick_override if nick_override != "" else _resolve_local_nickname()
+	DisplayServer.window_set_title("科大战境 // USTC: BREACH — %s" % active_nick)
+
+
 func _is_mp() -> bool:
 	var nm := _net()
 	return nm != null and bool(nm.call("is_multiplayer"))
@@ -186,7 +214,9 @@ func _apply_window_cli_flags() -> void:
 		return
 	var nick := str(_cli_opts.get("nick", ""))
 	if nick != "":
-		DisplayServer.window_set_title("USTC 校园战境 — %s" % nick)
+		_update_window_title_for_nick(_PlayerProfileScript.sanitize_nickname(nick))
+	else:
+		_update_window_title_for_nick()
 	if bool(_cli_opts.get("windowed", false)):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	var rect: Array = _cli_opts.get("win_rect", [])
@@ -202,9 +232,16 @@ func _apply_window_cli_flags() -> void:
 
 func _apply_post_mount_cli_flags() -> void:
 	var nick := str(_cli_opts.get("nick", ""))
+	var prof := _get_profile()
 	var nm := _net()
-	if nm != null and nick != "":
-		nm.set("local_nickname", nick)
+	if nick != "":
+		if prof != null and prof.has_method("set_session_override"):
+			prof.call("set_session_override", nick)
+		elif nm != null:
+			nm.set("local_nickname", _PlayerProfileScript.sanitize_nickname(nick))
+		_update_window_title_for_nick(_resolve_local_nickname())
+	elif nm != null:
+		nm.set("local_nickname", _resolve_local_nickname())
 
 	if bool(_cli_opts.get("mute", false)):
 		if is_instance_valid(audio_manager):
@@ -304,13 +341,26 @@ func _mount_subsystems() -> void:
 	bot_manager.set_host_damage_cb(Callable(self, "_on_host_bot_damaged_actor"))
 	bot_manager.set_combat_enabled(false)
 
-	# 7. PvZ:GW Tactical CJK HUD, Multiplayer Lobby, Circular USTC Radar, Pause & Scoreboard
+	# 7. Tactical CJK HUD, Multiplayer Lobby, Circular USTC Radar, Pause & Scoreboard
 	game_hud = GameHUDScript.new()
 	game_hud.name = "GameHUD"
 	game_hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(game_hud)
 	if game_hud.get_minimap() != null:
 		game_hud.get_minimap().set_landmarks(campus_world.get_minimap_landmarks())
+
+	# 8. Delta Patch Updater Manager (mounted as non-autoload child so delta patches can update it!)
+	if ResourceLoader.exists("res://scripts/core/updater_manager.gd"):
+		var up_res: Variant = load("res://scripts/core/updater_manager.gd")
+		if up_res is GDScript:
+			var up_inst: Variant = (up_res as GDScript).new()
+			if up_inst is Node:
+				updater_manager = up_inst as Node
+				updater_manager.name = "UpdaterManager"
+				updater_manager.process_mode = Node.PROCESS_MODE_ALWAYS
+				add_child(updater_manager)
+				if game_hud.has_method("bind_updater"):
+					game_hud.call("bind_updater", updater_manager)
 
 	# Sync VFX camera shake to active player camera
 	vfx_manager.attach_shake_camera(player.get_active_camera())
@@ -368,6 +418,8 @@ func _connect_signals() -> void:
 			ev.player_died.connect(_on_player_died)
 		if ev.has_signal("player_instant_respawn_requested") and not ev.player_instant_respawn_requested.is_connected(_on_player_instant_respawn_requested):
 			ev.player_instant_respawn_requested.connect(_on_player_instant_respawn_requested)
+		if ev.has_signal("player_nickname_changed") and not ev.is_connected("player_nickname_changed", _on_player_nickname_changed):
+			ev.connect("player_nickname_changed", _on_player_nickname_changed)
 
 	# Connect NetworkManager orchestration signals (CampusWorld owns the 5 destruction signals directly!)
 	var nm := _net()
@@ -377,6 +429,7 @@ func _connect_signals() -> void:
 		_safe_connect(nm, "net_returned_to_lobby", _on_net_returned_to_lobby)
 		_safe_connect(nm, "peer_joined", _on_net_peer_joined)
 		_safe_connect(nm, "peer_left", _on_net_peer_left)
+		_safe_connect(nm, "net_peer_renamed", _on_net_peer_renamed)
 		_safe_connect(nm, "disconnected_from_network", _on_net_disconnected_from_network)
 		_safe_connect(nm, "remote_player_state_received", _on_net_remote_player_state_received)
 		_safe_connect(nm, "remote_bot_snapshots_received", _on_net_remote_bot_snapshots_received)
@@ -404,6 +457,8 @@ func _disconnect_signals() -> void:
 			ev.player_died.disconnect(_on_player_died)
 		if ev.has_signal("player_instant_respawn_requested") and ev.player_instant_respawn_requested.is_connected(_on_player_instant_respawn_requested):
 			ev.player_instant_respawn_requested.disconnect(_on_player_instant_respawn_requested)
+		if ev.has_signal("player_nickname_changed") and ev.is_connected("player_nickname_changed", _on_player_nickname_changed):
+			ev.disconnect("player_nickname_changed", _on_player_nickname_changed)
 
 	var nm := _net()
 	if nm != null:
@@ -411,6 +466,7 @@ func _disconnect_signals() -> void:
 		_safe_disconnect(nm, "net_returned_to_lobby", _on_net_returned_to_lobby)
 		_safe_disconnect(nm, "peer_joined", _on_net_peer_joined)
 		_safe_disconnect(nm, "peer_left", _on_net_peer_left)
+		_safe_disconnect(nm, "net_peer_renamed", _on_net_peer_renamed)
 		_safe_disconnect(nm, "disconnected_from_network", _on_net_disconnected_from_network)
 		_safe_disconnect(nm, "remote_player_state_received", _on_net_remote_player_state_received)
 		_safe_disconnect(nm, "remote_bot_snapshots_received", _on_net_remote_bot_snapshots_received)
@@ -552,6 +608,7 @@ func _push_live_hud_telemetry(delta: float) -> void:
 			"hp_ratio": rp.hp / maxf(rp.max_hp, 1.0),
 			"state": "remote",
 			"is_bot": false,
+			"is_player": false,
 		})
 
 	var destroyed_cnt: int = campus_world.destruction_system.get_destroyed_block_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) else 0
@@ -725,7 +782,7 @@ func _begin_match_internal(settings: Dictionary, spawn_map: Dictionary, _match_s
 		if not blue_spawns.is_empty():
 			spawn_pos = blue_spawns[0]
 		player.actor_id = "player"
-		player.actor_name = "科大战士"
+		player.actor_name = _resolve_local_nickname()
 		player.set_team("ffa" if mode_str == "ffa" else "blue")
 		player.visible = true
 		player.set_input_enabled(true)
@@ -1613,7 +1670,7 @@ func _build_leaderboard_rows() -> Array:
 	else:
 		rows.append({
 			"id": "player",
-			"name": player.actor_name if player != null else "科大战士",
+			"name": player.actor_name if player != null else _resolve_local_nickname(),
 			"team": "ffa" if mode_str == "ffa" else "blue",
 			"team_id": _GameConfig.TEAM_DEFENDERS,
 			"kills": player_kills,
@@ -1793,8 +1850,35 @@ func _on_player_died(killer_name: String, weapon_id: String) -> void:
 	_last_kill_source = weapon_id
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
-		ev.emit_signal("killfeed_entry", killer_name, player.actor_name if is_instance_valid(player) else "科大战士", weapon_id, false, weapon_id == "debris")
+		ev.emit_signal("killfeed_entry", killer_name, player.actor_name if is_instance_valid(player) else _resolve_local_nickname(), weapon_id, false, weapon_id == "debris")
 	_push_live_hud_telemetry(0.0)
+
+
+func _on_player_nickname_changed(new_name: String) -> void:
+	var clean := _PlayerProfileScript.sanitize_nickname(new_name)
+	_update_window_title_for_nick(clean)
+	if is_instance_valid(player):
+		player.actor_name = clean
+	if in_match:
+		var ev := get_node_or_null("/root/GameEvents")
+		if ev != null:
+			ev.emit_signal("score_updated", team_scores, _build_leaderboard_rows())
+
+
+func _on_net_peer_renamed(peer_id: int, new_name: String) -> void:
+	var clean := _PlayerProfileScript.sanitize_nickname(new_name)
+	var nm := _net()
+	var local_pid := int(nm.call("get_local_peer_id")) if nm != null else 1
+	if peer_id == local_pid:
+		_update_window_title_for_nick(clean)
+		if is_instance_valid(player):
+			player.actor_name = clean
+	elif _remote_players.has(peer_id) and is_instance_valid(_remote_players[peer_id]) and (_remote_players[peer_id] is RemotePlayerScript):
+		(_remote_players[peer_id] as RemotePlayerScript).set_nickname(clean)
+	if in_match:
+		var ev := get_node_or_null("/root/GameEvents")
+		if ev != null:
+			ev.emit_signal("score_updated", team_scores, _build_leaderboard_rows())
 
 
 func _on_actor_killed(
@@ -1809,7 +1893,7 @@ func _on_actor_killed(
 	if not in_match or match_ended_flag:
 		return
 
-	var p_name: String = player.actor_name if player != null else "科大战士"
+	var p_name: String = player.actor_name if player != null else _resolve_local_nickname()
 	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
 
 	if victim_name == p_name:

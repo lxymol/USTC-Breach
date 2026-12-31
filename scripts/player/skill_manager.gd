@@ -25,6 +25,11 @@ var charges: int = int(_GameConfig.BOMB_SKILL.get("max_charges", 2))
 var cooldown_duration: float = float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0))
 var recharge_timer: float = 0.0
 
+var barrier_max_charges: int = int(_GameConfig.BARRIER_SKILL.get("max_charges", 2))
+var barrier_charges: int = int(_GameConfig.BARRIER_SKILL.get("max_charges", 2))
+var barrier_cooldown_duration: float = float(_GameConfig.BARRIER_SKILL.get("cooldown", 9.0))
+var barrier_recharge_timer: float = 0.0
+
 var _player: CharacterBody3D = null
 var _weapon_manager: Node3D = null
 var _fire_cooldown: float = 0.0
@@ -32,6 +37,10 @@ var _auto_unequip_timer: float = -1.0
 var _last_charge_emit_ratio: float = -1.0
 var _last_channel_active: bool = false
 var _last_channel_aiming: bool = false
+var _wall_seq: int = 0
+var _barrier_cast_cooldown: float = 0.0
+var _last_barrier_emit_charges: int = -1
+var _last_barrier_emit_cd: float = -1.0
 
 # Delicate Shimmering Arcane Sightline + Rotating Translucent Arcane Targeting Sigil Ring
 var _sight_root: Node3D = null
@@ -58,6 +67,7 @@ func setup(player: CharacterBody3D, weapon_manager: Node3D) -> void:
 	_weapon_manager = weapon_manager
 	_build_arcane_targeting_rig()
 	_emit_charges_update(true)
+	_emit_barrier_charges_update(true)
 
 
 func _exit_tree() -> void:
@@ -165,9 +175,17 @@ func get_last_aim_distance() -> float:
 	return _last_aim_distance
 
 
+func get_barrier_cooldown_remaining() -> float:
+	if barrier_charges >= barrier_max_charges:
+		return 0.0
+	return maxf(0.0, barrier_cooldown_duration - barrier_recharge_timer)
+
+
 func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> void:
 	if _fire_cooldown > 0.0:
 		_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
+	if _barrier_cast_cooldown > 0.0:
+		_barrier_cast_cooldown = maxf(0.0, _barrier_cast_cooldown - delta)
 
 	# Recharge Arcane Blast charges continuously up to max_charges
 	if charges < max_charges:
@@ -183,6 +201,21 @@ func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> 
 			_emit_charges_update(true)
 		else:
 			_emit_charges_update(false)
+
+	# Recharge Barrier Wall charges continuously up to barrier_max_charges
+	if barrier_charges < barrier_max_charges:
+		barrier_recharge_timer += delta
+		if barrier_recharge_timer >= barrier_cooldown_duration:
+			barrier_recharge_timer -= barrier_cooldown_duration
+			barrier_charges = mini(barrier_charges + 1, barrier_max_charges)
+			if barrier_charges >= barrier_max_charges:
+				barrier_recharge_timer = 0.0
+			var ev_b := _events()
+			if ev_b != null:
+				ev_b.emit_signal("sfx_requested", "magic_equip", _player.global_position if is_instance_valid(_player) else Vector3.ZERO, -6.0, 1.24)
+			_emit_barrier_charges_update(true)
+		else:
+			_emit_barrier_charges_update(false)
 
 	# Smooth auto-return to firearm after spending the last charge
 	if _auto_unequip_timer > 0.0:
@@ -356,9 +389,208 @@ func reset_charges() -> void:
 	recharge_timer = 0.0
 	_fire_cooldown = 0.0
 	_auto_unequip_timer = -1.0
+	barrier_charges = barrier_max_charges
+	barrier_recharge_timer = 0.0
+	_barrier_cast_cooldown = 0.0
 	if is_skill_equipped:
 		set_skill_equipped(false)
 	_emit_charges_update(true)
+	_emit_barrier_charges_update(true)
+
+
+func reset() -> void:
+	reset_charges()
+
+
+# ---------------------------------------------------------------------------
+# Deployable Destructible Physical Barrier Wall Skill (F key, Ground & Mid-Air)
+# ---------------------------------------------------------------------------
+func compute_wall_spawn_transform() -> Dictionary:
+	if not is_instance_valid(_player) or not _player.is_inside_tree():
+		return {
+			"center": Vector3.ZERO,
+			"yaw": 0.0,
+			"grounded": false,
+			"distance": 0.0,
+			"bottom_y": 0.0,
+		}
+
+	var player_pos: Vector3 = _player.global_position
+	var yaw: float = _player.rotation.y
+	var fwd_xz := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	if fwd_xz.length_squared() < 0.0001:
+		fwd_xz = Vector3.FORWARD
+	else:
+		fwd_xz = fwd_xz.normalized()
+	var wall_yaw: float = yaw
+
+	var forward_dist: float = float(_GameConfig.BARRIER_SKILL.get("forward_dist", 2.85))
+	var min_clearance: float = float(_GameConfig.BARRIER_SKILL.get("min_clearance", 1.25))
+	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
+
+	var world3d := _player.get_world_3d()
+	var space: PhysicsDirectSpaceState3D = world3d.direct_space_state if world3d != null else null
+	var exclude_rids: Array[RID] = [_player.get_rid()]
+
+	# Chest-height forward raycast so player is NEVER trapped inside the wall
+	var spawn_dist: float = forward_dist
+	if space != null:
+		var chest_origin: Vector3 = player_pos + Vector3(0.0, 1.0, 0.0)
+		var chest_end: Vector3 = chest_origin + fwd_xz * forward_dist
+		var fwd_query := PhysicsRayQueryParameters3D.create(chest_origin, chest_end, _GameConfig.MASK_SOLID_WORLD)
+		fwd_query.collide_with_bodies = true
+		fwd_query.collide_with_areas = false
+		fwd_query.exclude = exclude_rids
+		var fwd_hit: Dictionary = space.intersect_ray(fwd_query)
+		if not fwd_hit.is_empty():
+			var hit_pos: Vector3 = fwd_hit["position"]
+			var hit_dist: float = chest_origin.distance_to(hit_pos)
+			spawn_dist = maxf(min_clearance, hit_dist - 0.35)
+
+	var target_xz := Vector3(player_pos.x + fwd_xz.x * spawn_dist, player_pos.y, player_pos.z + fwd_xz.z * spawn_dist)
+
+	# Downward raycast for ground snap vs mid-air spawn
+	var grounded: bool = false
+	var bottom_y: float = player_pos.y - 0.15
+	if space != null:
+		var down_from := Vector3(target_xz.x, player_pos.y + 0.6, target_xz.z)
+		var down_to := Vector3(target_xz.x, player_pos.y - 1.1, target_xz.z)
+		var down_query := PhysicsRayQueryParameters3D.create(down_from, down_to, _GameConfig.MASK_SOLID_WORLD)
+		down_query.collide_with_bodies = true
+		down_query.collide_with_areas = false
+		down_query.exclude = exclude_rids
+		var down_hit: Dictionary = space.intersect_ray(down_query)
+		if not down_hit.is_empty():
+			var ground_y: float = (down_hit["position"] as Vector3).y
+			if player_pos.y - ground_y <= 0.85:
+				grounded = true
+				bottom_y = ground_y - 0.04
+
+	var center := Vector3(target_xz.x, bottom_y + wall_height * 0.5, target_xz.z)
+	return {
+		"center": center,
+		"yaw": wall_yaw,
+		"grounded": grounded,
+		"distance": spawn_dist,
+		"bottom_y": bottom_y,
+	}
+
+
+func try_deploy_wall() -> Dictionary:
+	if not is_instance_valid(_player) or not _player.is_inside_tree():
+		return {"deployed": false, "reason": "invalid_player"}
+	if _player.has_method("is_alive") and not bool(_player.call("is_alive")):
+		return {"deployed": false, "reason": "dead"}
+	if _barrier_cast_cooldown > 0.0:
+		return {"deployed": false, "reason": "cast_cooldown"}
+
+	var ev := _events()
+	if barrier_charges <= 0:
+		if ev != null:
+			ev.emit_signal("sfx_requested", "empty_click", _player.global_position, -4.0, 0.85)
+		return {
+			"deployed": false,
+			"reason": "no_charges",
+			"charges": barrier_charges,
+			"max_charges": barrier_max_charges,
+			"cooldown_remaining": get_barrier_cooldown_remaining(),
+		}
+
+	var ds: Node = _find_destruction_system()
+	if not is_instance_valid(ds) or not ds.has_method("deploy_player_wall"):
+		return {"deployed": false, "reason": "no_destruction_system"}
+
+	var placement: Dictionary = compute_wall_spawn_transform()
+	var center: Vector3 = placement.get("center", Vector3.ZERO)
+	var wall_yaw: float = float(placement.get("yaw", 0.0))
+	var grounded: bool = bool(placement.get("grounded", false))
+
+	var owner_id: String = str(_player.get("actor_id"))
+	if owner_id == "":
+		owner_id = "player"
+	var owner_name: String = str(_player.get("actor_name"))
+
+	_wall_seq += 1
+	var wall_id: String = "%s_%d" % [owner_id, _wall_seq]
+
+	var deployed_ok: Variant = ds.call("deploy_player_wall", wall_id, center, wall_yaw, owner_id, owner_name, false)
+	if (deployed_ok is bool and not bool(deployed_ok)) or (deployed_ok is int and int(deployed_ok) < 0):
+		return {"deployed": false, "reason": "deploy_failed"}
+
+	var net := _net()
+	if is_instance_valid(net) and bool(net.call("is_multiplayer")) and net.has_method("broadcast_deploy_wall"):
+		net.call("broadcast_deploy_wall", wall_id, center, wall_yaw, owner_id, owner_name)
+
+	barrier_charges = maxi(0, barrier_charges - 1)
+	_barrier_cast_cooldown = 0.25
+	_emit_barrier_charges_update(true)
+
+	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
+	if ev != null:
+		if ev.has_signal("barrier_wall_deployed"):
+			ev.emit_signal("barrier_wall_deployed", owner_id, wall_id, center, grounded)
+		ev.emit_signal("impact_vfx_requested", center - Vector3(0.0, wall_height * 0.35, 0.0), Vector3.UP, "concrete", 1.15)
+		ev.emit_signal("sfx_requested", "impact_concrete", center, -1.0, 0.85)
+		ev.emit_signal("sfx_requested", "magic_equip", center, -3.5, 1.15)
+		ev.emit_signal("camera_shake_requested", 0.14, 0.12, center)
+		ev.emit_signal("qa_event_logged", "barrier_wall_deployed", {
+			"wall_id": wall_id,
+			"center": center,
+			"yaw": wall_yaw,
+			"grounded": grounded,
+			"charges": barrier_charges,
+		})
+
+	return {
+		"deployed": true,
+		"wall_id": wall_id,
+		"center": center,
+		"yaw": wall_yaw,
+		"grounded": grounded,
+		"charges": barrier_charges,
+		"max_charges": barrier_max_charges,
+		"cooldown_remaining": get_barrier_cooldown_remaining(),
+	}
+
+
+func _find_destruction_system() -> Node:
+	if is_instance_valid(_player):
+		var p_parent: Node = _player.get_parent()
+		if is_instance_valid(p_parent):
+			var cw_v: Variant = p_parent.get("campus_world")
+			if is_instance_valid(cw_v):
+				var ds_v: Variant = (cw_v as Object).get("destruction_system")
+				if is_instance_valid(ds_v) and ds_v is Node and (ds_v as Node).has_method("deploy_player_wall"):
+					return ds_v as Node
+			var direct_ds_v: Variant = p_parent.get("destruction_system")
+			if is_instance_valid(direct_ds_v) and direct_ds_v is Node and (direct_ds_v as Node).has_method("deploy_player_wall"):
+				return direct_ds_v as Node
+			var node_ds := p_parent.get_node_or_null("DestructionSystem")
+			if is_instance_valid(node_ds) and node_ds.has_method("deploy_player_wall"):
+				return node_ds
+	var tree := get_tree()
+	if tree != null and is_instance_valid(tree.current_scene):
+		var cs: Node = tree.current_scene
+		var cs_cw: Variant = cs.get("campus_world")
+		if is_instance_valid(cs_cw):
+			var cs_ds: Variant = (cs_cw as Object).get("destruction_system")
+			if is_instance_valid(cs_ds) and cs_ds is Node and (cs_ds as Node).has_method("deploy_player_wall"):
+				return cs_ds as Node
+		for rel_path in ["CampusWorld/DestructionSystem", "DestructionSystem"]:
+			var found := cs.get_node_or_null(rel_path)
+			if is_instance_valid(found) and found.has_method("deploy_player_wall"):
+				return found
+	return null
+
+
+func _emit_barrier_charges_update(force: bool) -> void:
+	var cd_rem: float = get_barrier_cooldown_remaining()
+	if force or barrier_charges != _last_barrier_emit_charges or absf(cd_rem - _last_barrier_emit_cd) >= 0.08:
+		_last_barrier_emit_charges = barrier_charges
+		_last_barrier_emit_cd = cd_rem
+		var ev := _events()
+		if ev != null and ev.has_signal("barrier_charges_changed"):
+			ev.emit_signal("barrier_charges_changed", barrier_charges, barrier_max_charges, cd_rem)
 
 
 func _raycast_aim_point(origin: Vector3, dir: Vector3) -> Dictionary:

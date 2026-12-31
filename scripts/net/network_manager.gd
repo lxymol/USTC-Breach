@@ -17,6 +17,10 @@ enum NetRole {
 	CLIENT = 2,
 }
 
+const StunClientScript = preload("res://scripts/net/stun_client.gd")
+const NatTraversalScript = preload("res://scripts/net/nat_traversal.gd")
+const ZeroCostSignalingScript = preload("res://scripts/net/zero_cost_signaling.gd")
+
 const DEFAULT_PORT: int = 7777
 const LAN_DISCOVERY_PORT: int = 7778
 const LAN_PROBE_PORT: int = 7779
@@ -24,6 +28,9 @@ const LAN_MULTICAST_GROUP: String = "239.255.77.78"
 const LAN_BEACON_MAGIC: String = "USTC_COMBAT_V1"
 const LAN_PROBE_MAGIC: String = "USTC_DISCOVER_V1"
 const ROOM_CODE_PREFIX: String = "USTC-"
+const ROOM_CODE_V2_PREFIX: String = "USTC2-"
+const ENET_BIND_RETRY_MAX: int = 5
+const ENET_BIND_RETRY_DELAY_MS: int = 20
 const LAN_BEACON_INTERVAL_SEC: float = 0.90
 const LAN_ROOM_STALE_MSEC: int = 3500
 const CONNECT_TIMEOUT_MULTI_SEC: float = 3.2
@@ -69,6 +76,9 @@ signal net_wing_collapse_received(wing_id: String, collapse_dir: Vector3, attack
 signal net_tree_fell_received(tree_id: String, hit_dir: Vector3, attacker_id: String, attacker_name: String)
 signal net_destruction_replay_received(events: Array)
 signal net_match_ended(winner_team: String, summary: Dictionary)
+signal net_peer_renamed(peer_id: int, new_name: String)
+signal net_wall_deployed_received(wall_id: String, center: Vector3, yaw_rad: float, owner_id: String, owner_name: String)
+signal nat_status_updated(status: Dictionary)
 
 # ---------------------------------------------------------------------------
 # Public State
@@ -104,15 +114,51 @@ var _connect_elapsed: float = 0.0
 var _connect_timeout_sec: float = CONNECT_TIMEOUT_SINGLE_SEC
 var _connecting_active: bool = false
 
+# R1 Zero-Cost NAT Traversal & Signaling State
+var _nat_traversal: NatTraversalScript = null
+var _signaling: ZeroCostSignalingScript = null
+var _host_room_token: String = ""
+var _host_pub_ipv4: String = ""
+var _host_pub_port: int = 0
+var _host_nat_type: String = "unknown"
+var _host_upnp_ok: bool = false
+var _host_external_ip: String = ""
+var _stun_endpoints_override: Array = []
+var _awaiting_client_stun: bool = false
+var _client_punch_nonce: String = ""
+var _client_punch_target_ip: String = ""
+var _client_punch_target_port: int = 0
+var _client_punch_room_token: String = ""
+var _last_nat_diag: String = ""
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_ensure_nat_subsystems()
 	_reset_room_settings_defaults()
+
+
+func _ensure_nat_subsystems() -> void:
+	if _nat_traversal == null or not is_instance_valid(_nat_traversal):
+		_nat_traversal = NatTraversalScript.new()
+		_nat_traversal.name = "NatTraversal"
+		add_child(_nat_traversal)
+		_nat_traversal.upnp_mapping_completed.connect(_on_upnp_mapping_completed)
+		_nat_traversal.stun_probe_completed.connect(_on_client_stun_probe_completed)
+	if _signaling == null or not is_instance_valid(_signaling):
+		_signaling = ZeroCostSignalingScript.new()
+		_signaling.name = "ZeroCostSignaling"
+		add_child(_signaling)
+		_signaling.punch_signal_received.connect(_on_signaling_punch_received)
 
 
 func _exit_tree() -> void:
 	leave_room(false)
 	stop_lan_discovery()
+	if is_instance_valid(_nat_traversal):
+		_nat_traversal.cleanup_all()
+	if is_instance_valid(_signaling):
+		_signaling.stop()
 
 
 func _mp() -> MultiplayerAPI:
@@ -136,23 +182,34 @@ func _process(delta: float) -> void:
 				_send_lan_beacon()
 		if _udp_probe_responder != null:
 			_poll_lan_probe_responder()
+		if is_instance_valid(_nat_traversal) and not bool(room_settings.get("in_match", false)):
+			_nat_traversal.tick_host_keepalive(delta, _enet_peer)
 
-	if role == NetRole.CLIENT and _enet_peer != null:
-		if _connecting_active:
-			var cstatus: int = _enet_peer.get_connection_status()
-			if cstatus == MultiplayerPeer.CONNECTION_CONNECTED:
-				_connecting_active = false
-			else:
-				_connect_elapsed += delta
-				if _connect_elapsed >= _connect_timeout_sec or cstatus == MultiplayerPeer.CONNECTION_DISCONNECTED:
-					_advance_or_fail_connection()
-					return
-		_ping_accum += delta
-		if _ping_accum >= PING_INTERVAL_SEC:
-			_ping_accum = 0.0
-			var mp := _mp()
-			if mp != null and mp.has_multiplayer_peer() and mp.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-				rpc_ping.rpc_id(1, Time.get_ticks_msec())
+	if role == NetRole.CLIENT:
+		if _awaiting_client_stun:
+			_connect_elapsed += delta
+			if _connect_elapsed >= _connect_timeout_sec:
+				_awaiting_client_stun = false
+				if is_instance_valid(_nat_traversal):
+					_nat_traversal.cancel_stun_probe()
+				_advance_or_fail_connection()
+			return
+		if _enet_peer != null:
+			if _connecting_active:
+				var cstatus: int = _enet_peer.get_connection_status()
+				if cstatus == MultiplayerPeer.CONNECTION_CONNECTED:
+					_connecting_active = false
+				else:
+					_connect_elapsed += delta
+					if _connect_elapsed >= _connect_timeout_sec or cstatus == MultiplayerPeer.CONNECTION_DISCONNECTED:
+						_advance_or_fail_connection()
+						return
+			_ping_accum += delta
+			if _ping_accum >= PING_INTERVAL_SEC:
+				_ping_accum = 0.0
+				var mp := _mp()
+				if mp != null and mp.has_multiplayer_peer() and mp.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+					rpc_ping.rpc_id(1, Time.get_ticks_msec())
 
 	if lan_discovery_active and _udp_listener != null:
 		_poll_lan_discovery(delta)
@@ -312,6 +369,17 @@ func _get_active_ipv4_interfaces() -> Array[Dictionary]:
 
 
 func get_local_addresses() -> Dictionary:
+	var classified := NatTraversalScript.classify_local_interfaces()
+	var virtual_adapters: Array = classified.get("virtual_adapters", [])
+	var primary_virtual: Dictionary = classified.get("primary_virtual", {})
+	var virtual_ip: String = str(primary_virtual.get("ip", ""))
+	var virtual_name: String = str(primary_virtual.get("friendly", primary_virtual.get("name", "")))
+	var virtual_tag: String = str(primary_virtual.get("adapter_tag", ""))
+	var virtual_ip_set: Dictionary = {}
+	for va in virtual_adapters:
+		if va is Dictionary:
+			virtual_ip_set[str((va as Dictionary).get("ip", ""))] = true
+
 	var ipv4_list: Array[String] = []
 	var ipv6_list: Array[String] = []
 	var primary_v4 := ""
@@ -346,7 +414,9 @@ func get_local_addresses() -> Dictionary:
 				ipv4_list.append(ip)
 			var rank4: int = 1
 			if ip.begins_with("192.168."):
-				rank4 = 4
+				rank4 = 5
+			elif virtual_ip_set.has(ip):
+				rank4 = 4 # Virtual-LAN mesh (EasyTier/Tailscale/ZeroTier/Radmin) prioritized above CGNAT!
 			elif _is_private_lan_ipv4(ip):
 				rank4 = 3
 			elif is_ipv4_cgnat(ip):
@@ -360,23 +430,23 @@ func get_local_addresses() -> Dictionary:
 	if primary_v6 == "" and not ipv6_list.is_empty():
 		primary_v6 = ipv6_list[0]
 
+	var cgnat_ips: Array = classified.get("campus_cgnat_ips", [])
 	return {
 		"ipv4": ipv4_list,
 		"ipv6": ipv6_list,
 		"primary_ipv4": primary_v4 if primary_v4 != "" else "127.0.0.1",
 		"primary_ipv6": primary_v6,
+		"virtual_lan_ipv4": virtual_ip,
+		"virtual_lan_name": virtual_name,
+		"virtual_lan_tag": virtual_tag,
+		"campus_cgnat": not cgnat_ips.is_empty(),
 	}
 
 
 func is_campus_cgnat_network() -> bool:
-	var addrs := get_local_addresses()
-	var pv4: String = str(addrs.get("primary_ipv4", ""))
-	if is_ipv4_cgnat(pv4):
-		return true
-	for ip in (addrs.get("ipv4", []) as Array):
-		if is_ipv4_cgnat(str(ip)):
-			return true
-	return false
+	var classified := NatTraversalScript.classify_local_interfaces()
+	var cgnat_ips: Array = classified.get("campus_cgnat_ips", [])
+	return not cgnat_ips.is_empty()
 
 
 # ---------------------------------------------------------------------------
@@ -522,52 +592,221 @@ static func encode_room_code(ipv4: String, ipv6: String, port: int = DEFAULT_POR
 		raw.append_array(v4_bytes)
 	if (flags & 2) != 0:
 		raw.append_array(v6_bytes)
+	return ROOM_CODE_PREFIX + _raw_to_b64url(raw)
+
+
+static func _raw_to_b64url(raw: PackedByteArray) -> String:
 	var b64 := Marshalls.raw_to_base64(raw)
 	b64 = b64.replace("+", "-").replace("/", "_")
 	while b64.ends_with("="):
 		b64 = b64.left(b64.length() - 1)
-	return ROOM_CODE_PREFIX + b64
+	return b64
+
+
+static func _is_valid_base64_char(code: int) -> bool:
+	return (code >= 65 and code <= 90) or (code >= 97 and code <= 122) or (code >= 48 and code <= 57) or code == 43 or code == 47
+
+
+static func _b64url_to_raw(payload: String) -> PackedByteArray:
+	var s := payload.strip_edges()
+	if s.is_empty():
+		return PackedByteArray()
+	var b64 := s.replace("-", "+").replace("_", "/")
+	var pad_count := 0
+	while b64.ends_with("="):
+		b64 = b64.left(b64.length() - 1)
+		pad_count += 1
+		if pad_count > 2:
+			return PackedByteArray()
+	if b64.is_empty():
+		return PackedByteArray()
+	for i in range(b64.length()):
+		if not _is_valid_base64_char(b64.unicode_at(i)):
+			return PackedByteArray()
+	var rem := b64.length() % 4
+	if rem == 1:
+		return PackedByteArray()
+	elif rem == 2:
+		if pad_count != 0 and pad_count != 2:
+			return PackedByteArray()
+		b64 += "=="
+	elif rem == 3:
+		if pad_count != 0 and pad_count != 1:
+			return PackedByteArray()
+		b64 += "="
+	elif pad_count != 0:
+		return PackedByteArray()
+	return Marshalls.base64_to_raw(b64)
+
+
+static func _token_to_6bytes(room_token: String) -> PackedByteArray:
+	var clean := room_token.strip_edges().to_lower()
+	if clean.length() == 12 and ("0x" + clean).is_valid_hex_number(true):
+		var out := PackedByteArray()
+		out.resize(6)
+		for i in range(6):
+			out[i] = clean.substr(i * 2, 2).hex_to_int() & 0xFF
+		return out
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(clean.to_utf8_buffer())
+	return ctx.finish().slice(0, 6)
+
+
+static func encode_room_code_v2(
+	lan_ipv4: String,
+	ipv6: String,
+	lan_port: int = DEFAULT_PORT,
+	pub_ipv4: String = "",
+	pub_port: int = 0,
+	is_cone: bool = false,
+	upnp_ok: bool = false,
+	room_token: String = ""
+) -> String:
+	var lan_v4_bytes := _ipv4_to_bytes(lan_ipv4) if lan_ipv4.strip_edges() != "" else PackedByteArray()
+	var v6_bytes := _ipv6_to_bytes(ipv6) if ipv6.strip_edges() != "" else PackedByteArray()
+	var pub_v4_bytes := _ipv4_to_bytes(pub_ipv4) if pub_ipv4.strip_edges() != "" else PackedByteArray()
+	var clamped_pub_port: int = clampi(pub_port if pub_port > 0 else lan_port, 1, 65535)
+	var has_lan_v4: bool = lan_v4_bytes.size() == 4
+	var has_v6: bool = v6_bytes.size() == 16
+	var has_pub_v4: bool = pub_v4_bytes.size() == 4
+	if not has_lan_v4 and not has_v6 and not has_pub_v4:
+		return ""
+
+	var header: int = 0x20 # bits5..7 = version 1 (v2 wire format)
+	if has_lan_v4: header |= 0x01
+	if has_v6: header |= 0x02
+	if has_pub_v4: header |= 0x04
+	if is_cone: header |= 0x08
+	if upnp_ok: header |= 0x10
+
+	var clamped_port := clampi(lan_port, 1, 65535)
+	var tok_bytes: PackedByteArray = _token_to_6bytes(room_token) if room_token.strip_edges() != "" else PackedByteArray([0, 0, 0, 0, 0, 0])
+	var raw := PackedByteArray()
+	raw.append(header)
+	raw.append((clamped_port >> 8) & 0xFF)
+	raw.append(clamped_port & 0xFF)
+	if has_lan_v4:
+		raw.append_array(lan_v4_bytes)
+	if has_v6:
+		raw.append_array(v6_bytes)
+	if has_pub_v4:
+		raw.append_array(pub_v4_bytes)
+		raw.append((clamped_pub_port >> 8) & 0xFF)
+		raw.append(clamped_pub_port & 0xFF)
+	raw.append_array(tok_bytes)
+	return ROOM_CODE_V2_PREFIX + _raw_to_b64url(raw)
 
 
 static func decode_room_code(code: String) -> Dictionary:
-	var fail := {"valid": false, "ipv4": "", "ipv6": "", "port": DEFAULT_PORT}
+	var fail := {
+		"valid": false,
+		"version": 0,
+		"ipv4": "",
+		"ipv6": "",
+		"port": DEFAULT_PORT,
+		"pub_ipv4": "",
+		"pub_port": 0,
+		"is_cone": false,
+		"upnp_ok": false,
+		"room_token": "",
+	}
 	var s := code.strip_edges()
+	var upper_s := s.to_upper()
+
+	# Room Code v2 ("USTC2-...")
+	if upper_s.begins_with(ROOM_CODE_V2_PREFIX):
+		if s.length() < ROOM_CODE_V2_PREFIX.length() + 8:
+			return fail
+		var raw := _b64url_to_raw(s.substr(ROOM_CODE_V2_PREFIX.length()).strip_edges())
+		if raw.size() < 9:
+			return fail
+		var header: int = int(raw[0])
+		if ((header >> 5) & 0x07) != 1:
+			return fail
+		var has_lan_v4: bool = (header & 0x01) != 0
+		var has_v6: bool = (header & 0x02) != 0
+		var has_pub_v4: bool = (header & 0x04) != 0
+		var is_cone: bool = (header & 0x08) != 0
+		var upnp_ok: bool = (header & 0x10) != 0
+		if not has_lan_v4 and not has_v6 and not has_pub_v4:
+			return fail
+		var expected_len: int = 3 + (4 if has_lan_v4 else 0) + (16 if has_v6 else 0) + (6 if has_pub_v4 else 0) + 6
+		if raw.size() != expected_len:
+			return fail
+		var port: int = (int(raw[1]) << 8) | int(raw[2])
+		if port < 1 or port > 65535:
+			return fail
+		var off := 3
+		var v4_str := ""
+		if has_lan_v4:
+			v4_str = "%d.%d.%d.%d" % [int(raw[off]), int(raw[off + 1]), int(raw[off + 2]), int(raw[off + 3])]
+			off += 4
+		var v6_str := ""
+		if has_v6:
+			v6_str = _bytes_to_ipv6_string(raw, off)
+			off += 16
+		var pub_v4_str := ""
+		var pub_port: int = 0
+		if has_pub_v4:
+			pub_v4_str = "%d.%d.%d.%d" % [int(raw[off]), int(raw[off + 1]), int(raw[off + 2]), int(raw[off + 3])]
+			pub_port = (int(raw[off + 4]) << 8) | int(raw[off + 5])
+			off += 6
+			if pub_port < 1 or pub_port > 65535:
+				return fail
+		var tok_hex: String = raw.slice(off, off + 6).hex_encode()
+		return {
+			"valid": true,
+			"version": 2,
+			"ipv4": v4_str,
+			"ipv6": v6_str,
+			"port": port,
+			"pub_ipv4": pub_v4_str,
+			"pub_port": pub_port,
+			"is_cone": is_cone,
+			"upnp_ok": upnp_ok,
+			"room_token": tok_hex,
+		}
+
+	# Backward-compatible Room Code v1 ("USTC-...")
 	if s.length() < ROOM_CODE_PREFIX.length() + 4:
 		return fail
-	if not s.left(ROOM_CODE_PREFIX.length()).to_upper() == ROOM_CODE_PREFIX:
+	if not upper_s.begins_with(ROOM_CODE_PREFIX):
 		return fail
-	var payload := s.substr(ROOM_CODE_PREFIX.length()).strip_edges()
-	var b64 := payload.replace("-", "+").replace("_", "/")
-	var rem := b64.length() % 4
-	if rem == 1:
+	var raw1: PackedByteArray = _b64url_to_raw(s.substr(ROOM_CODE_PREFIX.length()).strip_edges())
+	if raw1.size() < 3:
 		return fail
-	elif rem == 2:
-		b64 += "=="
-	elif rem == 3:
-		b64 += "="
-	var raw: PackedByteArray = Marshalls.base64_to_raw(b64)
-	if raw.size() < 3:
-		return fail
-	var flags: int = int(raw[0])
+	var flags: int = int(raw1[0])
 	if (flags & 3) == 0 or (flags & ~3) != 0:
 		return fail
-	var has_v4: bool = (flags & 1) != 0
-	var has_v6: bool = (flags & 2) != 0
-	var expected_len: int = 3 + (4 if has_v4 else 0) + (16 if has_v6 else 0)
-	if raw.size() != expected_len:
+	var has_v4_1: bool = (flags & 1) != 0
+	var has_v6_1: bool = (flags & 2) != 0
+	var expected_len1: int = 3 + (4 if has_v4_1 else 0) + (16 if has_v6_1 else 0)
+	if raw1.size() != expected_len1:
 		return fail
-	var port: int = (int(raw[1]) << 8) | int(raw[2])
-	if port < 1 or port > 65535:
+	var port1: int = (int(raw1[1]) << 8) | int(raw1[2])
+	if port1 < 1 or port1 > 65535:
 		return fail
-	var off := 3
-	var v4_str := ""
-	if has_v4:
-		v4_str = "%d.%d.%d.%d" % [int(raw[off]), int(raw[off + 1]), int(raw[off + 2]), int(raw[off + 3])]
-		off += 4
-	var v6_str := ""
-	if has_v6:
-		v6_str = _bytes_to_ipv6_string(raw, off)
-	return {"valid": true, "ipv4": v4_str, "ipv6": v6_str, "port": port}
+	var off1 := 3
+	var v4_1 := ""
+	if has_v4_1:
+		v4_1 = "%d.%d.%d.%d" % [int(raw1[off1]), int(raw1[off1 + 1]), int(raw1[off1 + 2]), int(raw1[off1 + 3])]
+		off1 += 4
+	var v6_1 := ""
+	if has_v6_1:
+		v6_1 = _bytes_to_ipv6_string(raw1, off1)
+	return {
+		"valid": true,
+		"version": 1,
+		"ipv4": v4_1,
+		"ipv6": v6_1,
+		"port": port1,
+		"pub_ipv4": "",
+		"pub_port": 0,
+		"is_cone": false,
+		"upnp_ok": false,
+		"room_token": "",
+	}
 
 
 func get_room_code() -> String:
@@ -575,8 +814,13 @@ func get_room_code() -> String:
 	var v4: String = str(addrs.get("primary_ipv4", ""))
 	var v6: String = str(addrs.get("primary_ipv6", ""))
 	var port: int = int(room_settings.get("port", DEFAULT_PORT))
-	# Avoid embedding 127.0.0.1 if we have a real IPv6; keep 127.0.0.1 only when completely offline
-	var clean_v4: String = "" if (v4 == "127.0.0.1" and v6 != "") else v4
+	var clean_v4: String = "" if (v4 == "127.0.0.1" and v6 != "" and _host_pub_ipv4 == "") else v4
+	var pub_ip: String = _host_pub_ipv4 if _host_pub_ipv4 != "" else _host_external_ip
+	var pub_port: int = _host_pub_port if _host_pub_port > 0 else port
+	var tok: String = _host_room_token if _host_room_token != "" else "000000000000"
+	var code := encode_room_code_v2(clean_v4, v6, port, pub_ip, pub_port, _host_nat_type == "cone", _host_upnp_ok, tok)
+	if code != "":
+		return code
 	return encode_room_code(clean_v4, v6, port)
 
 
@@ -639,8 +883,84 @@ func _reset_room_settings_defaults() -> void:
 	}
 
 
+static func _generate_room_token() -> String:
+	var crypto := Crypto.new()
+	var bytes := crypto.generate_random_bytes(6)
+	if bytes.size() == 6:
+		return bytes.hex_encode()
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var out := PackedByteArray()
+	out.resize(6)
+	for i in range(6):
+		out[i] = rng.randi_range(0, 255)
+	return out.hex_encode()
+
+
+static func _is_same_lan_subnet(remote_v4: String, local_addrs: Dictionary) -> bool:
+	var rip := remote_v4.strip_edges()
+	if rip == "":
+		return false
+	if rip == "127.0.0.1":
+		return true
+	var rparts := rip.split(".")
+	if rparts.size() != 4:
+		return false
+	var r_prefix3 := "%s.%s.%s." % [rparts[0], rparts[1], rparts[2]]
+	for raw_ip in (local_addrs.get("ipv4", []) as Array):
+		var lip := str(raw_ip).strip_edges()
+		if lip.begins_with(r_prefix3):
+			return true
+	var v_ip := str(local_addrs.get("virtual_lan_ipv4", "")).strip_edges()
+	if v_ip != "":
+		var vparts := v_ip.split(".")
+		if vparts.size() == 4 and vparts[0] == rparts[0] and vparts[1] == rparts[1]:
+			return true
+	return false
+
+
+func set_stun_endpoints_override(endpoints: Array) -> void:
+	_stun_endpoints_override = endpoints.duplicate(true)
+
+
+func set_signaling_mock_transport(send_cb: Callable) -> void:
+	_ensure_nat_subsystems()
+	_signaling.set_mock_transport(send_cb)
+
+
+func clear_signaling_mock_transport() -> void:
+	if is_instance_valid(_signaling):
+		_signaling.clear_mock_transport()
+
+
+func set_signaling_udp_relay(listen_port: int, dest_host: String, dest_port: int) -> Error:
+	_ensure_nat_subsystems()
+	return _signaling.set_udp_relay_transport(listen_port, dest_host, dest_port)
+
+
+func inject_signaling_mock_message(raw_bytes: PackedByteArray) -> void:
+	if is_instance_valid(_signaling):
+		_signaling.inject_mock_message(raw_bytes)
+
+
+func get_nat_status() -> Dictionary:
+	var addrs := get_local_addresses()
+	return {
+		"nat_type": _host_nat_type,
+		"pub_ipv4": _host_pub_ipv4,
+		"pub_port": _host_pub_port,
+		"upnp_ok": _host_upnp_ok,
+		"upnp_external_ip": _host_external_ip,
+		"room_token": _host_room_token,
+		"virtual_lan_ipv4": str(addrs.get("virtual_lan_ipv4", "")),
+		"virtual_lan_name": str(addrs.get("virtual_lan_name", "")),
+		"campus_cgnat": bool(addrs.get("campus_cgnat", false)),
+	}
+
+
 func host_room(settings: Dictionary = {}) -> Error:
 	leave_room(false)
+	_ensure_nat_subsystems()
 	_reset_room_settings_defaults()
 	for k in settings.keys():
 		room_settings[k] = settings[k]
@@ -659,17 +979,40 @@ func host_room(settings: Dictionary = {}) -> Error:
 	room_settings["in_match"] = false
 	room_settings["match_seed"] = int(Time.get_unix_time_from_system()) & 0x7FFFFFFF
 
-	# Bind dual-stack IPv4+IPv6 wildcard "*" first, fallback cleanly to "::" then "0.0.0.0"
+	_host_room_token = str(settings.get("room_token", "")).strip_edges()
+	if _host_room_token == "":
+		_host_room_token = _generate_room_token()
+	_host_pub_ipv4 = ""
+	_host_pub_port = 0
+	_host_nat_type = "unknown"
+	_host_upnp_ok = false
+	_host_external_ip = ""
+
+	# 1. Run STUN discovery from exact target port and close UDP before ENet binds
+	if not bool(settings.get("skip_nat_probe", false)):
+		var stun_timeout_ms: int = int(settings.get("stun_timeout_ms", 650))
+		var stun_res: Dictionary = StunClientScript.discover_nat(port, stun_timeout_ms, 2, _stun_endpoints_override)
+		if bool(stun_res.get("ok", false)):
+			_host_pub_ipv4 = str(stun_res.get("pub_ipv4", ""))
+			_host_pub_port = int(stun_res.get("pub_port", port))
+			_host_nat_type = str(stun_res.get("nat_type", "unknown"))
+
+	# 2. Bind dual-stack IPv4+IPv6 wildcard "*" first (fallback "::", "0.0.0.0"), retrying 5x @ 20ms
 	var peer := ENetMultiplayerPeer.new()
 	var err: Error = ERR_CANT_CREATE
 	var bound_ip := ""
-	for candidate_bind in ["*", "::", "0.0.0.0"]:
-		peer = ENetMultiplayerPeer.new()
-		peer.set_bind_ip(candidate_bind)
-		err = peer.create_server(port, max_players - 1, ENET_CHANNELS)
+	for attempt in range(ENET_BIND_RETRY_MAX):
+		for candidate_bind in ["*", "::", "0.0.0.0"]:
+			peer = ENetMultiplayerPeer.new()
+			peer.set_bind_ip(candidate_bind)
+			err = peer.create_server(port, max_players - 1, ENET_CHANNELS)
+			if err == OK:
+				bound_ip = candidate_bind
+				break
 		if err == OK:
-			bound_ip = candidate_bind
 			break
+		if attempt + 1 < ENET_BIND_RETRY_MAX:
+			OS.delay_msec(ENET_BIND_RETRY_DELAY_MS)
 
 	if err != OK:
 		push_warning("[NetworkManager] Failed to host ENet server on port %d (err=%d)" % [port, err])
@@ -695,16 +1038,31 @@ func host_room(settings: Dictionary = {}) -> Error:
 	peers[1] = _make_peer_record(1, host_name, "ffa" if mode_str == "ffa" else "blue")
 
 	_start_lan_beacon()
+	_nat_traversal.set_enet_peer(_enet_peer)
+	if not bool(settings.get("skip_nat_probe", false)):
+		_nat_traversal.start_upnp_mapping(port, "USTC: BREACH")
+		var keepalive_ip := ""
+		if not _stun_endpoints_override.is_empty() and _stun_endpoints_override[0] is Dictionary:
+			var ep0: Dictionary = _stun_endpoints_override[0] as Dictionary
+			keepalive_ip = StunClientScript._resolve_ipv4_with_timeout(str(ep0.get("host", "")), 200)
+			_nat_traversal.configure_host_keepalive(keepalive_ip, int(ep0.get("port", 3478)))
+		else:
+			_nat_traversal.configure_host_keepalive("", 3478)
+	if not bool(settings.get("skip_signaling", false)):
+		_signaling.start_room(_host_room_token)
+
 	_emit_network_status()
+	nat_status_updated.emit(get_nat_status())
 	lobby_updated.emit(peers.duplicate(true), room_settings.duplicate(true))
-	print("[NetworkManager] Hosting '%s' on %s:%d (max=%d, mode=%s)" % [
-		str(room_settings["room_name"]), bound_ip, port, max_players, mode_str
+	print("[NetworkManager] Hosting '%s' on %s:%d (max=%d, mode=%s, nat=%s, pub=%s:%d)" % [
+		str(room_settings["room_name"]), bound_ip, port, max_players, mode_str, _host_nat_type, _host_pub_ipv4, _host_pub_port
 	])
 	return OK
 
 
 func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "") -> Error:
 	leave_room(false)
+	_ensure_nat_subsystems()
 	var clean_nick := nickname.strip_edges()
 	if clean_nick != "":
 		local_nickname = clean_nick
@@ -713,30 +1071,53 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 
 	var raw_input := address.strip_edges()
 	var candidates: Array[Dictionary] = []
+	var upper_in := raw_input.to_upper()
+	_last_nat_diag = ""
 
-	# 1. Compact Room Code ("USTC-...") -> unpack IPv4 + IPv6 + port with Happy Eyeballs ordering!
-	if raw_input.left(ROOM_CODE_PREFIX.length()).to_upper() == ROOM_CODE_PREFIX:
+	# 1. Room Code v2 ("USTC2-...") or v1 ("USTC-...") -> Happy Eyeballs + NAT Traversal candidate chain
+	if upper_in.begins_with(ROOM_CODE_V2_PREFIX) or upper_in.begins_with(ROOM_CODE_PREFIX):
 		var dec := decode_room_code(raw_input)
 		if not bool(dec.get("valid", false)):
-			var err_msg := "房间码格式无效，请完整复制以 USTC- 开头的房间码"
+			var err_msg := "房间码格式无效，请完整复制以 USTC2- 或 USTC- 开头的房间码"
 			push_warning("[NetworkManager] " + err_msg)
 			connection_failed.emit(err_msg)
 			return ERR_INVALID_PARAMETER
+
 		var v4: String = str(dec.get("ipv4", ""))
 		var v6: String = str(dec.get("ipv6", ""))
 		var rport: int = int(dec.get("port", DEFAULT_PORT))
-		var prefer_v6: bool = is_campus_cgnat_network() or (v4 != "" and is_ipv4_cgnat(v4))
-		if v4 != "" and v6 != "":
-			if prefer_v6:
-				candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6"})
-				candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "局域网 IPv4"})
-			else:
-				candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "局域网 IPv4"})
-				candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6"})
-		elif v6 != "":
-			candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6"})
-		elif v4 != "":
-			candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "IPv4"})
+		var pub_v4: String = str(dec.get("pub_ipv4", ""))
+		var pub_port: int = int(dec.get("pub_port", 0))
+		var is_cone: bool = bool(dec.get("is_cone", false))
+		var upnp_ok: bool = bool(dec.get("upnp_ok", false))
+		var room_tok: String = str(dec.get("room_token", ""))
+
+		var local_addrs := get_local_addresses()
+		var added_v4_lan := false
+		# Priority 1: Same-subnet LAN / Virtual-LAN IPv4 / 127.0.0.1
+		if v4 != "" and _is_same_lan_subnet(v4, local_addrs):
+			candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "局域网直连 IPv4", "mode": "direct"})
+			added_v4_lan = true
+		# Priority 2: Global IPv6
+		if v6 != "":
+			candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6", "mode": "direct"})
+		# Priority 3: UPnP Direct Public IPv4
+		if upnp_ok and pub_v4 != "" and pub_v4 != v4:
+			candidates.append({"ip": pub_v4, "port": rport, "is_ipv6": false, "label": "UPnP 公网直连", "mode": "direct"})
+		# Priority 4: STUN + Signaling + Simultaneous ENet UDP Hole Punch
+		if pub_v4 != "" and pub_port >= 1024 and room_tok != "":
+			candidates.append({
+				"ip": pub_v4,
+				"port": pub_port,
+				"is_ipv6": false,
+				"label": "STUN 打洞穿透",
+				"mode": "stun_punch",
+				"is_cone": is_cone,
+				"room_token": room_tok,
+			})
+		# Priority 5: Non-same-subnet IPv4 fallback (e.g. direct public or mesh IPv4)
+		if v4 != "" and not added_v4_lan:
+			candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "直连 IPv4", "mode": "direct"})
 	else:
 		# 2. Standard IPv4 / IPv4:port / [IPv6]:port / raw IPv6 / localhost
 		var parsed := parse_address_and_port(raw_input, port)
@@ -746,6 +1127,7 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 			"port": int(parsed["port"]),
 			"is_ipv6": is_v6,
 			"label": "校园网 IPv6" if is_v6 else "IPv4",
+			"mode": "direct",
 		})
 
 	if candidates.is_empty():
@@ -760,10 +1142,16 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 
 func _begin_connect_candidate(idx: int) -> Error:
 	if idx < 0 or idx >= _connect_candidates.size():
-		_fail_connection_with_diagnosis()
+		_fail_connection_with_diagnosis(_last_nat_diag)
 		return ERR_CANT_CONNECT
 
 	# Tear down any previous pending ENet socket without wiping _connect_candidates
+	_awaiting_client_stun = false
+	if is_instance_valid(_nat_traversal):
+		_nat_traversal.cancel_stun_probe()
+		_nat_traversal.clear_punch_jobs()
+	if is_instance_valid(_signaling):
+		_signaling.stop()
 	_disconnect_mp_signals()
 	if _enet_peer != null:
 		_enet_peer.close()
@@ -782,13 +1170,37 @@ func _begin_connect_candidate(idx: int) -> Error:
 	var target_ip: String = str(cand["ip"])
 	var target_port: int = int(cand["port"])
 	var label: String = str(cand.get("label", "IPv4"))
+	var mode: String = str(cand.get("mode", "direct"))
 	var display_addr: String = ("[%s]:%d" % [target_ip, target_port]) if bool(cand.get("is_ipv6", false)) else ("%s:%d" % [target_ip, target_port])
 
 	if idx == 0:
 		connection_progress.emit("正在连接 %s (%s)..." % [label, display_addr])
 	else:
 		var prev_label: String = str(_connect_candidates[idx - 1].get("label", "首选地址"))
-		connection_progress.emit("%s 未响应，自动切换 %s 直连..." % [prev_label, label])
+		connection_progress.emit("%s 未响应，自动切换 %s..." % [prev_label, label])
+
+	if mode == "stun_punch":
+		role = NetRole.CLIENT
+		peers.clear()
+		_destruction_log.clear()
+		_last_spawn_map.clear()
+		_ping_accum = 0.0
+		local_ping_ms = 0
+		_connect_elapsed = 0.0
+		_connect_timeout_sec = 4.2
+		_connecting_active = true
+		_awaiting_client_stun = true
+		_client_punch_target_ip = target_ip
+		_client_punch_target_port = target_port
+		_client_punch_room_token = str(cand.get("room_token", ""))
+		_client_punch_nonce = _generate_room_token()
+		_emit_network_status()
+		if not _stun_endpoints_override.is_empty():
+			var res: Dictionary = StunClientScript.discover_nat(0, 650, 2, _stun_endpoints_override)
+			call_deferred("_on_client_stun_probe_completed", res)
+		else:
+			_nat_traversal.start_stun_probe(0, 750, 2)
+		return OK
 
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(target_ip, target_port, ENET_CHANNELS)
@@ -809,21 +1221,107 @@ func _begin_connect_candidate(idx: int) -> Error:
 	_ping_accum = 0.0
 	local_ping_ms = 0
 	_connect_elapsed = 0.0
+	_connect_timeout_sec = CONNECT_TIMEOUT_MULTI_SEC if _connect_candidates.size() > 1 else CONNECT_TIMEOUT_SINGLE_SEC
 	_connecting_active = true
 	_emit_network_status()
 	print("[NetworkManager] Connecting [%d/%d] to %s as '%s'..." % [idx + 1, _connect_candidates.size(), display_addr, local_nickname])
 	return OK
 
 
+func _on_client_stun_probe_completed(res: Dictionary) -> void:
+	if not _awaiting_client_stun or role != NetRole.CLIENT:
+		return
+	_awaiting_client_stun = false
+	if _connect_candidate_idx < 0 or _connect_candidate_idx >= _connect_candidates.size():
+		_advance_or_fail_connection()
+		return
+	var cand: Dictionary = _connect_candidates[_connect_candidate_idx]
+	var host_is_cone: bool = bool(cand.get("is_cone", false))
+	var client_nat_type: String = str(res.get("nat_type", "unknown"))
+	var client_local_port: int = int(res.get("local_port", 0))
+	var client_pub_ip: String = str(res.get("pub_ipv4", ""))
+	var client_pub_port: int = int(res.get("pub_port", 0))
+
+	if client_nat_type == "symmetric" or not host_is_cone:
+		_last_nat_diag = "检测到对称型 NAT 或严格运营商级 CGNAT（UDP 穿透受限）。建议：① 双方开启校园网/运营商 IPv6 并复制 USTC2- 房间码重连；② 或使用免费虚拟局域网 EasyTier / Tailscale 组网后直连。"
+		connection_progress.emit("检测到对称型 NAT，尝试穿透中（若超时请改用 IPv6 或 EasyTier/Tailscale）...")
+
+	var mp := _mp()
+	if mp == null:
+		_fail_connection_with_diagnosis("MultiplayerAPI不可用")
+		return
+
+	var peer: ENetMultiplayerPeer = null
+	var err: Error = ERR_CANT_CREATE
+	for attempt in range(ENET_BIND_RETRY_MAX):
+		peer = ENetMultiplayerPeer.new()
+		err = peer.create_client(_client_punch_target_ip, _client_punch_target_port, ENET_CHANNELS, 0, 0, client_local_port)
+		if err == OK:
+			break
+		if attempt + 1 < ENET_BIND_RETRY_MAX:
+			OS.delay_msec(ENET_BIND_RETRY_DELAY_MS)
+
+	if err != OK or peer == null:
+		_advance_or_fail_connection()
+		return
+
+	_enet_peer = peer
+	_connect_mp_signals()
+	mp.multiplayer_peer = _enet_peer
+	_connect_elapsed = 0.0
+	_connecting_active = true
+
+	_nat_traversal.set_enet_peer(_enet_peer)
+	_nat_traversal.schedule_enet_hole_punch(_enet_peer, _client_punch_target_ip, _client_punch_target_port, 6, 80)
+
+	if _client_punch_room_token != "" and client_pub_ip != "" and client_pub_port >= 1024:
+		_signaling.start_room(_client_punch_room_token)
+		_signaling.publish_punch_signal("punch_req", _client_punch_nonce, client_pub_ip, client_pub_port)
+
+
+func _on_upnp_mapping_completed(res: Dictionary) -> void:
+	if role != NetRole.HOST:
+		return
+	_host_upnp_ok = bool(res.get("ok", false))
+	var ext_ip := str(res.get("external_ip", "")).strip_edges()
+	if ext_ip != "":
+		_host_external_ip = ext_ip
+		if _host_pub_ipv4 == "":
+			_host_pub_ipv4 = ext_ip
+			_host_pub_port = int(room_settings.get("port", DEFAULT_PORT))
+	nat_status_updated.emit(get_nat_status())
+	lobby_updated.emit(peers.duplicate(true), room_settings.duplicate(true))
+
+
+func _on_signaling_punch_received(msg: Dictionary) -> void:
+	var msg_type := str(msg.get("type", ""))
+	var peer_ip := str(msg.get("pub_ipv4", ""))
+	var peer_port := int(msg.get("pub_port", 0))
+	var nonce := str(msg.get("client_nonce", ""))
+	if peer_ip == "" or peer_port < 1024:
+		return
+
+	if role == NetRole.HOST and msg_type == "punch_req":
+		if _enet_peer != null and is_instance_valid(_enet_peer) and is_instance_valid(_nat_traversal):
+			_nat_traversal.schedule_enet_hole_punch(_enet_peer, peer_ip, peer_port, 6, 80)
+			var reply_ip := _host_pub_ipv4 if _host_pub_ipv4 != "" else _host_external_ip
+			var reply_port := _host_pub_port if _host_pub_port > 0 else int(room_settings.get("port", DEFAULT_PORT))
+			if reply_ip != "" and reply_port >= 1024:
+				_signaling.publish_punch_signal("punch_ack", nonce, reply_ip, reply_port)
+	elif role == NetRole.CLIENT and msg_type == "punch_ack" and _connecting_active:
+		if _enet_peer != null and is_instance_valid(_enet_peer) and is_instance_valid(_nat_traversal):
+			_nat_traversal.schedule_enet_hole_punch(_enet_peer, _client_punch_target_ip, _client_punch_target_port, 6, 80)
+
+
 func _advance_or_fail_connection() -> void:
 	if _connect_candidate_idx + 1 < _connect_candidates.size():
 		_begin_connect_candidate(_connect_candidate_idx + 1)
 	else:
-		_fail_connection_with_diagnosis()
+		_fail_connection_with_diagnosis(_last_nat_diag)
 
 
 func _fail_connection_with_diagnosis(detail: String = "") -> void:
-	var diag := detail if detail != "" else "连接超时 — 请确认：① 房主和客机都在同一校园网/路由器 ② 房主防火墙已放行「公用网络」（可运行 Fix_Multiplayer_Firewall.bat）③ 校园网优先使用房主大厅的「房间码」或 IPv6 直连"
+	var diag := detail if detail != "" else "连接超时 — 请确认：① 若跨城/对称NAT穿透失败，优先使用 IPv6 或免费虚拟局域网 EasyTier / Tailscale；② 同校园网/路由器请确认房主防火墙已放行「公用网络」（可运行 Fix_Multiplayer_Firewall.bat）；③ 优先复制完整 USTC2- 房间码重连"
 	leave_room(false)
 	connection_failed.emit(diag)
 
@@ -831,9 +1329,29 @@ func _fail_connection_with_diagnosis(detail: String = "") -> void:
 func leave_room(emit_disconnect_signal: bool = true, reason: String = "left") -> void:
 	var was_mp := (role != NetRole.OFFLINE)
 	_connecting_active = false
+	_awaiting_client_stun = false
 	_connect_candidates.clear()
 	_connect_candidate_idx = -1
 	_connect_elapsed = 0.0
+	_client_punch_nonce = ""
+	_client_punch_target_ip = ""
+	_client_punch_target_port = 0
+	_client_punch_room_token = ""
+	_last_nat_diag = ""
+	_host_room_token = ""
+	_host_pub_ipv4 = ""
+	_host_pub_port = 0
+	_host_nat_type = "unknown"
+	_host_upnp_ok = false
+	_host_external_ip = ""
+
+	if is_instance_valid(_nat_traversal):
+		_nat_traversal.clear_punch_jobs()
+		_nat_traversal.cancel_stun_probe()
+		_nat_traversal.cleanup_upnp_mapping(true)
+	if is_instance_valid(_signaling):
+		_signaling.stop()
+
 	_stop_lan_beacon()
 	_disconnect_mp_signals()
 	if _enet_peer != null:
@@ -1092,12 +1610,15 @@ func _poll_lan_probe_responder() -> void:
 		safety += 1
 		var pkt: PackedByteArray = _udp_probe_responder.get_packet()
 		var sender_ip: String = _udp_probe_responder.get_packet_ip()
-		if pkt.is_empty() or sender_ip == "":
+		if pkt.is_empty() or sender_ip == "" or not ZeroCostSignalingScript._is_valid_utf8(pkt):
 			continue
-		var parsed: Variant = JSON.parse_string(pkt.get_string_from_utf8())
-		if not (parsed is Dictionary):
+		var txt := pkt.get_string_from_utf8()
+		if txt == "":
 			continue
-		var d: Dictionary = parsed as Dictionary
+		var j := JSON.new()
+		if j.parse(txt) != OK or not (j.data is Dictionary):
+			continue
+		var d: Dictionary = j.data as Dictionary
 		if str(d.get("magic", "")) != LAN_PROBE_MAGIC:
 			continue
 		var reply_port: int = clampi(int(d.get("reply_port", LAN_DISCOVERY_PORT)), 1024, 65535)
@@ -1197,13 +1718,15 @@ func _poll_lan_discovery(delta: float) -> void:
 		safety += 1
 		var pkt: PackedByteArray = _udp_listener.get_packet()
 		var sender_ip: String = _udp_listener.get_packet_ip()
-		if pkt.is_empty():
+		if pkt.is_empty() or not ZeroCostSignalingScript._is_valid_utf8(pkt):
 			continue
 		var txt := pkt.get_string_from_utf8()
-		var parsed: Variant = JSON.parse_string(txt)
-		if not (parsed is Dictionary):
+		if txt == "":
 			continue
-		var d: Dictionary = parsed as Dictionary
+		var j := JSON.new()
+		if j.parse(txt) != OK or not (j.data is Dictionary):
+			continue
+		var d: Dictionary = j.data as Dictionary
 		if str(d.get("magic", "")) != LAN_BEACON_MAGIC:
 			continue
 		# Ignore our own beacon if we are hosting in the same process
@@ -1273,6 +1796,45 @@ func update_room_settings(partial: Dictionary) -> void:
 			p["team"] = "ffa" if new_mode == "ffa" else ("blue" if idx % 2 == 0 else "red")
 			idx += 1
 	_broadcast_lobby_sync()
+
+
+static func _sanitize_nickname(raw_nick: String, fallback: String = "科大干员") -> String:
+	var s := raw_nick.strip_edges()
+	for bad in ["[", "]", "\n", "\r", "\t"]:
+		s = s.replace(bad, "")
+	s = s.strip_edges()
+	if s.length() > 16:
+		s = s.left(16)
+	return s if s != "" else fallback
+
+
+func request_nickname_change(new_nick: String) -> void:
+	var clean := _sanitize_nickname(new_nick, "科大干员")
+	if role == NetRole.OFFLINE:
+		local_nickname = clean
+		net_peer_renamed.emit(1, clean)
+		return
+	if role == NetRole.HOST:
+		local_nickname = clean
+		_apply_peer_rename(1, clean)
+	elif role == NetRole.CLIENT:
+		local_nickname = clean
+		if _has_mp_peer():
+			rpc_request_nickname_change.rpc_id(1, clean)
+
+
+func _apply_peer_rename(peer_id: int, new_nick: String) -> void:
+	if role != NetRole.HOST or not peers.has(peer_id):
+		return
+	var clean := _sanitize_nickname(new_nick, "科大干员_%d" % peer_id)
+	var p: Dictionary = peers[peer_id]
+	p["name"] = clean
+	if peer_id == 1:
+		room_settings["host_name"] = clean
+	_broadcast_lobby_sync()
+	if _has_connected_clients():
+		rpc_peer_renamed.rpc(peer_id, clean)
+	net_peer_renamed.emit(peer_id, clean)
 
 
 func request_team_switch(target_team: String = "") -> void:
@@ -1357,9 +1919,7 @@ func rpc_register_client(nickname: String) -> void:
 	var sender_id := multiplayer.get_remote_sender_id()
 	if sender_id <= 1:
 		return
-	var clean_name := nickname.strip_edges().left(20)
-	if clean_name == "":
-		clean_name = "科大战士_%d" % sender_id
+	var clean_name := _sanitize_nickname(nickname, "科大战士_%d" % sender_id)
 	var was_in_match := bool(room_settings.get("in_match", false))
 	var assigned_team := _pick_balanced_team(sender_id)
 	var rec := _make_peer_record(sender_id, clean_name, assigned_team)
@@ -1406,6 +1966,28 @@ func rpc_request_team_switch(target_team: String) -> void:
 	var sender_id := multiplayer.get_remote_sender_id()
 	if sender_id > 0:
 		_apply_team_switch(sender_id, target_team)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func rpc_request_nickname_change(new_nick: String) -> void:
+	if role != NetRole.HOST:
+		return
+	var sender_id := multiplayer.get_remote_sender_id()
+	if sender_id > 0:
+		_apply_peer_rename(sender_id, new_nick)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func rpc_peer_renamed(peer_id: int, new_name: String) -> void:
+	if role != NetRole.CLIENT:
+		return
+	var clean := _sanitize_nickname(new_name, "科大干员_%d" % peer_id)
+	if peers.has(peer_id):
+		(peers[peer_id] as Dictionary)["name"] = clean
+	if peer_id == get_local_peer_id():
+		local_nickname = clean
+	net_peer_renamed.emit(peer_id, clean)
+	lobby_updated.emit(peers.duplicate(true), room_settings.duplicate(true))
 
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -2213,3 +2795,55 @@ func _rpc_tree_fell(
 				_rpc_tree_fell.rpc_id(other_pid, tree_id, hit_dir, attacker_id, attacker_name)
 	else:
 		net_tree_fell_received.emit(tree_id, hit_dir, attacker_id, attacker_name)
+
+
+func broadcast_deploy_wall(
+	wall_id: String,
+	center: Vector3,
+	yaw_rad: float,
+	owner_id: String,
+	owner_name: String
+) -> void:
+	if role == NetRole.OFFLINE or not _has_mp_peer():
+		return
+	if role == NetRole.HOST:
+		_record_destruction_event({
+			"type": "deploy_wall",
+			"wall_id": wall_id,
+			"center": center,
+			"yaw_rad": yaw_rad,
+			"owner_id": owner_id,
+			"owner_name": owner_name,
+		})
+		if _has_connected_clients():
+			_rpc_deploy_wall.rpc(wall_id, center, yaw_rad, owner_id, owner_name)
+	elif role == NetRole.CLIENT:
+		_rpc_deploy_wall.rpc_id(1, wall_id, center, yaw_rad, owner_id, owner_name)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func _rpc_deploy_wall(
+	wall_id: String,
+	center: Vector3,
+	yaw_rad: float,
+	owner_id: String,
+	owner_name: String
+) -> void:
+	if role == NetRole.OFFLINE:
+		return
+	var sender_id := multiplayer.get_remote_sender_id()
+	if role == NetRole.HOST:
+		_record_destruction_event({
+			"type": "deploy_wall",
+			"wall_id": wall_id,
+			"center": center,
+			"yaw_rad": yaw_rad,
+			"owner_id": owner_id,
+			"owner_name": owner_name,
+		})
+		net_wall_deployed_received.emit(wall_id, center, yaw_rad, owner_id, owner_name)
+		for other_pid in multiplayer.get_peers():
+			if other_pid != sender_id:
+				_rpc_deploy_wall.rpc_id(other_pid, wall_id, center, yaw_rad, owner_id, owner_name)
+	else:
+		net_wall_deployed_received.emit(wall_id, center, yaw_rad, owner_id, owner_name)

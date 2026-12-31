@@ -32,6 +32,8 @@ const CRUSH_MIN_DAMAGE: float = 10.0
 const CRUSH_MAX_DAMAGE: float = 58.0
 const CRUSH_COOLDOWN_SEC: float = 0.35
 
+const MAX_DEPLOYED_WALLS_PER_ACTOR: int = 3
+const MAX_DEPLOYED_WALLS_TOTAL: int = 24
 const SUPPORT_COST_UP: int = 1
 const SUPPORT_COST_SIDE: int = 3
 const SUPPORT_COST_DOWN: int = 5
@@ -41,10 +43,13 @@ var tree_manager: Node = null
 var destructible_ground: Node = null
 
 var _panels: Array[Dictionary] = []
+var _panel_net_alias: Dictionary = {}     # String("w_" + wall_id) -> int(panel_idx)
+var _deployed_walls: Array[Dictionary] = [] # Active deployed walls for FIFO cap retirement
 var _body_to_panel: Dictionary = {}        # int(instance_id) -> int(panel_idx)
 var _props: Dictionary = {}               # int(body_instance_id) -> Dictionary
 var _prop_id_to_body_iid: Dictionary = {} # int(deterministic prop id) -> int(body_instance_id)
 var _batched_groups: Array[Dictionary] = [] # GPU-instanced MultiMesh micro-props (bollards, bins, bikes) that blast into RigidBody3Ds!
+var _batched_foliage_groups: Array[Dictionary] = [] # GPU-instanced MultiMesh shrubs/hedges with unscaled Jolt colliders!
 var _wings: Dictionary = {}               # String(wing_id) -> Dictionary
 var _panel_to_wing: Dictionary = {}       # int(panel_idx) -> Dictionary {wing_id, is_ground_support, floor_index}
 var _panel_to_column: Dictionary = {}     # int(panel_idx) -> Dictionary {wing_id, col_id, world_pos, floor, is_ground, severed}
@@ -996,7 +1001,34 @@ func register_batched_launchable_group(
 	alive_arr.resize(item_count)
 	alive_arr.fill(1)
 
+	var max_hp: float = clampf(mass * 0.55, 14.0, 32.0)
+	var hp_arr := PackedFloat32Array()
+	hp_arr.resize(item_count)
+	hp_arr.fill(max_hp)
+
 	var gid: int = _batched_groups.size()
+	var body := StaticBody3D.new()
+	body.name = "BatchedPropBody_%s" % group_id
+	body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
+	body.collision_mask = 0
+	body.set_meta("batched_prop_gid", gid)
+	body.set_meta("building_id", building_id)
+	body.set_meta("material_key", material_key)
+	_panels_root.add_child(body)
+
+	var owner_to_idx: Dictionary = {}
+	var idx_to_owner := PackedInt32Array()
+	idx_to_owner.resize(item_count)
+	for i in range(item_count):
+		var oid: int = body.create_shape_owner(body)
+		var bsh := BoxShape3D.new()
+		bsh.size = collider_size
+		body.shape_owner_add_shape(oid, bsh)
+		var yaw_i: float = item_yaws[i] if i < item_yaws.size() else 0.0
+		body.shape_owner_set_transform(oid, Transform3D(Basis(Vector3.UP, yaw_i), item_origins[i]))
+		owner_to_idx[oid] = i
+		idx_to_owner[i] = oid
+
 	_batched_groups.append({
 		"id": gid,
 		"group_id": group_id,
@@ -1007,6 +1039,11 @@ func register_batched_launchable_group(
 		"item_origins": item_origins,
 		"item_yaws": item_yaws,
 		"item_alive": alive_arr,
+		"item_hp": hp_arr,
+		"max_hp": max_hp,
+		"body": body,
+		"owner_to_idx": owner_to_idx,
+		"idx_to_owner": idx_to_owner,
 		"collider_size": collider_size,
 		"mass": mass,
 		"material_key": material_key,
@@ -1015,6 +1052,207 @@ func register_batched_launchable_group(
 	})
 	_total_block_count += item_count
 	return gid
+
+
+## Registers a GPU-instanced MultiMeshInstance3D shrub/hedge group with unscaled Jolt colliders on LAYER_DESTRUCTIBLE.
+## Gunfire emits leaf-burst VFX; blasts clear hit shrubs cleanly; reset() restores transforms & shape owners.
+func register_batched_foliage_group(
+	group_id: String,
+	mmi: MultiMeshInstance3D,
+	origins: Array[Vector3],
+	radii: PackedFloat32Array,
+	heights: PackedFloat32Array,
+	wing_id: String = ""
+) -> int:
+	var item_count: int = origins.size()
+	if item_count <= 0 or not is_instance_valid(mmi) or mmi.multimesh == null:
+		return -1
+
+	var mm: MultiMesh = mmi.multimesh
+	var orig_xforms: Array[Transform3D] = []
+	orig_xforms.resize(mm.instance_count)
+	for i in range(mm.instance_count):
+		orig_xforms[i] = mm.get_instance_transform(i)
+
+	var fgid: int = _batched_foliage_groups.size()
+	var body := StaticBody3D.new()
+	body.name = "BatchedFoliageBody_%s_%d" % [group_id, fgid]
+	body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
+	body.collision_mask = 0
+	body.set_meta("batched_foliage_gid", fgid)
+	body.set_meta("building_id", "campus_foliage")
+	body.set_meta("material_key", "wood")
+	_panels_root.add_child(body)
+
+	var owner_to_idx: Dictionary = {}
+	var idx_to_owner := PackedInt32Array()
+	idx_to_owner.resize(item_count)
+	var alive_arr := PackedByteArray()
+	alive_arr.resize(item_count)
+	alive_arr.fill(1)
+	const FOLIAGE_HP: float = 25.0
+	var hp_arr := PackedFloat32Array()
+	hp_arr.resize(item_count)
+	hp_arr.fill(FOLIAGE_HP)
+
+	for i in range(item_count):
+		var r: float = clampf(radii[i] if i < radii.size() else 0.65, 0.28, 2.2)
+		var h: float = clampf(heights[i] if i < heights.size() else 0.85, 0.42, 3.2)
+		var oid: int = body.create_shape_owner(body)
+		if h >= r * 2.02:
+			var cap := CapsuleShape3D.new()
+			cap.radius = r
+			cap.height = h
+			body.shape_owner_add_shape(oid, cap)
+		else:
+			var bsh := BoxShape3D.new()
+			bsh.size = Vector3(r * 1.72, h, r * 1.72)
+			body.shape_owner_add_shape(oid, bsh)
+		# Unscaled Basis.IDENTITY transform for Jolt stability; origin is base of shrub
+		body.shape_owner_set_transform(oid, Transform3D(Basis.IDENTITY, origins[i] + Vector3(0.0, h * 0.5, 0.0)))
+		owner_to_idx[oid] = i
+		idx_to_owner[i] = oid
+
+	_batched_foliage_groups.append({
+		"id": fgid,
+		"group_id": group_id,
+		"mmi": mmi,
+		"orig_xforms": orig_xforms,
+		"origins": origins,
+		"radii": radii,
+		"heights": heights,
+		"item_alive": alive_arr,
+		"item_hp": hp_arr,
+		"max_hp": FOLIAGE_HP,
+		"body": body,
+		"owner_to_idx": owner_to_idx,
+		"idx_to_owner": idx_to_owner,
+		"wing_id": wing_id,
+	})
+	return fgid
+
+
+# ---------------------------------------------------------------------------
+# R5 Deployable Destructible Physical Barrier Wall (Ground & Mid-Air)
+# Tombstone retirement invariant: NEVER calls _panels.remove_at() so static panel indices never shift!
+# ---------------------------------------------------------------------------
+func deploy_player_wall(
+	wall_id: String,
+	center: Vector3,
+	yaw_rad: float,
+	owner_id: String,
+	owner_name: String,
+	silent_replay: bool = false
+) -> int:
+	if wall_id == "":
+		return -1
+	var net_id: String = "w_" + wall_id
+	if _panel_net_alias.has(net_id):
+		return int(_panel_net_alias[net_id])
+
+	# Enforce per-actor active wall cap (3)
+	if owner_id != "":
+		var actor_indices: Array[int] = []
+		for i in range(_deployed_walls.size()):
+			if str(_deployed_walls[i].get("owner_id", "")) == owner_id:
+				actor_indices.append(i)
+		while actor_indices.size() >= MAX_DEPLOYED_WALLS_PER_ACTOR:
+			var retire_idx: int = actor_indices[0]
+			actor_indices.remove_at(0)
+			_retire_deployed_wall_at(retire_idx)
+			for j in range(actor_indices.size()):
+				actor_indices[j] -= 1
+
+	# Enforce global active deployed wall cap (24)
+	while _deployed_walls.size() >= MAX_DEPLOYED_WALLS_TOTAL:
+		_retire_deployed_wall_at(0)
+
+	var panel_idx: int = register_wall_box(
+		"player_barrier",
+		center,
+		Vector3(3.78, 2.72, 0.34),
+		"concrete",
+		yaw_rad,
+		0.42,
+		0.34,
+		true,
+		false,
+		[]
+	)
+	if panel_idx < 0:
+		return -1
+
+	set_panel_block_hp(panel_idx, 52.0)
+	var panel: Dictionary = _panels[panel_idx]
+	panel["net_id"] = net_id
+	panel["is_deployed_wall"] = true
+	panel["retired"] = false
+	panel["orig_total_count"] = int(panel["total_count"])
+	_panel_net_alias[net_id] = panel_idx
+
+	_deployed_walls.append({
+		"wall_id": wall_id,
+		"net_id": net_id,
+		"panel_idx": panel_idx,
+		"owner_id": owner_id,
+		"owner_name": owner_name,
+		"center": center,
+		"yaw": yaw_rad,
+	})
+
+	if not silent_replay:
+		var ge := _events()
+		if ge != null:
+			ge.sfx_requested.emit("brick_crumble", center, -4.0, 1.15)
+	return panel_idx
+
+
+func _retire_deployed_wall_at(dep_idx: int) -> void:
+	if dep_idx < 0 or dep_idx >= _deployed_walls.size():
+		return
+	var entry: Dictionary = _deployed_walls[dep_idx]
+	_deployed_walls.remove_at(dep_idx)
+	var net_id: String = str(entry.get("net_id", ""))
+	if net_id != "":
+		_panel_net_alias.erase(net_id)
+	var panel_idx: int = int(entry.get("panel_idx", -1))
+	if panel_idx < 0 or panel_idx >= _panels.size():
+		return
+
+	var panel: Dictionary = _panels[panel_idx]
+	var orig_tot: int = int(panel.get("orig_total_count", 0))
+	if orig_tot > 0:
+		_total_block_count = maxi(0, _total_block_count - orig_tot)
+	_dirty_collider_panels.erase(panel_idx)
+	var pc_idx: int = _pending_collapses.size() - 1
+	while pc_idx >= 0:
+		if int(_pending_collapses[pc_idx].get("panel_id", -1)) == panel_idx:
+			_pending_collapses.remove_at(pc_idx)
+		pc_idx -= 1
+	panel["retired"] = true
+	panel["alive_count"] = 0
+	panel["total_count"] = 0
+	panel["was_damaged"] = false
+	panel["collider_dirty"] = false
+
+	var body := _safe_staticbody(panel.get("body", null))
+	if body != null:
+		_body_to_panel.erase(body.get_instance_id())
+		body.collision_layer = 0
+		var owners: PackedInt32Array = panel.get("merged_owner_ids", PackedInt32Array())
+		for oid in owners:
+			body.remove_shape_owner(oid)
+		owners.clear()
+		panel["merged_owner_ids"] = owners
+
+	var pnode := _safe_node3d(panel.get("node", null))
+	if pnode != null:
+		pnode.queue_free()
+
+	panel["node"] = null
+	panel["body"] = null
+	panel["mmi"] = null
+	panel["mm"] = null
 
 
 # ---------------------------------------------------------------------------
@@ -1569,6 +1807,17 @@ func _execute_wing_floor_collapse(
 		if col != null:
 			col.collision_layer = 0
 
+	# 3B. Clear any wing-bound batched foliage groups when ground floor collapses
+	if floor_idx == 0:
+		var wid_str: String = str(wing.get("id", ""))
+		if wid_str != "":
+			for fgrp in _batched_foliage_groups:
+				if str(fgrp.get("wing_id", "")) == wid_str:
+					var alive_f: PackedByteArray = fgrp["item_alive"]
+					for fi in range(alive_f.size()):
+						if alive_f[fi] == 1:
+							_destroy_batched_foliage_item(fgrp, fi, (fgrp["origins"] as Array[Vector3])[fi], collapse_dir, true)
+
 	# 4. Launch 3-4 MASSIVE directional toppling concrete/brick upper-story slab assemblies (skipped on silent_replay!)
 	if not silent_replay:
 		var slab_chunks: int = 4 if floor_idx >= 2 else 3
@@ -1746,7 +1995,7 @@ func force_collapse_wing_for_qa(
 # ---------------------------------------------------------------------------
 func damage_collider(
 	collider: Variant,
-	_shape_idx: int,
+	shape_idx: int,
 	damage: float,
 	hit_pos: Vector3,
 	hit_dir: Vector3,
@@ -1761,12 +2010,22 @@ func damage_collider(
 		return {"hit": false, "destroyed": 0}
 	var safe_att: Node3D = _safe_node3d(attacker_node)
 
-	# 1. Check destructible tree trunk
+	# 1. Check destructible tree trunk (individual & batched MultiMesh corridor trees)
 	if collider is Node and (collider as Node).has_meta("destructible_tree_id"):
 		if is_instance_valid(tree_manager) and tree_manager.has_method("damage_tree"):
 			var tid: String = str((collider as Node).get_meta("destructible_tree_id"))
 			var felled: bool = tree_manager.damage_tree(tid, damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att)
 			return {"hit": true, "destroyed": 1 if felled else 0, "surface": "wood", "tree_felled": felled}
+
+	if collider is Node and (collider as Node).has_meta("batched_tree_species"):
+		if is_instance_valid(tree_manager) and tree_manager.has_method("get_batched_tree_id"):
+			var species: String = str((collider as Node).get_meta("batched_tree_species"))
+			var owner_id: int = (collider as CollisionObject3D).shape_find_owner(shape_idx) if collider is CollisionObject3D else -1
+			var tid: String = str(tree_manager.call("get_batched_tree_id", species, owner_id, hit_pos))
+			if tid != "":
+				var felled: bool = tree_manager.damage_tree(tid, damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att)
+				return {"hit": true, "destroyed": 1 if felled else 0, "surface": "wood", "tree_felled": felled}
+		return {"hit": false, "destroyed": 0}
 
 	# 1B. Check reactive surrounding USTC-East.glb campus building facade -> emit localized masonry spall chip!
 	if collider is Node and (collider as Node).has_meta("campus_building_surface"):
@@ -1786,6 +2045,38 @@ func damage_collider(
 				nm_r.call("broadcast_block_chip", "reactive:%s" % m_key, 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
 		return {"hit": true, "destroyed": 0, "surface": s_tag, "spall": true}
 
+	# 1C. Check batched launchable micro-props (bollards, waste bins, campus bicycles)
+	if collider is Node and (collider as Node).has_meta("batched_prop_gid"):
+		var gid: int = int((collider as Node).get_meta("batched_prop_gid"))
+		if gid >= 0 and gid < _batched_groups.size():
+			var grp: Dictionary = _batched_groups[gid]
+			var owner_id: int = (collider as CollisionObject3D).shape_find_owner(shape_idx) if collider is CollisionObject3D else -1
+			var idx: int = _resolve_batched_item_idx(grp, owner_id, hit_pos)
+			if idx >= 0:
+				var res_bp: Dictionary = _damage_batched_prop_item(grp, idx, damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att, false)
+				if int(res_bp.get("destroyed", 0)) > 0 and _is_multiplayer():
+					var nm_bp := _net()
+					if nm_bp != null and nm_bp.has_method("broadcast_block_chip"):
+						nm_bp.call("broadcast_block_chip", "bprop:%d:%d" % [gid, idx], 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
+				return res_bp
+		return {"hit": false, "destroyed": 0}
+
+	# 1D. Check batched destructible shrubs & hedges
+	if collider is Node and (collider as Node).has_meta("batched_foliage_gid"):
+		var fgid: int = int((collider as Node).get_meta("batched_foliage_gid"))
+		if fgid >= 0 and fgid < _batched_foliage_groups.size():
+			var fgrp: Dictionary = _batched_foliage_groups[fgid]
+			var owner_id: int = (collider as CollisionObject3D).shape_find_owner(shape_idx) if collider is CollisionObject3D else -1
+			var idx: int = _resolve_batched_foliage_idx(fgrp, owner_id, hit_pos)
+			if idx >= 0:
+				var res_bf: Dictionary = _damage_batched_foliage_item(fgrp, idx, damage, hit_pos, hit_dir, false)
+				if int(res_bf.get("destroyed", 0)) > 0 and _is_multiplayer():
+					var nm_bf := _net()
+					if nm_bf != null and nm_bf.has_method("broadcast_block_chip"):
+						nm_bf.call("broadcast_block_chip", "bfol:%d:%d" % [fgid, idx], 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
+				return res_bf
+		return {"hit": false, "destroyed": 0}
+
 	# 2. Check standalone destructible prop
 	var cid: int = (collider as Object).get_instance_id()
 	if _props.has(cid):
@@ -1803,6 +2094,8 @@ func damage_collider(
 
 	var panel_idx: int = int(_body_to_panel[cid])
 	var panel: Dictionary = _panels[panel_idx]
+	if bool(panel.get("retired", false)):
+		return {"hit": false, "destroyed": 0}
 	var cell_idx: int = _resolve_cell_index(panel, hit_pos, hit_dir)
 	if cell_idx < 0:
 		return {"hit": false, "destroyed": 0}
@@ -1829,7 +2122,8 @@ func damage_collider(
 		if _is_multiplayer():
 			var nm_c := _net()
 			if nm_c != null and nm_c.has_method("broadcast_block_chip"):
-				nm_c.call("broadcast_block_chip", "p_%d" % panel_idx, cell_col, cell_row, cell_wpos, hit_dir, attacker_id, attacker_name, source)
+				var net_pid: String = str(panel.get("net_id", "p_%d" % panel_idx))
+				nm_c.call("broadcast_block_chip", net_pid, cell_col, cell_row, cell_wpos, hit_dir, attacker_id, attacker_name, source)
 		# Crisp small 0.18-0.36m fractured bricks/shards for gunfire chipping!
 		var chip_scale: float = _rng.randf_range(0.52, 0.84)
 		_destroy_panel_cell(panel, cell_idx, hit_dir.normalized() * clampf(damage * 0.14, 3.5, 11.0), attacker_id, attacker_name, safe_att, true, chip_scale)
@@ -1904,15 +2198,47 @@ func apply_network_block_chip(
 						return _damage_prop(prop, float(prop["hp"]) + 10.0, hit_pos, hit_dir, attacker_id, attacker_name, null, 0 if silent_replay else 2, true, silent_replay)
 		return {"hit": false, "destroyed": 0}
 
-	# Case C: Fine-grained destructible wall/slab grid panel ("p_42" or "42")
-	var num_str: String = panel_id.substr(2) if panel_id.begins_with("p_") else panel_id
-	if not num_str.is_valid_int():
+	# Case B2: Batched launchable micro-prop ("bprop:<gid>:<idx>")
+	if panel_id.begins_with("bprop:"):
+		var parts := panel_id.substr(6).split(":")
+		if parts.size() >= 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
+			var gid_i: int = parts[0].to_int()
+			var idx_i: int = parts[1].to_int()
+			if gid_i >= 0 and gid_i < _batched_groups.size():
+				var grp: Dictionary = _batched_groups[gid_i]
+				var alive_b: PackedByteArray = grp["item_alive"]
+				if idx_i >= 0 and idx_i < alive_b.size() and alive_b[idx_i] == 1:
+					return _damage_batched_prop_item(grp, idx_i, 999.0, hit_pos, hit_dir, attacker_id, attacker_name, null, silent_replay)
 		return {"hit": false, "destroyed": 0}
-	var panel_idx: int = num_str.to_int()
+
+	# Case B3: Batched destructible shrub/hedge ("bfol:<fgid>:<idx>")
+	if panel_id.begins_with("bfol:"):
+		var parts := panel_id.substr(5).split(":")
+		if parts.size() >= 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
+			var fgid_i: int = parts[0].to_int()
+			var idx_i: int = parts[1].to_int()
+			if fgid_i >= 0 and fgid_i < _batched_foliage_groups.size():
+				var fgrp: Dictionary = _batched_foliage_groups[fgid_i]
+				var alive_f: PackedByteArray = fgrp["item_alive"]
+				if idx_i >= 0 and idx_i < alive_f.size() and alive_f[idx_i] == 1:
+					return _damage_batched_foliage_item(fgrp, idx_i, 999.0, hit_pos, hit_dir, silent_replay)
+		return {"hit": false, "destroyed": 0}
+
+	# Case C: Fine-grained destructible wall/slab grid panel (_panel_net_alias "w_..." or "p_42" or "42")
+	var panel_idx: int = -1
+	if _panel_net_alias.has(panel_id):
+		panel_idx = int(_panel_net_alias[panel_id])
+	else:
+		var num_str: String = panel_id.substr(2) if panel_id.begins_with("p_") else panel_id
+		if not num_str.is_valid_int():
+			return {"hit": false, "destroyed": 0}
+		panel_idx = num_str.to_int()
 	if panel_idx < 0 or panel_idx >= _panels.size():
 		return {"hit": false, "destroyed": 0}
 
 	var panel: Dictionary = _panels[panel_idx]
+	if bool(panel.get("retired", false)):
+		return {"hit": false, "destroyed": 0}
 	var cols: int = int(panel["cols"])
 	var rows: int = int(panel["rows"])
 	var grid_to_cell: PackedInt32Array = panel["grid_to_cell"]
@@ -1984,6 +2310,162 @@ func apply_network_wing_collapse(
 		return false
 	_collapse_structural_wing(wing_id, attacker_id, attacker_name, 0, collapse_dir, rng_seed, silent_replay)
 	return true
+
+
+func _resolve_batched_item_idx(grp: Dictionary, owner_id: int, hit_pos: Vector3) -> int:
+	var owner_to_idx: Dictionary = grp.get("owner_to_idx", {})
+	if owner_to_idx.has(owner_id):
+		return int(owner_to_idx[owner_id])
+	var origins: Array[Vector3] = grp["item_origins"]
+	var alive_arr: PackedByteArray = grp["item_alive"]
+	var best_idx: int = -1
+	var best_d2: float = 4.0
+	for i in range(origins.size()):
+		if alive_arr[i] == 0:
+			continue
+		var d2: float = origins[i].distance_squared_to(hit_pos)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_idx = i
+	return best_idx
+
+
+func _damage_batched_prop_item(
+	grp: Dictionary,
+	idx: int,
+	damage: float,
+	hit_pos: Vector3,
+	hit_dir: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	safe_att: Node3D,
+	silent_replay: bool
+) -> Dictionary:
+	var alive_arr: PackedByteArray = grp["item_alive"]
+	if idx < 0 or idx >= alive_arr.size() or alive_arr[idx] == 0:
+		return {"hit": false, "destroyed": 0}
+	var hp_arr: PackedFloat32Array = grp["item_hp"]
+	hp_arr[idx] -= damage
+	var surface_tag: String = str(grp["surface_tag"])
+	var building_id: String = str(grp["building_id"])
+	var ge := _events()
+	if not silent_replay and ge != null:
+		ge.block_damaged.emit(building_id, hit_pos, damage, surface_tag)
+
+	if hp_arr[idx] > 0.0:
+		return {"hit": true, "destroyed": 0, "surface": surface_tag}
+
+	alive_arr[idx] = 0
+	_destroyed_block_count += 1
+	var b_body := _safe_staticbody(grp.get("body", null))
+	var idx_to_owner: PackedInt32Array = grp.get("idx_to_owner", PackedInt32Array())
+	if b_body != null and idx < idx_to_owner.size():
+		b_body.shape_owner_set_disabled(idx_to_owner[idx], true)
+
+	var mms: Array = grp["multimeshes"]
+	var per_item: Array = grp["instances_per_item"]
+	var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
+	for m_i in range(mms.size()):
+		var raw_m: Variant = mms[m_i]
+		var mm: MultiMesh = null
+		if is_instance_valid(raw_m) and raw_m is MultiMeshInstance3D:
+			mm = (raw_m as MultiMeshInstance3D).multimesh
+		elif is_instance_valid(raw_m) and raw_m is MultiMesh:
+			mm = raw_m as MultiMesh
+		if mm == null:
+			continue
+		var stride_i: int = int(per_item[m_i])
+		var base_i: int = idx * stride_i
+		for sub in range(stride_i):
+			if base_i + sub < mm.instance_count:
+				mm.set_instance_transform(base_i + sub, hidden_xf)
+
+	if not silent_replay:
+		var ipos: Vector3 = (grp["item_origins"] as Array[Vector3])[idx]
+		var yaws: PackedFloat32Array = grp["item_yaws"]
+		var yaw_i: float = yaws[idx] if idx < yaws.size() else 0.0
+		var rng := _get_rng()
+		var out_dir: Vector3 = Vector3(hit_dir.x, 0.0, hit_dir.z)
+		out_dir = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3.FORWARD
+		var launch_v := out_dir * rng.randf_range(5.5, 10.5) + Vector3(0.0, rng.randf_range(2.6, 5.2), 0.0)
+		var spin_v := Vector3(rng.randf_range(-8.0, 8.0), rng.randf_range(-8.0, 8.0), rng.randf_range(-8.0, 8.0))
+		_spawn_batched_proxy_body(grp, ipos, yaw_i, launch_v, spin_v, attacker_id, attacker_name, safe_att)
+		if ge != null:
+			ge.impact_vfx_requested.emit(ipos, Vector3.UP, surface_tag, 0.85)
+			ge.blocks_destroyed.emit(building_id, 1, ipos, surface_tag)
+			ge.sfx_requested.emit("brick_crumble", ipos, -2.0, rng.randf_range(0.90, 1.20))
+
+	return {"hit": true, "destroyed": 1, "surface": surface_tag}
+
+
+func _resolve_batched_foliage_idx(fgrp: Dictionary, owner_id: int, hit_pos: Vector3) -> int:
+	var owner_to_idx: Dictionary = fgrp.get("owner_to_idx", {})
+	if owner_to_idx.has(owner_id):
+		return int(owner_to_idx[owner_id])
+	var origins: Array[Vector3] = fgrp["origins"]
+	var alive_arr: PackedByteArray = fgrp["item_alive"]
+	var best_idx: int = -1
+	var best_d2: float = 4.0
+	for i in range(origins.size()):
+		if alive_arr[i] == 0:
+			continue
+		var d2: float = origins[i].distance_squared_to(hit_pos)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_idx = i
+	return best_idx
+
+
+func _damage_batched_foliage_item(
+	fgrp: Dictionary,
+	idx: int,
+	damage: float,
+	hit_pos: Vector3,
+	hit_dir: Vector3,
+	silent_replay: bool
+) -> Dictionary:
+	var alive_arr: PackedByteArray = fgrp["item_alive"]
+	if idx < 0 or idx >= alive_arr.size() or alive_arr[idx] == 0:
+		return {"hit": false, "destroyed": 0}
+	var hp_arr: PackedFloat32Array = fgrp["item_hp"]
+	hp_arr[idx] -= damage
+	var out_n: Vector3 = -hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector3.UP
+	var ge := _events()
+	if not silent_replay and ge != null:
+		ge.block_damaged.emit("campus_foliage", hit_pos, damage, "wood")
+		ge.impact_vfx_requested.emit(hit_pos, out_n, "wood", 0.95)
+	if hp_arr[idx] <= 0.0:
+		_destroy_batched_foliage_item(fgrp, idx, hit_pos, hit_dir, silent_replay)
+		return {"hit": true, "destroyed": 1, "surface": "wood"}
+	return {"hit": true, "destroyed": 0, "surface": "wood"}
+
+
+func _destroy_batched_foliage_item(
+	fgrp: Dictionary,
+	idx: int,
+	hit_pos: Vector3,
+	_hit_dir: Vector3,
+	silent_replay: bool
+) -> void:
+	var alive_arr: PackedByteArray = fgrp["item_alive"]
+	if idx < 0 or idx >= alive_arr.size() or alive_arr[idx] == 0:
+		return
+	alive_arr[idx] = 0
+	var f_body := _safe_staticbody(fgrp.get("body", null))
+	var idx_to_owner: PackedInt32Array = fgrp.get("idx_to_owner", PackedInt32Array())
+	if f_body != null and idx < idx_to_owner.size():
+		f_body.shape_owner_set_disabled(idx_to_owner[idx], true)
+	var mmi: Variant = fgrp.get("mmi", null)
+	if is_instance_valid(mmi) and mmi is MultiMeshInstance3D and (mmi as MultiMeshInstance3D).multimesh != null:
+		(mmi as MultiMeshInstance3D).multimesh.set_instance_transform(
+			idx,
+			Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
+		)
+	if not silent_replay:
+		var ge := _events()
+		if ge != null:
+			ge.impact_vfx_requested.emit(hit_pos, Vector3.UP, "wood", 1.2)
+			ge.sfx_requested.emit("wood_snap", hit_pos, -4.0, _get_rng().randf_range(0.95, 1.18))
 
 
 func flush_dirty_colliders_now() -> void:
@@ -2145,6 +2627,8 @@ func apply_explosion(
 		var alive_arr: PackedByteArray = grp["item_alive"]
 		var mms: Array = grp["multimeshes"]
 		var per_item: Array = grp["instances_per_item"]
+		var b_body := _safe_staticbody(grp.get("body", null))
+		var idx_to_owner: PackedInt32Array = grp.get("idx_to_owner", PackedInt32Array())
 		var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
 		for idx in range(origins.size()):
 			if alive_arr[idx] == 0:
@@ -2156,6 +2640,8 @@ func apply_explosion(
 			alive_arr[idx] = 0
 			_destroyed_block_count += 1
 			total_destroyed += 1
+			if b_body != null and idx < idx_to_owner.size():
+				b_body.shape_owner_set_disabled(idx_to_owner[idx], true)
 			for m_i in range(mms.size()):
 				var raw_m: Variant = mms[m_i]
 				var mm: MultiMesh = null
@@ -2191,6 +2677,29 @@ func apply_explosion(
 					ge_b.impact_vfx_requested.emit(ipos, Vector3.UP, str(grp["surface_tag"]), 0.85)
 					if batched_budget % 3 == 0:
 						ge_b.sfx_requested.emit("brick_crumble", ipos, -2.0, rng.randf_range(0.92, 1.24))
+
+	# 2C. Blast GPU-instanced corridor shrubs & hedges cleanly
+	for fgrp in _batched_foliage_groups:
+		var f_origins: Array[Vector3] = fgrp["origins"]
+		var f_radii: PackedFloat32Array = fgrp["radii"]
+		var f_heights: PackedFloat32Array = fgrp["heights"]
+		var f_alive: PackedByteArray = fgrp["item_alive"]
+		var f_hp: PackedFloat32Array = fgrp["item_hp"]
+		for idx in range(f_origins.size()):
+			if f_alive[idx] == 0:
+				continue
+			var r_s: float = f_radii[idx] if idx < f_radii.size() else 0.7
+			var h_s: float = f_heights[idx] if idx < f_heights.size() else 0.9
+			var ipos: Vector3 = f_origins[idx] + Vector3(0.0, h_s * 0.45, 0.0)
+			var reach_s: float = radius + r_s + 0.8
+			var d2: float = ipos.distance_squared_to(center)
+			if d2 > reach_s * reach_s:
+				continue
+			var falloff_s: float = clampf(1.0 - sqrt(d2) / reach_s, 0.25, 1.0)
+			f_hp[idx] -= max_damage * falloff_s
+			if f_hp[idx] <= 0.0:
+				_destroy_batched_foliage_item(fgrp, idx, ipos, (ipos - center).normalized(), eff_silent)
+				total_destroyed += 1
 
 	# 3. Blast nearby active unfrozen RigidBody3D debris outward (skipped on silent_replay!)
 	if not eff_silent:
@@ -2550,8 +3059,14 @@ func _destroy_panel_cell(
 	chunk_scale: float = 1.0,
 	track_wing_support: bool = true
 ) -> void:
+	if bool(panel.get("retired", false)):
+		return
+	var mm_v: Variant = panel.get("mm", null)
+	if not is_instance_valid(mm_v) or not (mm_v is MultiMesh):
+		return
+	var mm := mm_v as MultiMesh
 	var cell_alive: PackedByteArray = panel["cell_alive"]
-	if cell_alive[cell_idx] == 0:
+	if cell_idx < 0 or cell_idx >= cell_alive.size() or cell_alive[cell_idx] == 0:
 		return
 
 	cell_alive[cell_idx] = 0
@@ -2559,7 +3074,6 @@ func _destroy_panel_cell(
 	_destroyed_block_count += 1
 
 	# Hide MultiMesh instance immediately (zero rebuild cost)
-	var mm: MultiMesh = panel["mm"]
 	mm.set_instance_transform(cell_idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0)))
 
 	# Schedule debounced greedy 2D merged collider rebuild (at most once per frame per damaged panel!)
@@ -2766,25 +3280,29 @@ func _process_pending_collapses(delta: float) -> void:
 			var cidx: int = int(item["cell_idx"])
 			if pid >= 0 and pid < _panels.size():
 				var panel: Dictionary = _panels[pid]
-				var vel := Vector3(_rng.randf_range(-1.6, 1.6), -1.8, _rng.randf_range(-1.6, 1.6))
-				last_att_id = str(item["attacker_id"])
-				last_att_name = str(item["attacker_name"])
-				last_att_node = _safe_node3d_from_id(int(item.get("attacker_obj_id", 0)))
-				_destroy_panel_cell(
-					panel,
-					cidx,
-					vel,
-					last_att_id,
-					last_att_name,
-					last_att_node,
-					bool(item["spawn_chunk"]),
-					float(item["chunk_scale"])
-				)
-				touched_panels[pid] = true
+				var mm_v: Variant = panel.get("mm", null)
+				if not bool(panel.get("retired", false)) and is_instance_valid(mm_v) and (mm_v is MultiMesh):
+					var vel := Vector3(_rng.randf_range(-1.6, 1.6), -1.8, _rng.randf_range(-1.6, 1.6))
+					last_att_id = str(item["attacker_id"])
+					last_att_name = str(item["attacker_name"])
+					last_att_node = _safe_node3d_from_id(int(item.get("attacker_obj_id", 0)))
+					_destroy_panel_cell(
+						panel,
+						cidx,
+						vel,
+						last_att_id,
+						last_att_name,
+						last_att_node,
+						bool(item["spawn_chunk"]),
+						float(item["chunk_scale"])
+					)
+					touched_panels[pid] = true
 			_pending_collapses.remove_at(i)
 		i -= 1
 	for pid in touched_panels.keys():
-		_check_attached_props_support(_panels[int(pid)], last_att_id, last_att_name, last_att_node)
+		var tp_panel: Dictionary = _panels[int(pid)]
+		if not bool(tp_panel.get("retired", false)):
+			_check_attached_props_support(tp_panel, last_att_id, last_att_name, last_att_node)
 
 
 func _damage_prop(
@@ -3393,8 +3911,16 @@ func reset() -> void:
 		_dispose_debris_entry(entry)
 	_active_debris.clear()
 
+	# Retire all deployed player barrier walls in-place as tombstones and clear alias table
+	while not _deployed_walls.is_empty():
+		_retire_deployed_wall_at(_deployed_walls.size() - 1)
+	_deployed_walls.clear()
+	_panel_net_alias.clear()
+
 	# Restore every damaged fine-grained panel block & rebuild its intact merged Jolt collider
 	for panel in _panels:
+		if bool(panel.get("retired", false)):
+			continue
 		var mm: MultiMesh = panel["mm"]
 		var cell_alive: PackedByteArray = panel["cell_alive"]
 		var cell_hp: PackedFloat32Array = panel["cell_hp"]
@@ -3430,6 +3956,15 @@ func reset() -> void:
 	for grp in _batched_groups:
 		var alive_arr: PackedByteArray = grp["item_alive"]
 		alive_arr.fill(1)
+		var hp_arr: PackedFloat32Array = grp.get("item_hp", PackedFloat32Array())
+		var max_hp_b: float = float(grp.get("max_hp", 18.0))
+		if hp_arr.size() == alive_arr.size():
+			hp_arr.fill(max_hp_b)
+		var b_body := _safe_staticbody(grp.get("body", null))
+		var idx_to_owner: PackedInt32Array = grp.get("idx_to_owner", PackedInt32Array())
+		if b_body != null:
+			for oid in idx_to_owner:
+				b_body.shape_owner_set_disabled(oid, false)
 		var mms: Array = grp["multimeshes"]
 		var orig_per_mm: Array = grp["orig_xforms_per_mm"]
 		for m_i in range(mms.size()):
@@ -3445,5 +3980,24 @@ func reset() -> void:
 			var cnt: int = mini(mm.instance_count, xfs.size())
 			for idx in range(cnt):
 				mm.set_instance_transform(idx, xfs[idx] as Transform3D)
+
+	# Restore all GPU-instanced batched shrubs & hedges
+	for fgrp in _batched_foliage_groups:
+		var alive_f: PackedByteArray = fgrp["item_alive"]
+		alive_f.fill(1)
+		var hp_f: PackedFloat32Array = fgrp["item_hp"]
+		hp_f.fill(float(fgrp.get("max_hp", 25.0)))
+		var f_body := _safe_staticbody(fgrp.get("body", null))
+		var f_owners: PackedInt32Array = fgrp["idx_to_owner"]
+		if f_body != null:
+			for oid in f_owners:
+				f_body.shape_owner_set_disabled(oid, false)
+		var mmi_f: Variant = fgrp.get("mmi", null)
+		if is_instance_valid(mmi_f) and mmi_f is MultiMeshInstance3D and (mmi_f as MultiMeshInstance3D).multimesh != null:
+			var mm_f: MultiMesh = (mmi_f as MultiMeshInstance3D).multimesh
+			var orig_f: Array = fgrp["orig_xforms"]
+			var cnt_f: int = mini(mm_f.instance_count, orig_f.size())
+			for idx in range(cnt_f):
+				mm_f.set_instance_transform(idx, orig_f[idx] as Transform3D)
 
 	_destroyed_block_count = 0

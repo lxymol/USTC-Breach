@@ -4,6 +4,9 @@ extends Node
 ##   Origin (0, 0, 0) = Guo Moruo Statue (郭沫若先生像)
 ##   +X = Campus East, +Z = Campus South (-Z = Campus North), +Y = Up (1 unit = 1 meter)
 
+const APP_VERSION := "4.0.0"
+const APP_VERSION_CODE := 40000
+
 # ---------------------------------------------------------------------------
 # 1:1 Metric Player & Physics Scale
 # ---------------------------------------------------------------------------
@@ -156,6 +159,21 @@ const BOMB_SKILL: Dictionary = {
 }
 
 # ---------------------------------------------------------------------------
+# Deployable Destructible Physical Wall Skill (F key, Ground & Mid-Air)
+# Exact tuned dimensions matching 9 x 8 grid of 0.42m x 0.34m concrete blocks
+# ---------------------------------------------------------------------------
+const BARRIER_SKILL: Dictionary = {
+	"cooldown": 9.0,
+	"max_charges": 2,
+	"width": 3.78,
+	"height": 2.72,
+	"thickness": 0.34,
+	"forward_dist": 2.85,
+	"min_clearance": 1.25,
+	"block_hp": 52.0,
+}
+
+# ---------------------------------------------------------------------------
 # Extensible Multi-Skill Loadout Catalog (PvZ:GW-style Ability Bar & Future Self-Selectable Skills)
 # Shared single source of truth for HUD ability dock, Title Screen loadout strip, & future skill picker
 # ---------------------------------------------------------------------------
@@ -192,6 +210,22 @@ const SKILL_LOADOUT_CATALOG: Dictionary = {
 		"coming_soon": false,
 		"description": "双手凝聚奥术能量球，精准3.8m外科手术式破墙断柱",
 	},
+	"barrier_wall": {
+		"id": "barrier_wall",
+		"display_name": "战术构筑壁垒",
+		"short_name": "物理墙体",
+		"category": "防御",
+		"icon": "barrier",
+		"action": "skill_wall",
+		"default_key": "F",
+		"cooldown": 9.0,
+		"max_charges": 2,
+		"hero_slot": false,
+		"accent_color": Color(0.18, 0.72, 0.90, 1.0),
+		"unlocked": true,
+		"coming_soon": false,
+		"description": "地面或空中瞬间在面前构筑可破坏混凝土物理掩体墙",
+	},
 	"extensible_slot": {
 		"id": "extensible_slot",
 		"display_name": "自选技能槽",
@@ -214,7 +248,7 @@ const SKILL_LOADOUT_CATALOG: Dictionary = {
 const DEFAULT_SKILL_LOADOUT: Dictionary = {
 	"slot_1": "grapple",
 	"slot_2": "arcane_blast",
-	"slot_3": "extensible_slot",
+	"slot_3": "barrier_wall",
 }
 
 const SKILL_LOADOUT_SLOT_ORDER: Array[String] = ["slot_1", "slot_2", "slot_3"]

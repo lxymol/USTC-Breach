@@ -2,27 +2,32 @@ class_name MinimapControl
 extends Control
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
-## High-Readability PvZ:GW-Harmonized Tactical Radar Minimap
-## Renders 1:1 USTC East Campus architectural footprints on a deep charcoal-slate disc
-## with crisp USTC Cobalt/White/Gold tactical bezel, angled North crest pill,
-## subtle player FOV cone, vibrant ally/enemy pips, grapple tether, and explosion rings.
+const _Kit := preload("res://scripts/ui/aaa_ui_kit.gd")
+## Modern Tactical Military Radar Minimap (《科大战境 // USTC: BREACH》)
+## Renders 1:1 USTC East Campus architectural footprints on a matte gunmetal radar disc
+## with crisp Cobalt/Cyan tactical bezel, North badge, player FOV cone,
+## distinct Human (◆ Diamond) vs AI Bot (● Circle) markers, and micro legend strip.
 
 const RADAR_WORLD_RADIUS: float = 92.0
 const MAX_EXPLOSION_PINGS: int = 12
 
-const COL_BG_OUTER := Color(0.055, 0.072, 0.105, 0.84)
-const COL_BG_INNER := Color(0.045, 0.058, 0.084, 0.88)
-const COL_RIM_MAIN := Color(0.875, 0.761, 0.471, 0.72)
-const COL_RIM_COBALT := Color(0.18, 0.56, 0.94, 0.65)
-const COL_RING_SUBTLE := Color(1.0, 1.0, 1.0, 0.10)
-const COL_ROAD := Color(0.84, 0.88, 0.96, 0.14)
-const COL_WATER := Color(0.18, 0.48, 0.68, 0.66)
-const COL_BRICK := Color(0.82, 0.44, 0.34, 0.72)
-const COL_STONE := Color(0.78, 0.82, 0.88, 0.48)
-const COL_ALLY := Color(0.24, 0.70, 1.0, 0.98)
-const COL_ENEMY := Color(0.95, 0.27, 0.24, 0.98)
-const COL_GOLD := Color(0.96, 0.75, 0.24, 0.98)
-const COL_WHITE := Color(0.97, 0.98, 1.0, 1.0)
+const COL_BG_OUTER := Color(0.045, 0.060, 0.082, 0.90)
+const COL_BG_INNER := Color(0.036, 0.048, 0.068, 0.92)
+const COL_RIM_MAIN := Color(0.22, 0.30, 0.40, 0.80)
+const COL_RIM_COBALT := Color(0.169, 0.478, 0.894, 0.72)
+const COL_RING_SUBTLE := Color(1.0, 1.0, 1.0, 0.09)
+const COL_ROAD := Color(0.84, 0.88, 0.96, 0.13)
+const COL_WATER := Color(0.14, 0.46, 0.68, 0.64)
+const COL_BRICK := Color(0.76, 0.40, 0.32, 0.68)
+const COL_STONE := Color(0.74, 0.80, 0.88, 0.44)
+
+const COL_HUMAN_ALLY := Color(0.133, 0.722, 0.812, 1.0)      # #22B8CF Cyan-Blue Diamond
+const COL_HUMAN_ENEMY := Color(0.937, 0.267, 0.267, 1.0)     # #EF4444 Bright Red Diamond
+const COL_HUMAN_ENEMY_RIM := Color(0.961, 0.620, 0.043, 1.0) # #F59E0B Amber Rim
+const COL_BOT_ALLY := Color(0.30, 0.62, 0.96, 0.85)          # Soft-Blue Circle (alpha 0.85)
+const COL_BOT_ENEMY := Color(0.92, 0.38, 0.36, 0.85)         # Coral-Red Circle (alpha 0.85)
+const COL_GOLD := Color(0.961, 0.620, 0.043, 0.98)
+const COL_WHITE := Color(0.945, 0.961, 0.976, 1.0)
 
 var player_pos: Vector3 = Vector3(0.0, 0.0, -32.0)
 var player_yaw: float = PI
@@ -45,7 +50,7 @@ func _get_assets() -> Node:
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(174.0, 174.0)
+	custom_minimum_size = Vector2(174.0, 194.0)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var al := _get_assets()
 	_cjk_font = al.call("get_cjk_font") as Font if al != null else ThemeDB.fallback_font
@@ -177,15 +182,17 @@ func _world_to_radar(world_xz: Vector2, center: Vector2, radius_px: float) -> Ve
 
 
 func _draw() -> void:
-	var r := minf(size.x, size.y) * 0.5 - 7.0
+	var legend_reserve := 20.0
+	var radar_diam := minf(size.x, size.y - legend_reserve)
+	var r := radar_diam * 0.5 - 6.0
 	if r < 24.0:
 		return
-	var center := size * 0.5
+	var center := Vector2(size.x * 0.5, radar_diam * 0.5 + 1.0)
 	var inner_r := r - 3.0
 	var px_per_m := inner_r / RADAR_WORLD_RADIUS
 
-	# 1. Soft drop shadow + deep charcoal-slate radar body
-	draw_circle(center + Vector2(0.0, 2.5), r + 1.5, Color(0.0, 0.0, 0.0, 0.42))
+	# 1. Soft drop shadow + matte gunmetal radar disc
+	draw_circle(center + Vector2(0.0, 2.0), r + 1.5, Color(0.0, 0.0, 0.0, 0.44))
 	draw_circle(center, r, COL_BG_OUTER)
 	draw_circle(center, inner_r, COL_BG_INNER)
 
@@ -198,7 +205,7 @@ func _draw() -> void:
 	_draw_campus_roads(center, inner_r)
 	_draw_campus_landmarks(center, inner_r)
 
-	# 3. Active Explosion Rings (Solar Gold -> Vivid Red pulse)
+	# 3. Active Explosion Rings (Amber -> Crimson pulse)
 	for ping in _explosion_pings:
 		var p_world := ping["pos"] as Vector3
 		var p_screen := _world_to_radar(Vector2(p_world.x, p_world.z), center, inner_r)
@@ -213,7 +220,7 @@ func _draw() -> void:
 			if dist > inner_r - 2.0:
 				clipped_pos = center + (p_screen - center).normalized() * (inner_r - 2.0)
 				ring_r = minf(ring_r, 7.5)
-			var ring_col := COL_GOLD.lerp(COL_ENEMY, t)
+			var ring_col := COL_GOLD.lerp(COL_HUMAN_ENEMY, t)
 			ring_col.a = alpha
 			draw_arc(clipped_pos, minf(ring_r, inner_r * 0.42), 0.0, TAU, 28, ring_col, 1.8, true)
 			draw_circle(clipped_pos, 2.2 * (1.0 - t * 0.5), Color(COL_WHITE.r, COL_WHITE.g, COL_WHITE.b, alpha))
@@ -224,40 +231,69 @@ func _draw() -> void:
 		var g_rel := gp - center
 		if g_rel.length() > inner_r - 5.0:
 			gp = center + g_rel.normalized() * (inner_r - 5.0)
-		draw_line(center, gp, Color(0.32, 0.84, 1.0, 0.72), 1.4, true)
+		draw_line(center, gp, Color(0.133, 0.722, 0.812, 0.72), 1.4, true)
 		var d_pts := PackedVector2Array([
-			gp + Vector2(0.0, -3.8),
-			gp + Vector2(3.8, 0.0),
-			gp + Vector2(0.0, 3.8),
-			gp + Vector2(-3.8, 0.0),
-			gp + Vector2(0.0, -3.8),
+			gp + Vector2(0.0, -3.6),
+			gp + Vector2(3.6, 0.0),
+			gp + Vector2(0.0, 3.6),
+			gp + Vector2(-3.6, 0.0),
+			gp + Vector2(0.0, -3.6),
 		])
-		draw_polyline(d_pts, Color(0.38, 0.88, 1.0, 0.98), 1.5, true)
+		draw_polyline(d_pts, Color(0.133, 0.722, 0.812, 0.98), 1.4, true)
 
-	# 5. Combatants (Bright Cobalt Allies, Vivid Red Enemies)
+	# 5. Combatants: Distinct Human (◆ Diamond) vs AI Bot (● Circle) Markers
+	# Draw AI Bots first, then Human Diamonds on top so players remain crisp & readable!
+	var bot_ents: Array[Dictionary] = []
+	var human_ents: Array[Dictionary] = []
 	for ent in entities:
 		if not (ent is Dictionary):
 			continue
-		if not bool(ent.get("alive", true)):
+		var ed := ent as Dictionary
+		if not bool(ed.get("alive", true)):
 			continue
-		if bool(ent.get("is_player", false)):
+		if bool(ed.get("is_player", false)):
 			continue
-		var e_pos_v: Variant = ent.get("pos", Vector3.ZERO)
-		var e_xz := Vector2(e_pos_v.x, e_pos_v.z) if e_pos_v is Vector3 else Vector2(e_pos_v.x, e_pos_v.y)
-		var sp := _world_to_radar(e_xz, center, inner_r)
-		var rel := sp - center
-		var clamped := false
-		if rel.length() > inner_r - 5.0:
-			sp = center + rel.normalized() * (inner_r - 5.0)
-			clamped = true
+		var e_pos_raw: Variant = ed.get("pos", null)
+		if typeof(e_pos_raw) != TYPE_VECTOR3 and typeof(e_pos_raw) != TYPE_VECTOR2:
+			continue
+		if _is_entity_bot(ed):
+			bot_ents.append(ed)
+		else:
+			human_ents.append(ed)
 
-		var is_ally := _is_entity_ally(ent)
-		var dot_col := COL_ALLY if is_ally else COL_ENEMY
-		var dot_r := 3.0 if clamped else 3.8
-		draw_circle(sp, dot_r + 1.2, Color(0.02, 0.03, 0.05, 0.88))
-		draw_circle(sp, dot_r, dot_col)
+	for ed in bot_ents:
+		var sp := _project_entity_pos(ed, center, inner_r, 4.5)
+		var is_ally := _is_entity_ally(ed)
+		var dot_col := COL_BOT_ALLY if is_ally else COL_BOT_ENEMY
+		draw_circle(sp, 3.9, Color(0.02, 0.03, 0.05, 0.76))
+		draw_circle(sp, 3.0, dot_col)
 
-	# 6. Player FOV Cone & Crisp Directional Chevron
+	for ed in human_ents:
+		var sp := _project_entity_pos(ed, center, inner_r, 6.0)
+		var is_ally := _is_entity_ally(ed)
+		var dr := 5.0
+		var diamond := PackedVector2Array([
+			sp + Vector2(0.0, -dr),
+			sp + Vector2(dr, 0.0),
+			sp + Vector2(0.0, dr),
+			sp + Vector2(-dr, 0.0),
+		])
+		var outer_diamond := PackedVector2Array([
+			sp + Vector2(0.0, -dr - 1.3),
+			sp + Vector2(dr + 1.3, 0.0),
+			sp + Vector2(0.0, dr + 1.3),
+			sp + Vector2(-dr - 1.3, 0.0),
+		])
+		_Kit.Poly.safe_fill(self, outer_diamond, Color(0.02, 0.03, 0.05, 0.94))
+		if is_ally:
+			_Kit.Poly.safe_fill(self, diamond, COL_HUMAN_ALLY)
+			_Kit.Poly.outline(self, diamond, Color(0.02, 0.04, 0.06, 0.85), 1.0)
+			draw_circle(sp, 1.6, COL_WHITE)
+		else:
+			_Kit.Poly.safe_fill(self, diamond, COL_HUMAN_ENEMY)
+			_Kit.Poly.outline(self, diamond, COL_HUMAN_ENEMY_RIM, 1.2)
+
+	# 6. Player FOV Cone & Crisp White Directional Chevron
 	var fwd_2d := Vector2(-sin(player_yaw), -cos(player_yaw)).normalized()
 	var right_2d := Vector2(-fwd_2d.y, fwd_2d.x)
 	var fov_len := inner_r * 0.44
@@ -266,7 +302,7 @@ func _draw() -> void:
 	for s in range(9):
 		var a := lerpf(-half_angle, half_angle, float(s) / 8.0)
 		cone_pts.append(center + fwd_2d.rotated(a) * fov_len)
-	draw_colored_polygon(cone_pts, Color(0.32, 0.78, 1.0, 0.16))
+	_Kit.Poly.safe_fill(self, cone_pts, Color(0.133, 0.722, 0.812, 0.16))
 
 	var arrow_pts := PackedVector2Array([
 		center + fwd_2d * 7.6,
@@ -274,43 +310,75 @@ func _draw() -> void:
 		center - fwd_2d * 1.6,
 		center - fwd_2d * 4.0 - right_2d * 4.6,
 	])
-	draw_colored_polygon(arrow_pts, COL_WHITE)
+	_Kit.Poly.safe_fill(self, arrow_pts, COL_WHITE)
 	draw_polyline(
 		PackedVector2Array([arrow_pts[0], arrow_pts[1], arrow_pts[2], arrow_pts[3], arrow_pts[0]]),
-		Color(0.08, 0.36, 0.76, 0.95),
+		Color(0.04, 0.18, 0.42, 0.95),
 		1.2,
 		true
 	)
 
-	# 7. Crisp PvZ:GW-style Double-Trim Bezel + Angled North Crest Pill
-	draw_arc(center, r, 0.0, TAU, 72, COL_RIM_MAIN, 1.7, true)
-	draw_arc(center, inner_r, 0.0, TAU, 72, COL_RIM_COBALT, 1.2, true)
+	# 7. Crisp Technical Double-Trim Bezel + North Badge
+	draw_arc(center, r, 0.0, TAU, 72, COL_RIM_MAIN, 1.4, true)
+	draw_arc(center, inner_r, 0.0, TAU, 72, COL_RIM_COBALT, 1.1, true)
 	for tick_idx in range(4):
 		if tick_idx == 3:
 			continue
 		var ang := float(tick_idx) * (PI * 0.5)
 		var dir := Vector2(cos(ang), sin(ang))
-		draw_line(center + dir * (r - 3.5), center + dir * (r + 1.0), Color(1.0, 1.0, 1.0, 0.45), 1.5, true)
+		draw_line(center + dir * (r - 3.5), center + dir * (r + 1.0), Color(0.94, 0.96, 0.98, 0.48), 1.4, true)
 
-	# Crisp hexagonal North pill docked on top rim
 	var nc := center + Vector2(0.0, -r)
-	var n_poly := PackedVector2Array([
-		nc + Vector2(-9.0, -6.5),
-		nc + Vector2(9.0, -6.5),
-		nc + Vector2(11.5, 0.0),
-		nc + Vector2(9.0, 6.5),
-		nc + Vector2(-9.0, 6.5),
-		nc + Vector2(-11.5, 0.0),
-	])
-	draw_colored_polygon(n_poly, Color(0.11, 0.42, 0.88, 0.96))
-	draw_polyline(
-		PackedVector2Array([n_poly[0], n_poly[1], n_poly[2], n_poly[3], n_poly[4], n_poly[5], n_poly[0]]),
-		COL_GOLD,
-		1.3,
-		true
-	)
+	var n_rect := Rect2(nc.x - 9.0, nc.y - 6.0, 18.0, 12.0)
+	draw_rect(n_rect, Color(0.08, 0.24, 0.52, 0.96), true)
+	draw_rect(n_rect, Color(0.133, 0.722, 0.812, 0.90), false, 1.1)
 	if _cjk_font != null:
-		draw_string(_cjk_font, nc + Vector2(-4.0, 3.8), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, COL_WHITE)
+		draw_string(_cjk_font, nc + Vector2(-4.0, 3.6), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, COL_WHITE)
+
+	# 8. Micro Legend Strip ("◆ 玩家  ● AI") Tucked Cleanly Beneath Radar Bezel
+	var leg_w := 122.0
+	var leg_h := 16.0
+	var leg_x := center.x - leg_w * 0.5
+	var leg_y := minf(center.y + r + 3.0, size.y - leg_h - 1.0)
+	if leg_y > center.y + r - 4.0 and leg_w > 40.0:
+		var leg_rect := Rect2(leg_x, leg_y, leg_w, leg_h)
+		draw_rect(leg_rect, Color(0.045, 0.060, 0.082, 0.88), true)
+		draw_rect(leg_rect, Color(0.22, 0.30, 0.40, 0.55), false, 1.0)
+		var ly := leg_y + leg_h * 0.5
+		# Cyan Diamond glyph
+		var dx := leg_x + 14.0
+		var ld := PackedVector2Array([
+			Vector2(dx, ly - 4.0), Vector2(dx + 4.0, ly), Vector2(dx, ly + 4.0), Vector2(dx - 4.0, ly)
+		])
+		_Kit.Poly.safe_fill(self, ld, COL_HUMAN_ALLY)
+		draw_circle(Vector2(dx, ly), 1.3, COL_WHITE)
+		# Soft-Blue/Coral Circle glyph
+		var cx_pos := leg_x + 70.0
+		draw_circle(Vector2(cx_pos, ly), 3.0, COL_BOT_ALLY)
+		if _cjk_font != null:
+			draw_string(_cjk_font, Vector2(dx + 8.0, ly + 3.5), "玩家", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 10, COL_WHITE)
+			draw_string(_cjk_font, Vector2(cx_pos + 7.0, ly + 3.5), "AI", HORIZONTAL_ALIGNMENT_LEFT, 30.0, 10, Color(0.75, 0.82, 0.90, 0.90))
+
+
+func _project_entity_pos(ent: Dictionary, center: Vector2, inner_r: float, margin: float) -> Vector2:
+	var e_pos_v: Variant = ent.get("pos", null)
+	if typeof(e_pos_v) != TYPE_VECTOR3 and typeof(e_pos_v) != TYPE_VECTOR2:
+		return Vector2.ZERO
+	var e_xz := Vector2(e_pos_v.x, e_pos_v.z) if e_pos_v is Vector3 else Vector2(e_pos_v.x, e_pos_v.y)
+	var sp := _world_to_radar(e_xz, center, inner_r)
+	var rel := sp - center
+	if rel.length() > inner_r - margin:
+		sp = center + rel.normalized() * (inner_r - margin)
+	return sp
+
+
+func _is_entity_bot(ent: Dictionary) -> bool:
+	if ent.has("is_bot"):
+		return bool(ent["is_bot"])
+	var eid := str(ent.get("id", ""))
+	if eid.begins_with("peer_") or str(ent.get("state", "")) == "remote":
+		return false
+	return true
 
 
 func _draw_campus_roads(center: Vector2, inner_r: float) -> void:
@@ -360,7 +428,7 @@ func _draw_campus_landmarks(center: Vector2, inner_r: float) -> void:
 			stat_p + Vector2(0.0, 4.0),
 			stat_p + Vector2(-4.0, 0.0),
 		])
-		draw_colored_polygon(d_pts, COL_GOLD)
+		_Kit.Poly.safe_fill(self, d_pts, COL_GOLD)
 
 
 func _draw_landmark_label(world_xz: Vector2, text: String, center: Vector2, inner_r: float, col: Color) -> void:

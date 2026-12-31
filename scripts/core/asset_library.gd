@@ -111,19 +111,21 @@ const USTC_FULL_MANIFEST_PATH: String = "res://assets/models/ustc_full/full_camp
 const PBR_SPECS: Dictionary = {
 	"red_brick": {
 		"folder": "Bricks059",
-		"albedo": Color(0.92, 0.71, 0.62, 1.0),
-		"roughness": 0.86,
+		"albedo": Color(0.88, 0.67, 0.58, 1.0),
+		"roughness": 0.88,
 		"metallic": 0.0,
-		"normal_scale": 1.25,
+		"normal_scale": 1.40,
+		"ao_light_affect": 0.62,
 		"uv_scale": 0.42,
 		"triplanar": true,
 	},
 	"red_brick_alt": {
 		"folder": "Bricks075A",
-		"albedo": Color(0.88, 0.65, 0.55, 1.0),
-		"roughness": 0.84,
+		"albedo": Color(0.85, 0.62, 0.52, 1.0),
+		"roughness": 0.86,
 		"metallic": 0.0,
-		"normal_scale": 1.20,
+		"normal_scale": 1.35,
+		"ao_light_affect": 0.60,
 		"uv_scale": 0.45,
 		"triplanar": true,
 	},
@@ -535,7 +537,7 @@ func _build_pbr_material(spec: Dictionary, uv_scale_override: float) -> Standard
 	if ao_tex != null:
 		mat.ao_enabled = true
 		mat.ao_texture = ao_tex
-		mat.ao_light_affect = 0.45
+		mat.ao_light_affect = float(spec.get("ao_light_affect", 0.45))
 
 	var scale_val: float = uv_scale_override if uv_scale_override > 0.0 else float(spec.get("uv_scale", 0.4))
 	if bool(spec.get("triplanar", true)):
@@ -605,6 +607,14 @@ func _build_special_material(key: String) -> StandardMaterial3D:
 		"terracotta_tower":
 			mat.albedo_color = Color(0.77, 0.33, 0.22, 1.0)
 			mat.roughness = 0.76
+		"weathered_stone":
+			mat.albedo_color = Color(0.72, 0.70, 0.65, 1.0)
+			mat.roughness = 0.86
+			mat.metallic = 0.02
+		"weathered_bronze":
+			mat.albedo_color = Color(0.32, 0.25, 0.16, 1.0)
+			mat.metallic = 0.78
+			mat.roughness = 0.38
 		_:
 			mat.albedo_color = Color(0.75, 0.75, 0.75, 1.0)
 			mat.roughness = 0.75
@@ -1046,6 +1056,72 @@ func _build_broadleaf_summer_tree_mesh(
 	mesh.surface_set_material(mesh.get_surface_count() - 1, get_material("bark"))
 	st_leaf.commit(mesh)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, get_summer_foliage_material(foliage_kind))
+	return mesh
+
+
+## Returns a cached realistic multi-tube diamond-frame campus bicycle ArrayMesh (origin at frame center y=0.68 above ground).
+## Surface 0: painted cobalt-blue tubular diamond frame + fork; Surface 1: dark rubber/leather saddle & crankset accents.
+func get_bicycle_frame_mesh() -> ArrayMesh:
+	var cache_key := "prop::bicycle_frame"
+	if _summer_mesh_cache.has(cache_key):
+		return _summer_mesh_cache[cache_key] as ArrayMesh
+
+	var mesh := ArrayMesh.new()
+	var st_frame := SurfaceTool.new()
+	var st_trim := SurfaceTool.new()
+	st_frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_trim.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Local coordinates relative to bike frame origin (0, 0.68, 0) where front wheel is at (0, -0.34, -0.52) and rear wheel is at (0, -0.34, +0.52)
+	var p_rear := Vector3(0.0, -0.34, 0.52)
+	var p_front := Vector3(0.0, -0.34, -0.52)
+	var p_bb := Vector3(0.0, -0.34, 0.08)       # Bottom bracket crank center
+	var p_seat_top := Vector3(0.0, 0.14, 0.22)  # Seat tube junction
+	var p_head_top := Vector3(0.0, 0.16, -0.36) # Head tube top
+	var p_head_bot := Vector3(0.0, -0.02, -0.41)# Head tube bottom
+	var p_saddle := Vector3(0.0, 0.26, 0.25)    # Saddle post top
+
+	# Main diamond triangle tubes
+	_st_add_branch(st_frame, p_bb, p_seat_top, 0.022, 0.020, 6, 0.0, 1.0)
+	_st_add_branch(st_frame, p_seat_top, p_head_top, 0.019, 0.019, 6, 0.0, 1.0)
+	_st_add_branch(st_frame, p_bb, p_head_bot, 0.024, 0.022, 6, 0.0, 1.0)
+	_st_add_branch(st_frame, p_head_bot, p_head_top, 0.025, 0.025, 6, 0.0, 1.0)
+
+	# Rear triangle (chainstays + seatstays flanking rear hub +/-0.05m)
+	for side in [-1.0, 1.0]:
+		var rear_hub := p_rear + Vector3(side * 0.045, 0.0, 0.0)
+		var bb_side := p_bb + Vector3(side * 0.032, 0.0, 0.0)
+		var st_side := p_seat_top + Vector3(side * 0.024, -0.03, 0.0)
+		_st_add_branch(st_frame, bb_side, rear_hub, 0.014, 0.011, 5, 0.0, 1.0)
+		_st_add_branch(st_frame, st_side, rear_hub, 0.013, 0.010, 5, 0.0, 1.0)
+		# Front fork blades flanking front hub
+		var front_hub := p_front + Vector3(side * 0.045, 0.0, 0.0)
+		var fork_crown := p_head_bot + Vector3(side * 0.036, -0.02, 0.0)
+		_st_add_branch(st_frame, p_head_bot, fork_crown, 0.016, 0.015, 5, 0.0, 1.0)
+		_st_add_branch(st_frame, fork_crown, front_hub, 0.015, 0.011, 5, 0.0, 1.0)
+
+	# Dark chrome/leather saddle post, contoured saddle, stem & handlebars, and pedal crank hub
+	_st_add_branch(st_trim, p_seat_top, p_saddle, 0.014, 0.014, 6, 0.0, 1.0)
+	_st_add_branch(st_trim, p_saddle + Vector3(0.0, 0.015, 0.08), p_saddle + Vector3(0.0, 0.022, -0.10), 0.068, 0.034, 6, 0.0, 1.0)
+	_st_add_branch(st_trim, p_head_top, p_head_top + Vector3(0.0, 0.14, -0.03), 0.015, 0.015, 6, 0.0, 1.0)
+	_st_add_branch(st_trim, p_head_top + Vector3(-0.22, 0.15, -0.01), p_head_top + Vector3(0.22, 0.15, -0.01), 0.013, 0.013, 6, 0.0, 1.0)
+	_st_add_branch(st_trim, p_bb + Vector3(-0.07, 0.0, 0.0), p_bb + Vector3(0.07, 0.0, 0.0), 0.055, 0.055, 8, 0.0, 1.0)
+
+	var frame_mat := StandardMaterial3D.new()
+	frame_mat.albedo_color = Color(0.14, 0.48, 0.78, 1.0)
+	frame_mat.metallic = 0.48
+	frame_mat.roughness = 0.34
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.14, 0.15, 0.17, 1.0)
+	trim_mat.metallic = 0.25
+	trim_mat.roughness = 0.56
+
+	st_frame.commit(mesh)
+	mesh.surface_set_material(0, frame_mat)
+	st_trim.commit(mesh)
+	mesh.surface_set_material(1, trim_mat)
+
+	_summer_mesh_cache[cache_key] = mesh
 	return mesh
 
 

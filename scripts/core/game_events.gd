@@ -21,6 +21,7 @@ signal player_health_changed(current_hp: float, max_hp: float)
 signal player_died(killer_name: String, weapon_id: String)
 signal player_respawned(player: Variant)
 signal player_instant_respawn_requested()
+signal player_nickname_changed(new_name: String)
 signal keybindings_changed()
 signal weapon_changed(weapon_id: String, weapon_name: String, slot: int)
 signal ammo_changed(mag: int, mag_max: int, reserve: int, is_reloading: bool)
@@ -45,6 +46,12 @@ signal magic_channel_changed(active: bool, aiming: bool)
 signal skill_charges_changed(charges: int, max_charges: int, recharge_ratio: float)
 signal bomb_launched(origin: Vector3, direction: Vector3, shooter: Variant)
 signal bomb_detonated(position: Vector3, normal: Vector3, radius: float, shooter: Variant)
+
+# ---------------------------------------------------------------------------
+# Deployable Physical Barrier Wall Skill (F key, Ground & Mid-Air)
+# ---------------------------------------------------------------------------
+signal barrier_wall_deployed(actor_id: String, wall_id: String, center: Vector3, grounded: bool)
+signal barrier_charges_changed(charges: int, max_charges: int, cooldown_remaining: float)
 
 # ---------------------------------------------------------------------------
 # Combat, Damage & Killfeed

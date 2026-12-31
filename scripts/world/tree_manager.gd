@@ -22,6 +22,9 @@ const CRUSH_COOLDOWN_SEC: float = 0.45
 
 var _trees: Dictionary = {}             # tree_id -> Dictionary
 var _tree_order: Array[String] = []
+var _batched_tree_groups: Dictionary = {} # species -> {mmi, body, owner_to_idx, idx_to_owner, orig_xforms, trees}
+var _batched_id_lookup: Dictionary = {}   # "mm_<species>_<idx>" -> {species, idx}
+var _spawned_stumps: Array[Node3D] = []
 var _falling_trees: Array[Dictionary] = []
 var _victim_crush_times: Dictionary = {}
 
@@ -315,12 +318,13 @@ func _populate_authentic_ustc_trees() -> void:
 			var cb := Basis(Vector3.UP, float(ci) * 1.4 + side).scaled(Vector3(sc, sc, sc))
 			(species_xforms["cherry_summer"] as Array).append(Transform3D(cb, Vector3(cx, 0.0, cz)))
 
-	# Build 5 ultra-fast GPU-instanced photorealistic summer tree MultiMesh layers!
+	# Build 5 ultra-fast GPU-instanced photorealistic summer tree MultiMesh layers + 100% Jolt trunk physics!
 	for sp_name in species_xforms.keys():
+		var sp_str: String = str(sp_name)
 		var xforms: Array = species_xforms[sp_name]
 		if xforms.is_empty():
 			continue
-		var tmesh: Mesh = al.call("get_summer_tree_mesh", str(sp_name)) if (al != null and al.has_method("get_summer_tree_mesh")) else null
+		var tmesh: Mesh = al.call("get_summer_tree_mesh", sp_str) if (al != null and al.has_method("get_summer_tree_mesh")) else null
 		if tmesh == null:
 			continue
 		var mm := MultiMesh.new()
@@ -328,16 +332,82 @@ func _populate_authentic_ustc_trees() -> void:
 		mm.use_colors = false
 		mm.mesh = tmesh
 		mm.instance_count = xforms.size()
+		var orig_xforms: Array[Transform3D] = []
+		orig_xforms.resize(xforms.size())
 		for i in range(xforms.size()):
-			mm.set_instance_transform(i, xforms[i] as Transform3D)
+			var xf: Transform3D = xforms[i] as Transform3D
+			mm.set_instance_transform(i, xf)
+			orig_xforms[i] = xf
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "SummerUSTCTrees_%s" % str(sp_name)
+		mmi.name = "SummerUSTCTrees_%s" % sp_str
 		mmi.multimesh = mm
 		# Real dappled summer leaf shadows across avenues & plaza (< 5 batched draw calls total!)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mmi.visibility_range_end = 285.0
 		_vista_root.add_child(mmi)
 		_total_tree_count += xforms.size()
+
+		# Wire EVERY corridor MultiMesh tree to an unscaled CylinderShape3D shape_owner on LAYER_DESTRUCTIBLE!
+		var batch_body := StaticBody3D.new()
+		batch_body.name = "BatchedTreeBody_%s" % sp_str
+		batch_body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
+		batch_body.collision_mask = 0
+		batch_body.set_meta("batched_tree_species", sp_str)
+		batch_body.set_meta("material_key", "wood")
+		_playable_root.add_child(batch_body)
+
+		var owner_to_idx: Dictionary = {}
+		var idx_to_owner := PackedInt32Array()
+		idx_to_owner.resize(xforms.size())
+		var b_trees: Array[Dictionary] = []
+		var base_trunk_r: float = _get_trunk_radius(sp_str)
+		var base_max_hp: float = float(GameConfigScript.DESTRUCTION.get("tree_trunk_hp", 90.0))
+		if sp_str == "cedar" or sp_str == "cedar_tree":
+			base_max_hp *= 1.35
+
+		for i in range(xforms.size()):
+			var xf: Transform3D = orig_xforms[i]
+			var pos: Vector3 = xf.origin
+			var sx: float = maxf(xf.basis.x.length(), 0.5)
+			var sy: float = maxf(xf.basis.y.length(), 0.5)
+			var yaw: float = xf.basis.orthonormalized().get_euler().y
+			var trunk_r: float = base_trunk_r * sx
+
+			var oid: int = batch_body.create_shape_owner(batch_body)
+			var cyl := CylinderShape3D.new()
+			cyl.radius = clampf(trunk_r * 1.25, 0.28, 0.65)
+			cyl.height = 4.2
+			batch_body.shape_owner_add_shape(oid, cyl)
+			# Unscaled (Basis.IDENTITY) shape_owner transform for Jolt stability
+			batch_body.shape_owner_set_transform(oid, Transform3D(Basis.IDENTITY, pos + Vector3(0.0, 2.1, 0.0)))
+
+			owner_to_idx[oid] = i
+			idx_to_owner[i] = oid
+			var tid: String = "mm_%s_%d" % [sp_str, i]
+			b_trees.append({
+				"id": tid,
+				"species": sp_str,
+				"idx": i,
+				"owner_id": oid,
+				"base_pos": pos,
+				"yaw": yaw,
+				"scale": Vector3(sx, sy, sx),
+				"trunk_radius": trunk_r,
+				"hp": base_max_hp,
+				"max_hp": base_max_hp,
+				"alive": true,
+			})
+			_batched_id_lookup[tid] = {"species": sp_str, "idx": i}
+			_playable_tree_count += 1
+
+		_batched_tree_groups[sp_str] = {
+			"mmi": mmi,
+			"body": batch_body,
+			"owner_to_idx": owner_to_idx,
+			"idx_to_owner": idx_to_owner,
+			"orig_xforms": orig_xforms,
+			"trees": b_trees,
+		}
 
 	# 4. Floating Summer Notched Emerald Lotus Pads (荷叶) & Multi-Petal Cupped Blooms (荷花) across 眼镜湖!
 	_build_glasses_lake_summer_lotus()
@@ -851,6 +921,34 @@ func _build_splintered_stump(radius: float, whitewash_band: bool) -> Node3D:
 # ---------------------------------------------------------------------------
 # Public Damage, Network Sync, Explosion & Reset API
 # ---------------------------------------------------------------------------
+func get_batched_tree_id(species: String, shape_owner_id: int, hit_pos: Vector3 = Vector3.INF) -> String:
+	if not _batched_tree_groups.has(species):
+		return ""
+	var grp: Dictionary = _batched_tree_groups[species]
+	var owner_to_idx: Dictionary = grp["owner_to_idx"]
+	if owner_to_idx.has(shape_owner_id):
+		var idx: int = int(owner_to_idx[shape_owner_id])
+		return "mm_%s_%d" % [species, idx]
+	if hit_pos != Vector3.INF:
+		var b_trees: Array = grp["trees"]
+		var best_idx: int = -1
+		var best_d2: float = 6.25 # 2.5m search fallback
+		for ti in range(b_trees.size()):
+			var td: Dictionary = b_trees[ti]
+			if not bool(td["alive"]):
+				continue
+			var bp: Vector3 = td["base_pos"] as Vector3
+			var dx: float = bp.x - hit_pos.x
+			var dz: float = bp.z - hit_pos.z
+			var d2: float = dx * dx + dz * dz
+			if d2 < best_d2:
+				best_d2 = d2
+				best_idx = ti
+		if best_idx >= 0:
+			return "mm_%s_%d" % [species, best_idx]
+	return ""
+
+
 func damage_tree(
 	tree_id: String,
 	damage: float,
@@ -862,25 +960,55 @@ func damage_tree(
 	from_network: bool = false,
 	silent_replay: bool = false
 ) -> bool:
-	if not _trees.has(tree_id):
-		return false
-	var tree: Dictionary = _trees[tree_id]
-	if not bool(tree["alive"]):
+	if _trees.has(tree_id):
+		var tree: Dictionary = _trees[tree_id]
+		if not bool(tree["alive"]):
+			return false
+
+		tree["hp"] = float(tree["hp"]) - damage
+		if not silent_replay:
+			var ge := _events()
+			if ge != null:
+				ge.block_damaged.emit("campus_trees", hit_pos, damage, "wood")
+
+		if float(tree["hp"]) <= 0.0:
+			if not from_network and not silent_replay and _is_multiplayer():
+				var nm := _net()
+				if nm != null and nm.has_method("broadcast_tree_fell"):
+					nm.call("broadcast_tree_fell", tree_id, hit_dir, attacker_id, attacker_name)
+			_fell_tree(tree, hit_dir, attacker_id, attacker_name, _safe_node3d(attacker_node), silent_replay)
+			return true
 		return false
 
-	tree["hp"] = float(tree["hp"]) - damage
-	if not silent_replay:
-		var ge := _events()
-		if ge != null:
-			ge.block_damaged.emit("campus_trees", hit_pos, damage, "wood")
+	if _batched_id_lookup.has(tree_id):
+		var info: Dictionary = _batched_id_lookup[tree_id]
+		var species: String = str(info["species"])
+		var idx: int = int(info["idx"])
+		if not _batched_tree_groups.has(species):
+			return false
+		var grp: Dictionary = _batched_tree_groups[species]
+		var b_trees: Array = grp["trees"]
+		if idx < 0 or idx >= b_trees.size():
+			return false
+		var tree: Dictionary = b_trees[idx]
+		if not bool(tree["alive"]):
+			return false
 
-	if float(tree["hp"]) <= 0.0:
-		if not from_network and not silent_replay and _is_multiplayer():
-			var nm := _net()
-			if nm != null and nm.has_method("broadcast_tree_fell"):
-				nm.call("broadcast_tree_fell", tree_id, hit_dir, attacker_id, attacker_name)
-		_fell_tree(tree, hit_dir, attacker_id, attacker_name, _safe_node3d(attacker_node), silent_replay)
-		return true
+		tree["hp"] = float(tree["hp"]) - damage
+		if not silent_replay:
+			var ge := _events()
+			if ge != null:
+				ge.block_damaged.emit("campus_trees", hit_pos, damage, "wood")
+
+		if float(tree["hp"]) <= 0.0:
+			if not from_network and not silent_replay and _is_multiplayer():
+				var nm := _net()
+				if nm != null and nm.has_method("broadcast_tree_fell"):
+					nm.call("broadcast_tree_fell", tree_id, hit_dir, attacker_id, attacker_name)
+			_fell_batched_tree(species, idx, hit_dir, attacker_id, attacker_name, _safe_node3d(attacker_node), silent_replay)
+			return true
+		return false
+
 	return false
 
 
@@ -892,14 +1020,32 @@ func apply_network_tree_fell(
 	attacker_name: String = "",
 	silent_replay: bool = false
 ) -> bool:
-	if not _trees.has(tree_id):
-		return false
-	var tree: Dictionary = _trees[tree_id]
-	if not bool(tree["alive"]):
-		return false
-	tree["hp"] = 0.0
-	_fell_tree(tree, hit_dir, attacker_id, attacker_name, null, silent_replay)
-	return true
+	if _trees.has(tree_id):
+		var tree: Dictionary = _trees[tree_id]
+		if not bool(tree["alive"]):
+			return false
+		tree["hp"] = 0.0
+		_fell_tree(tree, hit_dir, attacker_id, attacker_name, null, silent_replay)
+		return true
+
+	if _batched_id_lookup.has(tree_id):
+		var info: Dictionary = _batched_id_lookup[tree_id]
+		var species: String = str(info["species"])
+		var idx: int = int(info["idx"])
+		if not _batched_tree_groups.has(species):
+			return false
+		var grp: Dictionary = _batched_tree_groups[species]
+		var b_trees: Array = grp["trees"]
+		if idx < 0 or idx >= b_trees.size():
+			return false
+		var tree: Dictionary = b_trees[idx]
+		if not bool(tree["alive"]):
+			return false
+		tree["hp"] = 0.0
+		_fell_batched_tree(species, idx, hit_dir, attacker_id, attacker_name, null, silent_replay)
+		return true
+
+	return false
 
 
 func apply_explosion(
@@ -915,22 +1061,87 @@ func apply_explosion(
 	var safe_att: Node3D = _safe_node3d(attacker_node)
 	var felled: int = 0
 	var check_r: float = radius + 1.8
+	var check_r_sq: float = check_r * check_r
 	for tid in _tree_order:
 		var tree: Dictionary = _trees[tid]
 		if not bool(tree["alive"]):
 			continue
 		var base_pos: Vector3 = tree["base_pos"]
 		var trunk_mid := base_pos + Vector3(0.0, 1.8, 0.0)
-		var dist: float = trunk_mid.distance_to(center)
-		if dist > check_r:
+		var dist_sq: float = trunk_mid.distance_squared_to(center)
+		if dist_sq > check_r_sq:
 			continue
+		var dist: float = sqrt(dist_sq)
 		var falloff: float = clampf(1.0 - dist / check_r, 0.25, 1.0)
 		var out_dir := Vector3(base_pos.x - center.x, 0.0, base_pos.z - center.z)
 		if out_dir.length_squared() < 0.01:
 			out_dir = Vector3(1.0, 0.0, 0.0)
 		if damage_tree(tid, max_damage * falloff, trunk_mid, out_dir.normalized(), attacker_id, attacker_name, safe_att, from_network, silent_replay):
 			felled += 1
+
+	for sp_str in _batched_tree_groups.keys():
+		var grp: Dictionary = _batched_tree_groups[sp_str]
+		var b_trees: Array = grp["trees"]
+		for td in b_trees:
+			if not bool(td["alive"]):
+				continue
+			var base_pos: Vector3 = td["base_pos"] as Vector3
+			var trunk_mid := base_pos + Vector3(0.0, 1.8, 0.0)
+			var dist_sq: float = trunk_mid.distance_squared_to(center)
+			if dist_sq > check_r_sq:
+				continue
+			var dist: float = sqrt(dist_sq)
+			var falloff: float = clampf(1.0 - dist / check_r, 0.25, 1.0)
+			var out_dir := Vector3(base_pos.x - center.x, 0.0, base_pos.z - center.z)
+			if out_dir.length_squared() < 0.01:
+				out_dir = Vector3(1.0, 0.0, 0.0)
+			if damage_tree(str(td["id"]), max_damage * falloff, trunk_mid, out_dir.normalized(), attacker_id, attacker_name, safe_att, from_network, silent_replay):
+				felled += 1
 	return felled
+
+
+func _fell_batched_tree(
+	species: String,
+	idx: int,
+	hit_dir: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Variant,
+	silent_replay: bool = false
+) -> void:
+	var grp: Dictionary = _batched_tree_groups[species]
+	var b_trees: Array = grp["trees"]
+	var tree: Dictionary = b_trees[idx]
+	tree["alive"] = false
+	_felled_tree_count += 1
+
+	var mmi_v: Variant = grp.get("mmi", null)
+	if is_instance_valid(mmi_v) and mmi_v is MultiMeshInstance3D:
+		var mmi := mmi_v as MultiMeshInstance3D
+		if mmi.multimesh != null:
+			mmi.multimesh.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0)))
+
+	var body := _safe_staticbody(grp.get("body", null))
+	var oid: int = int(tree["owner_id"])
+	if body != null and oid >= 0:
+		body.shape_owner_set_disabled(oid, true)
+
+	var base_pos: Vector3 = tree["base_pos"] as Vector3
+	var yaw: float = float(tree["yaw"])
+	var t_scale: Vector3 = tree["scale"] as Vector3
+	var trunk_r: float = float(tree["trunk_radius"])
+	var has_whitewash: bool = (species == "platanus" or species == "camphor" or species == "cherry_summer")
+
+	var stump := _build_splintered_stump(trunk_r, has_whitewash)
+	stump.position = base_pos
+	stump.rotation.y = yaw
+	_playable_root.add_child(stump)
+	_spawned_stumps.append(stump)
+
+	if silent_replay:
+		return
+
+	_spawn_falling_tree_body(str(tree["id"]), species, base_pos, yaw, t_scale, trunk_r, hit_dir, attacker_id, attacker_name, attacker_node)
 
 
 func _fell_tree(
@@ -958,7 +1169,32 @@ func _fell_tree(
 	if silent_replay:
 		return
 
-	var base_pos: Vector3 = tree["base_pos"]
+	_spawn_falling_tree_body(
+		str(tree["id"]),
+		str(tree["scene_key"]),
+		tree["base_pos"] as Vector3,
+		float(tree["yaw"]),
+		tree["scale"] as Vector3,
+		float(tree["trunk_radius"]),
+		hit_dir,
+		attacker_id,
+		attacker_name,
+		attacker_node
+	)
+
+
+func _spawn_falling_tree_body(
+	tree_id: String,
+	scene_key: String,
+	base_pos: Vector3,
+	yaw: float,
+	t_scale: Vector3,
+	trunk_radius: float,
+	hit_dir: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Variant
+) -> void:
 	var fall_dir := Vector3(hit_dir.x, 0.0, hit_dir.z)
 	if fall_dir.length_squared() < 0.01:
 		fall_dir = Vector3(_rng.randf_range(-1.0, 1.0), 0.0, _rng.randf_range(-1.0, 1.0))
@@ -971,7 +1207,7 @@ func _fell_tree(
 
 	# Spawn heavy 180 kg toppling RigidBody3D trunk + crown on LAYER_DEBRIS!
 	var rb := RigidBody3D.new()
-	rb.name = "FallingTree_%s" % str(tree["id"])
+	rb.name = "FallingTree_%s" % tree_id
 	rb.collision_layer = GameConfigScript.LAYER_DEBRIS
 	rb.collision_mask = GameConfigScript.LAYER_WORLD | GameConfigScript.LAYER_DESTRUCTIBLE | GameConfigScript.LAYER_DEBRIS | GameConfigScript.LAYER_PLAYER | GameConfigScript.LAYER_BOT
 	rb.mass = TREE_MASS_KG
@@ -981,8 +1217,6 @@ func _fell_tree(
 	rb.max_contacts_reported = 4
 	rb.can_sleep = true
 
-	var scene_key: String = tree["scene_key"]
-	var t_scale: Vector3 = tree["scale"]
 	var al := _assets()
 	var vis: Node3D = _instantiate_summer_tree_visual(al, scene_key, t_scale)
 	if vis != null:
@@ -993,7 +1227,7 @@ func _fell_tree(
 	var trunk_h: float = 9.4 if (scene_key == "cedar" or scene_key == "cedar_tree") else (8.0 if (scene_key == "platanus" or scene_key == "camphor") else 6.2)
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = clampf(float(tree["trunk_radius"]) * 1.4, 0.35, 0.72)
+	cap.radius = clampf(trunk_radius * 1.4, 0.35, 0.72)
 	cap.height = trunk_h
 	cs.shape = cap
 	rb.add_child(cs)
@@ -1008,7 +1242,7 @@ func _fell_tree(
 
 	_falling_root.add_child(rb)
 	rb.global_position = base_pos + Vector3(0.0, 5.1, 0.0)
-	rb.rotation.y = float(tree["yaw"])
+	rb.rotation.y = yaw
 
 	# Apply realistic snap topple impulse + rotational torque in fall_dir
 	var torque_axis: Vector3 = Vector3.UP.cross(fall_dir).normalized()
@@ -1041,7 +1275,7 @@ func _fell_tree(
 
 	var ge := _events()
 	if ge != null:
-		ge.tree_felled.emit(str(tree["id"]), base_pos, fall_dir, safe_att)
+		ge.tree_felled.emit(tree_id, base_pos, fall_dir, safe_att)
 		ge.sfx_requested.emit("wood_snap", base_pos + Vector3(0.0, 2.0, 0.0), 1.5, _rng.randf_range(0.86, 1.05))
 
 
@@ -1176,6 +1410,14 @@ func get_playable_tree_count() -> int:
 	return _playable_tree_count
 
 
+func get_physical_tree_count() -> int:
+	var batched_cnt: int = 0
+	for sp_str in _batched_tree_groups.keys():
+		var grp: Dictionary = _batched_tree_groups[sp_str]
+		batched_cnt += (grp["trees"] as Array).size()
+	return _trees.size() + batched_cnt
+
+
 func get_felled_tree_count() -> int:
 	return _felled_tree_count
 
@@ -1185,6 +1427,11 @@ func reset() -> void:
 	for entry in _falling_trees:
 		_dispose_falling_tree_entry(entry)
 	_falling_trees.clear()
+
+	for stump_node in _spawned_stumps:
+		if is_instance_valid(stump_node):
+			stump_node.queue_free()
+	_spawned_stumps.clear()
 
 	for tid in _tree_order:
 		var tree: Dictionary = _trees[tid]
@@ -1199,5 +1446,22 @@ func reset() -> void:
 			stump.visible = false
 		if col != null:
 			col.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
+
+	for sp_str in _batched_tree_groups.keys():
+		var grp: Dictionary = _batched_tree_groups[sp_str]
+		var mmi_v: Variant = grp.get("mmi", null)
+		var mm: MultiMesh = (mmi_v as MultiMeshInstance3D).multimesh if (is_instance_valid(mmi_v) and mmi_v is MultiMeshInstance3D) else null
+		var orig_xforms: Array = grp["orig_xforms"]
+		var body := _safe_staticbody(grp.get("body", null))
+		var b_trees: Array = grp["trees"]
+		for idx in range(b_trees.size()):
+			var td: Dictionary = b_trees[idx]
+			td["alive"] = true
+			td["hp"] = float(td["max_hp"])
+			if mm != null and idx < orig_xforms.size():
+				mm.set_instance_transform(idx, orig_xforms[idx] as Transform3D)
+			var oid: int = int(td["owner_id"])
+			if body != null and oid >= 0:
+				body.shape_owner_set_disabled(oid, false)
 
 	_felled_tree_count = 0
