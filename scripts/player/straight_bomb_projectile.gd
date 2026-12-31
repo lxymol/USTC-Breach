@@ -259,20 +259,20 @@ func _find_network_explosion_target() -> Variant:
 
 
 func _sync_config_tuning() -> void:
-	# Read live surgical blast parameters from GameConfig (clamped cleanly to toned-down defaults!)
+	# Read live high-impact tactical breach parameters from GameConfig!
 	var skill_cfg: Dictionary = _GameConfig.BOMB_SKILL
 	var cfg_node := get_node_or_null("/root/GameConfig")
 	if is_instance_valid(cfg_node):
 		var live_cfg: Variant = cfg_node.get("BOMB_SKILL")
 		if live_cfg is Dictionary:
 			skill_cfg = live_cfg as Dictionary
-	speed = maxf(38.0, float(skill_cfg.get("speed", 40.0)))
+	speed = maxf(38.0, float(skill_cfg.get("speed", 42.0)))
 	gravity = float(skill_cfg.get("gravity", 0.0))
-	blast_radius = minf(float(skill_cfg.get("blast_radius", 3.8)), 4.2)
-	structural_damage = minf(float(skill_cfg.get("structural_damage", 135.0)), 150.0)
-	player_damage_max = minf(float(skill_cfg.get("player_damage_max", skill_cfg.get("entity_damage", 85.0))), 95.0)
-	impulse_strength = minf(float(skill_cfg.get("impulse_strength", 16.0)), 18.0)
-	self_damage_mult = float(skill_cfg.get("self_damage_mult", 0.45))
+	blast_radius = clampf(float(skill_cfg.get("blast_radius", 4.4)), 3.0, 6.5)
+	structural_damage = clampf(float(skill_cfg.get("structural_damage", 175.0)), 80.0, 260.0)
+	player_damage_max = clampf(float(skill_cfg.get("player_damage_max", skill_cfg.get("entity_damage", 100.0))), 50.0, 140.0)
+	impulse_strength = clampf(float(skill_cfg.get("impulse_strength", 20.5)), 10.0, 30.0)
+	self_damage_mult = float(skill_cfg.get("self_damage_mult", 0.30))
 
 
 func _ready() -> void:
@@ -467,8 +467,8 @@ func detonate(det_pos: Vector3, det_normal: Vector3 = Vector3.UP) -> void:
 					safe_owner,
 					"demolition_bomb"
 				)
-				ev.emit_signal("camera_shake_requested", 0.68, 0.36, det_pos)
-				ev.emit_signal("sfx_requested", "explosion", det_pos, 2.5, randf_range(0.95, 1.08))
+				ev.emit_signal("camera_shake_requested", 0.85, 0.44, det_pos)
+				ev.emit_signal("sfx_requested", "explosion", det_pos, 3.5, randf_range(0.92, 1.04))
 				ev.emit_signal("qa_event_logged", "bomb_detonated", {
 					"pos": det_pos,
 					"owner_id": owner_id,
@@ -489,8 +489,8 @@ func detonate(det_pos: Vector3, det_normal: Vector3 = Vector3.UP) -> void:
 				safe_owner,
 				"demolition_bomb"
 			)
-			ev.emit_signal("camera_shake_requested", 0.68, 0.36, det_pos)
-			ev.emit_signal("sfx_requested", "explosion", det_pos, 2.5, randf_range(0.95, 1.08))
+			ev.emit_signal("camera_shake_requested", 0.85, 0.44, det_pos)
+			ev.emit_signal("sfx_requested", "explosion", det_pos, 3.5, randf_range(0.92, 1.04))
 			ev.emit_signal("qa_event_logged", "bomb_detonated", {
 				"pos": det_pos,
 				"owner_id": owner_id,
@@ -558,11 +558,11 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 
 		var final_dmg: float = player_damage_max * falloff
 		if is_self:
-			final_dmg = minf(final_dmg * self_damage_mult, 36.0)
+			final_dmg = minf(final_dmg * self_damage_mult, 42.0)
 
 		var knock_dir: Vector3 = (to_target.normalized() if dist > 0.05 else Vector3.UP)
-		knock_dir = (knock_dir + Vector3(0.0, 0.42, 0.0)).normalized()
-		var knock_impulse: Vector3 = knock_dir * (8.5 * falloff)
+		knock_dir = (knock_dir + Vector3(0.0, 0.45, 0.0)).normalized()
+		var knock_impulse: Vector3 = knock_dir * (11.5 * falloff)
 
 		var was_alive: bool = true
 		if actor.has_method("is_alive"):

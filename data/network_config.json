@@ -1,0 +1,22 @@
+{
+	"schema_version": 1,
+	"manifest_url": "https://github.com/lxymol/USTC-Breach/releases/latest/download/update_manifest.json",
+	"github_mirror_prefixes": [
+		"https://gh-proxy.com/",
+		"",
+		"https://ghfast.top/"
+	],
+	"signaling_ntfy_base_urls": [
+		"https://ntfy.sh/"
+	],
+	"wss_relay_urls": [],
+	"stun_servers": [
+		{"host": "stun.miwifi.com", "port": 3478},
+		{"host": "stun.qq.com", "port": 3478},
+		{"host": "stun.cloudflare.com", "port": 3478},
+		{"host": "stun.l.google.com", "port": 19302}
+	],
+	"campus_keepalive_sec": 15.0,
+	"ipv6_punch_bursts": 10,
+	"ipv6_punch_interval_ms": 70
+}

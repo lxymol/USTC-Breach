@@ -129,18 +129,18 @@ func _run_solo() -> void:
 		if txt.strip_edges().begins_with("|"):
 			pipe_hits.append(txt)
 
-	# Streamlined 3-slot tactical dock (E, Q, F)
+	# Streamlined 2-slot tactical skill dock (Q Arcane Blast + F Barrier Wall); Grapple (E) is a universal ability NOT in the skill dock!
 	var cfg := get_node_or_null("/root/GameConfig")
 	var slots: Array = cfg.call("get_active_skill_slots") if (is_instance_valid(cfg) and cfg.has_method("get_active_skill_slots")) else []
 	var slot_ids: Array[String] = []
 	for s_v in slots:
 		if s_v is Dictionary:
 			slot_ids.append(str((s_v as Dictionary).get("id", "")))
-	var dock_3_ok: bool = slot_ids.size() >= 3 and slot_ids.has("grapple") and slot_ids.has("arcane_blast") and slot_ids.has("barrier_wall")
+	var dock_2_ok: bool = slot_ids.size() == 2 and (not slot_ids.has("grapple")) and slot_ids.has("arcane_blast") and slot_ids.has("barrier_wall")
 
 	var shot_home := await _capture_screenshot("01-r4-homepage-rebrand.png", "Rebranded tactical FPS homepage")
 
-	_record_check("r4_1_rebrand_icons_and_tactical_ui", emblem_valid and ico_valid and rebrand_app_ok and has_rebrand_ui and coming_soon_hits.is_empty() and pipe_hits.is_empty() and dock_3_ok and shot_home != "", {
+	_record_check("r4_1_rebrand_icons_and_tactical_ui", emblem_valid and ico_valid and rebrand_app_ok and has_rebrand_ui and coming_soon_hits.is_empty() and pipe_hits.is_empty() and dock_2_ok and shot_home != "", {
 		"emblem_valid": emblem_valid,
 		"emblem_size": emblem_size,
 		"ico_valid": ico_valid,

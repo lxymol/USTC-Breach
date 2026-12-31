@@ -4,8 +4,8 @@ extends Node
 ##   Origin (0, 0, 0) = Guo Moruo Statue (郭沫若先生像)
 ##   +X = Campus East, +Z = Campus South (-Z = Campus North), +Y = Up (1 unit = 1 meter)
 
-const APP_VERSION := "4.0.0"
-const APP_VERSION_CODE := 40000
+const APP_VERSION := "4.1.0"
+const APP_VERSION_CODE := 40100
 
 # ---------------------------------------------------------------------------
 # 1:1 Metric Player & Physics Scale
@@ -61,15 +61,18 @@ const RESPAWN_DELAY: float = 3.0
 
 const FOV_DEFAULT: float = 75.0
 const FOV_SPRINT: float = 84.0
-const FOV_ADS: float = 52.0
-const FOV_SKILL_ADS: float = 56.0
+const FOV_ADS: float = 42.0
+const FOV_SKILL_ADS: float = 48.0
 const MOUSE_SENSITIVITY_DEFAULT: float = 0.0022
-const ADS_SENSITIVITY_MULT: float = 0.55
+static var ADS_SENSITIVITY_MULT: float = 0.48
+const TUNING_JSON_PATH: String = "res://data/gameplay_tuning.json"
 
 # ---------------------------------------------------------------------------
 # Weapons Configuration (Slot 1 = Assault Rifle, Slot 2 = Tactical Shotgun)
+# Stored as mutable static dicts reloaded from res://data/gameplay_tuning.json
+# after boot.tscn mounts a delta .pck so balance/zoom updates NEVER need a full .exe!
 # ---------------------------------------------------------------------------
-const WEAPONS: Dictionary = {
+static var WEAPONS: Dictionary = {
 	"rifle": {
 		"id": "rifle",
 		"slot": 1,
@@ -84,13 +87,13 @@ const WEAPONS: Dictionary = {
 		"reload_time": 1.85,
 		"pellets": 1,
 		"spread_hip": 0.018,
-		"spread_ads": 0.0035,
+		"spread_ads": 0.0028,
 		"recoil_pitch": 1.35,
 		"recoil_yaw": 0.42,
 		"wall_damage": 22.0,
 		"range": 180.0,
 		"automatic": true,
-		"ads_fov": 50.0,
+		"ads_fov": 40.0,
 	},
 	"shotgun": {
 		"id": "shotgun",
@@ -106,13 +109,13 @@ const WEAPONS: Dictionary = {
 		"reload_time": 2.25,
 		"pellets": 8,
 		"spread_hip": 0.068,
-		"spread_ads": 0.042,
+		"spread_ads": 0.038,
 		"recoil_pitch": 3.8,
 		"recoil_yaw": 1.1,
 		"wall_damage": 58.0,
 		"range": 62.0,
 		"automatic": false,
-		"ads_fov": 58.0,
+		"ads_fov": 48.0,
 	},
 }
 
@@ -134,124 +137,131 @@ const GRAPPLE: Dictionary = {
 # ---------------------------------------------------------------------------
 # Straight-Line Arcane / Demolition Skill Configuration
 # Input Contract: Q toggles Skill Equip State -> LMB casts straight-line orb, RMB focuses/aims
-# Tuned for surgical ~3m structural breaches (1-2 columns or doorway-sized wall breach per cast)
+# High-impact tactical breach power (carves wide structural holes & topples columns!)
 # ---------------------------------------------------------------------------
-const BOMB_SKILL: Dictionary = {
+static var BOMB_SKILL: Dictionary = {
 	"id": "demolition_bomb",
-	"display_name": "量子奥术爆破",
+	"display_name": "奥术爆破",
 	"launcher_scene_key": "weapon_launcher",
 	"projectile_scene_key": "weapon_bomb",
-	"speed": 40.0,
+	"speed": 42.0,
 	"gravity": 0.0,
 	"max_lifetime": 4.5,
 	"max_charges": 2,
 	"cooldown": 7.0,
-	"blast_radius": 3.8,
-	"crater_radius": 3.2,
-	"crater_depth": 0.65,
-	"entity_damage": 85.0,
-	"player_damage_max": 85.0,
-	"structural_damage": 135.0,
-	"impulse_strength": 16.0,
-	"self_damage_mult": 0.40,
-	"ads_fov": 52.0,
-	"recoil_pitch": 2.4,
+	"blast_radius": 4.4,
+	"crater_radius": 3.5,
+	"crater_depth": 0.72,
+	"entity_damage": 100.0,
+	"player_damage_max": 100.0,
+	"structural_damage": 175.0,
+	"impulse_strength": 20.5,
+	"self_damage_mult": 0.30,
+	"ads_fov": 48.0,
+	"recoil_pitch": 2.2,
 }
 
 # ---------------------------------------------------------------------------
-# Deployable Destructible Physical Wall Skill (F key, Ground & Mid-Air)
+# Deployable Destructible Physical Wall Skill (F toggles Preview -> LMB Deploys)
+# Clean 3-mode snap: Vertical Wall / Horizontal Floor / Horizontal Ceiling (no tilted walls, no 3-wall cap!)
 # Exact tuned dimensions matching 9 x 8 grid of 0.42m x 0.34m concrete blocks
 # ---------------------------------------------------------------------------
-const BARRIER_SKILL: Dictionary = {
+static var BARRIER_SKILL: Dictionary = {
 	"cooldown": 9.0,
 	"max_charges": 2,
 	"width": 3.78,
 	"height": 2.72,
 	"thickness": 0.34,
-	"forward_dist": 2.85,
-	"min_clearance": 1.25,
+	"forward_dist": 3.05,
+	"far_dist": 4.55,
+	"min_clearance": 1.35,
+	"snap_horizontal_deg": 36.0,
 	"block_hp": 52.0,
+	"max_active_per_owner": 0,
 }
 
 # ---------------------------------------------------------------------------
-# Extensible Multi-Skill Loadout Catalog (PvZ:GW-style Ability Bar & Future Self-Selectable Skills)
+# Extensible Multi-Skill Loadout Catalog (Grapple is a universal movement ability, NOT a skill slot)
 # Shared single source of truth for HUD ability dock, Title Screen loadout strip, & future skill picker
 # ---------------------------------------------------------------------------
 const SKILL_LOADOUT_CATALOG: Dictionary = {
 	"grapple": {
 		"id": "grapple",
-		"display_name": "立体抓钩",
+		"display_name": "战术抓钩",
 		"short_name": "抓钩",
-		"category": "位移",
+		"category": "通用机动",
+		"is_universal_ability": true,
 		"icon": "grapple",
 		"action": "grapple",
 		"default_key": "E",
 		"cooldown": 1.6,
 		"max_charges": 1,
 		"hero_slot": false,
-		"accent_color": Color(0.22, 0.78, 0.96, 1.0),
+		"accent_color": Color(0.56, 0.78, 0.94, 1.0),
 		"unlocked": true,
 		"coming_soon": false,
-		"description": "46米编织钢索锚钩，自动跃顶并防卡死",
+		"description": "全员标配 46m 编织钢索抓钩，飞楼跃顶与快速拉扯",
 	},
 	"arcane_blast": {
 		"id": "arcane_blast",
-		"display_name": "量子奥术爆破",
+		"display_name": "奥术爆破",
 		"short_name": "奥术爆破",
-		"category": "主技能",
+		"category": "爆破技能",
+		"is_universal_ability": false,
 		"icon": "arcane",
 		"action": "skill_toggle",
 		"default_key": "Q",
 		"cooldown": 7.0,
 		"max_charges": 2,
-		"hero_slot": true,
-		"accent_color": Color(0.98, 0.72, 0.22, 1.0),
+		"hero_slot": false,
+		"accent_color": Color(0.84, 0.71, 0.43, 1.0),
 		"unlocked": true,
 		"coming_soon": false,
-		"description": "双手凝聚奥术能量球，精准3.8m外科手术式破墙断柱",
+		"description": "按 Q 进入聚能准备，左键发射高爆破墙法球，右键聚能瞄准",
 	},
 	"barrier_wall": {
 		"id": "barrier_wall",
-		"display_name": "战术构筑壁垒",
-		"short_name": "物理墙体",
-		"category": "防御",
+		"display_name": "构筑墙体",
+		"short_name": "构筑墙体",
+		"category": "构筑技能",
+		"is_universal_ability": false,
 		"icon": "barrier",
 		"action": "skill_wall",
 		"default_key": "F",
 		"cooldown": 9.0,
 		"max_charges": 2,
 		"hero_slot": false,
-		"accent_color": Color(0.18, 0.72, 0.90, 1.0),
+		"accent_color": Color(0.54, 0.78, 0.94, 1.0),
 		"unlocked": true,
 		"coming_soon": false,
-		"description": "地面或空中瞬间在面前构筑可破坏混凝土物理掩体墙",
+		"description": "按 F 进入透明投影预览，左键构筑竖直墙体、水平地板或天花板",
 	},
 	"extensible_slot": {
 		"id": "extensible_slot",
 		"display_name": "自选技能槽",
 		"short_name": "扩展槽",
 		"category": "扩展",
+		"is_universal_ability": false,
 		"icon": "plus",
 		"action": "",
 		"default_key": "3",
 		"cooldown": 0.0,
 		"max_charges": 0,
 		"hero_slot": false,
-		"accent_color": Color(0.64, 0.72, 0.84, 1.0),
+		"accent_color": Color(0.64, 0.70, 0.78, 1.0),
 		"unlocked": false,
 		"coming_soon": true,
 		"subtitle": "敬请期待",
-		"description": "预留第三自选战术技能位，支持后续自由装配技能",
+		"description": "预留扩展战术技能位，支持后续自由装配技能",
 	},
 }
 
 const DEFAULT_SKILL_LOADOUT: Dictionary = {
-	"slot_1": "grapple",
-	"slot_2": "arcane_blast",
-	"slot_3": "barrier_wall",
+	"slot_1": "arcane_blast",
+	"slot_2": "barrier_wall",
 }
 
-const SKILL_LOADOUT_SLOT_ORDER: Array[String] = ["slot_1", "slot_2", "slot_3"]
+const SKILL_LOADOUT_SLOT_ORDER: Array[String] = ["slot_1", "slot_2"]
 
 # ---------------------------------------------------------------------------
 # Fine-Grained Building Destruction & Debris Crush Configuration
@@ -472,6 +482,54 @@ const DEFAULT_MATCH_SETTINGS: Dictionary = {
 var match_settings: Dictionary = DEFAULT_MATCH_SETTINGS.duplicate(true)
 var default_skill_loadout: Dictionary = DEFAULT_SKILL_LOADOUT.duplicate(true)
 var active_skill_loadout: Dictionary = DEFAULT_SKILL_LOADOUT.duplicate(true)
+
+
+func _ready() -> void:
+	reload_tuning_from_pack()
+
+
+func _get(property: StringName) -> Variant:
+	match property:
+		&"WEAPONS":
+			return WEAPONS
+		&"BOMB_SKILL":
+			return BOMB_SKILL
+		&"BARRIER_SKILL":
+			return BARRIER_SKILL
+		&"ADS_SENSITIVITY_MULT":
+			return ADS_SENSITIVITY_MULT
+	return null
+
+
+## Hot-reloads tunable weapon/skill/zoom values from res://data/gameplay_tuning.json.
+## Called on boot AND right after BootLoader mounts a delta patch_*.pck so balance
+## changes NEVER require editing [autoload] scripts or re-downloading the full .exe!
+func reload_tuning_from_pack() -> void:
+	if not FileAccess.file_exists(TUNING_JSON_PATH):
+		return
+	var raw := FileAccess.get_file_as_string(TUNING_JSON_PATH)
+	var parsed: Variant = JSON.parse_string(raw)
+	if not (parsed is Dictionary):
+		return
+	var data := parsed as Dictionary
+	if data.has("ads_sensitivity_mult"):
+		ADS_SENSITIVITY_MULT = clampf(float(data["ads_sensitivity_mult"]), 0.15, 1.0)
+	var w_raw: Variant = data.get("weapons", {})
+	if w_raw is Dictionary:
+		for wid in (w_raw as Dictionary).keys():
+			if WEAPONS.has(wid) and (w_raw as Dictionary)[wid] is Dictionary:
+				var dst: Dictionary = WEAPONS[wid]
+				var src: Dictionary = (w_raw as Dictionary)[wid]
+				for k in src.keys():
+					dst[k] = src[k]
+	var b_raw: Variant = data.get("bomb_skill", {})
+	if b_raw is Dictionary:
+		for k in (b_raw as Dictionary).keys():
+			BOMB_SKILL[k] = (b_raw as Dictionary)[k]
+	var w2_raw: Variant = data.get("barrier_skill", {})
+	if w2_raw is Dictionary:
+		for k in (w2_raw as Dictionary).keys():
+			BARRIER_SKILL[k] = (w2_raw as Dictionary)[k]
 
 
 func reset_match_settings() -> void:

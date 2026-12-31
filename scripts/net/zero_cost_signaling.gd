@@ -18,8 +18,8 @@ const WSS_BROKERS: Array[String] = [
 	"wss://broker.hivemq.com:8884/mqtt",
 ]
 const NTFY_BASE_URL: String = "https://ntfy.sh/"
-const WSS_CONNECT_TIMEOUT_SEC: float = 3.5
-const NTFY_POLL_INTERVAL_SEC: float = 1.6
+const WSS_CONNECT_TIMEOUT_SEC: float = 2.5
+const NTFY_POLL_INTERVAL_SEC: float = 0.85
 
 signal punch_signal_received(msg: Dictionary)
 signal signaling_ready(transport_name: String)
@@ -122,12 +122,31 @@ static func is_valid_ipv4_string(ip: String) -> bool:
 	return true
 
 
+static func is_valid_global_ipv6_string(ip: String) -> bool:
+	var s := ip.strip_edges()
+	if s.length() < 3 or s.length() > 45:
+		return false
+	if not s.contains(":"):
+		return false
+	var low := s.to_lower()
+	if low == "::" or low == "::1" or low.begins_with("fe80:") or low.begins_with("ff"):
+		return false
+	for i in range(s.length()):
+		var c := s.unicode_at(i)
+		var ok := (c >= 48 and c <= 57) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102) or c == 58 or c == 46
+		if not ok:
+			return false
+	return true
+
+
 static func build_punch_payload(
 	msg_type: String,
 	room_token: String,
 	client_nonce: String,
 	pub_ipv4: String,
-	pub_port: int
+	pub_port: int,
+	pub_ipv6: String = "",
+	v6_port: int = 0
 ) -> PackedByteArray:
 	var obj := {
 		"type": msg_type,
@@ -136,6 +155,9 @@ static func build_punch_payload(
 		"pub_ipv4": pub_ipv4,
 		"pub_port": pub_port,
 	}
+	if pub_ipv6.strip_edges() != "" and v6_port >= MIN_SIGNAL_PORT and v6_port <= MAX_SIGNAL_PORT:
+		obj["pub_ipv6"] = pub_ipv6.strip_edges()
+		obj["v6_port"] = v6_port
 	return JSON.stringify(obj).to_utf8_buffer()
 
 
@@ -214,18 +236,28 @@ static func validate_signal_payload(raw_bytes: PackedByteArray, expected_room_to
 		return fail
 
 	var ip := str(d.get("pub_ipv4", "")).strip_edges()
-	if not is_valid_ipv4_string(ip) or ip == "0.0.0.0":
-		fail["error"] = "invalid_ipv4"
-		return fail
-
 	var raw_port: Variant = d.get("pub_port", 0)
-	if not (raw_port is int or raw_port is float):
-		fail["error"] = "invalid_port_type"
+	var port: int = int(raw_port) if (raw_port is int or raw_port is float) else 0
+	var has_valid_v4: bool = (is_valid_ipv4_string(ip) and ip != "0.0.0.0" and port >= MIN_SIGNAL_PORT and port <= MAX_SIGNAL_PORT)
+
+	var ip6 := str(d.get("pub_ipv6", "")).strip_edges()
+	var raw_v6_port: Variant = d.get("v6_port", 0)
+	var v6_port: int = int(raw_v6_port) if (raw_v6_port is int or raw_v6_port is float) else 0
+	var has_valid_v6: bool = (is_valid_global_ipv6_string(ip6) and v6_port >= MIN_SIGNAL_PORT and v6_port <= MAX_SIGNAL_PORT)
+
+	if not has_valid_v4 and not has_valid_v6:
+		fail["error"] = "invalid_ipv4" if ip != "" else "no_valid_endpoint"
 		return fail
-	var port: int = int(raw_port)
-	if port < MIN_SIGNAL_PORT or port > MAX_SIGNAL_PORT:
-		fail["error"] = "port_out_of_range"
-		return fail
+	if ip != "" and not has_valid_v4:
+		# Reject malformed IPv4 when caller explicitly provided one without valid IPv6
+		if not has_valid_v6:
+			fail["error"] = "invalid_ipv4"
+			return fail
+		ip = ""
+		port = 0
+	if not has_valid_v6:
+		ip6 = ""
+		v6_port = 0
 
 	return {
 		"ok": true,
@@ -236,6 +268,8 @@ static func validate_signal_payload(raw_bytes: PackedByteArray, expected_room_to
 			"client_nonce": nonce,
 			"pub_ipv4": ip,
 			"pub_port": port,
+			"pub_ipv6": ip6,
+			"v6_port": v6_port,
 		},
 	}
 
@@ -297,12 +331,11 @@ func start_room(room_token: String, prefer_http_only: bool = false) -> void:
 		signaling_ready.emit("udp_relay")
 		return
 
-	if prefer_http_only:
-		_switch_to_ntfy()
-		return
-
-	_ws_broker_idx = 0
-	_connect_next_wss_broker()
+	# On Chinese university campus networks, non-standard ports (8084/8884) are frequently blocked
+	# while standard HTTPS Port 443 (ntfy.sh) sails right through! Always prefer Port-443 ntfy first
+	# instead of wasting 7 seconds timing out on blocked 8084/8884 MQTT ports!
+	var _unused_http_only := prefer_http_only
+	_switch_to_ntfy()
 
 
 func stop() -> void:
@@ -340,11 +373,13 @@ func publish_punch_signal(
 	msg_type: String,
 	client_nonce: String,
 	pub_ipv4: String,
-	pub_port: int
+	pub_port: int,
+	pub_ipv6: String = "",
+	v6_port: int = 0
 ) -> bool:
 	if not _active or _room_token == "":
 		return false
-	var raw := build_punch_payload(msg_type, _room_token, client_nonce, pub_ipv4, pub_port)
+	var raw := build_punch_payload(msg_type, _room_token, client_nonce, pub_ipv4, pub_port, pub_ipv6, v6_port)
 	var check := validate_signal_payload(raw, _room_token)
 	if not bool(check.get("ok", false)):
 		return false

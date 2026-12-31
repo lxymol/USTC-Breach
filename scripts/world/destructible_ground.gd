@@ -679,9 +679,8 @@ func _build_3d_instanced_grass_tufts() -> void:
 	_grass_mmi.multimesh = _grass_mm
 	_grass_mmi.material_override = grass_mat
 	_grass_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_grass_mmi.visibility_range_end = 78.0
-	_grass_mmi.visibility_range_end_margin = 14.0
-	_grass_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	_grass_mmi.visibility_range_end = 0.0
+	_grass_mmi.ignore_occlusion_culling = true
 	add_child(_grass_mmi)
 
 
@@ -856,7 +855,6 @@ func _clear_grass_in_crater(center: Vector3, radius: float) -> void:
 	var bx1: int = int(floor((center.x + r_pad) / 8.0))
 	var bz0: int = int(floor((center.z - r_pad) / 8.0))
 	var bz1: int = int(floor((center.z + r_pad) / 8.0))
-	var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
 	for bz in range(bz0, bz1 + 1):
 		for bx in range(bx0, bx1 + 1):
 			var bkey := Vector2i(bx, bz)
@@ -871,7 +869,7 @@ func _clear_grass_in_crater(center: Vector3, radius: float) -> void:
 				var dz: float = gp.z - center.z
 				if dx * dx + dz * dz <= r_sq:
 					_cleared_grass[idx] = true
-					_grass_mm.set_instance_transform(idx, hidden_xf)
+					_grass_mm.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), gp))
 
 
 func get_grass_tuft_count() -> int:

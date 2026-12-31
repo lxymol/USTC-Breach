@@ -74,6 +74,13 @@ func _apply_active_delta_patch() -> void:
 	print("[BootLoader] Mounted delta patch %s (v%s, code=%d)" % [
 		active_filename, active_version, active_version_code
 	])
+	# Hot-reload delta-patchable JSON tuning & dynamic network modules into already-loaded autoloads!
+	var gc := get_node_or_null("/root/GameConfig")
+	if is_instance_valid(gc) and gc.has_method("reload_tuning_from_pack"):
+		gc.call("reload_tuning_from_pack")
+	var nm := get_node_or_null("/root/NetworkManager")
+	if is_instance_valid(nm) and nm.has_method("reload_patchable_modules"):
+		nm.call("reload_patchable_modules")
 
 
 func _read_active_patch_meta() -> Dictionary:

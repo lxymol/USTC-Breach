@@ -1,42 +1,41 @@
 class_name AAAUIKit
 extends Object
-## Modern Tactical Military FPS Visual Toolkit (《科大战境 // USTC: BREACH》)
-## Design Language: Valorant / MWIII / Delta Force / BF2042
-##   - Matte Gunmetal (0.045, 0.060, 0.082, 0.90) + Tactical Slate (0.082, 0.105, 0.140, 0.88)
-##   - Hairline Grid (0.22, 0.30, 0.40, 0.45) + 1px technical frames & corner L-brackets
-##   - Friendly Cobalt #2B7AE4 | Signal Cyan #22B8CF | Tactical Amber #F59E0B | Hostile Crimson #EF4444
-##   - ZERO vertical pipe "|" dividers | Strict non-degenerate polygon/bar guards (stderr == 0 B)
+## Refined Minimalist AAA Tactical FPS Visual Toolkit (《科大战境 // USTC: BREACH》)
+## Design Language: Battlefield / Modern Warfare / The Finals / Rainbow Six
+##   - Smoked Translucent Obsidian (0.045, 0.052, 0.064, 0.72) & whisper-thin neutral mist hairlines (1.0, 1.0, 1.0, 0.12)
+##   - Typography-first borderless navigation | Matte Alabaster primary CTA | Restrained Champagne & Steel accents
+##   - ZERO neon cyan boxes or loud corner brackets | Strict non-degenerate polygon/bar guards (stderr == 0 B)
 
 const EMBLEM_RES_PATH: String = "res://assets/ui/ustc_emblem.png"
 
-# Modern Tactical FPS Core Palette
-const COL_GUNMETAL := Color(0.045, 0.060, 0.082, 0.90)
-const COL_SLATE := Color(0.082, 0.105, 0.140, 0.88)
-const COL_GRID_LINE := Color(0.22, 0.30, 0.40, 0.45)
-const COL_COBALT := Color(0.169, 0.478, 0.894, 1.0)         # #2B7AE4 Friendly Cobalt
-const COL_CYAN := Color(0.133, 0.722, 0.812, 1.0)           # #22B8CF Signal Cyan
-const COL_AMBER := Color(0.961, 0.620, 0.043, 1.0)          # #F59E0B Tactical Amber
-const COL_DATUM_AMBER := Color(0.851, 0.643, 0.255, 1.0)    # #D9A441 Restrained Datum Amber
-const COL_CRIMSON := Color(0.937, 0.267, 0.267, 1.0)        # #EF4444 Hostile Crimson
-const COL_TEXT_PRIMARY := Color(0.945, 0.961, 0.976, 1.0)   # #F1F5F9 Tactical White
-const COL_TEXT_MUTED := Color(0.545, 0.608, 0.690, 0.94)    # #8B9BB0 Muted Telemetry
-const COL_EMERALD := Color(0.133, 0.773, 0.369, 1.0)        # #22C55E Tactical Ready Green
+# Refined Low-Profile AAA FPS Palette
+const COL_GUNMETAL := Color(0.045, 0.052, 0.065, 0.68)
+const COL_SLATE := Color(0.075, 0.088, 0.108, 0.64)
+const COL_GRID_LINE := Color(1.0, 1.0, 1.0, 0.12)
+const COL_COBALT := Color(0.32, 0.56, 0.86, 1.0)            # Muted Tactical Steel Blue
+const COL_CYAN := Color(0.56, 0.78, 0.90, 1.0)              # Soft Ice Telemetry Accent
+const COL_AMBER := Color(0.84, 0.71, 0.43, 1.0)             # Restrained Champagne Gold
+const COL_DATUM_AMBER := Color(0.84, 0.71, 0.43, 1.0)
+const COL_CRIMSON := Color(0.85, 0.30, 0.30, 1.0)           # Refined Hostile Crimson
+const COL_TEXT_PRIMARY := Color(0.95, 0.96, 0.98, 1.0)      # Crisp Alabaster White
+const COL_TEXT_MUTED := Color(0.62, 0.66, 0.72, 0.88)       # Muted Cool Mist
+const COL_EMERALD := Color(0.28, 0.78, 0.52, 1.0)           # Understated Ready Green
 
-# Backward-Compatible Semantic Aliases (mapped cleanly to Tactical FPS Palette)
-const COL_OBSIDIAN_GLASS := Color(0.045, 0.060, 0.082, 0.90)
-const COL_OBSIDIAN_SOLID := Color(0.038, 0.050, 0.070, 0.95)
-const COL_OBSIDIAN_CARD := Color(0.082, 0.105, 0.140, 0.88)
-const COL_OBSIDIAN_HOVER := Color(0.118, 0.152, 0.204, 0.94)
-const COL_GOLD_BRIGHT := Color(0.961, 0.620, 0.043, 1.0)    # Tactical Amber #F59E0B
-const COL_GOLD_DEEP := Color(0.169, 0.478, 0.894, 1.0)      # Tactical Cobalt #2B7AE4
-const COL_CHAMPAGNE := Color(0.133, 0.722, 0.812, 1.0)      # Signal Cyan #22B8CF
-const COL_IVORY := Color(0.945, 0.961, 0.976, 1.0)          # #F1F5F9
-const COL_IVORY_MUTED := Color(0.545, 0.608, 0.690, 0.94)   # #8B9BB0
-const COL_DARK_INK := Color(0.045, 0.060, 0.082, 1.0)
-const COL_USTC_BLUE := Color(0.169, 0.478, 0.894, 1.0)      # #2B7AE4
-const COL_AZURE := Color(0.133, 0.722, 0.812, 1.0)          # #22B8CF
-const COL_RIM_SUBTLE := Color(0.22, 0.30, 0.40, 0.45)
-const COL_RIM_GOLD := Color(0.133, 0.722, 0.812, 0.56)
+# Backward-Compatible Semantic Aliases (mapped cleanly to Refined AAA Palette)
+const COL_OBSIDIAN_GLASS := Color(0.042, 0.049, 0.062, 0.76)
+const COL_OBSIDIAN_SOLID := Color(0.038, 0.045, 0.058, 0.86)
+const COL_OBSIDIAN_CARD := Color(0.070, 0.082, 0.102, 0.56)
+const COL_OBSIDIAN_HOVER := Color(1.0, 1.0, 1.0, 0.10)
+const COL_GOLD_BRIGHT := Color(0.84, 0.71, 0.43, 1.0)       # Restrained Champagne Gold
+const COL_GOLD_DEEP := Color(0.32, 0.56, 0.86, 1.0)         # Muted Steel Blue
+const COL_CHAMPAGNE := Color(0.76, 0.80, 0.86, 1.0)         # Clean Silver Mist
+const COL_IVORY := Color(0.95, 0.96, 0.98, 1.0)
+const COL_IVORY_MUTED := Color(0.62, 0.66, 0.72, 0.88)
+const COL_DARK_INK := Color(0.055, 0.065, 0.082, 1.0)
+const COL_USTC_BLUE := Color(0.32, 0.56, 0.86, 1.0)
+const COL_AZURE := Color(0.56, 0.78, 0.90, 1.0)
+const COL_RIM_SUBTLE := Color(1.0, 1.0, 1.0, 0.12)
+const COL_RIM_GOLD := Color(0.84, 0.71, 0.43, 0.42)
 
 static var _cached_emblem_tex: Texture2D = null
 static var _emblem_checked: bool = false
@@ -165,37 +164,37 @@ static func make_emblem_rect(sz: float) -> TextureRect:
 
 
 static func style_line_edit(le: LineEdit) -> void:
-	le.custom_minimum_size.y = 32.0
-	le.add_theme_font_size_override("font_size", 13)
+	le.custom_minimum_size.y = 30.0
+	le.add_theme_font_size_override("font_size", 12)
 	le.add_theme_color_override("font_color", COL_TEXT_PRIMARY)
-	le.add_theme_color_override("font_placeholder_color", Color(0.545, 0.608, 0.690, 0.65))
+	le.add_theme_color_override("font_placeholder_color", Color(0.66, 0.70, 0.76, 0.52))
 	var n := StyleBoxFlat.new()
-	n.bg_color = Color(0.035, 0.048, 0.068, 0.94)
-	n.border_color = COL_GRID_LINE
-	n.set_border_width_all(1)
-	n.border_width_bottom = 2
+	n.bg_color = Color(0.04, 0.048, 0.062, 0.48)
+	n.border_color = Color(1.0, 1.0, 1.0, 0.14)
+	n.set_border_width_all(0)
+	n.border_width_bottom = 1
 	n.set_corner_radius_all(0)
-	n.content_margin_left = 10.0
-	n.content_margin_right = 10.0
+	n.content_margin_left = 8.0
+	n.content_margin_right = 8.0
 	var f := n.duplicate() as StyleBoxFlat
-	f.border_color = COL_CYAN
-	f.bg_color = Color(0.055, 0.075, 0.106, 0.98)
+	f.border_color = Color(0.95, 0.96, 0.98, 0.68)
+	f.bg_color = Color(0.06, 0.075, 0.098, 0.72)
 	le.add_theme_stylebox_override("normal", n)
 	le.add_theme_stylebox_override("focus", f)
 
 
 ## ---------------------------------------------------------------------------
-## 1. ChamferPanel: Sharp Rectilinear Tactical Frame + 1px Grid & L-Brackets
+## 1. ChamferPanel: Smoked Translucent Frosted Panel + Whisper-Thin Hairline
 ## ---------------------------------------------------------------------------
 class ChamferPanel extends MarginContainer:
-	var bg_color: Color = Color(0.045, 0.060, 0.082, 0.90)
-	var rim_color: Color = Color(0.22, 0.30, 0.40, 0.65)
-	var cut_tr: float = 4.0
-	var cut_bl: float = 4.0
+	var bg_color: Color = Color(0.042, 0.049, 0.062, 0.76)
+	var rim_color: Color = Color(1.0, 1.0, 1.0, 0.12)
+	var cut_tr: float = 2.0
+	var cut_bl: float = 2.0
 	var cut_tl: float = 0.0
 	var cut_br: float = 0.0
-	var show_header_stripes: bool = true
-	var top_accent_color: Color = Color(0.133, 0.722, 0.812, 0.92) # Signal Cyan
+	var show_header_stripes: bool = false
+	var top_accent_color: Color = Color(0.84, 0.71, 0.43, 0.78)
 	var show_shadow: bool = true
 
 	func configure_margins(left: float, top: float, right: float, bottom: float) -> void:
@@ -208,40 +207,19 @@ class ChamferPanel extends MarginContainer:
 		if size.x < 16.0 or size.y < 16.0:
 			return
 		var rect := Rect2(Vector2.ZERO, size)
-		var eff_tr := minf(cut_tr, 6.0)
-		var eff_bl := minf(cut_bl, 6.0)
-		var eff_tl := minf(cut_tl, 6.0)
-		var eff_br := minf(cut_br, 6.0)
-		var poly := Poly.chamfer(rect, eff_tr, eff_bl, eff_tl, eff_br)
-
 		if show_shadow:
-			var sh := PackedVector2Array()
-			for pt in poly:
-				sh.append(pt + Vector2(2.0, 4.0))
-			Poly.safe_fill(self, sh, Color(0.0, 0.0, 0.0, 0.46))
-
-		Poly.safe_fill(self, poly, bg_color)
-
-		# Subtle top technical header band (no fantasy stripes)
-		if show_header_stripes and size.y > 60.0:
-			var hdr_h := minf(32.0, size.y * 0.22)
-			draw_rect(Rect2(1.0, 1.0, size.x - 2.0, hdr_h), Color(0.133, 0.722, 0.812, 0.045), true)
-			draw_line(Vector2(1.0, hdr_h), Vector2(size.x - 1.0, hdr_h), Color(0.22, 0.30, 0.40, 0.32), 1.0, true)
-
-		# 1px hairline technical frame + corner L-brackets
-		Poly.outline(self, poly, Color(0.22, 0.30, 0.40, 0.55), 1.0)
-		var top_x0 := eff_tl
-		var top_x1 := size.x - eff_tr
-		if top_x1 - top_x0 > 12.0:
-			draw_line(Vector2(top_x0, 0.6), Vector2(top_x1, 0.6), rim_color, 1.0, true)
-			var bar_w := minf(44.0, (top_x1 - top_x0) * 0.24)
-			if bar_w >= 4.0:
-				draw_rect(Rect2(top_x0, 0.0, bar_w, 2.5), top_accent_color, true)
-		Poly.draw_corner_brackets(self, Rect2(1.0, 1.0, size.x - 2.0, size.y - 2.0), Color(top_accent_color.r, top_accent_color.g, top_accent_color.b, 0.72), 7.0, 1.4)
+			draw_rect(Rect2(1.0, 3.0, size.x, size.y), Color(0.0, 0.0, 0.0, 0.28), true)
+		draw_rect(rect, bg_color, true)
+		# Crisp 1px ultra-subtle architectural hairline frame (zero loud neon L-brackets)
+		draw_rect(rect, Color(1.0, 1.0, 1.0, 0.10), false, 1.0)
+		draw_line(Vector2(0.0, 0.5), Vector2(size.x, 0.5), Color(1.0, 1.0, 1.0, 0.16), 1.0, true)
+		var bar_w := minf(28.0, size.x * 0.12)
+		if bar_w >= 4.0:
+			draw_rect(Rect2(0.0, 0.0, bar_w, 2.0), top_accent_color, true)
 
 
 ## ---------------------------------------------------------------------------
-## 2. KineticButton: Crisp Rectilinear Tactical Action & Menu Button
+## 2. KineticButton: Typography-First Borderless Nav & Matte Alabaster Primary CTA
 ## ---------------------------------------------------------------------------
 class KineticButton extends Button:
 	var variant: String = "menu" # "hero_gold" | "menu" | "primary_gold" | "secondary" | "danger" | "ghost" | "brass"
@@ -281,113 +259,95 @@ class KineticButton extends Button:
 		if size.x < 16.0 or size.y < 14.0:
 			return
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
-		var slide_x := (8.0 * _hover_t) if variant == "menu" else (3.0 * _hover_t if variant == "ghost" else 0.0)
+		var slide_x := (6.0 * _hover_t) if variant == "menu" else (3.0 * _hover_t if variant == "ghost" else 0.0)
 		var is_primary := variant in ["hero_gold", "primary_gold"]
-		var cut := 4.0 if variant == "hero_gold" else (2.0 if variant in ["menu", "primary_gold"] else 0.0)
 		var r := Rect2(slide_x, 0.0, size.x - slide_x, size.y)
 
 		if variant == "ghost":
-			var g_col := COL_TEXT_MUTED.lerp(COL_CRIMSON, _hover_t)
+			var g_col := Color(0.84, 0.87, 0.92, 0.72).lerp(Color(0.95, 0.44, 0.44, 0.98), _hover_t)
 			if _hover_t > 0.04:
-				var line_w := maxf(2.0, 82.0 * _hover_t)
-				draw_line(Vector2(slide_x, size.y - 3.0), Vector2(slide_x + line_w, size.y - 3.0), COL_CRIMSON, 1.6, true)
+				var line_w := maxf(2.0, 68.0 * _hover_t)
+				draw_line(Vector2(slide_x, size.y - 3.0), Vector2(slide_x + line_w, size.y - 3.0), Color(0.88, 0.36, 0.36, 0.75 * _hover_t), 1.2, true)
 			if icon_kind != "":
-				_draw_icon(Vector2(slide_x + 13.0, size.y * 0.5 + 1.0), Color(0.0, 0.0, 0.0, 0.70), 7.2)
-				_draw_icon(Vector2(slide_x + 12.0, size.y * 0.5), g_col, 7.2)
+				_draw_icon(Vector2(slide_x + 11.0, size.y * 0.5 + 1.0), Color(0.0, 0.0, 0.0, 0.65), 6.5)
+				_draw_icon(Vector2(slide_x + 10.0, size.y * 0.5), g_col, 6.5)
 			if f != null:
-				var gx := slide_x + (28.0 if icon_kind != "" else 4.0)
-				draw_string(f, Vector2(gx + 1.0, size.y * 0.5 + 5.6), label_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - gx, 14, Color(0.0, 0.0, 0.0, 0.85))
-				draw_string(f, Vector2(gx, size.y * 0.5 + 4.4), label_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - gx, 14, g_col)
+				var gx := slide_x + (24.0 if icon_kind != "" else 2.0)
+				draw_string(f, Vector2(gx + 1.0, size.y * 0.5 + 5.2), label_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - gx, 13, Color(0.0, 0.0, 0.0, 0.75))
+				draw_string(f, Vector2(gx, size.y * 0.5 + 4.2), label_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - gx, 13, g_col)
 			return
 
-		var poly := Poly.chamfer(r, cut, cut, 0.0, 0.0)
-		var sh := PackedVector2Array()
-		for pt in poly:
-			sh.append(pt + Vector2(1.5, 3.0))
-		Poly.safe_fill(self, sh, Color(0.0, 0.0, 0.0, 0.42))
-
 		if variant == "hero_gold":
-			var base_col := Color(0.11, 0.34, 0.68, 0.96).lerp(COL_COBALT, 0.45 + 0.45 * _hover_t)
+			# Luxury Matte Alabaster / Ivory Primary CTA (Battlefield / MW / The Finals style!)
+			draw_rect(Rect2(r.position.x + 1.0, r.position.y + 3.0, r.size.x, r.size.y), Color(0.0, 0.0, 0.0, 0.26), true)
+			var base_col := Color(0.93, 0.94, 0.96, 0.94).lerp(Color(1.0, 1.0, 1.0, 0.99), _hover_t)
 			if disabled:
-				base_col = Color(0.16, 0.19, 0.24, 0.65)
-			Poly.safe_fill(self, poly, base_col)
-			# Crisp Tactical Amber vertical anchor strip on left edge
-			draw_rect(Rect2(r.position.x, r.position.y, 4.5, maxf(2.0, r.size.y - cut)), COL_AMBER, true)
-			# Subtle top technical scan highlight
-			draw_line(Vector2(r.position.x + 5.0, r.position.y + 1.0), Vector2(r.end.x - cut, r.position.y + 1.0), Color(0.133, 0.722, 0.812, 0.55 + 0.35 * _hover_t), 1.5, true)
-			Poly.outline(self, poly, COL_CYAN.lerp(COL_TEXT_PRIMARY, _hover_t * 0.45), 1.3)
+				base_col = Color(0.22, 0.25, 0.30, 0.55)
+			draw_rect(r, base_col, true)
+			draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), COL_AMBER, true)
 		elif variant == "primary_gold":
-			var base_col := Color(0.11, 0.32, 0.64, 0.95).lerp(COL_COBALT, 0.4 + 0.5 * _hover_t)
+			var base_col := Color(0.92, 0.94, 0.96, 0.92).lerp(Color(1.0, 1.0, 1.0, 0.98), _hover_t)
 			if disabled:
-				base_col = Color(0.16, 0.19, 0.24, 0.65)
-			Poly.safe_fill(self, poly, base_col)
-			draw_rect(Rect2(r.position.x, r.position.y, 3.5, maxf(2.0, r.size.y - cut)), COL_CYAN, true)
-			Poly.outline(self, poly, COL_CYAN if _hover_t > 0.2 else Color(0.28, 0.62, 0.96, 0.72), 1.2)
+				base_col = Color(0.20, 0.23, 0.28, 0.55)
+			draw_rect(r, base_col, true)
+			draw_rect(Rect2(r.position.x, r.position.y, 2.5, r.size.y), COL_AMBER, true)
 		elif variant == "menu":
-			var bg := Color(0.045, 0.060, 0.082, lerpf(0.76, 0.94, _hover_t))
-			Poly.safe_fill(self, poly, bg)
-			var bar_w := lerpf(3.0, 5.0, _hover_t)
-			draw_rect(Rect2(r.position.x, r.position.y, bar_w, maxf(2.0, r.size.y - cut)), COL_COBALT.lerp(COL_CYAN, _hover_t), true)
-			if _hover_t > 0.04:
-				draw_line(
-					Vector2(r.position.x + bar_w, r.position.y + 0.8),
-					Vector2(r.end.x - cut, r.position.y + 0.8),
-					Color(0.133, 0.722, 0.812, 0.75 * _hover_t),
-					1.3,
-					true
-				)
-			Poly.outline(self, poly, Color(0.22, 0.30, 0.40, 0.55).lerp(COL_CYAN, _hover_t * 0.85), 1.0)
+			# Typography-First Borderless Floating Menu Item (NO solid black box at rest!)
+			if _hover_t > 0.02:
+				draw_rect(r, Color(0.06, 0.08, 0.11, 0.42 * _hover_t), true)
+				draw_rect(r, Color(1.0, 1.0, 1.0, 0.14 * _hover_t), false, 1.0)
+				draw_rect(Rect2(r.position.x, r.position.y + 4.0, 2.2, maxf(2.0, r.size.y - 8.0)), Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, _hover_t), true)
+			else:
+				draw_rect(Rect2(r.position.x, r.position.y + r.size.y * 0.5 - 5.0, 1.5, 10.0), Color(1.0, 1.0, 1.0, 0.22), true)
 		elif variant == "brass":
-			var bg := COL_SLATE.lerp(Color(0.13, 0.18, 0.25, 0.96), _hover_t)
-			Poly.safe_fill(self, poly, bg)
-			Poly.outline(self, poly, COL_GRID_LINE.lerp(COL_CYAN, 0.35 + 0.65 * _hover_t), 1.0)
+			var bg := Color(1.0, 1.0, 1.0, lerpf(0.05, 0.14, _hover_t))
+			draw_rect(r, bg, true)
+			draw_rect(r, Color(1.0, 1.0, 1.0, lerpf(0.14, 0.36, _hover_t)), false, 1.0)
 		elif variant == "danger":
-			var bg := Color(0.14, 0.055, 0.062, lerpf(0.84, 0.96, _hover_t))
-			Poly.safe_fill(self, poly, bg)
-			Poly.outline(self, poly, Color(COL_CRIMSON.r, COL_CRIMSON.g, COL_CRIMSON.b, lerpf(0.60, 0.98, _hover_t)), 1.2)
+			var bg := Color(0.45, 0.12, 0.13, lerpf(0.28, 0.52, _hover_t))
+			draw_rect(r, bg, true)
+			draw_rect(r, Color(COL_CRIMSON.r, COL_CRIMSON.g, COL_CRIMSON.b, lerpf(0.42, 0.82, _hover_t)), false, 1.0)
 		else:
-			var bg := COL_SLATE.lerp(COL_OBSIDIAN_HOVER, _hover_t)
-			Poly.safe_fill(self, poly, bg)
-			Poly.outline(self, poly, COL_GRID_LINE.lerp(COL_CYAN, _hover_t * 0.8), 1.0)
+			var bg := Color(1.0, 1.0, 1.0, lerpf(0.05, 0.13, _hover_t))
+			draw_rect(r, bg, true)
+			draw_rect(r, Color(1.0, 1.0, 1.0, lerpf(0.12, 0.32, _hover_t)), false, 1.0)
 
 		if f == null:
 			return
-		var text_col := COL_TEXT_PRIMARY
+		var text_col := COL_DARK_INK if (is_primary and not disabled) else COL_TEXT_PRIMARY
 		if variant == "brass":
-			text_col = COL_CYAN if _hover_t > 0.25 else COL_TEXT_PRIMARY
+			text_col = COL_TEXT_PRIMARY
 		elif variant == "danger":
-			text_col = Color(0.99, 0.82, 0.82)
+			text_col = Color(0.98, 0.84, 0.84)
 		elif variant == "menu":
-			text_col = COL_TEXT_PRIMARY.lerp(Color.WHITE, _hover_t)
+			text_col = Color(0.92, 0.94, 0.97, 0.86).lerp(Color.WHITE, _hover_t)
 
 		if variant == "hero_gold":
-			var icon_x := r.position.x + 28.0
+			var icon_x := r.position.x + 24.0
 			if icon_kind != "":
-				_draw_icon(Vector2(icon_x, r.get_center().y), COL_AMBER, 10.0)
-			var tx := r.position.x + (50.0 if icon_kind != "" else 22.0)
-			var title_y := r.position.y + (27.0 if sub_text != "" else r.size.y * 0.5 + 7.0)
-			draw_string(f, Vector2(tx, title_y), label_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 66.0, 20, COL_TEXT_PRIMARY)
+				_draw_icon(Vector2(icon_x, r.get_center().y), COL_DARK_INK, 8.2)
+			var tx := r.position.x + (44.0 if icon_kind != "" else 18.0)
+			var title_y := r.position.y + (24.0 if sub_text != "" else r.size.y * 0.5 + 6.5)
+			draw_string(f, Vector2(tx, title_y), label_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 58.0, 18, COL_DARK_INK)
 			if sub_text != "":
-				draw_string(f, Vector2(tx, r.position.y + 45.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 66.0, 11, Color(0.84, 0.91, 0.98, 0.86))
-			var ax := r.end.x - 24.0 + 3.0 * _hover_t
+				draw_string(f, Vector2(tx, r.position.y + 40.0), sub_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 58.0, 10, Color(0.22, 0.26, 0.33, 0.88))
+			var ax := r.end.x - 20.0 + 3.0 * _hover_t
 			var ay := r.get_center().y
-			draw_polyline(PackedVector2Array([Vector2(ax - 4.0, ay - 6.0), Vector2(ax + 2.0, ay), Vector2(ax - 4.0, ay + 6.0)]), COL_AMBER, 2.0, true)
+			draw_polyline(PackedVector2Array([Vector2(ax - 3.5, ay - 5.0), Vector2(ax + 2.0, ay), Vector2(ax - 3.5, ay + 5.0)]), COL_DARK_INK, 1.8, true)
 		elif variant == "menu":
-			var icon_x := r.position.x + 26.0
+			var icon_x := r.position.x + 18.0
 			if icon_kind != "":
-				_draw_icon(Vector2(icon_x, r.get_center().y), COL_TEXT_MUTED.lerp(COL_CYAN, 0.35 + 0.65 * _hover_t), 8.0)
-			var tx := r.position.x + (46.0 if icon_kind != "" else 20.0)
-			var ty := r.get_center().y + 5.5
-			draw_string(f, Vector2(tx, ty + 1.0), label_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 64.0, 15, Color(0.0, 0.0, 0.0, 0.65))
-			draw_string(f, Vector2(tx, ty), label_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 64.0, 15, text_col)
-			if _hover_t > 0.08:
-				var ax := r.end.x - 18.0
-				var ay := r.get_center().y
-				draw_polyline(PackedVector2Array([Vector2(ax - 3.5, ay - 4.5), Vector2(ax + 1.5, ay), Vector2(ax - 3.5, ay + 4.5)]), Color(COL_CYAN.r, COL_CYAN.g, COL_CYAN.b, _hover_t), 1.8, true)
+				_draw_icon(Vector2(icon_x, r.get_center().y + 1.0), Color(0.0, 0.0, 0.0, 0.65), 6.8)
+				_draw_icon(Vector2(icon_x, r.get_center().y), Color(0.86, 0.89, 0.94, 0.72).lerp(COL_AMBER, _hover_t), 6.8)
+			var tx := r.position.x + (36.0 if icon_kind != "" else 14.0)
+			var ty := r.get_center().y + 5.2
+			draw_string(f, Vector2(tx, ty + 1.2), label_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 50.0, 15, Color(0.0, 0.0, 0.0, 0.76))
+			draw_string(f, Vector2(tx, ty), label_text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 50.0, 15, text_col)
 		else:
-			var fsz := 15 if is_primary else (11 if variant == "brass" else 13)
+			var fsz := 14 if is_primary else (11 if variant == "brass" else 13)
 			var ty := r.get_center().y + float(fsz) * 0.36
-			draw_string(f, Vector2(r.position.x, ty + 1.0), label_text, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fsz, Color(0.0, 0.0, 0.0, 0.60))
+			if not is_primary:
+				draw_string(f, Vector2(r.position.x, ty + 1.0), label_text, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fsz, Color(0.0, 0.0, 0.0, 0.55))
 			draw_string(f, Vector2(r.position.x, ty), label_text, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fsz, text_col)
 
 	func _draw_icon(c: Vector2, col: Color, s: float) -> void:
@@ -438,7 +398,7 @@ class OctIconButton extends Button:
 	var _is_hovered: bool = false
 
 	func _ready() -> void:
-		custom_minimum_size = Vector2(36.0, 36.0)
+		custom_minimum_size = Vector2(32.0, 32.0)
 		text = ""
 		flat = true
 		focus_mode = Control.FOCUS_NONE
@@ -467,22 +427,17 @@ class OctIconButton extends Button:
 	func _draw() -> void:
 		if size.x < 16.0 or size.y < 16.0:
 			return
-		var poly := Poly.chamfer(Rect2(Vector2.ZERO, size), 5.0, 5.0, 5.0, 5.0)
-		var sh := PackedVector2Array()
-		for pt in poly:
-			sh.append(pt + Vector2(1.0, 2.0))
-		Poly.safe_fill(self, sh, Color(0.0, 0.0, 0.0, 0.36))
-
-		var bg := Color(0.045, 0.060, 0.082, lerpf(0.82, 0.96, _hover_t))
+		var rect := Rect2(Vector2.ZERO, size)
+		var bg := Color(0.04, 0.048, 0.062, lerpf(0.42, 0.72, _hover_t))
 		if state_active and icon_mode == "sound_muted":
-			bg = Color(0.24, 0.07, 0.07, 0.92)
-		Poly.safe_fill(self, poly, bg)
+			bg = Color(0.28, 0.08, 0.08, 0.68)
+		draw_rect(rect, bg, true)
 
-		var rim := COL_CRIMSON if icon_mode == "sound_muted" else COL_GRID_LINE.lerp(COL_CYAN, 0.35 + 0.65 * _hover_t)
-		Poly.outline(self, poly, rim, 1.2)
+		var rim := Color(COL_CRIMSON.r, COL_CRIMSON.g, COL_CRIMSON.b, 0.72) if icon_mode == "sound_muted" else Color(1.0, 1.0, 1.0, lerpf(0.14, 0.42, _hover_t))
+		draw_rect(rect, rim, false, 1.0)
 
 		var c := size * 0.5
-		var ic := COL_CRIMSON if icon_mode == "sound_muted" else COL_TEXT_PRIMARY.lerp(COL_CYAN, _hover_t)
+		var ic := COL_CRIMSON if icon_mode == "sound_muted" else Color(0.92, 0.94, 0.97, 0.86).lerp(Color.WHITE, _hover_t)
 		match icon_mode:
 			"window":
 				draw_rect(Rect2(c.x - 8.0, c.y - 5.0, 11.5, 9.0), ic, false, 1.5)
@@ -558,17 +513,17 @@ class SkewChipButton extends Button:
 		if size.x < 14.0 or size.y < 14.0:
 			return
 		var rect := Rect2(Vector2.ZERO, size)
-		var bg := Color(0.169, 0.478, 0.894, 0.24 + 0.08 * _hover_t) if is_selected else Color(0.065, 0.085, 0.118, lerpf(0.84, 0.94, _hover_t))
+		var bg := Color(1.0, 1.0, 1.0, 0.14 + 0.04 * _hover_t) if is_selected else Color(1.0, 1.0, 1.0, lerpf(0.03, 0.08, _hover_t))
 		draw_rect(rect, bg, true)
 
-		var rim := COL_CYAN if is_selected else COL_GRID_LINE.lerp(COL_CYAN, _hover_t * 0.75)
-		draw_rect(rect, rim, false, 1.2 if is_selected else 1.0)
+		var rim := Color(1.0, 1.0, 1.0, 0.36) if is_selected else Color(1.0, 1.0, 1.0, lerpf(0.10, 0.24, _hover_t))
+		draw_rect(rect, rim, false, 1.0)
 		if is_selected and size.x > 4.0:
-			draw_rect(Rect2(0.0, size.y - 2.5, size.x, 2.5), COL_CYAN, true)
+			draw_rect(Rect2(0.0, size.y - 2.0, size.x, 2.0), COL_AMBER, true)
 
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
 		if f != null:
-			var col := COL_TEXT_PRIMARY if is_selected else COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t)
+			var col := Color.WHITE if is_selected else COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t)
 			draw_string(f, Vector2(0.0, size.y * 0.5 + 4.5), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 12, col)
 
 
@@ -609,35 +564,35 @@ class NavRibbonTab extends Button:
 		if size.x < 20.0 or size.y < 16.0:
 			return
 		var rect := Rect2(Vector2.ZERO, size)
-		var bg := Color(0.090, 0.125, 0.175, 0.92) if is_selected else Color(0.045, 0.060, 0.082, lerpf(0.78, 0.90, _hover_t))
+		var bg := Color(0.04, 0.048, 0.062, 0.72) if is_selected else Color(0.04, 0.048, 0.062, lerpf(0.36, 0.58, _hover_t))
 		draw_rect(rect, bg, true)
 		if is_selected:
-			draw_rect(rect, COL_CYAN, false, 1.0)
-			draw_rect(Rect2(0.0, size.y - 2.5, size.x, 2.5), COL_CYAN, true)
+			draw_rect(rect, Color(1.0, 1.0, 1.0, 0.22), false, 1.0)
+			draw_rect(Rect2(0.0, size.y - 2.0, size.x, 2.0), COL_AMBER, true)
 		else:
-			draw_rect(rect, COL_GRID_LINE.lerp(COL_CYAN, _hover_t * 0.7), false, 1.0)
+			draw_rect(rect, Color(1.0, 1.0, 1.0, lerpf(0.08, 0.20, _hover_t)), false, 1.0)
 
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
 		if f != null:
-			var col := COL_CYAN if is_selected else COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t)
-			draw_string(f, Vector2(0.0, size.y * 0.5 + 5.0), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(0.0, 0.0, 0.0, 0.80))
-			draw_string(f, Vector2(0.0, size.y * 0.5 + 3.8), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, col)
+			var col := Color.WHITE if is_selected else COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t)
+			draw_string(f, Vector2(0.0, size.y * 0.5 + 4.6), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 12, Color(0.0, 0.0, 0.0, 0.70))
+			draw_string(f, Vector2(0.0, size.y * 0.5 + 3.6), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 12, col)
 
 
 ## ---------------------------------------------------------------------------
-## 6. SectionHeader: Zero-Pipe Tactical Section Divider (Cobalt Datum Block)
+## 6. SectionHeader: Minimalist Hairline Section Label
 ## ---------------------------------------------------------------------------
 class SectionHeader extends Control:
 	var title_text: String = ""
 	var right_text: String = ""
 	var cjk_font: Font = null
-	var accent_color: Color = Color(0.133, 0.722, 0.812, 0.92)
+	var accent_color: Color = Color(0.84, 0.71, 0.43, 0.85)
 
 	func _ready() -> void:
-		custom_minimum_size = Vector2(120.0, 20.0)
+		custom_minimum_size = Vector2(120.0, 18.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	func set_right_hint(txt: String, col: Color = Color(0.133, 0.722, 0.812, 0.92)) -> void:
+	func set_right_hint(txt: String, col: Color = Color(0.84, 0.71, 0.43, 0.85)) -> void:
 		right_text = txt
 		accent_color = col
 		queue_redraw()
@@ -647,17 +602,16 @@ class SectionHeader extends Control:
 			return
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
 		var cy := size.y * 0.5
-		draw_rect(Rect2(0.0, cy - 4.0, 6.0, 8.0), COL_COBALT, true)
-		draw_rect(Rect2(8.0, cy - 4.0, 2.0, 8.0), COL_AMBER, true)
-		var text_end_x := 82.0
+		draw_rect(Rect2(0.0, cy - 3.5, 2.0, 7.0), COL_AMBER, true)
+		var text_end_x := 76.0
 		if f != null:
-			draw_string(f, Vector2(16.0, cy + 4.5), title_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 16.0, 12, COL_TEXT_PRIMARY)
-			text_end_x = 16.0 + f.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 10.0
+			draw_string(f, Vector2(8.0, cy + 4.0), title_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 8.0, 11, COL_TEXT_MUTED)
+			text_end_x = 8.0 + f.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 10.0
 			if right_text != "":
-				draw_string(f, Vector2(text_end_x, cy + 4.0), right_text, HORIZONTAL_ALIGNMENT_RIGHT, maxf(20.0, size.x - text_end_x), 11, accent_color)
+				draw_string(f, Vector2(text_end_x, cy + 3.8), right_text, HORIZONTAL_ALIGNMENT_RIGHT, maxf(20.0, size.x - text_end_x), 10, accent_color)
 				return
 		if size.x - text_end_x > 16.0:
-			draw_line(Vector2(text_end_x, cy), Vector2(size.x, cy), COL_GRID_LINE, 1.0, true)
+			draw_line(Vector2(text_end_x, cy), Vector2(size.x, cy), Color(1.0, 1.0, 1.0, 0.10), 1.0, true)
 
 
 ## ---------------------------------------------------------------------------
@@ -742,7 +696,7 @@ class SquadRosterCard extends Control:
 
 
 ## ---------------------------------------------------------------------------
-## 9. WingedScoreboard: Sharp Tactical Top-Center Match Score Header
+## 9. WingedScoreboard: Low-Profile Minimalist Smoked-Glass Match Header
 ## ---------------------------------------------------------------------------
 class WingedScoreboard extends Control:
 	var cjk_font: Font = null
@@ -753,58 +707,40 @@ class WingedScoreboard extends Control:
 	var timer_text: String = "08:00"
 
 	func _ready() -> void:
-		custom_minimum_size = Vector2(316.0, 44.0)
+		custom_minimum_size = Vector2(248.0, 32.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		if size.x < 120.0 or size.y < 24.0:
+		if size.x < 120.0 or size.y < 22.0:
 			return
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
 		var cx := size.x * 0.5
-		var h := 36.0
+		var h := 28.0
 		var y0 := 2.0
 
 		if mode_str == "tdm":
-			var lw := PackedVector2Array([
-				Vector2(cx - 144.0, y0 + 2.0),
-				Vector2(cx - 46.0, y0 + 2.0),
-				Vector2(cx - 42.0, y0 + h - 2.0),
-				Vector2(cx - 134.0, y0 + h - 2.0),
-			])
-			var rw := PackedVector2Array([
-				Vector2(cx + 46.0, y0 + 2.0),
-				Vector2(cx + 144.0, y0 + 2.0),
-				Vector2(cx + 134.0, y0 + h - 2.0),
-				Vector2(cx + 42.0, y0 + h - 2.0),
-			])
-			var sh_off := Vector2(0.0, 2.5)
-			Poly.safe_fill(self, PackedVector2Array([lw[0] + sh_off, lw[1] + sh_off, lw[2] + sh_off, lw[3] + sh_off]), Color(0.0, 0.0, 0.0, 0.44))
-			Poly.safe_fill(self, PackedVector2Array([rw[0] + sh_off, rw[1] + sh_off, rw[2] + sh_off, rw[3] + sh_off]), Color(0.0, 0.0, 0.0, 0.44))
-
-			Poly.safe_fill(self, lw, Color(0.055, 0.120, 0.240, 0.92))
-			Poly.safe_fill(self, rw, Color(0.240, 0.065, 0.072, 0.92))
-			draw_line(lw[0], lw[1], COL_COBALT, 2.4, true)
-			draw_line(rw[0], rw[1], COL_CRIMSON, 2.4, true)
-			Poly.outline(self, lw, Color(0.28, 0.58, 0.96, 0.45), 1.0)
-			Poly.outline(self, rw, Color(0.96, 0.34, 0.34, 0.45), 1.0)
-
-			var c_rect := Rect2(cx - 46.0, y0, 92.0, h + 2.0)
-			draw_rect(c_rect, COL_GUNMETAL, true)
-			draw_rect(c_rect, COL_GRID_LINE, false, 1.0)
-			draw_line(Vector2(c_rect.position.x, y0), Vector2(c_rect.end.x, y0), COL_CYAN, 1.5, true)
+			var outer := Rect2(cx - 118.0, y0, 236.0, h)
+			draw_rect(outer, Color(0.038, 0.046, 0.060, 0.56), true)
+			draw_rect(outer, Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
+			# Restrained 2px bottom team underlines (zero loud giant red/blue slabs!)
+			draw_rect(Rect2(cx - 118.0, y0 + h - 2.0, 74.0, 2.0), Color(0.32, 0.58, 0.90, 0.90), true)
+			draw_rect(Rect2(cx + 44.0, y0 + h - 2.0, 74.0, 2.0), Color(0.86, 0.34, 0.34, 0.90), true)
+			# Hairline vertical dividers around center clock
+			draw_line(Vector2(cx - 42.0, y0 + 5.0), Vector2(cx - 42.0, y0 + h - 5.0), Color(1.0, 1.0, 1.0, 0.12), 1.0, true)
+			draw_line(Vector2(cx + 42.0, y0 + 5.0), Vector2(cx + 42.0, y0 + h - 5.0), Color(1.0, 1.0, 1.0, 0.12), 1.0, true)
 
 			if f != null:
-				draw_string(f, Vector2(cx - 130.0, y0 + 23.0), "蓝", HORIZONTAL_ALIGNMENT_LEFT, 24.0, 12, Color(0.55, 0.82, 1.0, 0.95))
-				draw_string(f, Vector2(cx - 110.0, y0 + 25.0), str(left_score), HORIZONTAL_ALIGNMENT_CENTER, 56.0, 20, COL_TEXT_PRIMARY)
-				draw_string(f, Vector2(cx + 54.0, y0 + 25.0), str(right_score), HORIZONTAL_ALIGNMENT_CENTER, 56.0, 20, COL_TEXT_PRIMARY)
-				draw_string(f, Vector2(cx + 106.0, y0 + 23.0), "红", HORIZONTAL_ALIGNMENT_RIGHT, 24.0, 12, Color(1.0, 0.58, 0.56, 0.95))
-				draw_string(f, Vector2(cx - 42.0, y0 + 21.0), timer_text, HORIZONTAL_ALIGNMENT_CENTER, 84.0, 15, COL_TEXT_PRIMARY)
-				draw_string(f, Vector2(cx - 42.0, y0 + 34.0), "目标 %d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 84.0, 9, COL_CYAN)
+				draw_string(f, Vector2(cx - 112.0, y0 + 18.0), "蓝", HORIZONTAL_ALIGNMENT_LEFT, 18.0, 10, Color(0.56, 0.78, 0.98, 0.85))
+				draw_string(f, Vector2(cx - 96.0, y0 + 20.0), str(left_score), HORIZONTAL_ALIGNMENT_CENTER, 50.0, 17, COL_TEXT_PRIMARY)
+				draw_string(f, Vector2(cx + 46.0, y0 + 20.0), str(right_score), HORIZONTAL_ALIGNMENT_CENTER, 50.0, 17, COL_TEXT_PRIMARY)
+				draw_string(f, Vector2(cx + 94.0, y0 + 18.0), "红", HORIZONTAL_ALIGNMENT_RIGHT, 18.0, 10, Color(0.95, 0.52, 0.52, 0.85))
+				draw_string(f, Vector2(cx - 40.0, y0 + 16.5), timer_text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, COL_TEXT_PRIMARY)
+				draw_string(f, Vector2(cx - 40.0, y0 + 26.0), "%d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 8, Color(0.70, 0.75, 0.82, 0.72))
 		else:
-			var f_rect := Rect2(cx - 118.0, y0 + 1.0, 236.0, h - 1.0)
-			draw_rect(f_rect, COL_GUNMETAL, true)
-			draw_line(Vector2(f_rect.position.x, f_rect.position.y), Vector2(f_rect.end.x, f_rect.position.y), COL_CYAN, 2.2, true)
-			draw_rect(f_rect, COL_GRID_LINE, false, 1.0)
+			var f_rect := Rect2(cx - 98.0, y0, 196.0, h)
+			draw_rect(f_rect, Color(0.038, 0.046, 0.060, 0.56), true)
+			draw_rect(f_rect, Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
+			draw_rect(Rect2(f_rect.position.x, y0 + h - 2.0, f_rect.size.x, 2.0), COL_AMBER, true)
 			if f != null:
-				draw_string(f, Vector2(cx - 102.0, y0 + 24.0), "击杀 %d / %d" % [left_score, target_score], HORIZONTAL_ALIGNMENT_LEFT, 124.0, 15, COL_AMBER)
-				draw_string(f, Vector2(cx + 18.0, y0 + 24.0), timer_text, HORIZONTAL_ALIGNMENT_RIGHT, 84.0, 15, COL_TEXT_PRIMARY)
+				draw_string(f, Vector2(cx - 86.0, y0 + 19.0), "%d / %d" % [left_score, target_score], HORIZONTAL_ALIGNMENT_LEFT, 96.0, 14, COL_TEXT_PRIMARY)
+				draw_string(f, Vector2(cx + 8.0, y0 + 19.0), timer_text, HORIZONTAL_ALIGNMENT_RIGHT, 78.0, 13, COL_TEXT_MUTED)

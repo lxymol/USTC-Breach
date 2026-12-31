@@ -284,6 +284,10 @@ func is_active() -> bool:
 	return is_grappling
 
 
+func get_grapple_elapsed() -> float:
+	return _grapple_elapsed
+
+
 func get_anchor_point() -> Vector3:
 	return anchor_point if is_grappling else Vector3.ZERO
 

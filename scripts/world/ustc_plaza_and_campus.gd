@@ -420,8 +420,12 @@ func _spawn_summer_shrub_multimesh(
 	mmi.name = mm_name
 	mmi.multimesh = mm
 	# Leave material_override null so multi-surface core + alpha-cutout summer foliage ShaderMaterials render intact!
+	# NEVER cull wide shrub batches via visibility_range_end (Godot measures from AABB center and drops the entire batch!)
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = max_dist
+	mmi.visibility_range_end = 0.0
+	mmi.ignore_occlusion_culling = true
+	_apply_multimesh_custom_aabb(mmi, xforms, 6.0)
+	var _unused_max_dist: float = max_dist
 	_decor_root.add_child(mmi)
 
 	if register_physics and _destruction != null and shrub_kind != "wisteria_curtain":
@@ -631,17 +635,7 @@ func _build_ustc_1958_cafe() -> void:
 		eave_trim_root.add_child(b_mi)
 	_destruction.register_wing_static_node("cafe_1958", eave_trim_root, null, 1)
 
-	# Iconic Illuminated Plaques: USTC 1958 东区咖啡馆 (South & East fascia, bound to wing!)
-	var sign_s: Node3D = _al.call("create_sign_node", "USTC 1958 咖啡馆", "EAST CAMPUS COFFEE & BOOKS", Vector2(5.2, 0.96), Color(0.18, 0.12, 0.09), Color(0.98, 0.86, 0.52), Color(0.86, 0.72, 0.44))
-	sign_s.position = Vector3(XM, ROOF_Y + 0.34, Z1 + 0.10)
-	_decor_root.add_child(sign_s)
-	_destruction.register_wing_static_node("cafe_1958", sign_s, null, 1)
-
-	var sign_e: Node3D = _al.call("create_sign_node", "USTC 1958", "东区咖啡馆", Vector2(3.6, 0.88), Color(0.18, 0.12, 0.09), Color(0.98, 0.86, 0.52), Color(0.86, 0.72, 0.44))
-	sign_e.position = Vector3(X1 + 0.10, ROOF_Y + 0.34, ZM)
-	sign_e.rotation.y = PI * 0.5
-	_decor_root.add_child(sign_e)
-	_destruction.register_wing_static_node("cafe_1958", sign_e, null, 1)
+	# (Exterior roof billboards removed for clean authentic campus architecture; keep interior café menu board)
 
 	# 5. Enterable Warm Café Interior (100% Wing-Bound & Destructible — ZERO floating ruins on collapse!)
 	# Espresso Bar Counter along North-West interior wall + espresso machine + hanging café menu board!
@@ -1033,37 +1027,11 @@ func _build_tight_corridor_airwalls_and_cues() -> void:
 func _build_corridor_landmarks() -> void:
 	# ------------------------------------------------------------------
 	# 1. 老北门 (Old North Gate at (-1.16, 0.0, -241.1), aabb 21.0 x 7.0 x 11.9)
+	#    Authentic modeled "中国科学技术大学" calligraphy already exists on ustc_old_north_gate.scn!
+	#    Do NOT paste floating overlay plaques or backing slabs over the gate arch.
 	# ------------------------------------------------------------------
 	var ng_x: float = -1.16
 	var ng_z: float = -241.1
-	# Authentic Weathered Pale-Stone / Warm-Bronze Guo Moruo Relief Plaques + Carved Lintel Frames!
-	for side_dir in [1.0, -1.0]:
-		var z_face: float = ng_z + side_dir * 5.75
-		_add_decor_box_rotated(Vector3(ng_x, 6.25, z_face - side_dir * 0.05), Vector3(9.1, 1.72, 0.16), 0.0, "weathered_stone")
-		_add_decor_box_rotated(Vector3(ng_x, 7.16, z_face), Vector3(9.35, 0.14, 0.28), 0.0, "concrete")
-		_add_decor_box_rotated(Vector3(ng_x, 5.34, z_face), Vector3(9.35, 0.14, 0.28), 0.0, "concrete")
-	var ng_sign_s: Node3D = _al.call("create_sign_node",
-		"中国科学技术大学",
-		"UNIVERSITY OF SCIENCE AND TECHNOLOGY OF CHINA",
-		Vector2(8.6, 1.44),
-		Color(0.76, 0.74, 0.69, 1.0),
-		Color(0.30, 0.22, 0.13, 1.0),
-		Color(0.56, 0.52, 0.46, 1.0)
-	)
-	ng_sign_s.position = Vector3(ng_x, 6.25, ng_z + 5.78)
-	_decor_root.add_child(ng_sign_s)
-
-	var ng_sign_n: Node3D = _al.call("create_sign_node",
-		"中国科学技术大学",
-		"USTC · OLD NORTH GATE · 1958",
-		Vector2(8.6, 1.44),
-		Color(0.76, 0.74, 0.69, 1.0),
-		Color(0.30, 0.22, 0.13, 1.0),
-		Color(0.56, 0.52, 0.46, 1.0)
-	)
-	ng_sign_n.position = Vector3(ng_x, 6.25, ng_z - 5.78)
-	ng_sign_n.rotation.y = PI
-	_decor_root.add_child(ng_sign_n)
 
 	# Lush Cascading Summer Wisteria Vine Curtains draped across 老北门's upper arch & pergola beams!
 	var ng_vine_xf: Array[Transform3D] = []
@@ -1161,21 +1129,10 @@ func _build_corridor_landmarks() -> void:
 
 	# ------------------------------------------------------------------
 	# 2. 东区西大门 (East Campus West Gate at (-205.38, 0.0, 28.79), rot=-92.4°, aabb 24.1x14.0x9.0)
+	#    Authentic golden "中国科学技术大学" & "96" house plaque are already modeled on ustc_west_gate.scn!
 	# ------------------------------------------------------------------
 	var wg_x: float = -205.38
 	var wg_z: float = 28.79
-	# Prominent campus-facing portal plaque
-	var wg_sign_e: Node3D = _al.call("create_sign_node",
-		"中国科学技术大学",
-		"USTC EAST CAMPUS · WEST GATE",
-		Vector2(10.8, 1.75),
-		Color(0.56, 0.10, 0.11, 1.0),
-		Color(0.98, 0.87, 0.48, 1.0),
-		Color(0.92, 0.78, 0.42, 1.0)
-	)
-	wg_sign_e.position = Vector3(wg_x + 4.55, 8.6, wg_z)
-	wg_sign_e.rotation.y = PI * 0.5
-	_decor_root.add_child(wg_sign_e)
 
 	# Modern Stone-and-Glass Campus Guardhouse (门卫室) right inside the West Gate north curb!
 	# Multi-tier sloped eave trim, window mullions, AC unit & security beacon!
@@ -1201,10 +1158,6 @@ func _build_corridor_landmarks() -> void:
 	beacon_mat.emission = Color(0.22, 0.68, 1.0)
 	beacon_mat.emission_energy_multiplier = 2.2
 	_add_sculpt_cyl(_decor_root, gh_pos + Vector3(1.1, 3.42, 0.6), 0.11, 0.14, 0.22, Vector3.ZERO, beacon_mat)
-	var gh_sign: Node3D = _al.call("create_sign_node", "保卫处 · 西门值班室", "CAMPUS SECURITY", Vector2(2.4, 0.46), Color(0.10, 0.28, 0.52), Color.WHITE, Color(0.84, 0.90, 0.96))
-	gh_sign.position = gh_pos + Vector3(1.86, 2.48, 0.0)
-	gh_sign.rotation.y = PI * 0.5
-	_decor_root.add_child(gh_sign)
 
 	# Classic Red-and-White Striped Security Barrier Gate Arm (blastable dynamic physics!)
 	var bar_root := Node3D.new()
@@ -1588,9 +1541,34 @@ func _spawn_batched_multimesh(mm_name: String, mesh: Mesh, mat: Material, xforms
 	mmi.multimesh = mm
 	mmi.material_override = mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mmi.visibility_range_end = max_dist
+	mmi.visibility_range_end = 0.0
+	mmi.ignore_occlusion_culling = true
+	_apply_multimesh_custom_aabb(mmi, xforms, 4.0)
+	var _unused_md: float = max_dist
 	_decor_root.add_child(mmi)
 	return mmi
+
+
+func _apply_multimesh_custom_aabb(mmi: MultiMeshInstance3D, xforms: Array[Transform3D], pad: float = 6.0) -> void:
+	if mmi == null or mmi.multimesh == null or xforms.is_empty():
+		return
+	var mesh_aabb := AABB(Vector3(-1.5, 0.0, -1.5), Vector3(3.0, 3.0, 3.0))
+	if mmi.multimesh.mesh != null:
+		mesh_aabb = mmi.multimesh.mesh.get_aabb()
+	var total := AABB()
+	var has_any: bool = false
+	for xf in xforms:
+		var ia: AABB = xf * mesh_aabb
+		if not has_any:
+			total = ia
+			has_any = true
+		else:
+			total = total.merge(ia)
+	if has_any:
+		var padded := total.grow(pad)
+		mmi.custom_aabb = padded
+		mmi.extra_cull_margin = pad
+		mmi.multimesh.custom_aabb = padded
 
 
 func _create_prop_body(center: Vector3, size: Vector3, yaw_rad: float) -> StaticBody3D:
@@ -1751,9 +1729,10 @@ func _build_true_coordinate_skyline_vistas() -> void:
 		einst.position = Vector3.ZERO
 		if not bool(einfo.get("cast_shadows", false)):
 			_disable_shadows_recursive(einst)
-		var vrange: float = float(einfo.get("vis_range_end", 0.0))
-		if vrange > 1.0:
-			_set_visibility_range_recursive(einst, vrange)
+		# Corridor environment layers span the full walkable corridor (-240..+160);
+		# never apply single-AABB visibility_range_end culling that drops foliage/props abruptly!
+		if env_key == "ustc_env_understory_inner" or env_key == "ustc_env_hedges_all":
+			_set_ignore_occlusion_recursive(einst)
 		_vista_root.add_child(einst)
 		# Give Glasses Lake (眼镜湖 arched bridges & banks) real Jolt trimesh collision + shimmering emerald animated water overlay!
 		if env_key == "ustc_env_glasses_lake":
@@ -2071,6 +2050,17 @@ func _set_visibility_range_recursive(node: Variant, max_dist: float) -> void:
 		(node as GeometryInstance3D).visibility_range_end = max_dist
 	for ch in (node as Node).get_children():
 		_set_visibility_range_recursive(ch, max_dist)
+
+
+func _set_ignore_occlusion_recursive(node: Variant) -> void:
+	if not is_instance_valid(node) or not (node is Node):
+		return
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.visibility_range_end = 0.0
+		gi.ignore_occlusion_culling = true
+	for ch in (node as Node).get_children():
+		_set_ignore_occlusion_recursive(ch)
 
 
 # ---------------------------------------------------------------------------

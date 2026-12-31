@@ -110,7 +110,8 @@ func _build_forecourt_and_topiary() -> void:
 			mmi.name = "OldLibraryTopiaryBoxwood"
 			mmi.multimesh = mm
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			mmi.visibility_range_end = 130.0
+			mmi.visibility_range_end = 0.0
+			mmi.ignore_occlusion_culling = true
 			_decor_root.add_child(mmi)
 			_destruction.register_batched_foliage_group("OldLibraryTopiaryBoxwood", mmi, s_origins, s_radii, s_heights, "")
 		if loro_mesh != null:
@@ -135,7 +136,8 @@ func _build_forecourt_and_topiary() -> void:
 			mmi2.name = "OldLibraryTopiaryLoropetalum"
 			mmi2.multimesh = mm2
 			mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			mmi2.visibility_range_end = 130.0
+			mmi2.visibility_range_end = 0.0
+			mmi2.ignore_occlusion_culling = true
 			_decor_root.add_child(mmi2)
 			_destruction.register_batched_foliage_group("OldLibraryTopiaryLoropetalum", mmi2, l_origins, l_radii, l_heights, "")
 
@@ -523,20 +525,6 @@ func _build_old_library_entrance_and_stairs() -> void:
 	# Sleek square support piers for entrance canopy (DESTRUCTIBLE structural columns bound to lib_center_hall!)
 	_destruction.register_structural_column("lib_center_hall", BUILDING_ID, "lib_canopy_w", Vector3(-5.4, BASE_Y, 122.0), 0.46, 3.6, 0.46, "concrete", 0, true)
 	_destruction.register_structural_column("lib_center_hall", BUILDING_ID, "lib_canopy_e", Vector3(6.4, BASE_Y, 122.0), 0.46, 3.6, 0.46, "concrete", 0, true)
-
-	# Iconic Golden Guo Moruo Calligraphy Sign: 图 书 馆 (facing North -Z toward Guo Moruo Plaza!)
-	var lib_sign: Node3D = _al.call("create_sign_node",
-		"图  书  馆",
-		"UNIVERSITY OF SCIENCE AND TECHNOLOGY OF CHINA",
-		Vector2(6.8, 1.45),
-		Color(0.24, 0.25, 0.27, 1.0),
-		Color(0.97, 0.82, 0.32, 1.0),
-		Color(0.92, 0.76, 0.28, 1.0)
-	)
-	lib_sign.position = Vector3(0.5, BASE_Y + 4.45, 121.65)
-	lib_sign.rotation.y = PI
-	_decor_root.add_child(lib_sign)
-	_destruction.register_wing_static_node("lib_center_hall", lib_sign, null, 1)
 
 	# Central Double-Return Terrazzo Staircase (X[-4.5..+6.5], Z[+140..+148], 1F -> 2F -> 3F -> 4F -> Roof!)
 	for f in range(4):

@@ -17,7 +17,7 @@ const GameConfigScript = preload("res://scripts/core/game_config.gd")
 
 const MAX_ACTIVE_DEBRIS_HIGH: int = 56
 const MAX_ACTIVE_DEBRIS_PERF: int = 36
-const MAX_DEBRIS_PER_EXPLOSION: int = 16
+const MAX_DEBRIS_PER_EXPLOSION: int = 20
 const MAX_LAUNCHED_PROPS_PER_EXPLOSION: int = 10
 const MAX_LAUNCHED_BATCHED_PER_EXPLOSION: int = 10
 const DEBRIS_LIFETIME: float = 12.0
@@ -32,8 +32,8 @@ const CRUSH_MIN_DAMAGE: float = 10.0
 const CRUSH_MAX_DAMAGE: float = 58.0
 const CRUSH_COOLDOWN_SEC: float = 0.35
 
-const MAX_DEPLOYED_WALLS_PER_ACTOR: int = 3
-const MAX_DEPLOYED_WALLS_TOTAL: int = 24
+const MAX_DEPLOYED_WALLS_PER_ACTOR: int = 0 # 0 = unlimited per player (no 3-wall cap!)
+const MAX_DEPLOYED_WALLS_TOTAL: int = 96    # Generous global anti-OOM safety ring
 const SUPPORT_COST_UP: int = 1
 const SUPPORT_COST_SIDE: int = 3
 const SUPPORT_COST_DOWN: int = 5
@@ -1142,7 +1142,8 @@ func deploy_player_wall(
 	yaw_rad: float,
 	owner_id: String,
 	owner_name: String,
-	silent_replay: bool = false
+	silent_replay: bool = false,
+	pitch_rad: float = 0.0
 ) -> int:
 	if wall_id == "":
 		return -1
@@ -1150,33 +1151,45 @@ func deploy_player_wall(
 	if _panel_net_alias.has(net_id):
 		return int(_panel_net_alias[net_id])
 
-	# Enforce per-actor active wall cap (3)
-	if owner_id != "":
+	# Optional per-actor wall cap (default 0 = unlimited per player!)
+	var per_actor_cap: int = int(GameConfigScript.BARRIER_SKILL.get("max_active_per_owner", MAX_DEPLOYED_WALLS_PER_ACTOR))
+	if owner_id != "" and per_actor_cap > 0:
 		var actor_indices: Array[int] = []
 		for i in range(_deployed_walls.size()):
 			if str(_deployed_walls[i].get("owner_id", "")) == owner_id:
 				actor_indices.append(i)
-		while actor_indices.size() >= MAX_DEPLOYED_WALLS_PER_ACTOR:
+		while actor_indices.size() >= per_actor_cap:
 			var retire_idx: int = actor_indices[0]
 			actor_indices.remove_at(0)
 			_retire_deployed_wall_at(retire_idx)
 			for j in range(actor_indices.size()):
 				actor_indices[j] -= 1
 
-	# Enforce global active deployed wall cap (24)
+	# Generous global safety ring (96 simultaneous walls) so normal play NEVER deletes walls!
 	while _deployed_walls.size() >= MAX_DEPLOYED_WALLS_TOTAL:
 		_retire_deployed_wall_at(0)
 
-	var panel_idx: int = register_wall_box(
+	var wall_w: float = 3.78
+	var wall_h: float = 2.72
+	var wall_t: float = 0.34
+	var wall_basis := Basis(Vector3.UP, yaw_rad) * Basis(Vector3.RIGHT, pitch_rad)
+	var wall_origin := center - wall_basis * Vector3(wall_w * 0.5, wall_h * 0.5, 0.0)
+	var is_tilted_or_flat: bool = absf(pitch_rad) > deg_to_rad(15.0)
+	var is_flat_slab: bool = absf(pitch_rad) >= deg_to_rad(60.0)
+
+	var panel_idx: int = register_wall_panel(
 		"player_barrier",
-		center,
-		Vector3(3.78, 2.72, 0.34),
+		wall_origin,
+		wall_basis,
+		wall_w,
+		wall_h,
+		wall_t,
 		"concrete",
-		yaw_rad,
 		0.42,
 		0.34,
+		is_flat_slab,
 		true,
-		false,
+		is_tilted_or_flat,
 		[]
 	)
 	if panel_idx < 0:
@@ -1198,6 +1211,7 @@ func deploy_player_wall(
 		"owner_name": owner_name,
 		"center": center,
 		"yaw": yaw_rad,
+		"pitch": pitch_rad,
 	})
 
 	if not silent_replay:
@@ -2364,7 +2378,8 @@ func _damage_batched_prop_item(
 
 	var mms: Array = grp["multimeshes"]
 	var per_item: Array = grp["instances_per_item"]
-	var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
+	var hide_pos: Vector3 = (grp["item_origins"] as Array[Vector3])[idx]
+	var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), hide_pos)
 	for m_i in range(mms.size()):
 		var raw_m: Variant = mms[m_i]
 		var mm: MultiMesh = null
@@ -2457,9 +2472,11 @@ func _destroy_batched_foliage_item(
 		f_body.shape_owner_set_disabled(idx_to_owner[idx], true)
 	var mmi: Variant = fgrp.get("mmi", null)
 	if is_instance_valid(mmi) and mmi is MultiMeshInstance3D and (mmi as MultiMeshInstance3D).multimesh != null:
+		var origins_arr: Array[Vector3] = fgrp.get("origins", [] as Array[Vector3])
+		var f_hide_pos: Vector3 = origins_arr[idx] if idx < origins_arr.size() else hit_pos
 		(mmi as MultiMeshInstance3D).multimesh.set_instance_transform(
 			idx,
-			Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
+			Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), f_hide_pos)
 		)
 	if not silent_replay:
 		var ge := _events()
@@ -2629,7 +2646,6 @@ func apply_explosion(
 		var per_item: Array = grp["instances_per_item"]
 		var b_body := _safe_staticbody(grp.get("body", null))
 		var idx_to_owner: PackedInt32Array = grp.get("idx_to_owner", PackedInt32Array())
-		var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
 		for idx in range(origins.size()):
 			if alive_arr[idx] == 0:
 				continue
@@ -2642,6 +2658,7 @@ func apply_explosion(
 			total_destroyed += 1
 			if b_body != null and idx < idx_to_owner.size():
 				b_body.shape_owner_set_disabled(idx_to_owner[idx], true)
+			var hidden_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), ipos)
 			for m_i in range(mms.size()):
 				var raw_m: Variant = mms[m_i]
 				var mm: MultiMesh = null
@@ -3073,8 +3090,9 @@ func _destroy_panel_cell(
 	panel["alive_count"] = maxi(0, int(panel["alive_count"]) - 1)
 	_destroyed_block_count += 1
 
-	# Hide MultiMesh instance immediately (zero rebuild cost)
-	mm.set_instance_transform(cell_idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0)))
+	# Hide MultiMesh instance IN PLACE with zero scale (never corrupt MultiMesh AABB with Y=-500!)
+	var hide_lp: Vector3 = (panel["cell_local_pos"] as Array[Vector3])[cell_idx]
+	mm.set_instance_transform(cell_idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), hide_lp))
 
 	# Schedule debounced greedy 2D merged collider rebuild (at most once per frame per damaged panel!)
 	_mark_panel_collider_dirty(panel)

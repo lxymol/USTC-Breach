@@ -20,6 +20,7 @@ enum NetRole {
 const StunClientScript = preload("res://scripts/net/stun_client.gd")
 const NatTraversalScript = preload("res://scripts/net/nat_traversal.gd")
 const ZeroCostSignalingScript = preload("res://scripts/net/zero_cost_signaling.gd")
+const WssRelayPeerScript = preload("res://scripts/net/wss_relay_peer.gd")
 
 const DEFAULT_PORT: int = 7777
 const LAN_DISCOVERY_PORT: int = 7778
@@ -29,6 +30,9 @@ const LAN_BEACON_MAGIC: String = "USTC_COMBAT_V1"
 const LAN_PROBE_MAGIC: String = "USTC_DISCOVER_V1"
 const ROOM_CODE_PREFIX: String = "USTC-"
 const ROOM_CODE_V2_PREFIX: String = "USTC2-"
+const ROOM_CODE_V3_PREFIX: String = "USTC3-"
+const NETWORK_CFG_JSON_PATH: String = "res://data/network_config.json"
+const USER_NET_CFG_PATH: String = "user://network.cfg"
 const ENET_BIND_RETRY_MAX: int = 5
 const ENET_BIND_RETRY_DELAY_MS: int = 20
 const LAN_BEACON_INTERVAL_SEC: float = 0.90
@@ -77,7 +81,7 @@ signal net_tree_fell_received(tree_id: String, hit_dir: Vector3, attacker_id: St
 signal net_destruction_replay_received(events: Array)
 signal net_match_ended(winner_team: String, summary: Dictionary)
 signal net_peer_renamed(peer_id: int, new_name: String)
-signal net_wall_deployed_received(wall_id: String, center: Vector3, yaw_rad: float, owner_id: String, owner_name: String)
+signal net_wall_deployed_received(wall_id: String, center: Vector3, yaw_rad: float, owner_id: String, owner_name: String, pitch_rad: float)
 signal nat_status_updated(status: Dictionary)
 
 # ---------------------------------------------------------------------------
@@ -93,6 +97,10 @@ var local_ping_ms: int = 0
 
 # Internal Networking Handles
 var _enet_peer: ENetMultiplayerPeer = null
+var _relay_peer: WssRelayMultiplayerPeer = null
+var _active_relay_url: String = ""
+var _custom_relay_url: String = ""
+var _network_config_cache: Dictionary = {}
 var _udp_beacon: PacketPeerUDP = null           # Loopback / fallback beacon socket
 var _udp_nic_beacons: Array[Dictionary] = []    # [{"sock": PacketPeerUDP, "ip": String, "targets": Array[String]}]
 var _udp_probe_responder: PacketPeerUDP = null  # Host active discovery responder on UDP 7779
@@ -134,8 +142,53 @@ var _last_nat_diag: String = ""
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	reload_patchable_modules()
 	_ensure_nat_subsystems()
 	_reset_room_settings_defaults()
+
+
+## Hot-reloads delta-patchable network config (relay URLs, mirror prefs, timeouts)
+## from res://data/network_config.json & user://network.cfg after BootLoader mounts a patch .pck!
+func reload_patchable_modules() -> void:
+	_network_config_cache.clear()
+	if FileAccess.file_exists(NETWORK_CFG_JSON_PATH):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(NETWORK_CFG_JSON_PATH))
+		if parsed is Dictionary:
+			_network_config_cache = (parsed as Dictionary).duplicate(true)
+	var ucfg := ConfigFile.new()
+	if ucfg.load(USER_NET_CFG_PATH) == OK:
+		_custom_relay_url = str(ucfg.get_value("network", "relay_url", "")).strip_edges()
+
+
+func get_configured_relay_url() -> String:
+	if _custom_relay_url.strip_edges() != "":
+		return _custom_relay_url.strip_edges()
+	var urls_raw: Variant = _network_config_cache.get("wss_relay_urls", [])
+	if urls_raw is Array:
+		for u in (urls_raw as Array):
+			var s := str(u).strip_edges()
+			if s != "":
+				return s
+	return ""
+
+
+func set_custom_relay_url(url: String, persist: bool = true) -> void:
+	_custom_relay_url = url.strip_edges()
+	if persist:
+		var ucfg := ConfigFile.new()
+		ucfg.load(USER_NET_CFG_PATH)
+		ucfg.set_value("network", "relay_url", _custom_relay_url)
+		ucfg.save(USER_NET_CFG_PATH)
+
+
+func is_relay_mode() -> bool:
+	return _relay_peer != null and is_instance_valid(_relay_peer)
+
+
+func _get_active_mp_peer() -> MultiplayerPeer:
+	if _relay_peer != null and is_instance_valid(_relay_peer):
+		return _relay_peer
+	return _enet_peer
 
 
 func _ensure_nat_subsystems() -> void:
@@ -194,9 +247,10 @@ func _process(delta: float) -> void:
 					_nat_traversal.cancel_stun_probe()
 				_advance_or_fail_connection()
 			return
-		if _enet_peer != null:
+		var active_peer: MultiplayerPeer = _get_active_mp_peer()
+		if active_peer != null:
 			if _connecting_active:
-				var cstatus: int = _enet_peer.get_connection_status()
+				var cstatus: int = active_peer.get_connection_status()
 				if cstatus == MultiplayerPeer.CONNECTION_CONNECTED:
 					_connecting_active = false
 				else:
@@ -698,6 +752,15 @@ static func encode_room_code_v2(
 	return ROOM_CODE_V2_PREFIX + _raw_to_b64url(raw)
 
 
+static func encode_room_code_v3(relay_url: String, room_token: String) -> String:
+	var clean_url := relay_url.strip_edges()
+	var clean_tok := room_token.strip_edges()
+	if clean_url == "" or clean_tok == "":
+		return ""
+	var payload := JSON.stringify({"r": clean_url, "t": clean_tok}).to_utf8_buffer()
+	return ROOM_CODE_V3_PREFIX + _raw_to_b64url(payload)
+
+
 static func decode_room_code(code: String) -> Dictionary:
 	var fail := {
 		"valid": false,
@@ -710,9 +773,39 @@ static func decode_room_code(code: String) -> Dictionary:
 		"is_cone": false,
 		"upnp_ok": false,
 		"room_token": "",
+		"relay_url": "",
 	}
 	var s := code.strip_edges()
 	var upper_s := s.to_upper()
+
+	# Room Code v3 ("USTC3-...") — Port-443 WSS Cloud Relay (100% Campus-Proof!)
+	if upper_s.begins_with(ROOM_CODE_V3_PREFIX):
+		if s.length() < ROOM_CODE_V3_PREFIX.length() + 8:
+			return fail
+		var raw3 := _b64url_to_raw(s.substr(ROOM_CODE_V3_PREFIX.length()).strip_edges())
+		if raw3.is_empty():
+			return fail
+		var parsed3: Variant = JSON.parse_string(raw3.get_string_from_utf8())
+		if not (parsed3 is Dictionary):
+			return fail
+		var d3 := parsed3 as Dictionary
+		var r_url := str(d3.get("r", "")).strip_edges()
+		var r_tok := str(d3.get("t", "")).strip_edges()
+		if r_url == "" or r_tok == "":
+			return fail
+		return {
+			"valid": true,
+			"version": 3,
+			"ipv4": "",
+			"ipv6": "",
+			"port": DEFAULT_PORT,
+			"pub_ipv4": "",
+			"pub_port": 0,
+			"is_cone": false,
+			"upnp_ok": false,
+			"room_token": r_tok,
+			"relay_url": r_url,
+		}
 
 	# Room Code v2 ("USTC2-...")
 	if upper_s.begins_with(ROOM_CODE_V2_PREFIX):
@@ -810,6 +903,8 @@ static func decode_room_code(code: String) -> Dictionary:
 
 
 func get_room_code() -> String:
+	if is_relay_mode() and _active_relay_url != "" and _host_room_token != "":
+		return encode_room_code_v3(_active_relay_url, _host_room_token)
 	var addrs := get_local_addresses()
 	var v4: String = str(addrs.get("primary_ipv4", ""))
 	var v6: String = str(addrs.get("primary_ipv6", ""))
@@ -955,6 +1050,8 @@ func get_nat_status() -> Dictionary:
 		"virtual_lan_ipv4": str(addrs.get("virtual_lan_ipv4", "")),
 		"virtual_lan_name": str(addrs.get("virtual_lan_name", "")),
 		"campus_cgnat": bool(addrs.get("campus_cgnat", false)),
+		"relay_mode": is_relay_mode(),
+		"relay_url": _active_relay_url if is_relay_mode() else get_configured_relay_url(),
 	}
 
 
@@ -988,6 +1085,43 @@ func host_room(settings: Dictionary = {}) -> Error:
 	_host_upnp_ok = false
 	_host_external_ip = ""
 
+	# Option A: Port-443 WSS Cloud Relay Host Mode (100% immune to Campus AP Isolation & Symmetric NAT!)
+	if bool(settings.get("use_relay", false)):
+		var relay_url := str(settings.get("relay_url", "")).strip_edges()
+		if relay_url == "":
+			relay_url = get_configured_relay_url()
+		if relay_url == "":
+			push_warning("[NetworkManager] Relay mode requested but no WSS relay URL is configured!")
+			return ERR_INVALID_PARAMETER
+		var mp_r := _mp()
+		if mp_r == null:
+			return ERR_UNAVAILABLE
+		var rpeer: WssRelayMultiplayerPeer = WssRelayPeerScript.new()
+		var rerr := rpeer.create_host(relay_url, _host_room_token)
+		if rerr != OK:
+			push_warning("[NetworkManager] Failed to connect WSS Relay Host at %s (err=%d)" % [relay_url, rerr])
+			return rerr
+		_relay_peer = rpeer
+		_active_relay_url = relay_url
+		_connect_mp_signals()
+		mp_r.multiplayer_peer = _relay_peer
+		role = NetRole.HOST
+		_room_id = "%d_%d" % [OS.get_process_id(), Time.get_ticks_msec()]
+		_destruction_log.clear()
+		_last_spawn_map.clear()
+		local_ping_ms = 0
+		var mode_str_r := str(room_settings.get("mode", "tdm")).to_lower()
+		peers.clear()
+		peers[1] = _make_peer_record(1, host_name, "ffa" if mode_str_r == "ffa" else "blue")
+		_emit_network_status()
+		nat_status_updated.emit(get_nat_status())
+		lobby_updated.emit(peers.duplicate(true), room_settings.duplicate(true))
+		print("[NetworkManager] Hosting WSS Relay Room '%s' via %s (token=%s)" % [
+			str(room_settings["room_name"]), relay_url, _host_room_token
+		])
+		return OK
+
+	# Option B: Native Dual-Stack ENet + Campus IPv6/IPv4 Bidirectional Hole Punching
 	# 1. Run STUN discovery from exact target port and close UDP before ENet binds
 	if not bool(settings.get("skip_nat_probe", false)):
 		var stun_timeout_ms: int = int(settings.get("stun_timeout_ms", 650))
@@ -1074,50 +1208,68 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 	var upper_in := raw_input.to_upper()
 	_last_nat_diag = ""
 
-	# 1. Room Code v2 ("USTC2-...") or v1 ("USTC-...") -> Happy Eyeballs + NAT Traversal candidate chain
-	if upper_in.begins_with(ROOM_CODE_V2_PREFIX) or upper_in.begins_with(ROOM_CODE_PREFIX):
+	# 1. Room Code v3 ("USTC3-..." Port-443 WSS Relay), v2 ("USTC2-..."), or v1 ("USTC-...")
+	if upper_in.begins_with(ROOM_CODE_V3_PREFIX) or upper_in.begins_with(ROOM_CODE_V2_PREFIX) or upper_in.begins_with(ROOM_CODE_PREFIX):
 		var dec := decode_room_code(raw_input)
 		if not bool(dec.get("valid", false)):
-			var err_msg := "房间码格式无效，请完整复制以 USTC2- 或 USTC- 开头的房间码"
+			var err_msg := "房间码格式无效，请完整复制以 USTC3- / USTC2- / USTC- 开头的房间码"
 			push_warning("[NetworkManager] " + err_msg)
 			connection_failed.emit(err_msg)
 			return ERR_INVALID_PARAMETER
 
-		var v4: String = str(dec.get("ipv4", ""))
-		var v6: String = str(dec.get("ipv6", ""))
-		var rport: int = int(dec.get("port", DEFAULT_PORT))
-		var pub_v4: String = str(dec.get("pub_ipv4", ""))
-		var pub_port: int = int(dec.get("pub_port", 0))
-		var is_cone: bool = bool(dec.get("is_cone", false))
-		var upnp_ok: bool = bool(dec.get("upnp_ok", false))
-		var room_tok: String = str(dec.get("room_token", ""))
-
-		var local_addrs := get_local_addresses()
-		var added_v4_lan := false
-		# Priority 1: Same-subnet LAN / Virtual-LAN IPv4 / 127.0.0.1
-		if v4 != "" and _is_same_lan_subnet(v4, local_addrs):
-			candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "局域网直连 IPv4", "mode": "direct"})
-			added_v4_lan = true
-		# Priority 2: Global IPv6
-		if v6 != "":
-			candidates.append({"ip": v6, "port": rport, "is_ipv6": true, "label": "校园网 IPv6", "mode": "direct"})
-		# Priority 3: UPnP Direct Public IPv4
-		if upnp_ok and pub_v4 != "" and pub_v4 != v4:
-			candidates.append({"ip": pub_v4, "port": rport, "is_ipv6": false, "label": "UPnP 公网直连", "mode": "direct"})
-		# Priority 4: STUN + Signaling + Simultaneous ENet UDP Hole Punch
-		if pub_v4 != "" and pub_port >= 1024 and room_tok != "":
+		if int(dec.get("version", 0)) == 3:
 			candidates.append({
-				"ip": pub_v4,
-				"port": pub_port,
+				"ip": "",
+				"port": DEFAULT_PORT,
 				"is_ipv6": false,
-				"label": "STUN 打洞穿透",
-				"mode": "stun_punch",
-				"is_cone": is_cone,
-				"room_token": room_tok,
+				"label": "443 云中继通道",
+				"mode": "wss_relay",
+				"relay_url": str(dec.get("relay_url", "")),
+				"room_token": str(dec.get("room_token", "")),
 			})
-		# Priority 5: Non-same-subnet IPv4 fallback (e.g. direct public or mesh IPv4)
-		if v4 != "" and not added_v4_lan:
-			candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "直连 IPv4", "mode": "direct"})
+		else:
+			var v4: String = str(dec.get("ipv4", ""))
+			var v6: String = str(dec.get("ipv6", ""))
+			var rport: int = int(dec.get("port", DEFAULT_PORT))
+			var pub_v4: String = str(dec.get("pub_ipv4", ""))
+			var pub_port: int = int(dec.get("pub_port", 0))
+			var is_cone: bool = bool(dec.get("is_cone", false))
+			var upnp_ok: bool = bool(dec.get("upnp_ok", false))
+			var room_tok: String = str(dec.get("room_token", ""))
+
+			var local_addrs := get_local_addresses()
+			var added_v4_lan := false
+			# Priority 1: Same-subnet LAN / Virtual-LAN IPv4 / 127.0.0.1
+			if v4 != "" and _is_same_lan_subnet(v4, local_addrs):
+				candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "局域网直连 IPv4", "mode": "direct"})
+				added_v4_lan = true
+			# Priority 2: Campus Global IPv6 Simultaneous Bidirectional Punch (opens BOTH Windows & Campus stateful IPv6 firewalls!)
+			if v6 != "":
+				candidates.append({
+					"ip": v6,
+					"port": rport,
+					"is_ipv6": true,
+					"label": "校园网 IPv6 双向打洞" if room_tok != "" else "校园网 IPv6",
+					"mode": "ipv6_punch" if room_tok != "" else "direct",
+					"room_token": room_tok,
+				})
+			# Priority 3: UPnP Direct Public IPv4
+			if upnp_ok and pub_v4 != "" and pub_v4 != v4:
+				candidates.append({"ip": pub_v4, "port": rport, "is_ipv6": false, "label": "UPnP 公网直连", "mode": "direct"})
+			# Priority 4: STUN + Signaling + Simultaneous ENet IPv4 UDP Hole Punch
+			if pub_v4 != "" and pub_port >= 1024 and room_tok != "":
+				candidates.append({
+					"ip": pub_v4,
+					"port": pub_port,
+					"is_ipv6": false,
+					"label": "STUN IPv4 打洞穿透",
+					"mode": "stun_punch",
+					"is_cone": is_cone,
+					"room_token": room_tok,
+				})
+			# Priority 5: Non-same-subnet IPv4 fallback (e.g. direct public or mesh IPv4)
+			if v4 != "" and not added_v4_lan:
+				candidates.append({"ip": v4, "port": rport, "is_ipv6": false, "label": "直连 IPv4", "mode": "direct"})
 	else:
 		# 2. Standard IPv4 / IPv4:port / [IPv6]:port / raw IPv6 / localhost
 		var parsed := parse_address_and_port(raw_input, port)
@@ -1156,6 +1308,10 @@ func _begin_connect_candidate(idx: int) -> Error:
 	if _enet_peer != null:
 		_enet_peer.close()
 		_enet_peer = null
+	if _relay_peer != null:
+		_relay_peer.close()
+		_relay_peer = null
+	_active_relay_url = ""
 	var mp := _mp()
 	if mp == null:
 		_connect_candidates.clear()
@@ -1171,13 +1327,77 @@ func _begin_connect_candidate(idx: int) -> Error:
 	var target_port: int = int(cand["port"])
 	var label: String = str(cand.get("label", "IPv4"))
 	var mode: String = str(cand.get("mode", "direct"))
-	var display_addr: String = ("[%s]:%d" % [target_ip, target_port]) if bool(cand.get("is_ipv6", false)) else ("%s:%d" % [target_ip, target_port])
+	var display_addr: String = str(cand.get("relay_url", "")) if mode == "wss_relay" else (("[%s]:%d" % [target_ip, target_port]) if bool(cand.get("is_ipv6", false)) else ("%s:%d" % [target_ip, target_port]))
 
 	if idx == 0:
 		connection_progress.emit("正在连接 %s (%s)..." % [label, display_addr])
 	else:
 		var prev_label: String = str(_connect_candidates[idx - 1].get("label", "首选地址"))
 		connection_progress.emit("%s 未响应，自动切换 %s..." % [prev_label, label])
+
+	if mode == "wss_relay":
+		var r_url := str(cand.get("relay_url", "")).strip_edges()
+		var r_tok := str(cand.get("room_token", "")).strip_edges()
+		var rpeer: WssRelayMultiplayerPeer = WssRelayPeerScript.new()
+		var rerr := rpeer.create_client(r_url, r_tok)
+		if rerr != OK:
+			if idx + 1 < _connect_candidates.size():
+				return _begin_connect_candidate(idx + 1)
+			_fail_connection_with_diagnosis("无法连接 443 云中继 (%s, 错误码 %d)" % [r_url, rerr])
+			return rerr
+		_relay_peer = rpeer
+		_active_relay_url = r_url
+		_host_room_token = r_tok
+		_connect_mp_signals()
+		mp.multiplayer_peer = _relay_peer
+		role = NetRole.CLIENT
+		peers.clear()
+		_destruction_log.clear()
+		_last_spawn_map.clear()
+		_ping_accum = 0.0
+		local_ping_ms = 0
+		_connect_elapsed = 0.0
+		_connect_timeout_sec = 8.0
+		_connecting_active = true
+		_emit_network_status()
+		return OK
+
+	if mode == "ipv6_punch":
+		# Campus IPv6 Simultaneous Bidirectional UDP Hole Punching:
+		# Binds a known local ephemeral UDP port so Host can simultaneously punch back to [Client_IPv6]:local_port,
+		# automatically opening BOTH Windows Defender Public Firewall AND Campus Stateful IPv6 Firewalls!
+		var local_v6_port: int = _pick_free_ephemeral_udp_port()
+		var v6_peer := ENetMultiplayerPeer.new()
+		var v6_err := v6_peer.create_client(target_ip, target_port, ENET_CHANNELS, 0, 0, local_v6_port)
+		if v6_err != OK:
+			if idx + 1 < _connect_candidates.size():
+				return _begin_connect_candidate(idx + 1)
+			_fail_connection_with_diagnosis("无法建立 IPv6 连接 (%s, 错误码 %d)" % [display_addr, v6_err])
+			return v6_err
+		_enet_peer = v6_peer
+		_connect_mp_signals()
+		mp.multiplayer_peer = _enet_peer
+		role = NetRole.CLIENT
+		peers.clear()
+		_destruction_log.clear()
+		_last_spawn_map.clear()
+		_ping_accum = 0.0
+		local_ping_ms = 0
+		_connect_elapsed = 0.0
+		_connect_timeout_sec = 5.2
+		_connecting_active = true
+		_client_punch_target_ip = target_ip
+		_client_punch_target_port = target_port
+		_client_punch_room_token = str(cand.get("room_token", ""))
+		_client_punch_nonce = _generate_room_token()
+		_emit_network_status()
+		_nat_traversal.set_enet_peer(_enet_peer)
+		_nat_traversal.schedule_enet_hole_punch(_enet_peer, target_ip, target_port, 10, 70)
+		var my_v6 := str(get_local_addresses().get("primary_ipv6", "")).strip_edges()
+		if _client_punch_room_token != "" and my_v6 != "" and local_v6_port >= 1024:
+			_signaling.start_room(_client_punch_room_token)
+			_signaling.publish_punch_signal("punch_req", _client_punch_nonce, "", 0, my_v6, local_v6_port)
+		return OK
 
 	if mode == "stun_punch":
 		role = NetRole.CLIENT
@@ -1293,24 +1513,45 @@ func _on_upnp_mapping_completed(res: Dictionary) -> void:
 	lobby_updated.emit(peers.duplicate(true), room_settings.duplicate(true))
 
 
+func _pick_free_ephemeral_udp_port() -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for _i in range(12):
+		var cand_port := rng.randi_range(22000, 56000)
+		var probe := PacketPeerUDP.new()
+		if probe.bind(cand_port, "*") == OK:
+			probe.close()
+			return cand_port
+		probe.close()
+	return rng.randi_range(24000, 54000)
+
+
 func _on_signaling_punch_received(msg: Dictionary) -> void:
 	var msg_type := str(msg.get("type", ""))
-	var peer_ip := str(msg.get("pub_ipv4", ""))
+	var peer_ip := str(msg.get("pub_ipv4", "")).strip_edges()
 	var peer_port := int(msg.get("pub_port", 0))
+	var peer_ip6 := str(msg.get("pub_ipv6", "")).strip_edges()
+	var peer_v6_port := int(msg.get("v6_port", 0))
 	var nonce := str(msg.get("client_nonce", ""))
-	if peer_ip == "" or peer_port < 1024:
+	var has_v4 := (peer_ip != "" and peer_port >= 1024)
+	var has_v6 := (peer_ip6 != "" and peer_v6_port >= 1024)
+	if not has_v4 and not has_v6:
 		return
 
 	if role == NetRole.HOST and msg_type == "punch_req":
 		if _enet_peer != null and is_instance_valid(_enet_peer) and is_instance_valid(_nat_traversal):
-			_nat_traversal.schedule_enet_hole_punch(_enet_peer, peer_ip, peer_port, 6, 80)
+			if has_v6:
+				_nat_traversal.schedule_enet_hole_punch(_enet_peer, peer_ip6, peer_v6_port, 10, 70)
+			if has_v4:
+				_nat_traversal.schedule_enet_hole_punch(_enet_peer, peer_ip, peer_port, 8, 70)
 			var reply_ip := _host_pub_ipv4 if _host_pub_ipv4 != "" else _host_external_ip
 			var reply_port := _host_pub_port if _host_pub_port > 0 else int(room_settings.get("port", DEFAULT_PORT))
-			if reply_ip != "" and reply_port >= 1024:
-				_signaling.publish_punch_signal("punch_ack", nonce, reply_ip, reply_port)
+			var host_v6 := str(get_local_addresses().get("primary_ipv6", "")).strip_edges()
+			var host_v6_port := int(room_settings.get("port", DEFAULT_PORT))
+			_signaling.publish_punch_signal("punch_ack", nonce, reply_ip, reply_port if reply_ip != "" else 0, host_v6, host_v6_port if host_v6 != "" else 0)
 	elif role == NetRole.CLIENT and msg_type == "punch_ack" and _connecting_active:
 		if _enet_peer != null and is_instance_valid(_enet_peer) and is_instance_valid(_nat_traversal):
-			_nat_traversal.schedule_enet_hole_punch(_enet_peer, _client_punch_target_ip, _client_punch_target_port, 6, 80)
+			_nat_traversal.schedule_enet_hole_punch(_enet_peer, _client_punch_target_ip, _client_punch_target_port, 8, 70)
 
 
 func _advance_or_fail_connection() -> void:
@@ -1357,6 +1598,10 @@ func leave_room(emit_disconnect_signal: bool = true, reason: String = "left") ->
 	if _enet_peer != null:
 		_enet_peer.close()
 		_enet_peer = null
+	if _relay_peer != null:
+		_relay_peer.close()
+		_relay_peer = null
+	_active_relay_url = ""
 	var mp := _mp()
 	if mp != null and mp.has_multiplayer_peer():
 		mp.multiplayer_peer = null
@@ -2802,7 +3047,8 @@ func broadcast_deploy_wall(
 	center: Vector3,
 	yaw_rad: float,
 	owner_id: String,
-	owner_name: String
+	owner_name: String,
+	pitch_rad: float = 0.0
 ) -> void:
 	if role == NetRole.OFFLINE or not _has_mp_peer():
 		return
@@ -2812,13 +3058,14 @@ func broadcast_deploy_wall(
 			"wall_id": wall_id,
 			"center": center,
 			"yaw_rad": yaw_rad,
+			"pitch_rad": pitch_rad,
 			"owner_id": owner_id,
 			"owner_name": owner_name,
 		})
 		if _has_connected_clients():
-			_rpc_deploy_wall.rpc(wall_id, center, yaw_rad, owner_id, owner_name)
+			_rpc_deploy_wall.rpc(wall_id, center, yaw_rad, owner_id, owner_name, pitch_rad)
 	elif role == NetRole.CLIENT:
-		_rpc_deploy_wall.rpc_id(1, wall_id, center, yaw_rad, owner_id, owner_name)
+		_rpc_deploy_wall.rpc_id(1, wall_id, center, yaw_rad, owner_id, owner_name, pitch_rad)
 
 
 @rpc("any_peer", "call_remote", "reliable", 0)
@@ -2827,7 +3074,8 @@ func _rpc_deploy_wall(
 	center: Vector3,
 	yaw_rad: float,
 	owner_id: String,
-	owner_name: String
+	owner_name: String,
+	pitch_rad: float = 0.0
 ) -> void:
 	if role == NetRole.OFFLINE:
 		return
@@ -2838,12 +3086,13 @@ func _rpc_deploy_wall(
 			"wall_id": wall_id,
 			"center": center,
 			"yaw_rad": yaw_rad,
+			"pitch_rad": pitch_rad,
 			"owner_id": owner_id,
 			"owner_name": owner_name,
 		})
-		net_wall_deployed_received.emit(wall_id, center, yaw_rad, owner_id, owner_name)
+		net_wall_deployed_received.emit(wall_id, center, yaw_rad, owner_id, owner_name, pitch_rad)
 		for other_pid in multiplayer.get_peers():
 			if other_pid != sender_id:
-				_rpc_deploy_wall.rpc_id(other_pid, wall_id, center, yaw_rad, owner_id, owner_name)
+				_rpc_deploy_wall.rpc_id(other_pid, wall_id, center, yaw_rad, owner_id, owner_name, pitch_rad)
 	else:
-		net_wall_deployed_received.emit(wall_id, center, yaw_rad, owner_id, owner_name)
+		net_wall_deployed_received.emit(wall_id, center, yaw_rad, owner_id, owner_name, pitch_rad)

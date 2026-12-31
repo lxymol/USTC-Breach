@@ -19,9 +19,9 @@ const VIRTUAL_LAN_KEYWORDS: Array[String] = [
 	"wireguard",
 ]
 
-const PUNCH_DEFAULT_BURSTS: int = 6
-const PUNCH_DEFAULT_INTERVAL_MS: int = 80
-const STUN_KEEPALIVE_INTERVAL_SEC: float = 20.0
+const PUNCH_DEFAULT_BURSTS: int = 8
+const PUNCH_DEFAULT_INTERVAL_MS: int = 70
+const STUN_KEEPALIVE_INTERVAL_SEC: float = 15.0
 
 signal upnp_mapping_completed(result: Dictionary)
 signal stun_probe_completed(result: Dictionary)

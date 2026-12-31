@@ -153,7 +153,8 @@ func _build_h2o_summer_pond_gardens() -> void:
 		mmi.name = "H2OPondSummerLotusPads"
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 125.0
+		mmi.visibility_range_end = 0.0
+		mmi.ignore_occlusion_culling = true
 		_decor_root.add_child(mmi)
 
 	if not bloom_xforms.is_empty():
@@ -168,7 +169,8 @@ func _build_h2o_summer_pond_gardens() -> void:
 		mmi2.name = "H2OPondSummerLotusBlooms"
 		mmi2.multimesh = mm2
 		mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi2.visibility_range_end = 115.0
+		mmi2.visibility_range_end = 0.0
+		mmi2.ignore_occlusion_culling = true
 		_decor_root.add_child(mmi2)
 
 	# Manicured boxwood globe accents framing both stone bridge entrances off 天使路!
@@ -193,7 +195,8 @@ func _build_h2o_summer_pond_gardens() -> void:
 			mmi3.name = "H2OBridgeBoxwoodGlobes"
 			mmi3.multimesh = mm3
 			mmi3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			mmi3.visibility_range_end = 115.0
+			mmi3.visibility_range_end = 0.0
+			mmi3.ignore_occlusion_culling = true
 			_decor_root.add_child(mmi3)
 			_destruction.register_batched_foliage_group("H2OBridgeBoxwoodGlobes", mmi3, pts, bradii, bheights, "")
 
@@ -370,20 +373,6 @@ func _build_west_cantilevered_auditorium() -> void:
 	_destruction.register_wing_panel("h2o_cantilever", rp2, false, 2)
 	_destruction.register_wing_panel("h2o_cantilever", rp3, false, 2)
 
-	# Prominent Bilingual Facade Sign facing 天使路 on the West Colonnade Beam!
-	var west_sign: Node3D = _al.call("create_sign_node",
-		"水上报告厅",
-		"H2O AUDITORIUM · USTC 203#",
-		Vector2(6.4, 1.35),
-		Color(0.15, 0.18, 0.21, 1.0),
-		Color(0.96, 0.96, 0.94, 1.0),
-		Color(0.76, 0.46, 0.30, 1.0)
-	)
-	west_sign.position = Vector3(87.85, 3.85, 21.6)
-	west_sign.rotation.y = -PI * 0.5
-	_decor_root.add_child(west_sign)
-	_destruction.register_wing_static_node("h2o_cantilever", west_sign, null, 1)
-
 
 # ---------------------------------------------------------------------------
 # East Recessed Entrance Lobby (X[+106.2..+120.8], Z[+7.3..+36.3], H=9.5m)
@@ -443,19 +432,6 @@ func _build_east_lobby_and_curtain_wall() -> void:
 		m_body.add_child(m_cs)
 		_static_root.add_child(m_body)
 		_destruction.register_destructible_prop(BUILDING_ID, m_body, m_root, 38.0, "mullion_black", Vector3(0.25, 1.4, cw * 0.5), 34.0, g_pid, Rect2(0.0, 0.0, cw, glass_h))
-
-	# Illuminated Bilingual Signage above South Entrance Curtain Wall: 水上报告厅 / H2O Auditorium!
-	var lobby_sign: Node3D = _al.call("create_sign_node",
-		"水上报告厅",
-		"H2O Auditorium",
-		Vector2(5.2, 1.25),
-		Color(0.12, 0.14, 0.16, 1.0),
-		Color(0.98, 0.98, 0.96, 1.0),
-		Color(0.32, 0.72, 0.86, 1.0)
-	)
-	lobby_sign.position = Vector3(105.95, 8.2, 33.6)
-	lobby_sign.rotation.y = -PI * 0.5
-	_decor_root.add_child(lobby_sign)
 
 	# Lobby Flat Roof Slab (Y = 9.5m) — 100% DESTRUCTIBLE with open stairwell cutout at X[+114..+119.5], Z[+9..+21.7]!
 	var lroof1: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(110.1, LOBBY_ROOF_Y - 0.16, 21.8), 7.8, 29.0, 0.32, "concrete", 0.78)

@@ -100,7 +100,8 @@ func _build_forecourt_summer_gardens() -> void:
 		mmi.name = "FirstTeachingForecourtBoxwood"
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		mmi.visibility_range_end = 130.0
+		mmi.visibility_range_end = 0.0
+		mmi.ignore_occlusion_culling = true
 		_decor_root.add_child(mmi)
 		_destruction.register_batched_foliage_group("FirstTeachingForecourtBoxwood", mmi, s_pts, s_radii, s_heights, "")
 
@@ -129,7 +130,8 @@ func _build_forecourt_summer_gardens() -> void:
 		mmi2.name = "FirstTeachingForecourtLoropetalum"
 		mmi2.multimesh = mm2
 		mmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		mmi2.visibility_range_end = 130.0
+		mmi2.visibility_range_end = 0.0
+		mmi2.ignore_occlusion_culling = true
 		_decor_root.add_child(mmi2)
 		_destruction.register_batched_foliage_group("FirstTeachingForecourtLoropetalum", mmi2, l_origins, l_radii, l_heights, "")
 
@@ -685,19 +687,6 @@ func _build_south_portico_and_north_entrance() -> void:
 	_add_destructible_floor_slab("yj_center_portico", 1, Vector3(0.0, BASE_Y + 4.25, -52.5), 13.8, 4.4, 0.52, "concrete", 0.68)
 	_add_destructible_parapet("yj_center_portico", 1, Vector3(0.0, BASE_Y + 4.95, -50.45), 13.8, 0.95, 0.30, 0.0)
 
-	# Prominent Authentic Chinese Building Plaque: 第一教学楼 201#
-	var sign_node: Node3D = _al.call("create_sign_node",
-		"第一教学楼 201#",
-		"FIRST TEACHING BUILDING · EST. 1958",
-		Vector2(6.2, 1.25),
-		Color(0.16, 0.14, 0.13, 1.0),
-		Color(0.95, 0.84, 0.48, 1.0),
-		Color(0.82, 0.72, 0.44, 1.0)
-	)
-	sign_node.position = Vector3(0.0, BASE_Y + 5.02, -50.24)
-	_decor_root.add_child(sign_node)
-	_destruction.register_wing_static_node("yj_center_portico", sign_node, null, 1)
-
 	# Courtyard wing doorway ramps so ground entry into wings is effortless
 	_add_stair_ramp(Vector3(-46.0, 0.0, -44.2), Vector3(-47.7, BASE_Y, -44.2), 4.0)
 	_add_stair_ramp(Vector3(47.3, 0.0, -44.2), Vector3(49.0, BASE_Y, -44.2), 4.0)
@@ -707,10 +696,6 @@ func _build_south_portico_and_north_entrance() -> void:
 	# North Entrance (X=0, Z=-77.8) facing 樱花大道 (recessed 3-bay glass transom + ramp + destructible canopy!)
 	_add_stair_ramp(Vector3(0.0, 0.0, -79.6), Vector3(0.0, BASE_Y, -77.8), 6.2)
 	_add_destructible_floor_slab("", 1, Vector3(0.0, BASE_Y + 3.7, -78.6), 11.4, 2.2, 0.35, "concrete", 0.72)
-	var north_sign: Node3D = _al.call("create_sign_node", "第一教学楼 · 北门", "向北：樱花大道", Vector2(4.4, 0.9), Color(0.15, 0.16, 0.18), Color(0.95, 0.85, 0.50))
-	north_sign.position = Vector3(0.0, BASE_Y + 3.85, -79.75)
-	north_sign.rotation.y = PI
-	_decor_root.add_child(north_sign)
 
 
 # ---------------------------------------------------------------------------

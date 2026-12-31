@@ -553,11 +553,28 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var move_input := Vector2.ZERO
+	var grapple_just_launched := false
 	if input_enabled:
+		var was_grappling_pre: bool = grapple_controller != null and bool(grapple_controller.get("is_grappling"))
 		_handle_combat_inputs(active_cam)
+		var is_grappling_now: bool = grapple_controller != null and bool(grapple_controller.get("is_grappling"))
+		grapple_just_launched = (not was_grappling_pre) and is_grappling_now
 		move_input = _read_move_input()
-		if Input.is_action_just_pressed("jump"):
-			_jump_buffer_timer = JUMP_BUFFER_TIME
+		var jump_pressed_now: bool = Input.is_action_just_pressed("jump")
+		if grapple_just_launched:
+			# Jumping immediately before or on the exact same tick as E grapple MUST NOT auto-cancel the grapple!
+			# If Space was also pressed while grounded/coyote, grant crisp jump lift and clear jump buffer.
+			if (jump_pressed_now or _jump_buffer_timer > 0.0) and _coyote_timer > 0.0:
+				velocity.y = maxf(velocity.y, JUMP_VELOCITY)
+			_jump_buffer_timer = 0.0
+			_coyote_timer = 0.0
+		elif jump_pressed_now:
+			var allow_jump_buf := true
+			if is_grappling_now and grapple_controller.has_method("get_grapple_elapsed"):
+				if float(grapple_controller.call("get_grapple_elapsed")) < 0.20:
+					allow_jump_buf = false
+			if allow_jump_buf:
+				_jump_buffer_timer = JUMP_BUFFER_TIME
 	else:
 		_update_ads_state(_qa_ads_override)
 
@@ -573,11 +590,16 @@ func _physics_process(delta: float) -> void:
 	if skill_manager != null:
 		skill_manager.call("update_skill", delta, active_cam, is_ads, is_alive())
 		if weapon_manager != null:
-			weapon_manager.call("set_skill_equipped_visual", bool(skill_manager.get("is_skill_equipped")))
+			var bomb_eq: bool = bool(skill_manager.get("is_skill_equipped"))
+			var wall_eq: bool = bool(skill_manager.get("is_wall_equipped"))
+			weapon_manager.call("set_skill_equipped_visual", bomb_eq or wall_eq)
+			if weapon_manager.has_method("set_wall_preview_visual"):
+				weapon_manager.call("set_wall_preview_visual", wall_eq)
 
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
 	if weapon_manager != null:
-		var charges_now: int = int(skill_manager.get("charges")) if skill_manager != null else 0
+		var wall_eq_vm: bool = skill_manager != null and bool(skill_manager.get("is_wall_equipped"))
+		var charges_now: int = int(skill_manager.get("barrier_charges")) if wall_eq_vm else (int(skill_manager.get("charges")) if skill_manager != null else 0)
 		weapon_manager.call("update_viewmodel", delta, is_ads, is_sprinting, horiz_speed, is_on_floor(), charges_now)
 
 	_update_camera_effects(delta, move_input, horiz_speed)
@@ -626,19 +648,25 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 		if grapple_controller != null:
 			grapple_controller.call("try_toggle_grapple", active_cam)
 
-	# Q -> TOGGLE SKILL EQUIP STATE ONLY! (NEVER instant-fires a bomb!)
+	# Q -> TOGGLE ARCANE BOMB READY STATE ONLY! (NEVER instant-fires!)
 	if Input.is_action_just_pressed("skill_toggle"):
 		if skill_manager != null:
 			var now_equipped: bool = bool(skill_manager.call("toggle_skill_equip"))
 			if weapon_manager != null:
-				weapon_manager.call("set_skill_equipped_visual", now_equipped)
+				weapon_manager.call("set_skill_equipped_visual", now_equipped or bool(skill_manager.get("is_wall_equipped")))
+				if weapon_manager.has_method("set_wall_preview_visual"):
+					weapon_manager.call("set_wall_preview_visual", bool(skill_manager.get("is_wall_equipped")))
 
-	# F -> Deploy Destructible Physical Wall ahead (works on ground AND mid-air!)
+	# F -> TOGGLE BARRIER WALL READY / TILT-PREVIEW STATE ONLY! (LMB deploys at previewed angle!)
 	if Input.is_action_just_pressed("skill_wall"):
-		if skill_manager != null and skill_manager.has_method("try_deploy_wall"):
-			skill_manager.call("try_deploy_wall")
+		if skill_manager != null and skill_manager.has_method("toggle_wall_equip"):
+			var wall_now: bool = bool(skill_manager.call("toggle_wall_equip"))
+			if weapon_manager != null:
+				weapon_manager.call("set_skill_equipped_visual", wall_now or bool(skill_manager.get("is_skill_equipped")))
+				if weapon_manager.has_method("set_wall_preview_visual"):
+					weapon_manager.call("set_wall_preview_visual", wall_now)
 
-	# 1 / 2 -> Weapon slots (also cleanly exit Q Skill Equip State!)
+	# 1 / 2 -> Weapon slots (also cleanly exit Q & F Skill Ready States!)
 	if Input.is_action_just_pressed("weapon_1"):
 		_exit_skill_and_switch_weapon("rifle")
 	elif Input.is_action_just_pressed("weapon_2"):
@@ -646,14 +674,14 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 
 	# R -> Reload active firearm
 	if Input.is_action_just_pressed("reload"):
-		if weapon_manager != null and (skill_manager == null or not bool(skill_manager.get("is_skill_equipped"))):
+		if weapon_manager != null and (skill_manager == null or not bool(skill_manager.call("is_any_skill_equipped"))):
 			weapon_manager.call("start_reload")
 
-	# RMB (aim) -> ADS in Rifle, Shotgun, AND Skill Launcher Mode! (NEVER cancels Skill State!)
+	# RMB (aim) -> ADS in Rifle/Shotgun/Bomb Mode, or Far Placement Distance Toggle in Wall Preview Mode!
 	var wants_ads: bool = Input.is_action_pressed("aim") or _qa_ads_override
 	_update_ads_state(wants_ads)
 
-	# LMB (fire) -> If Q Skill State active: launch straight-line bomb! Else: fire equipped gun!
+	# LMB (fire) -> If Q Bomb Ready: launch orb! If F Wall Preview: deploy tilted wall! Else: fire gun!
 	var fire_just: bool = Input.is_action_just_pressed("fire")
 	var fire_held: bool = Input.is_action_pressed("fire")
 	if fire_just or fire_held:
@@ -661,20 +689,23 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 			if fire_just:
 				var muzzle_pos: Vector3 = _get_skill_muzzle_pos(active_cam)
 				skill_manager.call("try_launch_bomb", active_cam, muzzle_pos)
+		elif skill_manager != null and bool(skill_manager.get("is_wall_equipped")):
+			if fire_just:
+				skill_manager.call("try_deploy_wall", active_cam, is_ads)
 		elif weapon_manager != null:
 			var horiz_spd: float = Vector2(velocity.x, velocity.z).length()
 			weapon_manager.call("try_fire", active_cam, is_ads, horiz_spd, fire_just)
 
 
 func _exit_skill_and_switch_weapon(weapon_id: String) -> void:
-	if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
+	if skill_manager != null and bool(skill_manager.call("is_any_skill_equipped")):
 		skill_manager.call("force_unequip")
 	if weapon_manager != null:
 		weapon_manager.call("switch_weapon", weapon_id)
 
 
 func _exit_skill_and_cycle_weapon(step: int) -> void:
-	if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
+	if skill_manager != null and bool(skill_manager.call("is_any_skill_equipped")):
 		skill_manager.call("force_unequip")
 	if weapon_manager != null:
 		weapon_manager.call("cycle_weapon", step)
@@ -684,7 +715,7 @@ func _update_ads_state(wants_ads: bool) -> void:
 	var reloading_gun: bool = (
 		weapon_manager != null
 		and bool(weapon_manager.get("is_reloading"))
-		and (skill_manager == null or not bool(skill_manager.get("is_skill_equipped")))
+		and (skill_manager == null or not bool(skill_manager.call("is_any_skill_equipped")))
 	)
 	var next_ads: bool = wants_ads and not reloading_gun
 	if next_ads != is_ads:
@@ -743,11 +774,13 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 		_parapet_wall_slide_timer = 0.0
 		_parapet_mantle_dir = Vector3.ZERO
 		_set_sprinting(false)
+		var g_elapsed: float = float(grapple_controller.call("get_grapple_elapsed")) if grapple_controller.has_method("get_grapple_elapsed") else 1.0
 		if _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
 			_coyote_timer = 0.0
-			grapple_controller.call("release_with_vault_boost")
-			return
+			if g_elapsed >= 0.20:
+				grapple_controller.call("release_with_vault_boost")
+				return
 
 		var hand_pos: Vector3 = _get_grapple_source_pos()
 		var cam_basis: Basis = active_cam.global_basis if active_cam != null else global_basis
@@ -1311,10 +1344,11 @@ func _tick_network_state_sync(delta: float) -> void:
 	var net := _net()
 	if not is_instance_valid(net) or not bool(net.call("is_multiplayer")):
 		return
+	var sync_intv: float = (1.0 / 18.0) if (net.has_method("is_relay_mode") and bool(net.call("is_relay_mode"))) else NET_STATE_SEND_INTERVAL
 	_net_send_accum += delta
-	if _net_send_accum < NET_STATE_SEND_INTERVAL:
+	if _net_send_accum < sync_intv:
 		return
-	_net_send_accum = fmod(_net_send_accum, NET_STATE_SEND_INTERVAL)
+	_net_send_accum = fmod(_net_send_accum, sync_intv)
 
 	var weapon_idx: int = int(weapon_manager.call("get_weapon_index")) if (weapon_manager != null and weapon_manager.has_method("get_weapon_index")) else 0
 	var grapple_active: bool = grapple_controller != null and bool(grapple_controller.get("is_grappling"))
@@ -1572,6 +1606,17 @@ func qa_set_skill_equipped(equipped: bool) -> void:
 		skill_manager.call("set_skill_equipped", equipped)
 	if weapon_manager != null:
 		weapon_manager.call("set_skill_equipped_visual", equipped)
+		if weapon_manager.has_method("set_wall_preview_visual"):
+			weapon_manager.call("set_wall_preview_visual", false)
+
+
+func qa_set_wall_equipped(equipped: bool) -> void:
+	if skill_manager != null and skill_manager.has_method("set_wall_equipped"):
+		skill_manager.call("set_wall_equipped", equipped)
+	if weapon_manager != null:
+		weapon_manager.call("set_skill_equipped_visual", equipped)
+		if weapon_manager.has_method("set_wall_preview_visual"):
+			weapon_manager.call("set_wall_preview_visual", equipped)
 
 
 func qa_set_ads(ads: bool) -> void:
@@ -1588,6 +1633,9 @@ func qa_fire_once() -> bool:
 	var active_cam := get_active_camera()
 	if skill_manager != null and bool(skill_manager.get("is_skill_equipped")):
 		return bool(skill_manager.call("try_launch_bomb", active_cam, _get_skill_muzzle_pos(active_cam)))
+	if skill_manager != null and bool(skill_manager.get("is_wall_equipped")):
+		var wres: Variant = skill_manager.call("try_deploy_wall", active_cam, is_ads)
+		return wres is Dictionary and bool((wres as Dictionary).get("deployed", false))
 	if weapon_manager != null:
 		return bool(weapon_manager.call("try_fire", active_cam, is_ads, Vector2(velocity.x, velocity.z).length(), true))
 	return false
@@ -1601,7 +1649,7 @@ func qa_trigger_grapple() -> bool:
 
 func qa_trigger_barrier_wall() -> Dictionary:
 	if skill_manager != null and skill_manager.has_method("try_deploy_wall"):
-		var res: Variant = skill_manager.call("try_deploy_wall")
+		var res: Variant = skill_manager.call("try_deploy_wall", get_active_camera(), is_ads)
 		if res is Dictionary:
 			return res as Dictionary
 	return {"deployed": false, "reason": "no_skill_manager"}
@@ -1635,6 +1683,7 @@ func get_qa_state() -> Dictionary:
 		"reserve": int(ammo.get("reserve", 0)),
 		"is_reloading": bool(weapon_manager.get("is_reloading")) if weapon_manager != null else false,
 		"is_skill_equipped": bool(skill_manager.get("is_skill_equipped")) if skill_manager != null else false,
+		"is_wall_equipped": bool(skill_manager.get("is_wall_equipped")) if skill_manager != null else false,
 		"skill_charges": int(skill_manager.get("charges")) if skill_manager != null else 0,
 		"skill_max_charges": int(skill_manager.get("max_charges")) if skill_manager != null else 2,
 		"skill_aim_distance": float(skill_manager.call("get_last_aim_distance")) if skill_manager != null else 0.0,

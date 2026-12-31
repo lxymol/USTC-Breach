@@ -103,7 +103,7 @@ func _run_solo() -> void:
 	var cat: Dictionary = cfg.get("SKILL_LOADOUT_CATALOG") if (is_instance_valid(cfg) and cfg.get("SKILL_LOADOUT_CATALOG") is Dictionary) else {}
 	var def_loadout: Dictionary = cfg.get("DEFAULT_SKILL_LOADOUT") if (is_instance_valid(cfg) and cfg.get("DEFAULT_SKILL_LOADOUT") is Dictionary) else {}
 	var has_catalog := cat.has("barrier_wall")
-	var slot3_ok := str(def_loadout.get("slot_3", "")) == "barrier_wall"
+	var slot2_ok := str(def_loadout.get("slot_2", "")) == "barrier_wall" and not def_loadout.values().has("grapple")
 	var action_ok := InputMap.has_action("skill_wall")
 	var key_f_ok := false
 	if action_ok:
@@ -111,9 +111,9 @@ func _run_solo() -> void:
 			if ev is InputEventKey and ((ev as InputEventKey).physical_keycode == KEY_F or (ev as InputEventKey).keycode == KEY_F):
 				key_f_ok = true
 				break
-	_record_check("r5_1_catalog_and_f_keybind", has_catalog and slot3_ok and action_ok and key_f_ok, {
+	_record_check("r5_1_catalog_and_f_keybind", has_catalog and slot2_ok and action_ok and key_f_ok, {
 		"has_catalog": has_catalog,
-		"slot3_ok": slot3_ok,
+		"slot2_ok": slot2_ok,
 		"action_ok": action_ok,
 		"key_f_ok": key_f_ok,
 	})
@@ -259,7 +259,7 @@ func _run_solo() -> void:
 		"screenshot": shot_shatter,
 	})
 
-	# 1E. Cap retirement (deploy 5 walls past per-actor cap 3) -> verify no _panels corruption + reset() 0 orphans
+	# 1E. Unlimited per-actor walls (deploy 5 additional walls -> all coexist with no 3-wall cap!) + reset() 0 orphans
 	var static_panels_before: int = int(dest.call("get_panel_count"))
 	for k in range(5):
 		if sm.has_method("reset_charges"):
@@ -271,7 +271,7 @@ func _run_solo() -> void:
 		await _wait_physics_frames(3)
 
 	var deployed_list: Variant = dest.get("_deployed_walls")
-	var cap_enforced: bool = (deployed_list is Array) and (deployed_list as Array).size() <= 24
+	var unlimited_ok: bool = (deployed_list is Array) and (deployed_list as Array).size() >= 6 and (deployed_list as Array).size() <= 96
 
 	# Confirm static building panel (e.g., index 0) remains valid & undamaged!
 	var panel0_valid: bool = true
@@ -290,8 +290,9 @@ func _run_solo() -> void:
 	await _wait_frames(14)
 	var orphans: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 
-	_record_check("r5_5_cap_retirement_panel_integrity_and_reset", cap_enforced and panel0_valid and static_panels_before > 0 and deployed_after_reset == 0 and orphans == 0, {
-		"cap_enforced": cap_enforced,
+	_record_check("r5_5_cap_retirement_panel_integrity_and_reset", unlimited_ok and panel0_valid and static_panels_before > 0 and deployed_after_reset == 0 and orphans == 0, {
+		"unlimited_ok": unlimited_ok,
+		"deployed_count": (deployed_list as Array).size() if (deployed_list is Array) else -1,
 		"panel0_intact": panel0_valid,
 		"deployed_after_reset": deployed_after_reset,
 		"orphans": orphans,

@@ -361,6 +361,9 @@ func _mount_subsystems() -> void:
 				add_child(updater_manager)
 				if game_hud.has_method("bind_updater"):
 					game_hud.call("bind_updater", updater_manager)
+				# Silent background delta-update check on normal player launch (zero annoyance if offline!)
+				if (not _qa_mode) and (not bool(_cli_opts.get("auto_host", false))) and str(_cli_opts.get("auto_join", "")) == "" and DisplayServer.get_name() != "headless":
+					updater_manager.call_deferred("check_for_updates", "", true)
 
 	# Sync VFX camera shake to active player camera
 	vfx_manager.attach_shake_camera(player.get_active_camera())
@@ -544,8 +547,9 @@ func _process(delta: float) -> void:
 		var nm := _net()
 		if nm != null:
 			_host_process_mp_health_regen(delta)
+			var bot_intv: float = (1.0 / 12.0) if (nm.has_method("is_relay_mode") and bool(nm.call("is_relay_mode"))) else BOT_SYNC_INTERVAL
 			_bot_sync_accum += delta
-			if _bot_sync_accum >= BOT_SYNC_INTERVAL:
+			if _bot_sync_accum >= bot_intv:
 				_bot_sync_accum = 0.0
 				if is_instance_valid(bot_manager):
 					nm.call("broadcast_bot_snapshots", bot_manager.get_network_snapshots())

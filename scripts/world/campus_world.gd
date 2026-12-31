@@ -186,11 +186,11 @@ func get_location_name(pos: Vector3) -> String:
 			return "USTC 1958 咖啡馆 · 屋顶"
 		return "USTC 1958 咖啡馆"
 
-	# 4B. 少年班学院 204# (X[+88.0..+105.5], Z[+49.5..+99.5]) — Enterable 4F Hero Building!
-	if pos.x >= 88.0 and pos.x <= 105.5 and pos.z >= 49.5 and pos.z <= 99.5:
-		if pos.y >= 15.2:
+	# 4B. 少年班学院 (X[+86.0..+105.5], Z[+49.5..+99.5]) — Authentic Enterable 5F Hero Building!
+	if pos.x >= 86.0 and pos.x <= 105.5 and pos.z >= 49.5 and pos.z <= 99.5:
+		if pos.y >= 19.0:
 			return "少年班学院 · 屋顶"
-		var sgy_fl: int = clampi(int(floor((pos.y - 0.2) / 3.85)) + 1, 1, 4)
+		var sgy_fl: int = clampi(int(floor((pos.y - 0.2) / 3.85)) + 1, 1, 5)
 		return "少年班学院 %dF" % sgy_fl
 
 	# 5. Corridor Approach Landmarks (老北门, 眼镜湖, 一鉴亭, 东区西大门, 中直路) & Edge Buildings!
@@ -487,10 +487,11 @@ func _on_net_wall_deployed_received(
 	center: Vector3,
 	yaw_rad: float,
 	owner_id: String,
-	owner_name: String
+	owner_name: String,
+	pitch_rad: float = 0.0
 ) -> void:
 	if is_instance_valid(destruction_system) and destruction_system.has_method("deploy_player_wall"):
-		destruction_system.deploy_player_wall(wall_id, center, yaw_rad, owner_id, owner_name, true)
+		destruction_system.deploy_player_wall(wall_id, center, yaw_rad, owner_id, owner_name, true, pitch_rad)
 
 
 func _on_net_destruction_replay_received(events: Array) -> void:
@@ -579,7 +580,8 @@ func apply_network_replay_events(events: Array) -> int:
 						float(evt.get("yaw_rad", 0.0)),
 						str(evt.get("owner_id", "")),
 						str(evt.get("owner_name", "")),
-						true
+						true,
+						float(evt.get("pitch_rad", 0.0))
 					)
 					applied += 1
 

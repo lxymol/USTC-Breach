@@ -320,19 +320,23 @@ func _build_h2o_auditorium_nodes() -> void:
 
 
 # ---------------------------------------------------------------------------
-# 6. Hero #4 — 少年班学院 (204#, X[+88.5..+104.8], Z[+49.9..+98.9], 1F-4F + Flat Roof!)
+# 6. Hero #4 — 少年班学院 (Authentic 5F Two-Tone Building, X[+88.5..+104.8], Z[+49.9..+98.9], 1F-5F + 5F Roof!)
 # ---------------------------------------------------------------------------
 func _build_sgy_building_nodes() -> void:
-	_add("sgy_entry", Vector3(85.8, 0.14, 74.4), 0, "sgy_building", "plaza")
+	_add("sgy_entry", Vector3(77.8, 0.14, 73.0), 0, "sgy_building", "plaza")
+	_add("sgy_breezeway", Vector3(95.0, 0.14, 65.7), 0, "sgy_building", "corridor")
+	_add("sgy_f2_terrace", Vector3(85.8, 4.38, 73.0), 1, "sgy_building", "plaza")
 	_link("ts_3", "sgy_entry")
 	_link("ts_4", "sgy_entry")
+	_link("sgy_entry", "sgy_breezeway")
+	_link("sgy_entry", "sgy_f2_terrace")
 
-	for f in range(4):
+	for f in range(5):
 		var fy: float = 0.52 + float(f) * 3.85
 		var pfx: String = "sgy_f%d" % (f + 1)
 		_add("%s_lobby" % pfx, Vector3(92.8, fy, 74.4), f, "sgy_building", "corridor")
-		_add("%s_north" % pfx, Vector3(94.2, fy, 63.8), f, "sgy_building", "room")
-		_add("%s_south" % pfx, Vector3(94.2, fy, 85.0), f, "sgy_building", "room")
+		_add("%s_north" % pfx, Vector3(94.2, fy, 56.8), f, "sgy_building", "room")
+		_add("%s_south" % pfx, Vector3(94.2, fy, 86.0), f, "sgy_building", "room")
 		_add("%s_stair" % pfx, Vector3(97.2, fy, 74.4), f, "sgy_building", "stair")
 		_link("%s_lobby" % pfx, "%s_north" % pfx)
 		_link("%s_lobby" % pfx, "%s_south" % pfx)
@@ -340,15 +344,17 @@ func _build_sgy_building_nodes() -> void:
 		if f > 0:
 			_link("sgy_f%d_stair" % f, "%s_stair" % pfx)
 
-	_link("sgy_entry", "sgy_f1_lobby")
+	_link("sgy_breezeway", "sgy_f1_lobby")
+	_link("sgy_breezeway", "sgy_f1_north")
+	_link("sgy_f2_terrace", "sgy_f2_lobby")
 
-	# 少年班学院 Flat Roof (Y = 15.95m) — Prime Eastern Grapple Vantage!
-	var ry: float = 15.95
-	_add("sgy_roof_n", Vector3(96.0, ry, 58.0), 4, "sgy_building", "roof", true)
-	_add("sgy_roof_c", Vector3(94.2, ry, 74.4), 4, "sgy_building", "roof", true)
-	_add("sgy_roof_s", Vector3(96.0, ry, 90.0), 4, "sgy_building", "roof", true)
+	# 少年班学院 5F Flat Roof (Y = 19.80m) — Prime Eastern Grapple Vantage!
+	var ry: float = 19.80
+	_add("sgy_roof_n", Vector3(96.0, ry, 58.0), 5, "sgy_building", "roof", true)
+	_add("sgy_roof_c", Vector3(94.2, ry, 74.4), 5, "sgy_building", "roof", true)
+	_add("sgy_roof_s", Vector3(96.0, ry, 90.0), 5, "sgy_building", "roof", true)
 	_chain(["sgy_roof_n", "sgy_roof_c", "sgy_roof_s"])
-	_link("sgy_f4_stair", "sgy_roof_c")
+	_link("sgy_f5_stair", "sgy_roof_c")
 
 
 # ---------------------------------------------------------------------------

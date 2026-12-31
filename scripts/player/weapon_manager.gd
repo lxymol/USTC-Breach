@@ -19,6 +19,7 @@ const RECOIL_RECOVER_SPEED: float = 11.0
 
 var current_weapon_id: String = "rifle"
 var _is_skill_equipped: bool = false
+var _is_wall_preview: bool = false
 var _is_ads: bool = false
 var _is_sprinting: bool = false
 var _is_tps_hidden: bool = false
@@ -178,6 +179,7 @@ func reset_weapons() -> void:
 	_fire_cooldown = 0.0
 	_cast_thrust_anim = 0.0
 	_is_skill_equipped = false
+	_is_wall_preview = false
 	current_weapon_id = "rifle"
 	_equip_anim = 0.35
 	_apply_active_weapon_visibility()
@@ -841,6 +843,8 @@ func get_left_hand_world_pos() -> Vector3:
 
 
 func get_target_ads_fov() -> float:
+	if _is_wall_preview:
+		return _GameConfig.FOV_DEFAULT # RMB in Wall Preview adjusts distance without jarring FOV zoom
 	if _is_skill_equipped:
 		return 52.0 # Magic Focus Aim zoom (75° -> 52°)!
 	var cfg := get_current_weapon_config()
@@ -857,12 +861,22 @@ func set_skill_equipped_visual(equipped: bool) -> void:
 	if _is_skill_equipped == equipped:
 		return
 	_is_skill_equipped = equipped
+	if not equipped:
+		_is_wall_preview = false
 	if equipped and is_reloading:
 		is_reloading = false
 		_reload_timer = 0.0
 	_equip_anim = 0.62
 	_apply_active_weapon_visibility()
 	_emit_weapon_and_ammo()
+
+
+func set_wall_preview_visual(active: bool) -> void:
+	if _is_wall_preview == active:
+		return
+	_is_wall_preview = active
+	if is_instance_valid(_magic_orb_pivot):
+		_magic_orb_pivot.visible = (_is_skill_equipped and not _is_wall_preview)
 
 
 func switch_weapon(weapon_id: String) -> bool:
@@ -872,6 +886,7 @@ func switch_weapon(weapon_id: String) -> bool:
 		return false
 	current_weapon_id = weapon_id
 	_is_skill_equipped = false
+	_is_wall_preview = false
 	is_reloading = false
 	_reload_timer = 0.0
 	_fire_cooldown = 0.0
@@ -1223,7 +1238,11 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		var gl := gl_raw as Marker3D
 		var tgt_r: Vector3
 		var tgt_l: Vector3
-		if _is_ads:
+		if _is_wall_preview:
+			# Architectural Barrier Preview Stance: calm, wide open palms keeping center holographic preview spotless!
+			tgt_r = Vector3(0.30, -0.25 + hover * 0.4, -0.35)
+			tgt_l = Vector3(-0.30, -0.24 - hover * 0.4, -0.36)
+		elif _is_ads:
 			# Precision Focus Aim: part both hands smoothly to sides & lower slightly -> 100% clear sightline!
 			tgt_r = Vector3(0.29, -0.23 + hover * 0.5, -0.37)
 			tgt_l = Vector3(-0.29, -0.22 - hover * 0.5, -0.38)
@@ -1240,6 +1259,10 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 
 	if _magic_orb_pivot == null or not is_instance_valid(_magic_orb_pivot):
 		return
+	if _is_wall_preview:
+		_magic_orb_pivot.visible = false
+		return
+	_magic_orb_pivot.visible = true
 
 	# Float orb cleanly below screen center (lowered slightly during Focus Aim so center reticle is spotless!)
 	var orb_target: Vector3 = Vector3(0.0, -0.165 + hover * 0.6, -0.48) if _is_ads else Vector3(0.0, -0.125 + hover, -0.46)
@@ -1324,6 +1347,8 @@ func _apply_active_weapon_visibility() -> void:
 		var raw_wn: Variant = _weapon_nodes[k]
 		if is_instance_valid(raw_wn) and raw_wn is Node3D:
 			(raw_wn as Node3D).visible = (k == active_key)
+	if is_instance_valid(_magic_orb_pivot):
+		_magic_orb_pivot.visible = (_is_skill_equipped and not _is_wall_preview)
 
 
 func _emit_weapon_and_ammo() -> void:

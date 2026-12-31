@@ -287,8 +287,13 @@ def build_delta(args: argparse.Namespace) -> int:
 
     patch_pck_path: Path | None = None
     synthetic_probe_file: Path | None = None
+    should_export_patch = (
+        not args.export_base_only
+        and base_pck_path is not None
+        and (bool(args.from_base) or bool(args.synthetic_delta_test))
+    )
     try:
-        if not args.export_base_only and base_pck_path is not None:
+        if should_export_patch:
             patch_pck_path = out_dir / f"patch_{version}.pck"
             if args.synthetic_delta_test:
                 # Create a tiny valid JSON asset (included by export_presets.cfg include_filter="*.json")

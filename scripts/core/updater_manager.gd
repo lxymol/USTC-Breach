@@ -12,17 +12,28 @@ signal update_ready(version: String, requires_restart: bool)
 signal update_failed(reason: String)
 
 const DEFAULT_MANIFEST_URL := "https://github.com/lxymol/USTC-Breach/releases/latest/download/update_manifest.json"
+const NETWORK_CFG_JSON_PATH := "res://data/network_config.json"
+const DEFAULT_MIRROR_PREFIXES: Array[String] = [
+	"",
+	"https://gh-proxy.com/",
+	"https://ghfast.top/",
+]
 const UPDATER_CFG_PATH := "user://updater.cfg"
 const UPDATES_DIR := "user://updates"
 const ACTIVE_PATCH_META := "user://updates/active_patch.json"
 const VERSION_JSON_PATH := "res://version.json"
 const HASH_CHUNK_BYTES := 65536
-const REQUEST_TIMEOUT_SEC := 60.0
+const REQUEST_TIMEOUT_SEC := 45.0
 
 var _manifest_req: HTTPRequest = null
 var _download_req: HTTPRequest = null
 var _state: String = "idle" # "idle" | "checking" | "downloading" | "ready"
 var _active_manifest_url: String = ""
+var _manifest_candidates: Array[String] = []
+var _manifest_candidate_idx: int = 0
+var _silent_check: bool = false
+var _patch_candidates: Array[String] = []
+var _patch_candidate_idx: int = 0
 var _latest_manifest: Dictionary = {}
 var _latest_info: Dictionary = {}
 var _staged_version: String = ""
@@ -90,7 +101,46 @@ func get_manifest_url() -> String:
 		var saved := str(cfg.get_value("updater", "manifest_url", "")).strip_edges()
 		if saved != "":
 			return saved
+	var ncfg := _read_network_config()
+	var json_url := str(ncfg.get("manifest_url", "")).strip_edges()
+	if json_url != "":
+		return json_url
 	return DEFAULT_MANIFEST_URL
+
+
+func _read_network_config() -> Dictionary:
+	if not FileAccess.file_exists(NETWORK_CFG_JSON_PATH):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(NETWORK_CFG_JSON_PATH))
+	return (parsed as Dictionary) if parsed is Dictionary else {}
+
+
+func _build_github_mirror_candidates(raw_url: String) -> Array[String]:
+	var clean := raw_url.strip_edges()
+	var out: Array[String] = []
+	if clean == "":
+		return out
+	# Only apply China GitHub mirror fallbacks to github.com / raw.githubusercontent.com URLs
+	# (never rewrite localhost / custom LAN test server URLs!).
+	var is_gh: bool = clean.begins_with("https://github.com/") or clean.begins_with("https://raw.githubusercontent.com/")
+	if not is_gh:
+		out.append(clean)
+		return out
+	var prefixes: Array[String] = []
+	var ncfg := _read_network_config()
+	var raw_pref: Variant = ncfg.get("github_mirror_prefixes", [])
+	if raw_pref is Array and not (raw_pref as Array).is_empty():
+		for p in (raw_pref as Array):
+			prefixes.append(str(p).strip_edges())
+	else:
+		prefixes = DEFAULT_MIRROR_PREFIXES.duplicate()
+	for pref in prefixes:
+		var cand: String = clean if pref == "" else (pref.rstrip("/") + "/" + clean)
+		if not out.has(cand):
+			out.append(cand)
+	if not out.has(clean):
+		out.append(clean)
+	return out
 
 
 func set_manifest_url(url: String, persist: bool = true) -> void:
@@ -116,60 +166,91 @@ func is_busy() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Update Check Flow
+# Update Check Flow (with China Campus Mirror Automatic Failover)
 # ---------------------------------------------------------------------------
-func check_for_updates(manifest_url_override: String = "") -> void:
+func check_for_updates(manifest_url_override: String = "", silent: bool = false) -> void:
 	if _state == "checking" or _state == "downloading":
-		update_failed.emit("正在检查或下载更新，请稍候")
+		if not silent:
+			update_failed.emit("正在检查或下载更新，请稍候")
 		return
 
 	var target_url := manifest_url_override.strip_edges()
 	if target_url == "":
 		target_url = get_manifest_url()
 	if not _is_http_url(target_url):
-		update_failed.emit("无效的更新清单地址")
+		if not silent:
+			update_failed.emit("无效的更新清单地址")
 		return
 
-	_active_manifest_url = target_url
+	_silent_check = silent
+	_manifest_candidates = _build_github_mirror_candidates(target_url)
+	_manifest_candidate_idx = 0
 	_state = "checking"
+	_request_manifest_candidate(0)
+
+
+func _request_manifest_candidate(idx: int) -> void:
+	if idx < 0 or idx >= _manifest_candidates.size():
+		_state = "idle"
+		if not _silent_check:
+			update_failed.emit("更新检查失败（请检查校园网连接或稍后重试）")
+		return
+
+	_manifest_candidate_idx = idx
+	_active_manifest_url = _manifest_candidates[idx]
 
 	_cleanup_request(_manifest_req)
 	_manifest_req = HTTPRequest.new()
 	_manifest_req.name = "ManifestRequest"
 	_manifest_req.use_threads = true
-	_manifest_req.timeout = 20.0
+	_manifest_req.timeout = 10.0 if _manifest_candidates.size() > 1 else 20.0
 	add_child(_manifest_req)
 	_manifest_req.request_completed.connect(_on_manifest_request_completed, CONNECT_ONE_SHOT)
 
 	var headers := PackedStringArray(["Accept: application/json", "Cache-Control: no-cache"])
-	var err := _manifest_req.request(target_url, headers)
+	var err := _manifest_req.request(_active_manifest_url, headers)
 	if err != OK:
-		_state = "idle"
 		_cleanup_request(_manifest_req)
 		_manifest_req = null
-		update_failed.emit("无法发起更新检查请求 (错误码 %d)" % err)
+		if idx + 1 < _manifest_candidates.size():
+			_request_manifest_candidate(idx + 1)
+		else:
+			_state = "idle"
+			if not _silent_check:
+				update_failed.emit("无法发起更新检查请求 (错误码 %d)" % err)
 
 
 func _on_manifest_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	_cleanup_request(_manifest_req)
 	_manifest_req = null
-	_state = "idle"
 
 	if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
-		update_failed.emit("更新检查失败 (网络=%d, HTTP=%d)" % [result, response_code])
+		if _manifest_candidate_idx + 1 < _manifest_candidates.size():
+			_request_manifest_candidate(_manifest_candidate_idx + 1)
+			return
+		_state = "idle"
+		if not _silent_check:
+			update_failed.emit("更新检查失败 (网络=%d, HTTP=%d)" % [result, response_code])
 		return
 
 	var raw_json := body.get_string_from_utf8()
 	var parsed: Variant = JSON.parse_string(raw_json)
 	if not (parsed is Dictionary):
-		update_failed.emit("更新清单格式无效")
+		if _manifest_candidate_idx + 1 < _manifest_candidates.size():
+			_request_manifest_candidate(_manifest_candidate_idx + 1)
+			return
+		_state = "idle"
+		if not _silent_check:
+			update_failed.emit("更新清单格式无效")
 		return
 
+	_state = "idle"
 	var manifest: Dictionary = parsed
 	var remote_version := str(manifest.get("version", "")).strip_edges()
 	var remote_code := int(manifest.get("version_code", 0))
 	if remote_version == "" or remote_code <= 0:
-		update_failed.emit("更新清单缺少版本信息")
+		if not _silent_check:
+			update_failed.emit("更新清单缺少版本信息")
 		return
 
 	_latest_manifest = manifest.duplicate(true)
@@ -265,25 +346,44 @@ func download_and_stage_patch() -> void:
 	_staged_tmp_path = tmp_user_path
 	_last_reported_bytes = -1
 	_last_reported_total = -1
+	_patch_candidates = _build_github_mirror_candidates(patch_url)
+	_patch_candidate_idx = 0
 	_state = "downloading"
+	_request_patch_candidate(0)
+
+
+func _request_patch_candidate(idx: int) -> void:
+	if idx < 0 or idx >= _patch_candidates.size():
+		_state = "idle"
+		set_process(false)
+		_remove_file_safe(_staged_tmp_path)
+		update_failed.emit("补丁下载失败（所有镜像源均未响应）")
+		return
+
+	_patch_candidate_idx = idx
+	var dl_url: String = _patch_candidates[idx]
+	_remove_file_safe(_staged_tmp_path)
 
 	_cleanup_request(_download_req)
 	_download_req = HTTPRequest.new()
 	_download_req.name = "PatchDownloadRequest"
 	_download_req.use_threads = true
 	_download_req.timeout = REQUEST_TIMEOUT_SEC
-	_download_req.download_file = tmp_user_path
+	_download_req.download_file = _staged_tmp_path
 	add_child(_download_req)
 	_download_req.request_completed.connect(_on_patch_download_completed, CONNECT_ONE_SHOT)
 
-	var err := _download_req.request(patch_url)
+	var err := _download_req.request(dl_url)
 	if err != OK:
-		_state = "idle"
-		set_process(false)
 		_cleanup_request(_download_req)
 		_download_req = null
-		_remove_file_safe(tmp_user_path)
-		update_failed.emit("无法开始下载补丁 (错误码 %d)" % err)
+		if idx + 1 < _patch_candidates.size():
+			_request_patch_candidate(idx + 1)
+		else:
+			_state = "idle"
+			set_process(false)
+			_remove_file_safe(_staged_tmp_path)
+			update_failed.emit("无法开始下载补丁 (错误码 %d)" % err)
 		return
 
 	set_process(true)
@@ -295,20 +395,29 @@ func _on_patch_download_completed(result: int, response_code: int, _headers: Pac
 	_download_req = null
 
 	if result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
-		_state = "idle"
 		_remove_file_safe(_staged_tmp_path)
+		if _patch_candidate_idx + 1 < _patch_candidates.size():
+			_request_patch_candidate(_patch_candidate_idx + 1)
+			return
+		_state = "idle"
 		update_failed.emit("补丁下载失败 (网络=%d, HTTP=%d)" % [result, response_code])
 		return
 
 	if not FileAccess.file_exists(_staged_tmp_path):
+		if _patch_candidate_idx + 1 < _patch_candidates.size():
+			_request_patch_candidate(_patch_candidate_idx + 1)
+			return
 		_state = "idle"
 		update_failed.emit("补丁下载文件缺失")
 		return
 
 	var actual_sha := _compute_file_sha256(_staged_tmp_path)
 	if actual_sha == "" or actual_sha != _staged_sha256:
-		_state = "idle"
 		_remove_file_safe(_staged_tmp_path)
+		if _patch_candidate_idx + 1 < _patch_candidates.size():
+			_request_patch_candidate(_patch_candidate_idx + 1)
+			return
+		_state = "idle"
 		update_failed.emit("补丁 SHA-256 校验失败，已自动清理")
 		return
 

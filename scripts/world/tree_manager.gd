@@ -207,7 +207,8 @@ func _populate_authentic_ustc_trees() -> void:
 		Rect2(41.5, -59.2, 21.8, 37.6),    # 一教 East Wing & Pavilion
 		Rect2(-56.8, 118.0, 119.4, 34.2),  # 老图书馆
 		Rect2(81.8, 3.8, 41.8, 36.4),      # 水上报告厅 + Pond water
-		Rect2(87.2, 49.0, 18.8, 51.0),     # 少年班学院 204#
+		Rect2(87.2, 49.0, 18.8, 51.0),     # 少年班学院 Main Footprint
+		Rect2(77.2, 66.5, 11.5, 12.8),     # 少年班学院 Grand Granite Staircase & Apron
 		Rect2(-55.4, -2.8, 22.0, 16.8),    # 1958 咖啡馆 + wooden patio
 		Rect2(-10.6, -7.6, 21.2, 12.8),    # 郭沫若像 terrace
 		Rect2(-3.2, 10.2, 6.4, 20.2),      # 倒影水池
@@ -342,8 +343,11 @@ func _populate_authentic_ustc_trees() -> void:
 		mmi.name = "SummerUSTCTrees_%s" % sp_str
 		mmi.multimesh = mm
 		# Real dappled summer leaf shadows across avenues & plaza (< 5 batched draw calls total!)
+		# NEVER set visibility_range_end on wide MultiMeshes (Godot culls the ENTIRE batch when camera leaves AABB center!)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		mmi.visibility_range_end = 285.0
+		mmi.visibility_range_end = 0.0
+		mmi.ignore_occlusion_culling = true
+		_apply_multimesh_world_aabb(mmi, orig_xforms, 18.0)
 		_vista_root.add_child(mmi)
 		_total_tree_count += xforms.size()
 
@@ -480,8 +484,11 @@ func _build_outer_perimeter_treeline_belt() -> void:
 		mmi.name = "OuterPerimeterForest_%s" % str(sp_name)
 		mmi.multimesh = mm
 		# Zero shadow rasterization cost for outer horizon forest belt!
+		# Keep visibility_range_end = 0.0 + exact custom_aabb so outer treeline NEVER vanishes at corridor corners!
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 390.0
+		mmi.visibility_range_end = 0.0
+		mmi.ignore_occlusion_culling = true
+		_apply_multimesh_world_aabb(mmi, xforms, 22.0)
 		_vista_root.add_child(mmi)
 		_total_tree_count += xforms.size()
 
@@ -565,7 +572,9 @@ func _build_glasses_lake_summer_lotus() -> void:
 		pmmi.name = "GlassesLakeLotusPads"
 		pmmi.multimesh = pmm
 		pmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		pmmi.visibility_range_end = 185.0
+		pmmi.visibility_range_end = 0.0
+		pmmi.ignore_occlusion_culling = true
+		_apply_multimesh_world_aabb(pmmi, pad_xforms, 4.0)
 		_vista_root.add_child(pmmi)
 
 	if not bloom_xforms.is_empty():
@@ -580,8 +589,37 @@ func _build_glasses_lake_summer_lotus() -> void:
 		bmmi.name = "GlassesLakeLotusBlooms"
 		bmmi.multimesh = bmm
 		bmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		bmmi.visibility_range_end = 160.0
+		bmmi.visibility_range_end = 0.0
+		bmmi.ignore_occlusion_culling = true
+		_apply_multimesh_world_aabb(bmmi, bloom_xforms, 4.0)
 		_vista_root.add_child(bmmi)
+
+
+## Computes a rock-solid enclosing custom_aabb for any MultiMeshInstance3D so frustum/occlusion culling
+## NEVER drops corridor or perimeter trees when walking across the map or after felling individual instances!
+func _apply_multimesh_world_aabb(mmi: MultiMeshInstance3D, xforms: Array, pad: float = 16.0) -> void:
+	if mmi == null or mmi.multimesh == null or xforms.is_empty():
+		return
+	var mesh_aabb := AABB(Vector3(-4.0, 0.0, -4.0), Vector3(8.0, 14.0, 8.0))
+	if mmi.multimesh.mesh != null:
+		mesh_aabb = mmi.multimesh.mesh.get_aabb()
+	var total := AABB()
+	var has_any: bool = false
+	for xf_v in xforms:
+		if not (xf_v is Transform3D):
+			continue
+		var xf: Transform3D = xf_v as Transform3D
+		var inst_aabb: AABB = xf * mesh_aabb
+		if not has_any:
+			total = inst_aabb
+			has_any = true
+		else:
+			total = total.merge(inst_aabb)
+	if has_any:
+		var padded := total.grow(pad)
+		mmi.custom_aabb = padded
+		mmi.extra_cull_margin = pad
+		mmi.multimesh.custom_aabb = padded
 
 
 ## Builds a botanical notched, slightly cupped deep-emerald radial-veined summer lotus pad (荷叶) ArrayMesh!
@@ -844,6 +882,8 @@ func _instantiate_summer_tree_visual(al: Node, species_key: String, tree_scale: 
 			mi.mesh = mesh as Mesh
 			mi.scale = tree_scale
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mi.extra_cull_margin = 4.0
+			mi.ignore_occlusion_culling = true
 			return mi
 	var fallback: Node3D = al.call("instantiate_scene", species_key) if al != null else null
 	if fallback != null:
@@ -1115,18 +1155,19 @@ func _fell_batched_tree(
 	tree["alive"] = false
 	_felled_tree_count += 1
 
+	var base_pos: Vector3 = tree["base_pos"] as Vector3
 	var mmi_v: Variant = grp.get("mmi", null)
 	if is_instance_valid(mmi_v) and mmi_v is MultiMeshInstance3D:
 		var mmi := mmi_v as MultiMeshInstance3D
 		if mmi.multimesh != null:
-			mmi.multimesh.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0)))
+			# Hide IN PLACE with zero scale (NEVER teleport to Y=-500 which corrupts MultiMesh AABB & culls ALL trees!)
+			mmi.multimesh.set_instance_transform(idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), base_pos))
 
 	var body := _safe_staticbody(grp.get("body", null))
 	var oid: int = int(tree["owner_id"])
 	if body != null and oid >= 0:
 		body.shape_owner_set_disabled(oid, true)
 
-	var base_pos: Vector3 = tree["base_pos"] as Vector3
 	var yaw: float = float(tree["yaw"])
 	var t_scale: Vector3 = tree["scale"] as Vector3
 	var trunk_r: float = float(tree["trunk_radius"])

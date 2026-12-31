@@ -21,11 +21,13 @@ var _host_mode: String = "tdm"
 var _host_max_players: int = 8
 var _host_bot_count: int = 4
 var _host_target_score: int = 25
+var _host_transport_mode: String = "direct" # "direct" (IPv6 punch / LAN / STUN) | "relay" (Port-443 WSS)
 
 var _host_mode_btns: Dictionary = {}
 var _host_maxp_btns: Dictionary = {}
 var _host_bots_btns: Dictionary = {}
 var _host_target_btns: Dictionary = {}
+var _host_transport_btns: Dictionary = {}
 
 # Sub-views
 var _host_setup_view: VBoxContainer = null
@@ -44,6 +46,8 @@ var _ipv6_copy_btn: _Kit.KineticButton = null
 var _host_vlan_row: HBoxContainer = null
 var _host_vlan_label: Label = null
 var _host_vlan_copy_btn: _Kit.KineticButton = null
+var _host_relay_row: HBoxContainer = null
+var _host_relay_edit: LineEdit = null
 var _host_nat_label: Label = null
 var _host_status_label: Label = null
 
@@ -253,23 +257,25 @@ func _build_nat_diagnostic_summary(nm: Node) -> String:
 			var nat_type := str(ns.get("nat_type", "unknown")).to_lower()
 			var pub_v4 := str(ns.get("pub_ipv4", ""))
 			var pub_p := int(ns.get("pub_port", 0))
-			if upnp_ok and pub_v4 != "":
+			if bool(ns.get("relay_mode", false)):
+				parts.append("443 云中继防屏蔽已在线")
+			elif upnp_ok and pub_v4 != "":
 				parts.append("UPnP 已映射 (%s:%d)" % [pub_v4, pub_p])
 			elif nat_type == "cone" and pub_v4 != "":
 				parts.append("STUN Cone NAT 打洞就绪 (%s:%d)" % [pub_v4, pub_p])
 			elif nat_type == "symmetric":
-				parts.append("Symmetric NAT (建议 IPv6 或 EasyTier/Tailscale)")
+				parts.append("对称型 NAT (推荐 IPv6 双向打洞或 443 云中继)")
 			elif pub_v4 != "":
 				parts.append("STUN 公网 %s:%d" % [pub_v4, pub_p])
 	if _cached_vlan_ip != "":
 		var vname := _cached_vlan_name if _cached_vlan_name != "" else "EasyTier/Tailscale"
 		parts.append("虚拟局域网 %s 在线" % vname)
 	if _cached_ipv6 != "":
-		parts.append("IPv6 直连就绪")
+		parts.append("校园网 IPv6 双向打洞就绪")
 	elif nm != null and nm.has_method("is_campus_cgnat_network") and bool(nm.call("is_campus_cgnat_network")):
-		parts.append("校园网 CGNAT · 推荐 USTC2 房间码")
+		parts.append("校园网仅 IPv4 · 推荐 443 云中继或 EasyTier")
 	if parts.is_empty():
-		return "同路由自动搜房 · 跨校/跨市支持 USTC2 房间码 / IPv6 / EasyTier"
+		return "同路由自动搜房 · 跨校/同寝校园网支持 IPv6 双向打洞 (USTC2) / 443 云中继 (USTC3)"
 	return " · ".join(parts)
 
 
@@ -305,6 +311,11 @@ func get_host_form_settings() -> Dictionary:
 	var rname := _host_room_edit.text.strip_edges() if _host_room_edit != null else "中科大东区战局"
 	if rname == "":
 		rname = "%s的房间" % nick
+	var relay_url_val := _host_relay_edit.text.strip_edges() if _host_relay_edit != null else ""
+	if relay_url_val == "":
+		var nm := _get_net()
+		if nm != null and nm.has_method("get_configured_relay_url"):
+			relay_url_val = str(nm.call("get_configured_relay_url"))
 	return {
 		"host_name": nick,
 		"room_name": rname,
@@ -314,6 +325,8 @@ func get_host_form_settings() -> Dictionary:
 		"bot_count": _host_bot_count,
 		"target_score": _host_target_score,
 		"difficulty": "normal",
+		"use_relay": _host_transport_mode == "relay",
+		"relay_url": relay_url_val,
 	}
 
 
@@ -553,6 +566,43 @@ func _build_host_setup_view() -> void:
 		_refresh_chips(_host_target_btns, k)
 	)
 
+	_add_chip_row(_host_setup_view, "联机通道", [
+		{"key": "direct", "label": "IPv6 双向打洞 / 直连"},
+		{"key": "relay", "label": "443 云中继 (校园网防屏蔽)"},
+	], _host_transport_btns, func(k: String) -> void:
+		_host_transport_mode = k
+		_refresh_chips(_host_transport_btns, k)
+		if _host_relay_row != null:
+			_host_relay_row.visible = (k == "relay")
+	)
+
+	_host_relay_row = HBoxContainer.new()
+	_host_relay_row.add_theme_constant_override("separation", 8)
+	_host_relay_row.visible = false
+	_host_setup_view.add_child(_host_relay_row)
+	var r_lbl := _make_dim_label("443 中继", 11)
+	r_lbl.custom_minimum_size.x = 68.0
+	r_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_host_relay_row.add_child(r_lbl)
+	_host_relay_edit = LineEdit.new()
+	var nm_init := _get_net()
+	var def_relay := str(nm_init.call("get_configured_relay_url")) if (nm_init != null and nm_init.has_method("get_configured_relay_url")) else ""
+	_host_relay_edit.text = def_relay
+	_host_relay_edit.placeholder_text = "wss://你的443中继域名 (详见 tools/relay_worker)"
+	_host_relay_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_Kit.style_line_edit(_host_relay_edit)
+	_host_relay_edit.custom_minimum_size.y = 28.0
+	_host_relay_edit.text_submitted.connect(func(t: String) -> void:
+		var nm_s := _get_net()
+		if nm_s != null and nm_s.has_method("set_custom_relay_url"):
+			nm_s.call("set_custom_relay_url", t, true)
+	)
+	_host_relay_row.add_child(_host_relay_edit)
+	if def_relay != "":
+		_host_transport_mode = "relay"
+		_refresh_chips(_host_transport_btns, "relay")
+		_host_relay_row.visible = true
+
 	# 本机联机坐标盒 (Brushed-Brass Copy Chips!)
 	_host_setup_view.add_child(_make_section_header("本机联机地址"))
 
@@ -650,6 +700,7 @@ func _build_host_setup_view() -> void:
 	_refresh_chips(_host_maxp_btns, str(_host_max_players))
 	_refresh_chips(_host_bots_btns, str(_host_bot_count))
 	_refresh_chips(_host_target_btns, str(_host_target_score))
+	_refresh_chips(_host_transport_btns, _host_transport_mode)
 
 
 func _build_join_browser_view() -> void:
@@ -716,13 +767,13 @@ func _build_join_browser_view() -> void:
 	_lan_empty_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	_lan_list_box.add_child(_lan_empty_label)
 
-	# Manual Direct Connect (USTC2 房间码 / IPv4 / 校园网 IPv6)
-	_join_browser_view.add_child(_make_section_header("直连房间 (USTC2 房间码 / IPv4 / IPv6)"))
+	# Manual Direct Connect (USTC3 云中继 / USTC2 房间码 / IPv4 / 校园网 IPv6)
+	_join_browser_view.add_child(_make_section_header("直连房间 (USTC3 / USTC2 房间码 / IPv4 / IPv6)"))
 
 	var addr_row := HBoxContainer.new()
 	addr_row.add_theme_constant_override("separation", 8)
 	_join_browser_view.add_child(addr_row)
-	_join_addr_edit = _make_labeled_input(addr_row, "房间码或房主地址 (支持 USTC2- / USTC- / IPv4 / [IPv6])", "127.0.0.1", 1.60)
+	_join_addr_edit = _make_labeled_input(addr_row, "房间码或房主地址 (支持 USTC3- / USTC2- / IPv4 / [IPv6])", "127.0.0.1", 1.60)
 	_join_port_edit = _make_labeled_input(addr_row, "端口", "7777", 0.45)
 
 	_join_diag_label = Label.new()
@@ -1129,9 +1180,17 @@ func _on_create_room_pressed() -> void:
 		if typed != cur:
 			_commit_nick_from_input(typed)
 	var settings := get_host_form_settings()
+	if bool(settings.get("use_relay", false)):
+		var r_url := str(settings.get("relay_url", "")).strip_edges()
+		if r_url == "":
+			_set_host_status("请先填写免费 443 云中继地址 (如 wss://xxx.deno.dev，详见 tools/relay_worker/README.md)", _Kit.COL_AMBER)
+			return
+		if nm.has_method("set_custom_relay_url"):
+			nm.call("set_custom_relay_url", r_url, true)
 	var err: int = int(nm.call("host_room", settings))
 	if err != OK:
-		_set_host_status("创建房间失败 (端口 %d 可能被占用，可尝试换端口)" % int(settings["port"]), _Kit.COL_CRIMSON)
+		var fail_msg := "连接 443 云中继失败，请检查中继地址是否正确" if bool(settings.get("use_relay", false)) else ("创建房间失败 (端口 %d 可能被占用，可尝试换端口)" % int(settings["port"]))
+		_set_host_status(fail_msg, _Kit.COL_CRIMSON)
 		return
 	_set_host_status("", _Kit.COL_EMERALD)
 	refresh_local_addresses()
@@ -1285,8 +1344,10 @@ func _get_current_room_code() -> String:
 
 func _default_room_code_btn_label() -> String:
 	var rc := _cached_room_code if _cached_room_code != "" else _get_current_room_code()
+	if rc.begins_with("USTC3-"):
+		return "复制云中继房间码 USTC3 (443 全校园网必通)"
 	if rc.begins_with("USTC2-"):
-		return "复制房间码 USTC2 (跨网直连 / IPv6)"
+		return "复制房间码 USTC2 (IPv6 双向打洞 / 跨网直连)"
 	if _cached_ipv6 != "":
 		return "复制房间码 (含 IPv4+IPv6)"
 	return "复制房间码 (含 IPv4)"

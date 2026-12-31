@@ -48,8 +48,10 @@ signal bomb_launched(origin: Vector3, direction: Vector3, shooter: Variant)
 signal bomb_detonated(position: Vector3, normal: Vector3, radius: float, shooter: Variant)
 
 # ---------------------------------------------------------------------------
-# Deployable Physical Barrier Wall Skill (F key, Ground & Mid-Air)
+# Deployable Physical Barrier Wall Skill (F Toggle Preview -> LMB Deploy, Ground & Mid-Air)
 # ---------------------------------------------------------------------------
+signal barrier_equip_toggled(is_equipped: bool)
+signal barrier_preview_updated(active: bool, mode_label: String, pitch_deg: float, distance: float)
 signal barrier_wall_deployed(actor_id: String, wall_id: String, center: Vector3, grounded: bool)
 signal barrier_charges_changed(charges: int, max_charges: int, cooldown_remaining: float)
 

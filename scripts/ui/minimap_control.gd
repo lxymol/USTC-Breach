@@ -11,15 +11,15 @@ const _Kit := preload("res://scripts/ui/aaa_ui_kit.gd")
 const RADAR_WORLD_RADIUS: float = 92.0
 const MAX_EXPLOSION_PINGS: int = 12
 
-const COL_BG_OUTER := Color(0.045, 0.060, 0.082, 0.90)
-const COL_BG_INNER := Color(0.036, 0.048, 0.068, 0.92)
-const COL_RIM_MAIN := Color(0.22, 0.30, 0.40, 0.80)
-const COL_RIM_COBALT := Color(0.169, 0.478, 0.894, 0.72)
-const COL_RING_SUBTLE := Color(1.0, 1.0, 1.0, 0.09)
-const COL_ROAD := Color(0.84, 0.88, 0.96, 0.13)
-const COL_WATER := Color(0.14, 0.46, 0.68, 0.64)
-const COL_BRICK := Color(0.76, 0.40, 0.32, 0.68)
-const COL_STONE := Color(0.74, 0.80, 0.88, 0.44)
+const COL_BG_OUTER := Color(0.036, 0.044, 0.056, 0.62)
+const COL_BG_INNER := Color(0.030, 0.038, 0.050, 0.64)
+const COL_RIM_MAIN := Color(1.0, 1.0, 1.0, 0.22)
+const COL_RIM_COBALT := Color(1.0, 1.0, 1.0, 0.08)
+const COL_RING_SUBTLE := Color(1.0, 1.0, 1.0, 0.07)
+const COL_ROAD := Color(0.90, 0.93, 0.98, 0.11)
+const COL_WATER := Color(0.18, 0.44, 0.60, 0.48)
+const COL_BRICK := Color(0.76, 0.44, 0.36, 0.56)
+const COL_STONE := Color(0.78, 0.82, 0.88, 0.34)
 
 const COL_HUMAN_ALLY := Color(0.133, 0.722, 0.812, 1.0)      # #22B8CF Cyan-Blue Diamond
 const COL_HUMAN_ENEMY := Color(0.937, 0.267, 0.267, 1.0)     # #EF4444 Bright Red Diamond
@@ -318,46 +318,43 @@ func _draw() -> void:
 		true
 	)
 
-	# 7. Crisp Technical Double-Trim Bezel + North Badge
-	draw_arc(center, r, 0.0, TAU, 72, COL_RIM_MAIN, 1.4, true)
-	draw_arc(center, inner_r, 0.0, TAU, 72, COL_RIM_COBALT, 1.1, true)
+	# 7. Crisp Whisper-Thin Bezel + North Indicator
+	draw_arc(center, r, 0.0, TAU, 72, COL_RIM_MAIN, 1.1, true)
+	draw_arc(center, inner_r, 0.0, TAU, 72, COL_RIM_COBALT, 0.8, true)
 	for tick_idx in range(4):
 		if tick_idx == 3:
 			continue
 		var ang := float(tick_idx) * (PI * 0.5)
 		var dir := Vector2(cos(ang), sin(ang))
-		draw_line(center + dir * (r - 3.5), center + dir * (r + 1.0), Color(0.94, 0.96, 0.98, 0.48), 1.4, true)
+		draw_line(center + dir * (r - 3.0), center + dir * (r + 0.5), Color(0.95, 0.96, 0.98, 0.32), 1.0, true)
 
 	var nc := center + Vector2(0.0, -r)
-	var n_rect := Rect2(nc.x - 9.0, nc.y - 6.0, 18.0, 12.0)
-	draw_rect(n_rect, Color(0.08, 0.24, 0.52, 0.96), true)
-	draw_rect(n_rect, Color(0.133, 0.722, 0.812, 0.90), false, 1.1)
+	var n_rect := Rect2(nc.x - 8.0, nc.y - 5.5, 16.0, 11.0)
+	draw_rect(n_rect, Color(0.04, 0.05, 0.068, 0.82), true)
+	draw_rect(n_rect, Color(1.0, 1.0, 1.0, 0.24), false, 1.0)
 	if _cjk_font != null:
-		draw_string(_cjk_font, nc + Vector2(-4.0, 3.6), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, COL_WHITE)
+		draw_string(_cjk_font, nc + Vector2(-3.8, 3.5), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, COL_WHITE)
 
-	# 8. Micro Legend Strip ("◆ 玩家  ● AI") Tucked Cleanly Beneath Radar Bezel
-	var leg_w := 122.0
-	var leg_h := 16.0
+	# 8. Borderless Whisper-Clean Micro Legend ("◆ 玩家  ● AI") Beneath Radar
+	var leg_w := 108.0
+	var leg_h := 14.0
 	var leg_x := center.x - leg_w * 0.5
-	var leg_y := minf(center.y + r + 3.0, size.y - leg_h - 1.0)
+	var leg_y := minf(center.y + r + 4.0, size.y - leg_h - 1.0)
 	if leg_y > center.y + r - 4.0 and leg_w > 40.0:
-		var leg_rect := Rect2(leg_x, leg_y, leg_w, leg_h)
-		draw_rect(leg_rect, Color(0.045, 0.060, 0.082, 0.88), true)
-		draw_rect(leg_rect, Color(0.22, 0.30, 0.40, 0.55), false, 1.0)
 		var ly := leg_y + leg_h * 0.5
-		# Cyan Diamond glyph
-		var dx := leg_x + 14.0
+		var dx := leg_x + 12.0
 		var ld := PackedVector2Array([
-			Vector2(dx, ly - 4.0), Vector2(dx + 4.0, ly), Vector2(dx, ly + 4.0), Vector2(dx - 4.0, ly)
+			Vector2(dx, ly - 3.6), Vector2(dx + 3.6, ly), Vector2(dx, ly + 3.6), Vector2(dx - 3.6, ly)
 		])
 		_Kit.Poly.safe_fill(self, ld, COL_HUMAN_ALLY)
-		draw_circle(Vector2(dx, ly), 1.3, COL_WHITE)
-		# Soft-Blue/Coral Circle glyph
-		var cx_pos := leg_x + 70.0
-		draw_circle(Vector2(cx_pos, ly), 3.0, COL_BOT_ALLY)
+		draw_circle(Vector2(dx, ly), 1.1, COL_WHITE)
+		var cx_pos := leg_x + 62.0
+		draw_circle(Vector2(cx_pos, ly), 2.6, COL_BOT_ALLY)
 		if _cjk_font != null:
-			draw_string(_cjk_font, Vector2(dx + 8.0, ly + 3.5), "玩家", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 10, COL_WHITE)
-			draw_string(_cjk_font, Vector2(cx_pos + 7.0, ly + 3.5), "AI", HORIZONTAL_ALIGNMENT_LEFT, 30.0, 10, Color(0.75, 0.82, 0.90, 0.90))
+			draw_string(_cjk_font, Vector2(dx + 7.5, ly + 4.0), "玩家", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 9, Color(0.0, 0.0, 0.0, 0.72))
+			draw_string(_cjk_font, Vector2(dx + 7.0, ly + 3.2), "玩家", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 9, Color(0.92, 0.95, 0.98, 0.86))
+			draw_string(_cjk_font, Vector2(cx_pos + 6.5, ly + 4.0), "AI", HORIZONTAL_ALIGNMENT_LEFT, 30.0, 9, Color(0.0, 0.0, 0.0, 0.72))
+			draw_string(_cjk_font, Vector2(cx_pos + 6.0, ly + 3.2), "AI", HORIZONTAL_ALIGNMENT_LEFT, 30.0, 9, Color(0.76, 0.80, 0.86, 0.80))
 
 
 func _project_entity_pos(ent: Dictionary, center: Vector2, inner_r: float, margin: float) -> Vector2:

@@ -20,6 +20,8 @@ const AUTO_UNEQUIP_DELAY: float = 0.28
 const SHOT_INTERVAL: float = 0.42
 
 var is_skill_equipped: bool = false
+var is_wall_equipped: bool = false
+var last_deployed_pitch_rad: float = 0.0
 var max_charges: int = int(_GameConfig.BOMB_SKILL.get("max_charges", 2))
 var charges: int = int(_GameConfig.BOMB_SKILL.get("max_charges", 2))
 var cooldown_duration: float = float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0))
@@ -34,6 +36,7 @@ var _player: CharacterBody3D = null
 var _weapon_manager: Node3D = null
 var _fire_cooldown: float = 0.0
 var _auto_unequip_timer: float = -1.0
+var _wall_auto_unequip_timer: float = -1.0
 var _last_charge_emit_ratio: float = -1.0
 var _last_channel_active: bool = false
 var _last_channel_aiming: bool = false
@@ -41,6 +44,12 @@ var _wall_seq: int = 0
 var _barrier_cast_cooldown: float = 0.0
 var _last_barrier_emit_charges: int = -1
 var _last_barrier_emit_cd: float = -1.0
+
+# Holographic 3D Wall Placement Preview Rig (active when is_wall_equipped == true!)
+var _wall_preview_root: Node3D = null
+var _wall_preview_mesh: MeshInstance3D = null
+var _wall_preview_mat: ShaderMaterial = null
+var _last_wall_placement: Dictionary = {}
 
 # Delicate Shimmering Arcane Sightline + Rotating Translucent Arcane Targeting Sigil Ring
 var _sight_root: Node3D = null
@@ -66,12 +75,63 @@ func setup(player: CharacterBody3D, weapon_manager: Node3D) -> void:
 	_player = player
 	_weapon_manager = weapon_manager
 	_build_arcane_targeting_rig()
+	_build_wall_preview_rig()
 	_emit_charges_update(true)
 	_emit_barrier_charges_update(true)
 
 
 func _exit_tree() -> void:
 	_emit_channel_state(false, false)
+	if is_wall_equipped:
+		is_wall_equipped = false
+		var ev := _events()
+		if ev != null and ev.has_signal("barrier_equip_toggled"):
+			ev.emit_signal("barrier_equip_toggled", false)
+
+
+func _build_wall_preview_rig() -> void:
+	if _wall_preview_root != null and is_instance_valid(_wall_preview_root):
+		return
+	_wall_preview_root = Node3D.new()
+	_wall_preview_root.name = "BarrierWallPreviewRig"
+	_wall_preview_root.top_level = true
+	_wall_preview_root.visible = false
+	add_child(_wall_preview_root)
+
+	var wall_w: float = float(_GameConfig.BARRIER_SKILL.get("width", 3.78))
+	var wall_h: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
+	var wall_t: float = float(_GameConfig.BARRIER_SKILL.get("thickness", 0.34))
+
+	_wall_preview_mesh = MeshInstance3D.new()
+	_wall_preview_mesh.name = "BarrierPreviewHolo"
+	var bm := BoxMesh.new()
+	bm.size = Vector3(wall_w, wall_h, wall_t)
+	_wall_preview_mesh.mesh = bm
+	_wall_preview_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var holo_shader := Shader.new()
+	holo_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never;
+
+uniform vec3 holo_color : source_color = vec3(0.46, 0.84, 0.98);
+uniform float holo_alpha : hint_range(0.0, 1.0) = 0.055;
+
+void fragment() {
+	vec2 g = fract(UV * vec2(9.0, 8.0));
+	float grid_x = step(g.x, 0.024) + step(0.976, g.x);
+	float grid_y = step(g.y, 0.024) + step(0.976, g.y);
+	float grid = clamp(grid_x + grid_y, 0.0, 1.0);
+	float edge = clamp(step(UV.x, 0.018) + step(0.982, UV.x) + step(UV.y, 0.022) + step(0.978, UV.y), 0.0, 1.0);
+	vec3 col = holo_color * (0.95 + edge * 0.65 + grid * 0.25);
+	ALBEDO = col;
+	ALPHA = clamp(holo_alpha + grid * 0.055 + edge * 0.24, 0.02, 0.30);
+}
+"""
+	_wall_preview_mat = ShaderMaterial.new()
+	_wall_preview_mat.shader = holo_shader
+	_wall_preview_mesh.material_override = _wall_preview_mat
+	_wall_preview_root.add_child(_wall_preview_mesh)
 
 
 func _build_arcane_targeting_rig() -> void:
@@ -225,11 +285,19 @@ func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> 
 			if is_skill_equipped and charges <= 0:
 				set_skill_equipped(false)
 
+	if _wall_auto_unequip_timer > 0.0:
+		_wall_auto_unequip_timer -= delta
+		if _wall_auto_unequip_timer <= 0.0:
+			_wall_auto_unequip_timer = -1.0
+			if is_wall_equipped and barrier_charges <= 0:
+				set_wall_equipped(false)
+
 	_emit_channel_state(is_skill_equipped and is_alive, is_skill_equipped and is_alive and is_ads)
 	_update_arcane_targeting(cam, is_ads, is_alive)
+	_update_wall_preview(cam, is_ads, is_alive)
 
 
-## Exact Q key action: toggles Magic Channeling State ON/OFF — NEVER casts immediately!
+## Exact Q key action: toggles Arcane Bomb Ready State ON/OFF — NEVER casts immediately!
 func toggle_skill_equip() -> bool:
 	return set_skill_equipped(not is_skill_equipped)
 
@@ -237,6 +305,8 @@ func toggle_skill_equip() -> bool:
 func set_skill_equipped(equipped: bool) -> bool:
 	if is_skill_equipped == equipped:
 		return is_skill_equipped
+	if equipped and is_wall_equipped:
+		set_wall_equipped(false)
 	is_skill_equipped = equipped
 	_auto_unequip_timer = -1.0
 
@@ -264,9 +334,48 @@ func set_skill_equipped(equipped: bool) -> bool:
 	return is_skill_equipped
 
 
+## Exact F key action: toggles Barrier Wall Ready / Placement Preview State ON/OFF — NEVER spawns immediately!
+func toggle_wall_equip() -> bool:
+	return set_wall_equipped(not is_wall_equipped)
+
+
+func set_wall_equipped(equipped: bool) -> bool:
+	if is_wall_equipped == equipped:
+		return is_wall_equipped
+	if equipped and is_skill_equipped:
+		set_skill_equipped(false)
+	is_wall_equipped = equipped
+	_wall_auto_unequip_timer = -1.0
+
+	if not is_wall_equipped and _wall_preview_root != null:
+		_wall_preview_root.visible = false
+
+	var ev := _events()
+	if ev != null:
+		if ev.has_signal("barrier_equip_toggled"):
+			ev.emit_signal("barrier_equip_toggled", is_wall_equipped)
+		if ev.has_signal("barrier_preview_updated") and not is_wall_equipped:
+			ev.emit_signal("barrier_preview_updated", false, "", 0.0, 0.0)
+		ev.emit_signal(
+			"sfx_requested",
+			"skill_toggle",
+			_player.global_position if is_instance_valid(_player) else Vector3.ZERO,
+			-3.0,
+			1.12 if is_wall_equipped else 0.86
+		)
+	_emit_barrier_charges_update(true)
+	return is_wall_equipped
+
+
+func is_any_skill_equipped() -> bool:
+	return is_skill_equipped or is_wall_equipped
+
+
 func force_unequip() -> void:
 	if is_skill_equipped:
 		set_skill_equipped(false)
+	if is_wall_equipped:
+		set_wall_equipped(false)
 
 
 ## Exact LMB action while Magic State is active: palm-thrust casts Straight-Line Arcane Energy Orb!
@@ -389,11 +498,14 @@ func reset_charges() -> void:
 	recharge_timer = 0.0
 	_fire_cooldown = 0.0
 	_auto_unequip_timer = -1.0
+	_wall_auto_unequip_timer = -1.0
 	barrier_charges = barrier_max_charges
 	barrier_recharge_timer = 0.0
 	_barrier_cast_cooldown = 0.0
 	if is_skill_equipped:
 		set_skill_equipped(false)
+	if is_wall_equipped:
+		set_wall_equipped(false)
 	_emit_charges_update(true)
 	_emit_barrier_charges_update(true)
 
@@ -403,13 +515,29 @@ func reset() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Deployable Destructible Physical Barrier Wall Skill (F key, Ground & Mid-Air)
+# Deployable Destructible Physical Barrier Wall Skill (F Preview -> LMB Deploy)
+# Supports Vertical Walls, Angled Ramps, Horizontal Floors, & Overhead Ceilings based on camera pitch!
 # ---------------------------------------------------------------------------
-func compute_wall_spawn_transform() -> Dictionary:
+func _resolve_camera_pitch(cam: Camera3D = null) -> float:
+	if is_instance_valid(cam):
+		var fwd: Vector3 = -cam.global_basis.z
+		var horiz: float = Vector2(fwd.x, fwd.z).length()
+		return clampf(atan2(fwd.y, maxf(horiz, 0.0001)), deg_to_rad(-86.0), deg_to_rad(86.0))
+	if is_instance_valid(_player):
+		var p_val: Variant = _player.get("_pitch_rad")
+		if p_val is float or p_val is int:
+			return clampf(float(p_val), deg_to_rad(-86.0), deg_to_rad(86.0))
+	return 0.0
+
+
+func compute_wall_spawn_transform(cam: Camera3D = null, far_mode: bool = false) -> Dictionary:
 	if not is_instance_valid(_player) or not _player.is_inside_tree():
 		return {
 			"center": Vector3.ZERO,
 			"yaw": 0.0,
+			"pitch": 0.0,
+			"pitch_deg": 0.0,
+			"mode_label": "竖直墙",
 			"grounded": false,
 			"distance": 0.0,
 			"bottom_y": 0.0,
@@ -424,59 +552,176 @@ func compute_wall_spawn_transform() -> Dictionary:
 		fwd_xz = fwd_xz.normalized()
 	var wall_yaw: float = yaw
 
-	var forward_dist: float = float(_GameConfig.BARRIER_SKILL.get("forward_dist", 2.85))
-	var min_clearance: float = float(_GameConfig.BARRIER_SKILL.get("min_clearance", 1.25))
+	var raw_pitch: float = _resolve_camera_pitch(cam)
+	var pitch_deg: float = rad_to_deg(raw_pitch)
+	var snap_horiz: float = float(_GameConfig.BARRIER_SKILL.get("snap_horizontal_deg", 36.0))
+
+	# Clean 3-mode instant snap (NO angled/tilted walls!):
+	#   pitch <= -36° -> Horizontal Floor (-90°)
+	#   pitch >= +36° -> Horizontal Ceiling (+90°)
+	#   otherwise     -> Vertical Wall (0°)
+	var wall_pitch: float = 0.0
+	var mode_label: String = "竖直墙"
+	var placement_kind: String = "vertical" # "vertical" | "floor" | "ceiling"
+	if pitch_deg <= -snap_horiz:
+		wall_pitch = -PI * 0.5
+		mode_label = "水平地板"
+		placement_kind = "floor"
+	elif pitch_deg >= snap_horiz:
+		wall_pitch = PI * 0.5
+		mode_label = "水平天花板"
+		placement_kind = "ceiling"
+	else:
+		wall_pitch = 0.0
+		mode_label = "竖直墙"
+		placement_kind = "vertical"
+
+	var base_dist: float = float(_GameConfig.BARRIER_SKILL.get("far_dist", 4.55)) if far_mode else float(_GameConfig.BARRIER_SKILL.get("forward_dist", 3.05))
+	var min_clearance: float = float(_GameConfig.BARRIER_SKILL.get("min_clearance", 1.35))
 	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
+	var wall_thick: float = float(_GameConfig.BARRIER_SKILL.get("thickness", 0.34))
 
 	var world3d := _player.get_world_3d()
 	var space: PhysicsDirectSpaceState3D = world3d.direct_space_state if world3d != null else null
 	var exclude_rids: Array[RID] = [_player.get_rid()]
 
-	# Chest-height forward raycast so player is NEVER trapped inside the wall
-	var spawn_dist: float = forward_dist
-	if space != null:
-		var chest_origin: Vector3 = player_pos + Vector3(0.0, 1.0, 0.0)
-		var chest_end: Vector3 = chest_origin + fwd_xz * forward_dist
-		var fwd_query := PhysicsRayQueryParameters3D.create(chest_origin, chest_end, _GameConfig.MASK_SOLID_WORLD)
-		fwd_query.collide_with_bodies = true
-		fwd_query.collide_with_areas = false
-		fwd_query.exclude = exclude_rids
-		var fwd_hit: Dictionary = space.intersect_ray(fwd_query)
-		if not fwd_hit.is_empty():
-			var hit_pos: Vector3 = fwd_hit["position"]
-			var hit_dist: float = chest_origin.distance_to(hit_pos)
-			spawn_dist = maxf(min_clearance, hit_dist - 0.35)
+	var eye_origin: Vector3 = cam.global_position if is_instance_valid(cam) else (player_pos + Vector3(0.0, 1.58, 0.0))
+	var cam_fwd: Vector3 = (-cam.global_basis.z).normalized() if is_instance_valid(cam) else (Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, raw_pitch) * Vector3.FORWARD).normalized()
 
-	var target_xz := Vector3(player_pos.x + fwd_xz.x * spawn_dist, player_pos.y, player_pos.z + fwd_xz.z * spawn_dist)
-
-	# Downward raycast for ground snap vs mid-air spawn
 	var grounded: bool = false
 	var bottom_y: float = player_pos.y - 0.15
-	if space != null:
-		var down_from := Vector3(target_xz.x, player_pos.y + 0.6, target_xz.z)
-		var down_to := Vector3(target_xz.x, player_pos.y - 1.1, target_xz.z)
-		var down_query := PhysicsRayQueryParameters3D.create(down_from, down_to, _GameConfig.MASK_SOLID_WORLD)
-		down_query.collide_with_bodies = true
-		down_query.collide_with_areas = false
-		down_query.exclude = exclude_rids
-		var down_hit: Dictionary = space.intersect_ray(down_query)
-		if not down_hit.is_empty():
-			var ground_y: float = (down_hit["position"] as Vector3).y
-			if player_pos.y - ground_y <= 0.85:
-				grounded = true
-				bottom_y = ground_y - 0.04
+	var center: Vector3 = player_pos + fwd_xz * base_dist + Vector3(0.0, wall_height * 0.5, 0.0)
+	var spawn_dist: float = base_dist
 
-	var center := Vector3(target_xz.x, bottom_y + wall_height * 0.5, target_xz.z)
+	if placement_kind == "vertical":
+		# Vertical wall: chest-height raycast clearance + crisp ground snap when standing on floor
+		spawn_dist = base_dist
+		if space != null:
+			var chest_origin: Vector3 = player_pos + Vector3(0.0, 1.0, 0.0)
+			var chest_end: Vector3 = chest_origin + fwd_xz * base_dist
+			var fwd_query := PhysicsRayQueryParameters3D.create(chest_origin, chest_end, _GameConfig.MASK_SOLID_WORLD)
+			fwd_query.collide_with_bodies = true
+			fwd_query.collide_with_areas = false
+			fwd_query.exclude = exclude_rids
+			var fwd_hit: Dictionary = space.intersect_ray(fwd_query)
+			if not fwd_hit.is_empty():
+				var hit_dist: float = chest_origin.distance_to(fwd_hit["position"] as Vector3)
+				spawn_dist = maxf(min_clearance, hit_dist - 0.35)
+
+		var target_xz := Vector3(player_pos.x + fwd_xz.x * spawn_dist, player_pos.y, player_pos.z + fwd_xz.z * spawn_dist)
+		if space != null:
+			var down_from := Vector3(target_xz.x, player_pos.y + 0.6, target_xz.z)
+			var down_to := Vector3(target_xz.x, player_pos.y - 1.1, target_xz.z)
+			var down_query := PhysicsRayQueryParameters3D.create(down_from, down_to, _GameConfig.MASK_SOLID_WORLD)
+			down_query.collide_with_bodies = true
+			down_query.collide_with_areas = false
+			down_query.exclude = exclude_rids
+			var down_hit: Dictionary = space.intersect_ray(down_query)
+			if not down_hit.is_empty():
+				var ground_y: float = (down_hit["position"] as Vector3).y
+				if player_pos.y - ground_y <= 0.85:
+					grounded = true
+					bottom_y = ground_y - 0.04
+		center = Vector3(target_xz.x, bottom_y + wall_height * 0.5, target_xz.z)
+
+	elif placement_kind == "floor":
+		# Horizontal floor / sky platform! In mid-air, spawns right underneath player's feet so you can catch yourself!
+		var player_on_ground: bool = _player.is_on_floor()
+		if not player_on_ground and space != null:
+			var ft_q := PhysicsRayQueryParameters3D.create(player_pos + Vector3(0.0, 0.2, 0.0), player_pos - Vector3(0.0, 0.85, 0.0), _GameConfig.MASK_SOLID_WORLD)
+			ft_q.exclude = exclude_rids
+			var ft_hit := space.intersect_ray(ft_q)
+			player_on_ground = not ft_hit.is_empty()
+		var fwd_off: float = (2.15 if far_mode else 0.35) if not player_on_ground else (3.35 if far_mode else 2.25)
+		var floor_y: float = (player_pos.y - wall_thick * 0.5 - 0.10) if not player_on_ground else (player_pos.y + wall_thick * 0.5 + 0.04)
+		grounded = player_on_ground
+		bottom_y = floor_y - wall_thick * 0.5
+		center = Vector3(player_pos.x + fwd_xz.x * fwd_off, floor_y, player_pos.z + fwd_xz.z * fwd_off)
+		spawn_dist = eye_origin.distance_to(center)
+
+	elif placement_kind == "ceiling":
+		# Horizontal overhead ceiling / roof shielding player from above!
+		var fwd_off: float = 1.9 if far_mode else 0.65
+		var ceil_y: float = player_pos.y + 2.55
+		if space != null:
+			var up_q := PhysicsRayQueryParameters3D.create(eye_origin, eye_origin + Vector3(0.0, 2.2, 0.0), _GameConfig.MASK_SOLID_WORLD)
+			up_q.exclude = exclude_rids
+			var up_hit := space.intersect_ray(up_q)
+			if not up_hit.is_empty():
+				ceil_y = minf(ceil_y, (up_hit["position"] as Vector3).y - wall_thick * 0.5 - 0.05)
+				ceil_y = maxf(ceil_y, player_pos.y + 2.05)
+		bottom_y = ceil_y - wall_thick * 0.5
+		center = Vector3(player_pos.x + fwd_xz.x * fwd_off, ceil_y, player_pos.z + fwd_xz.z * fwd_off)
+		spawn_dist = eye_origin.distance_to(center)
+
+	else:
+		# Angled Ramp (looking down) or Sloped Overhead Shield (looking up): smoothly tracks camera pitch!
+		var ray_dist: float = base_dist + (0.25 if placement_kind == "ramp" else 0.10)
+		if space != null:
+			var q := PhysicsRayQueryParameters3D.create(eye_origin, eye_origin + cam_fwd * ray_dist, _GameConfig.MASK_SOLID_WORLD)
+			q.collide_with_bodies = true
+			q.collide_with_areas = false
+			q.exclude = exclude_rids
+			var hit: Dictionary = space.intersect_ray(q)
+			if not hit.is_empty():
+				ray_dist = maxf(2.15, eye_origin.distance_to(hit["position"] as Vector3) - 0.35)
+		center = eye_origin + cam_fwd * ray_dist
+		# Keep angled ramp bottom edge neatly reachable / grounded when player stands on ground!
+		var half_v_y: float = absf(cos(wall_pitch)) * (wall_height * 0.5)
+		if placement_kind == "ramp" and space != null:
+			var d_q := PhysicsRayQueryParameters3D.create(Vector3(center.x, player_pos.y + 1.0, center.z), Vector3(center.x, player_pos.y - 1.2, center.z), _GameConfig.MASK_SOLID_WORLD)
+			d_q.exclude = exclude_rids
+			var d_hit := space.intersect_ray(d_q)
+			if not d_hit.is_empty():
+				var g_y: float = (d_hit["position"] as Vector3).y
+				if center.y - half_v_y < g_y - 0.06:
+					center.y = g_y + half_v_y - 0.04
+					grounded = true
+		bottom_y = center.y - half_v_y
+		spawn_dist = eye_origin.distance_to(center)
+
 	return {
 		"center": center,
 		"yaw": wall_yaw,
+		"pitch": wall_pitch,
+		"pitch_deg": rad_to_deg(wall_pitch),
+		"mode_label": mode_label,
 		"grounded": grounded,
 		"distance": spawn_dist,
 		"bottom_y": bottom_y,
 	}
 
 
-func try_deploy_wall() -> Dictionary:
+func _update_wall_preview(cam: Camera3D, far_mode: bool, is_alive: bool) -> void:
+	if _wall_preview_root == null:
+		return
+	if not is_wall_equipped or not is_alive or not is_instance_valid(cam):
+		_wall_preview_root.visible = false
+		return
+
+	var placement: Dictionary = compute_wall_spawn_transform(cam, far_mode)
+	_last_wall_placement = placement
+	var center: Vector3 = placement.get("center", Vector3.ZERO)
+	var wall_yaw: float = float(placement.get("yaw", 0.0))
+	var wall_pitch: float = float(placement.get("pitch", 0.0))
+	var mode_label: String = str(placement.get("mode_label", "竖直墙"))
+	var dist_m: float = float(placement.get("distance", 3.0))
+
+	_wall_preview_root.visible = true
+	_wall_preview_root.global_position = center
+	_wall_preview_root.global_basis = Basis(Vector3.UP, wall_yaw) * Basis(Vector3.RIGHT, wall_pitch)
+
+	if _wall_preview_mat != null:
+		var has_charge: bool = barrier_charges > 0
+		_wall_preview_mat.set_shader_parameter("holo_color", Vector3(0.46, 0.84, 0.98) if has_charge else Vector3(0.92, 0.30, 0.30))
+		_wall_preview_mat.set_shader_parameter("holo_alpha", 0.055 if has_charge else 0.065)
+
+	var ev := _events()
+	if ev != null and ev.has_signal("barrier_preview_updated"):
+		ev.emit_signal("barrier_preview_updated", true, mode_label, float(placement.get("pitch_deg", 0.0)), dist_m)
+
+
+func try_deploy_wall(cam: Camera3D = null, far_mode: bool = false) -> Dictionary:
 	if not is_instance_valid(_player) or not _player.is_inside_tree():
 		return {"deployed": false, "reason": "invalid_player"}
 	if _player.has_method("is_alive") and not bool(_player.call("is_alive")):
@@ -500,10 +745,15 @@ func try_deploy_wall() -> Dictionary:
 	if not is_instance_valid(ds) or not ds.has_method("deploy_player_wall"):
 		return {"deployed": false, "reason": "no_destruction_system"}
 
-	var placement: Dictionary = compute_wall_spawn_transform()
+	var eff_cam: Camera3D = cam
+	if not is_instance_valid(eff_cam) and _player.has_method("get_active_camera"):
+		eff_cam = _player.call("get_active_camera") as Camera3D
+	var placement: Dictionary = compute_wall_spawn_transform(eff_cam, far_mode)
 	var center: Vector3 = placement.get("center", Vector3.ZERO)
 	var wall_yaw: float = float(placement.get("yaw", 0.0))
+	var wall_pitch: float = float(placement.get("pitch", 0.0))
 	var grounded: bool = bool(placement.get("grounded", false))
+	var mode_label: String = str(placement.get("mode_label", "竖直墙"))
 
 	var owner_id: String = str(_player.get("actor_id"))
 	if owner_id == "":
@@ -513,23 +763,31 @@ func try_deploy_wall() -> Dictionary:
 	_wall_seq += 1
 	var wall_id: String = "%s_%d" % [owner_id, _wall_seq]
 
-	var deployed_ok: Variant = ds.call("deploy_player_wall", wall_id, center, wall_yaw, owner_id, owner_name, false)
+	var deployed_ok: Variant = ds.call("deploy_player_wall", wall_id, center, wall_yaw, owner_id, owner_name, false, wall_pitch)
 	if (deployed_ok is bool and not bool(deployed_ok)) or (deployed_ok is int and int(deployed_ok) < 0):
 		return {"deployed": false, "reason": "deploy_failed"}
 
+	last_deployed_pitch_rad = wall_pitch
+
 	var net := _net()
 	if is_instance_valid(net) and bool(net.call("is_multiplayer")) and net.has_method("broadcast_deploy_wall"):
-		net.call("broadcast_deploy_wall", wall_id, center, wall_yaw, owner_id, owner_name)
+		net.call("broadcast_deploy_wall", wall_id, center, wall_yaw, owner_id, owner_name, wall_pitch)
 
 	barrier_charges = maxi(0, barrier_charges - 1)
 	_barrier_cast_cooldown = 0.25
 	_emit_barrier_charges_update(true)
 
+	if _weapon_manager != null and _weapon_manager.has_method("trigger_magic_cast_thrust"):
+		_weapon_manager.call("trigger_magic_cast_thrust")
+
+	if is_wall_equipped and barrier_charges <= 0:
+		_wall_auto_unequip_timer = AUTO_UNEQUIP_DELAY
+
 	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
 	if ev != null:
 		if ev.has_signal("barrier_wall_deployed"):
 			ev.emit_signal("barrier_wall_deployed", owner_id, wall_id, center, grounded)
-		ev.emit_signal("impact_vfx_requested", center - Vector3(0.0, wall_height * 0.35, 0.0), Vector3.UP, "concrete", 1.15)
+		ev.emit_signal("impact_vfx_requested", center - Vector3(0.0, wall_height * 0.25 * absf(cos(wall_pitch)), 0.0), Vector3.UP, "concrete", 1.15)
 		ev.emit_signal("sfx_requested", "impact_concrete", center, -1.0, 0.85)
 		ev.emit_signal("sfx_requested", "magic_equip", center, -3.5, 1.15)
 		ev.emit_signal("camera_shake_requested", 0.14, 0.12, center)
@@ -537,6 +795,8 @@ func try_deploy_wall() -> Dictionary:
 			"wall_id": wall_id,
 			"center": center,
 			"yaw": wall_yaw,
+			"pitch": wall_pitch,
+			"mode_label": mode_label,
 			"grounded": grounded,
 			"charges": barrier_charges,
 		})
@@ -546,6 +806,8 @@ func try_deploy_wall() -> Dictionary:
 		"wall_id": wall_id,
 		"center": center,
 		"yaw": wall_yaw,
+		"pitch": wall_pitch,
+		"mode_label": mode_label,
 		"grounded": grounded,
 		"charges": barrier_charges,
 		"max_charges": barrier_max_charges,
