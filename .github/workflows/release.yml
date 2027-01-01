@@ -416,13 +416,21 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import subprocess, sys
+          import plistlib, subprocess, sys
           from pathlib import Path
-          app_bin = str((Path.cwd() / "build_macos/CampusFight_macOS/CampusFight.app/Contents/MacOS/CampusFight").resolve())
+          app_dir = (Path.cwd() / "build_macos/CampusFight_macOS/CampusFight.app").resolve()
+          info = plistlib.loads((app_dir / "Contents/Info.plist").read_bytes())
+          exec_name = str(info.get("CFBundleExecutable", "")).strip()
+          app_bin = (app_dir / "Contents/MacOS" / exec_name).resolve()
+          if not app_bin.exists():
+              cands = sorted(p for p in (app_dir / "Contents/MacOS").iterdir() if p.is_file())
+              if not cands:
+                  raise SystemExit(f"No executable found inside {app_dir / 'Contents/MacOS'}")
+              app_bin = cands[0]
           smoke_gd = str((Path.cwd() / "tools/crossplay_smoke_test.gd").resolve())
           print(f"=== Launching signed Universal macOS CampusFight.app smoke test ===\n  bin={app_bin}")
           proc = subprocess.run(
-              [app_bin, "--headless", "--mute", "--qa-script", smoke_gd],
+              [str(app_bin), "--headless", "--mute", "--qa-script", smoke_gd],
               capture_output=True,
               text=True,
               timeout=95,
