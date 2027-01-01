@@ -381,13 +381,13 @@ void fragment() {
 	vec2 slab_uv = fract(wp * 1.0);
 	float slab_hash = hash21(slab_id);
 	float slab_grout = step(0.024, slab_uv.x) * step(0.024, slab_uv.y);
-	// Multi-toned architectural cool silver-grey / blue-grey / slate-grey flamed granite
-	vec3 slab_tint = mix(vec3(0.20, 0.22, 0.25), vec3(0.31, 0.32, 0.34), slab_hash);
+	// Multi-toned architectural cool silver-grey / blue-grey / slate-grey flamed granite (calibrated for rich sun/shadow contrast!)
+	vec3 slab_tint = mix(vec3(0.16, 0.18, 0.21), vec3(0.25, 0.26, 0.29), slab_hash);
 	// Subtle checkerboard contrast on 2m rhythm
 	float checker = mod(floor(wp.x * 0.5) + floor(wp.y * 0.5), 2.0);
-	slab_tint *= mix(0.94, 1.05, checker);
-	vec3 c_granite = slab_tint * mix(0.76, 1.24, gr_lum) * mix(0.35, 1.0, slab_grout);
-	float r_granite = mix(0.78, 0.62, slab_hash);
+	slab_tint *= mix(0.93, 1.06, checker);
+	vec3 c_granite = slab_tint * mix(0.76, 1.24, gr_lum) * mix(0.32, 1.0, slab_grout);
+	float r_granite = mix(0.80, 0.64, slab_hash);
 
 	// Iconic Guo Moruo Plaza 4m x 4m Inlaid Dark Oxblood-Maroon Polished Granite Grid Bands!
 	if (wp.x > -24.5 && wp.x < 28.5 && wp.y > -5.5 && wp.y < 87.2 && is_plaza_granite) {
@@ -439,7 +439,7 @@ void fragment() {
 		base_albedo = c_granite;
 		base_rough = r_granite;
 		base_norm = texture(nor_granite, wp * 0.32).rgb;
-		base_norm_depth = 0.42;
+		base_norm_depth = 0.64;
 	}
 
 	// --- Physical 3D Blast Crater Blending (ONLY where carved/scorched!) ---

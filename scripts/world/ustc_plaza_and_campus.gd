@@ -1901,9 +1901,11 @@ func _build_true_coordinate_skyline_vistas() -> void:
 		var dist_plaza: float = float(entry.get("dist_plaza", 999.0))
 		var cat: String = str(entry.get("category", "building"))
 		var tris: int = int(entry.get("tris", 0))
-		var cast_sh: bool = (dist_plaza <= 175.0) or (bid == "bldg_1135310350") or (bid == "bldg_298813543")
+		# All retained corridor & sightline buildings cast real afternoon directional shadows & use rich PBR contrast!
+		var cast_sh: bool = (dist_plaza <= 200.0) or (bid == "bldg_1135310350") or (bid == "bldg_298813543")
 		if not cast_sh:
 			_disable_shadows_recursive(inst)
+		_enhance_imported_building_shading(inst)
 		_vista_root.add_child(inst)
 
 		# Polygon-accurate Jolt trimesh for corridor buildings & gates!
@@ -2152,6 +2154,46 @@ func _disable_shadows_recursive(node: Variant) -> void:
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for ch in (node as Node).get_children():
 		_disable_shadows_recursive(ch)
+
+
+func _enhance_imported_building_shading(node: Variant) -> void:
+	if not is_instance_valid(node) or not (node is Node):
+		return
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var mesh: Mesh = mi.mesh
+		if is_instance_valid(mesh):
+			var surf_count: int = mesh.get_surface_count()
+			for si in range(surf_count):
+				var mat: Material = mi.get_surface_override_material(si)
+				if not is_instance_valid(mat):
+					mat = mesh.surface_get_material(si)
+				if not is_instance_valid(mat) or not (mat is StandardMaterial3D):
+					continue
+				var sm := mat as StandardMaterial3D
+				if sm.shading_mode != BaseMaterial3D.SHADING_MODE_PER_PIXEL:
+					continue
+				if sm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+					continue
+				var dup := sm.duplicate() as StandardMaterial3D
+				if not is_instance_valid(dup):
+					continue
+				if dup.roughness >= 0.45:
+					var c: Color = dup.albedo_color
+					var lum: float = c.r * 0.299 + c.g * 0.587 + c.b * 0.114
+					if lum > 0.62:
+						var scale_down: float = lerpf(0.95, 0.87, clampf((lum - 0.62) / 0.38, 0.0, 1.0))
+						dup.albedo_color = Color(c.r * scale_down, c.g * scale_down, c.b * scale_down, c.a)
+					dup.roughness = clampf(dup.roughness, 0.48, 0.93)
+				else:
+					dup.roughness = clampf(dup.roughness, 0.06, 0.38)
+				if dup.normal_enabled:
+					dup.normal_scale = maxf(dup.normal_scale, 1.35)
+				if dup.ao_enabled:
+					dup.ao_light_affect = maxf(dup.ao_light_affect, 0.58)
+				mi.set_surface_override_material(si, dup)
+	for ch in (node as Node).get_children():
+		_enhance_imported_building_shading(ch)
 
 
 func _set_visibility_range_recursive(node: Variant, max_dist: float) -> void:

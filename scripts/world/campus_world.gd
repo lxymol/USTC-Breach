@@ -145,9 +145,44 @@ func build_world() -> void:
 	add_child(sgy_building)
 	sgy_building.build(destruction_system)
 
+	# 6C. Calibrate static architectural PBR relief & highlights (zero Autoload edit -> keeps lightweight delta updates!)
+	_calibrate_architectural_lighting_materials()
+
 	# 7. Multi-Story Connected 3D Campus NavGraph
 	campus_nav = CampusNavScript.new()
 	nav_graph = campus_nav.build_graph()
+
+
+func _calibrate_architectural_lighting_materials() -> void:
+	var al := get_node_or_null("/root/AssetLibrary")
+	if al == null or not al.has_method("get_material"):
+		return
+	var specs: Dictionary = {
+		"red_brick": {"albedo": Color(0.84, 0.61, 0.52, 1.0), "rough": 0.90, "norm": 1.85, "ao": 0.78},
+		"red_brick_alt": {"albedo": Color(0.81, 0.58, 0.49, 1.0), "rough": 0.88, "norm": 1.75, "ao": 0.75},
+		"concrete": {"albedo": Color(0.76, 0.77, 0.79, 1.0), "rough": 0.88, "norm": 1.28, "ao": 0.72},
+		"mullion_white": {"albedo": Color(0.82, 0.82, 0.80, 1.0), "rough": 0.54},
+		"plaster_cream": {"albedo": Color(0.86, 0.84, 0.79, 1.0), "rough": 0.86, "norm": 0.85},
+		"plaster_sage": {"albedo": Color(0.70, 0.78, 0.70, 1.0), "rough": 0.84, "norm": 0.75},
+		"granite_plaza": {"albedo": Color(0.80, 0.79, 0.76, 1.0), "rough": 0.72, "norm": 1.05, "ao": 0.65},
+		"terrazzo": {"albedo": Color(0.78, 0.78, 0.76, 1.0), "rough": 0.44, "norm": 0.52},
+		"glass_window": {"albedo": Color(0.06, 0.13, 0.22, 0.74), "rough": 0.04, "metal": 0.42},
+	}
+	for k in specs.keys():
+		var m: Variant = al.call("get_material", str(k))
+		if m is StandardMaterial3D:
+			var sm := m as StandardMaterial3D
+			var cfg: Dictionary = specs[k] as Dictionary
+			if cfg.has("albedo"):
+				sm.albedo_color = cfg["albedo"] as Color
+			if cfg.has("rough"):
+				sm.roughness = float(cfg["rough"])
+			if cfg.has("metal"):
+				sm.metallic = float(cfg["metal"])
+			if cfg.has("norm") and sm.normal_enabled:
+				sm.normal_scale = float(cfg["norm"])
+			if cfg.has("ao") and sm.ao_enabled:
+				sm.ao_light_affect = float(cfg["ao"])
 
 
 # ---------------------------------------------------------------------------

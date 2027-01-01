@@ -242,8 +242,44 @@ func _get_instanced_material(material_key: String) -> StandardMaterial3D:
 	var base_mat: StandardMaterial3D = al.call("get_material", material_key) if al != null else StandardMaterial3D.new()
 	var mat := base_mat.duplicate() as StandardMaterial3D
 	mat.vertex_color_use_as_albedo = true
-	if material_key == "glass_window" or material_key == "glass_clear":
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	# Calibrate architectural PBR relief & non-clipping albedos for dramatic afternoon sunlight vs cool sky shadows!
+	match material_key:
+		"red_brick", "red_brick_alt", "terracotta_tower":
+			mat.albedo_color = Color(0.84, 0.61, 0.52, 1.0) if material_key != "terracotta_tower" else Color(0.74, 0.31, 0.21, 1.0)
+			mat.roughness = 0.90
+			if mat.normal_enabled:
+				mat.normal_scale = 1.85
+			if mat.ao_enabled:
+				mat.ao_light_affect = 0.78
+		"concrete":
+			mat.albedo_color = Color(0.76, 0.77, 0.79, 1.0)
+			mat.roughness = 0.88
+			if mat.normal_enabled:
+				mat.normal_scale = 1.28
+			if mat.ao_enabled:
+				mat.ao_light_affect = 0.72
+		"mullion_white":
+			mat.albedo_color = Color(0.82, 0.82, 0.80, 1.0)
+			mat.roughness = 0.54
+		"plaster_cream":
+			mat.albedo_color = Color(0.86, 0.84, 0.79, 1.0)
+			mat.roughness = 0.86
+			if mat.normal_enabled:
+				mat.normal_scale = 0.85
+		"plaster_sage":
+			mat.albedo_color = Color(0.70, 0.78, 0.70, 1.0)
+			mat.roughness = 0.84
+			if mat.normal_enabled:
+				mat.normal_scale = 0.75
+		"glass_window":
+			mat.albedo_color = Color(0.06, 0.13, 0.22, 0.74)
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.roughness = 0.04
+			mat.metallic = 0.42
+		"glass_clear":
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.roughness = 0.04
+			mat.metallic = 0.22
 	_instanced_materials[material_key] = mat
 	return mat
 
@@ -473,27 +509,79 @@ func register_wall_panel(
 			cell_cols.append(c)
 			cell_rows.append(r)
 
-			# Subtle alternating micro-relief prevents coplanar z-fighting on flush 1.002x sub-blocks
+			# Keep horizontal floor/roof slabs perfectly flush (zero vertical step -> zero ceiling sunlight pinpricks!)
+			# while giving vertical masonry blocks a tiny micro-offset only along face normal.
 			var z_jitter: float = 0.0
-			if not is_glass:
+			if not is_glass and not is_horizontal_slab:
 				var parity: float = 1.0 if ((c + r) % 2 == 0) else -1.0
-				if is_horizontal_slab:
-					z_jitter = parity * 0.0008
-				else:
-					z_jitter = parity * 0.0018 + _rng.randf_range(-0.0010, 0.0010)
+				z_jitter = parity * 0.0007
 			var lp := Vector3(u_center, v_center, z_jitter)
+			var wp: Vector3 = origin + panel_basis * lp
 			cell_local_pos.append(lp)
-			cell_world_pos.append(origin + panel_basis * lp)
+			cell_world_pos.append(wp)
 
-			# Subtle authentic brick/stone tonal variation (smooth on interior painted plaster!)
-			var shade: float = 1.0
+			# Rich architectural per-block contact AO, under-eave cornice shadow, window-reveal depth & natural weathering!
+			var base_col := Color.WHITE
 			if not is_glass:
-				if material_key == "plaster_cream" or material_key == "plaster_sage":
-					shade = clampf(1.0 + _rng.randf_range(-0.015, 0.015), 0.97, 1.02)
+				var arch_ao: float = 1.0
+				if is_horizontal_slab:
+					# Wall-junction edge occlusion around floor & roof slab perimeters
+					var edge_d: float = minf(minf(u_center, width - u_center), minf(v_center, height - v_center))
+					if edge_d < 1.10:
+						arch_ao *= lerpf(0.80, 1.0, clampf(edge_d / 1.10, 0.0, 1.0))
 				else:
-					var checker: float = 0.022 if ((c + r) % 2 == 0) else -0.022
-					shade = clampf(1.0 + checker + _rng.randf_range(-0.04, 0.04), 0.88, 1.09)
-			cell_base_colors.append(Color(shade, shade, shade, 1.0))
+					# 1. Grounding / splash contact AO at bottom of every wall story & foundation!
+					if v_center < 1.05:
+						var bot_floor: float = 0.66 if wp.y < 1.45 else 0.76
+						arch_ao *= lerpf(bot_floor, 1.0, clampf(v_center / 1.05, 0.0, 1.0))
+					# 2. Under-eave / under-slab cornice overhang shadow band along top of every story wall!
+					var dist_top: float = height - v_center
+					if dist_top < 0.85:
+						arch_ao *= lerpf(0.70, 1.0, clampf(dist_top / 0.85, 0.0, 1.0))
+					# 3. Structural corner & pilaster crevice occlusion at wall ends!
+					var edge_u: float = minf(u_center, width - u_center)
+					if edge_u < 0.65 and width > 1.6:
+						arch_ao *= lerpf(0.82, 1.0, clampf(edge_u / 0.65, 0.0, 1.0))
+					# 4. Recessed window / doorway reveal & sill rain-streak shading!
+					if not openings.is_empty():
+						var min_op_d: float = 99.0
+						var under_sill: bool = false
+						for op in openings:
+							if op is Rect2:
+								var r2 := op as Rect2
+								var cx_op: float = clampf(u_center, r2.position.x, r2.position.x + r2.size.x)
+								var cy_op: float = clampf(v_center, r2.position.y, r2.position.y + r2.size.y)
+								var d_op: float = Vector2(u_center - cx_op, v_center - cy_op).length()
+								if d_op < min_op_d:
+									min_op_d = d_op
+								if u_center >= r2.position.x - 0.14 and u_center <= r2.position.x + r2.size.x + 0.14:
+									var below_sill: float = r2.position.y - v_center
+									if below_sill > 0.0 and below_sill < 0.72:
+										under_sill = true
+						if min_op_d < 0.58:
+							arch_ao *= lerpf(0.78, 1.0, clampf(min_op_d / 0.58, 0.0, 1.0))
+						if under_sill:
+							arch_ao *= 0.87
+					# 5. Subtle street-canyon height sky-exposure gradient (lower stories sit slightly deeper in bounce shadow)
+					arch_ao *= lerpf(0.90, 1.03, clampf(wp.y / 18.0, 0.0, 1.0))
+
+				# Smooth world-space macro & micro masonry weathering (eliminates flat uniform wallpaper look!)
+				var macro_w: float = (sin(wp.x * 0.17 + wp.z * 0.13) + cos(wp.y * 0.42 - wp.x * 0.09)) * 0.5
+				var micro_w: float = sin(wp.x * 0.85 - wp.z * 0.73 + wp.y * 1.15) * 0.5
+				if material_key == "plaster_cream" or material_key == "plaster_sage":
+					var p_sh: float = clampf((1.0 + macro_w * 0.03 + _rng.randf_range(-0.015, 0.015)) * arch_ao, 0.68, 1.04)
+					base_col = Color(p_sh, p_sh, p_sh * 0.99, 1.0)
+				elif material_key == "red_brick" or material_key == "red_brick_alt" or material_key == "terracotta_tower":
+					var checker: float = 0.024 if ((c + r) % 2 == 0) else -0.024
+					var b_sh: float = clampf((1.0 + checker + macro_w * 0.075 + micro_w * 0.04 + _rng.randf_range(-0.045, 0.045)) * arch_ao, 0.62, 1.10)
+					# Subtle kiln-fired warm/terracotta batch shift across brick walls
+					var warm_t: float = clampf(macro_w * 0.035, -0.04, 0.04)
+					base_col = Color(clampf(b_sh * (1.0 + warm_t), 0.55, 1.12), clampf(b_sh * (1.0 - warm_t * 0.35), 0.52, 1.08), clampf(b_sh * (1.0 - warm_t * 0.70), 0.50, 1.06), 1.0)
+				else:
+					var checker2: float = 0.020 if ((c + r) % 2 == 0) else -0.020
+					var c_sh: float = clampf((1.0 + checker2 + macro_w * 0.065 + micro_w * 0.035 + _rng.randf_range(-0.035, 0.035)) * arch_ao, 0.64, 1.08)
+					base_col = Color(c_sh, c_sh, clampf(c_sh * 1.01, 0.64, 1.09), 1.0)
+			cell_base_colors.append(base_col)
 
 	var active_count: int = cell_cols.size()
 	if active_count == 0:
@@ -509,9 +597,10 @@ func register_wall_panel(
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	# Close hairline light-bleed grid gaps: opaque blocks sized 1.002x flush; glass exact 1.000x
-	var gap_w: float = 1.000 if is_glass else 1.002
-	var gap_h: float = 1.000 if is_glass else 1.002
+	# Close hairline light-bleed grid gaps: exact 1.000x on horizontal slabs (zero coplanar seam pinpricks!),
+	# 1.002x on opaque vertical masonry, exact 1.000x on glass.
+	var gap_w: float = 1.000 if (is_glass or is_horizontal_slab) else 1.002
+	var gap_h: float = 1.000 if (is_glass or is_horizontal_slab) else 1.002
 	var use_dual_slab_mat: bool = (is_horizontal_slab and not is_ground_supported and material_key == "terrazzo")
 	if use_dual_slab_mat:
 		mm.mesh = _build_dual_surface_slab_mesh(
@@ -530,7 +619,7 @@ func register_wall_panel(
 	mmi.multimesh = mm
 	if not use_dual_slab_mat:
 		mmi.material_override = _get_instanced_material(material_key)
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_glass else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_glass else GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	panel_node.add_child(mmi)
 
 	# Jolt Physics StaticBody3D using lazy intact-box / greedy 2D merged strip colliders (40x+ fewer shapes!)
