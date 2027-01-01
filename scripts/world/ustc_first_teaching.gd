@@ -24,10 +24,16 @@ var _static_root: Node3D
 var _decor_root: Node3D
 var _al: Node = null
 var _rich_lawn_mat: Material = null
+var _destructible_ground: Node = null
+var _raised_lawn_seq: int = 0
 
 
 func set_rich_lawn_material(mat: Material) -> void:
 	_rich_lawn_mat = mat
+
+
+func set_destructible_ground(dg: Node) -> void:
+	_destructible_ground = dg
 
 
 func build(destruction: DestructionSystemScript) -> void:
@@ -137,15 +143,28 @@ func _build_forecourt_summer_gardens() -> void:
 
 
 func _add_raised_lawn_bed(pos: Vector3, size: Vector3) -> void:
-	# Permanent forecourt grass lawn terrain (NOT destructible; boxwood & loropetalum shrubs on top ARE destructible!)
-	var curb := _add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true, true)
-	var top_mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(size.x - 0.5, 0.06, size.z - 0.5)
-	top_mi.mesh = bm
-	top_mi.material_override = _rich_lawn_mat if _rich_lawn_mat != null else _al.call("get_material", "grass")
-	top_mi.position = Vector3(0.0, size.y * 0.5 + 0.02, 0.0)
-	curb.add_child(top_mi)
+	_raised_lawn_seq += 1
+	var rect := Rect2(pos.x - size.x * 0.5, pos.z - size.z * 0.5, size.x, size.z)
+	var top_y: float = size.y + 0.02
+	# Perimeter granite retaining curbs + physically 3D deformable forecourt green lawn!
+	if is_instance_valid(_destructible_ground) and _destructible_ground.has_method("register_raised_deformable_lawn"):
+		var curb_w: float = 0.26
+		var cy: float = top_y * 0.5
+		var inner_z: float = maxf(0.1, rect.size.y - curb_w * 2.0)
+		_add_static_box(Vector3(pos.x, cy, rect.position.y + curb_w * 0.5), Vector3(rect.size.x, top_y, curb_w), "concrete_dark", true, true)
+		_add_static_box(Vector3(pos.x, cy, rect.position.y + rect.size.y - curb_w * 0.5), Vector3(rect.size.x, top_y, curb_w), "concrete_dark", true, true)
+		_add_static_box(Vector3(rect.position.x + curb_w * 0.5, cy, pos.z), Vector3(curb_w, top_y, inner_z), "concrete_dark", true, true)
+		_add_static_box(Vector3(rect.position.x + rect.size.x - curb_w * 0.5, cy, pos.z), Vector3(curb_w, top_y, inner_z), "concrete_dark", true, true)
+		_destructible_ground.call("register_raised_deformable_lawn", "yj_lawn_%d" % _raised_lawn_seq, rect.grow(-0.24), top_y, 0.34)
+	else:
+		var curb := _add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true, true)
+		var top_mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(size.x - 0.5, 0.06, size.z - 0.5)
+		top_mi.mesh = bm
+		top_mi.material_override = _rich_lawn_mat if _rich_lawn_mat != null else _al.call("get_material", "grass")
+		top_mi.position = Vector3(0.0, size.y * 0.5 + 0.02, 0.0)
+		curb.add_child(top_mi)
 
 
 # ---------------------------------------------------------------------------

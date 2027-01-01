@@ -169,10 +169,12 @@ var _mat_chip_plaster: StandardMaterial3D = null
 var _mat_clod_asphalt: StandardMaterial3D = null
 var _mat_clod_granite: StandardMaterial3D = null
 var _mat_clod_dirt: StandardMaterial3D = null
+var _mat_clod_grass: StandardMaterial3D = null
 var _mat_dust_brick: StandardMaterial3D = null
 var _mat_dust_concrete: StandardMaterial3D = null
 var _mat_dust_plaster: StandardMaterial3D = null
 var _mat_dust_dirt: StandardMaterial3D = null
+var _mat_dust_grass: StandardMaterial3D = null
 var _mat_dust_asphalt: StandardMaterial3D = null
 var _mat_co2_puff: StandardMaterial3D = null
 var _mat_piton_sparks: StandardMaterial3D = null
@@ -519,6 +521,9 @@ func _init_shared_materials() -> void:
 	_mat_dust_dirt = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_dust_dirt.albedo_color = Color(0.42, 0.34, 0.24, 0.88)
 
+	_mat_dust_grass = _make_soft_billboard_material(_soft_smoke_tex, false, true)
+	_mat_dust_grass.albedo_color = Color(0.24, 0.44, 0.16, 0.84)
+
 	_mat_dust_asphalt = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_dust_asphalt.albedo_color = Color(0.28, 0.29, 0.31, 0.90)
 
@@ -631,6 +636,12 @@ func _init_shared_materials() -> void:
 	_mat_clod_dirt.vertex_color_use_as_albedo = true
 	_mat_clod_dirt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_clod_dirt.roughness = 0.95
+
+	_mat_clod_grass = StandardMaterial3D.new()
+	_mat_clod_grass.albedo_color = Color(0.18, 0.40, 0.12, 1.0)
+	_mat_clod_grass.vertex_color_use_as_albedo = true
+	_mat_clod_grass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_clod_grass.roughness = 0.92
 
 	_mat_sakura_petal = StandardMaterial3D.new()
 	_mat_sakura_petal.albedo_color = Color(0.98, 0.72, 0.84, 1.0)
@@ -1881,19 +1892,24 @@ func spawn_impact(
 	else:
 		var is_brick := surf.contains("brick") or surf.contains("terracotta")
 		var is_plaster := surf.contains("plaster") or surf.contains("cream")
-		var is_dirt := surf.contains("dirt") or surf.contains("grass") or surf.contains("soil")
+		var is_grass := surf.contains("grass") or surf.contains("lawn")
+		var is_dirt := surf.contains("dirt") or surf.contains("soil")
 		var is_asphalt := surf.contains("asphalt") or surf.contains("road")
 		var d_mat := _mat_dust_brick if is_brick else (
 			_mat_dust_plaster if is_plaster else (
-				_mat_dust_dirt if is_dirt else (
-					_mat_dust_asphalt if is_asphalt else _mat_dust_concrete
+				_mat_dust_grass if is_grass else (
+					_mat_dust_dirt if is_dirt else (
+						_mat_dust_asphalt if is_asphalt else _mat_dust_concrete
+					)
 				)
 			)
 		)
 		var c_mat := _mat_chip_brick if is_brick else (
 			_mat_chip_plaster if is_plaster else (
-				_mat_clod_dirt if is_dirt else (
-					_mat_clod_asphalt if is_asphalt else _mat_chip_concrete
+				_mat_clod_grass if is_grass else (
+					_mat_clod_dirt if is_dirt else (
+						_mat_clod_asphalt if is_asphalt else _mat_chip_concrete
+					)
 				)
 			)
 		)
@@ -1901,7 +1917,7 @@ func spawn_impact(
 		_impact_masonry_cursor = (_impact_masonry_cursor + 1) % _impact_masonry_pool.size()
 		_fire_gpu_particles(slot["dust"] as GPUParticles3D, pos + n * 0.06, y_basis, sv, d_mat)
 		_fire_gpu_particles(slot["chips"] as GPUParticles3D, pos + n * 0.04, y_basis, sv, c_mat)
-		if not is_dirt:
+		if not is_dirt and not is_grass:
 			_place_bullet_decal(pos, n, 0.24 * s)
 
 
@@ -2005,10 +2021,14 @@ func spawn_ground_crater_vfx(
 	var surf := surface_type.strip_edges().to_lower()
 	var c_mat := _mat_clod_granite
 	var d_mat := _mat_dust_concrete
+	var is_grass := surf.contains("grass") or surf.contains("lawn")
 	if surf.contains("asphalt") or surf.contains("road"):
 		c_mat = _mat_clod_asphalt
 		d_mat = _mat_dust_asphalt
-	elif surf.contains("dirt") or surf.contains("grass") or surf.contains("soil") or surf.contains("lawn"):
+	elif is_grass:
+		c_mat = _mat_clod_grass
+		d_mat = _mat_dust_grass
+	elif surf.contains("dirt") or surf.contains("soil"):
 		c_mat = _mat_clod_dirt
 		d_mat = _mat_dust_dirt
 
@@ -2018,7 +2038,8 @@ func spawn_ground_crater_vfx(
 	_crater_cursor = (_crater_cursor + 1) % _crater_pool.size()
 	_fire_gpu_particles(slot["clods"] as GPUParticles3D, center + Vector3(0.0, 0.15, 0.0), Basis.IDENTITY, sv, c_mat)
 	_fire_gpu_particles(slot["dust"] as GPUParticles3D, center + Vector3(0.0, 0.20, 0.0), Basis.IDENTITY, sv, d_mat)
-	_place_scorch_decal(center, Vector3.UP, clampf(radius * 1.45, 3.2, 12.0))
+	if not is_grass:
+		_place_scorch_decal(center, Vector3.UP, clampf(radius * 1.45, 3.2, 12.0))
 	_trigger_distance_shake(center, clampf(0.32 * s, 0.22, 0.68), 0.50, 38.0)
 
 

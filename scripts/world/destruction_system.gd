@@ -278,6 +278,10 @@ func _get_fracture_material(material_key: String) -> StandardMaterial3D:
 		"mullion_black":
 			mat = (al.call("get_material", "mullion_black") as StandardMaterial3D).duplicate() as StandardMaterial3D
 			mat.roughness = 0.50
+		"grass_clod", "grass", "lawn":
+			mat = (al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
+			mat.albedo_color = Color(0.36, 0.68, 0.22, 1.0)
+			mat.roughness = 0.90
 		_:
 			mat = (al.call("get_material", "concrete") as StandardMaterial3D).duplicate() as StandardMaterial3D
 			mat.albedo_color = Color(0.66, 0.67, 0.68, 1.0)

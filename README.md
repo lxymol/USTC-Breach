@@ -1,4 +1,4 @@
-# Campus Fight (`v4.4.2`)
+# Campus Fight (`v4.4.3`)
 
 A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (Forward+ Direct3D 12 + Jolt Physics + Epic Online Services)**.
 
@@ -8,7 +8,7 @@ A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (For
 
 ### 1. 下载便携安装包（Windows 10/11 x64）
 - **国内校园网高速镜像直链（无代理直连）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.4.2/CampusFight_Win64.zip
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.4.3/CampusFight_Win64.zip
 - **GitHub 官方直链**：
   https://github.com/lxymol/USTC-Breach/releases/latest/download/CampusFight_Win64.zip
 - **Release 页面**：
@@ -54,9 +54,9 @@ CampusFight/
 |---|---|---|
 | 移动 / 疾跑 / 下蹲 | `W A S D` / `Shift` / `C` 或 `Ctrl` | 全部按键可在设置或 `Esc` 菜单自定义 |
 | **战术抓钩（通用机动）** | **`E`** | 46m 钢索抓钩，支持先跳后抓、屋顶惯性跃顶；飞行中按 `Space` 可主动脱钩 |
-| **奥术爆破** | **`Q`** | 按 `Q` 切换专属施法手势（右掌托球 + 左手剑指），**左键**发射直线爆破法球，释放后自动切回枪械 |
-| **构筑墙体** | **`F`** | 按 `F` 预览，**右键**在 **竖直 / 水平** 手势与朝向间切换，**左键**放置后自动切回枪械 |
-| 射击 / 瞄准（无限弹药） | `左键` / `右键` | `[1]` QBZ-191 战术步枪（开放式红点） / `[2]` CS/LR4 战术狙击枪（高倍 Mil-Dot 狙击镜），全武器无限弹药 |
+| **奥术爆破** | **`Q`** | 按 `Q` 切换双手聚能手势（光球悬浮双掌中央），**左键**发射直线爆破法球，释放后自动切回枪械 |
+| **构筑墙体** | **`F`** | 按 `F` 预览（每次默认竖直），**右键**在 **竖直 / 水平** 间切换，**左键**放置后自动切回枪械 |
+| 射击 / 瞄准 / 换弹 | `左键` / `右键` / `R` | `[1]` QBZ-191 战术步枪（30 发弹匣） / `[2]` CS/LR4 战术狙击枪（5 发弹匣），全武器无限备弹、支持换弹 |
 | 跳跃 / 立即复活 | `Space` | 零坠落伤害、脱战 5 秒自动回血 |
 | 视角切换 / 战绩 / 暂停 | `V` / `Tab` / `Esc` | 1P/3P 视角切换、实时战绩与呼号修改 |
 

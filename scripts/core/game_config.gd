@@ -4,8 +4,8 @@ extends Node
 ##   Origin (0, 0, 0) = Guo Moruo Statue (郭沫若先生像)
 ##   +X = Campus East, +Z = Campus South (-Z = Campus North), +Y = Up (1 unit = 1 meter)
 
-const APP_VERSION := "4.4.2"
-const APP_VERSION_CODE := 40402
+const APP_VERSION := "4.4.3"
+const APP_VERSION_CODE := 40403
 
 # ---------------------------------------------------------------------------
 # 1:1 Metric Player & Physics Scale
@@ -175,9 +175,9 @@ static var BARRIER_SKILL: Dictionary = {
 	"width": 3.78,
 	"height": 2.72,
 	"thickness": 0.34,
-	"forward_dist": 3.15,
-	"far_dist": 4.55,
-	"min_clearance": 1.35,
+	"forward_dist": 2.05,
+	"far_dist": 3.20,
+	"min_clearance": 1.05,
 	"block_hp": 52.0,
 	"max_active_per_owner": 0,
 }

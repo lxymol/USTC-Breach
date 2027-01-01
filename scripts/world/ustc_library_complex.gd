@@ -26,6 +26,11 @@ var _destruction: DestructionSystemScript
 var _static_root: Node3D
 var _decor_root: Node3D
 var _al: Node = null
+var _destructible_ground: Node = null
+
+
+func set_destructible_ground(dg: Node) -> void:
+	_destructible_ground = dg
 
 
 func build(destruction: DestructionSystemScript) -> void:
@@ -58,47 +63,75 @@ func build(destruction: DestructionSystemScript) -> void:
 # Entrance Forecourt (DestructibleGround owns the granite surface!) & Circular Topiary Mound
 # ---------------------------------------------------------------------------
 func _build_forecourt_and_topiary() -> void:
-	# Circular trimmed green topiary mound at (+0.5, 0, +112.0), R = 3.5m — 100% DESTRUCTIBLE (curb + green dome unified!)
+	# Circular trimmed green grass mound at (+0.5, 0, +112.0), R = 3.5m — maroon ring curb + physically 3D deformable green turf mound!
 	var tpos := Vector3(0.5, 0.0, 112.0)
-	var mound_root := Node3D.new()
-	mound_root.name = "OldLibraryTopiaryMound"
-	mound_root.position = tpos
-	_decor_root.add_child(mound_root)
-	var curb_mi := MeshInstance3D.new()
-	var curb_cm := CylinderMesh.new()
-	curb_cm.top_radius = 3.65
-	curb_cm.bottom_radius = 3.65
-	curb_cm.height = 0.44
-	curb_cm.radial_segments = 24
-	curb_mi.mesh = curb_cm
-	curb_mi.material_override = _al.call("get_material", "granite_maroon")
-	curb_mi.position = Vector3(0.0, 0.22, 0.0)
-	mound_root.add_child(curb_mi)
-	var dome := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 3.25
-	sm.height = 3.1
-	sm.radial_segments = 20
-	sm.rings = 10
-	dome.mesh = sm
-	var hedge_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
-	hedge_mat.albedo_color = Color(0.26, 0.48, 0.22, 1.0)
-	dome.material_override = hedge_mat
-	dome.position = Vector3(0.0, 0.42, 0.0)
-	dome.scale = Vector3(1.0, 0.56, 1.0)
-	mound_root.add_child(dome)
-	var mound_sb := StaticBody3D.new()
-	mound_sb.collision_layer = GameConfigScript.LAYER_WORLD
-	mound_sb.collision_mask = 0
-	mound_sb.position = Vector3(tpos.x, 0.65, tpos.z)
-	var m_cs := CollisionShape3D.new()
-	var m_csh := CylinderShape3D.new()
-	m_csh.radius = 3.65
-	m_csh.height = 1.30
-	m_cs.shape = m_csh
-	mound_sb.add_child(m_cs)
-	_static_root.add_child(mound_sb)
-	# Grass lawn mound stays permanent terrain (LAYER_WORLD); surrounding boxwood & loropetalum shrubs stay destructible!
+	if is_instance_valid(_destructible_ground) and _destructible_ground.has_method("register_circular_deformable_lawn"):
+		var ring_segs: int = 16
+		var ring_r: float = 3.54
+		var seg_len: float = (TAU * ring_r / float(ring_segs)) + 0.14
+		var maroon_mat: Material = _al.call("get_material", "granite_maroon")
+		for si in range(ring_segs):
+			var ang: float = float(si) * (TAU / float(ring_segs))
+			var sp := Vector3(tpos.x + cos(ang) * ring_r, 0.22, tpos.z + sin(ang) * ring_r)
+			var rmi := MeshInstance3D.new()
+			var rbm := BoxMesh.new()
+			rbm.size = Vector3(0.32, 0.44, seg_len)
+			rmi.mesh = rbm
+			rmi.material_override = maroon_mat
+			rmi.position = sp
+			rmi.rotation.y = -ang
+			_static_root.add_child(rmi)
+			var rsb := StaticBody3D.new()
+			rsb.collision_layer = GameConfigScript.LAYER_WORLD
+			rsb.collision_mask = 0
+			rsb.position = sp
+			rsb.rotation.y = -ang
+			var rcs := CollisionShape3D.new()
+			var rsh := BoxShape3D.new()
+			rsh.size = Vector3(0.32, 0.44, seg_len)
+			rcs.shape = rsh
+			rsb.add_child(rcs)
+			_static_root.add_child(rsb)
+		_destructible_ground.call("register_circular_deformable_lawn", "lib_topiary_mound", Vector2(tpos.x, tpos.z), 3.44, 0.44, 0.56, 0.42)
+	else:
+		var mound_root := Node3D.new()
+		mound_root.name = "OldLibraryTopiaryMound"
+		mound_root.position = tpos
+		_decor_root.add_child(mound_root)
+		var curb_mi := MeshInstance3D.new()
+		var curb_cm := CylinderMesh.new()
+		curb_cm.top_radius = 3.65
+		curb_cm.bottom_radius = 3.65
+		curb_cm.height = 0.44
+		curb_cm.radial_segments = 24
+		curb_mi.mesh = curb_cm
+		curb_mi.material_override = _al.call("get_material", "granite_maroon")
+		curb_mi.position = Vector3(0.0, 0.22, 0.0)
+		mound_root.add_child(curb_mi)
+		var dome := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 3.25
+		sm.height = 3.1
+		sm.radial_segments = 20
+		sm.rings = 10
+		dome.mesh = sm
+		var hedge_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
+		hedge_mat.albedo_color = Color(0.26, 0.48, 0.22, 1.0)
+		dome.material_override = hedge_mat
+		dome.position = Vector3(0.0, 0.42, 0.0)
+		dome.scale = Vector3(1.0, 0.56, 1.0)
+		mound_root.add_child(dome)
+		var mound_sb := StaticBody3D.new()
+		mound_sb.collision_layer = GameConfigScript.LAYER_WORLD
+		mound_sb.collision_mask = 0
+		mound_sb.position = Vector3(tpos.x, 0.65, tpos.z)
+		var m_cs := CollisionShape3D.new()
+		var m_csh := CylinderShape3D.new()
+		m_csh.radius = 3.65
+		m_csh.height = 1.30
+		m_cs.shape = m_csh
+		mound_sb.add_child(m_cs)
+		_static_root.add_child(mound_sb)
 
 	# Sculpted summer boxwood globes & burgundy 红花继木 collar around the circular topiary mound + library entrance steps!
 	# Replaces 4x 156k-tri shrub_01 instances with ultra-clean multi-surface summer botanicals!

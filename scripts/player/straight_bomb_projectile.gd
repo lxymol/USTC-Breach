@@ -64,8 +64,8 @@ static func _prune_active_bombs() -> void:
 static func _ensure_shared_visuals() -> void:
 	if _shared_core_mesh == null:
 		_shared_core_mesh = SphereMesh.new()
-		_shared_core_mesh.radius = 0.175
-		_shared_core_mesh.height = 0.35
+		_shared_core_mesh.radius = 0.285
+		_shared_core_mesh.height = 0.57
 		_shared_core_mesh.radial_segments = 16
 		_shared_core_mesh.rings = 10
 
@@ -95,8 +95,8 @@ void fragment() {
 
 	if _shared_halo_mesh == null:
 		_shared_halo_mesh = SphereMesh.new()
-		_shared_halo_mesh.radius = 0.29
-		_shared_halo_mesh.height = 0.58
+		_shared_halo_mesh.radius = 0.46
+		_shared_halo_mesh.height = 0.92
 		_shared_halo_mesh.radial_segments = 12
 		_shared_halo_mesh.rings = 8
 
@@ -113,7 +113,7 @@ void fragment() {
 
 	if _shared_rune_quad == null:
 		_shared_rune_quad = QuadMesh.new()
-		_shared_rune_quad.size = Vector2(0.98, 0.98)
+		_shared_rune_quad.size = Vector2(1.56, 1.56)
 
 	if _shared_rune_mat_outer == null:
 		var rune_shader := Shader.new()
@@ -151,9 +151,9 @@ void fragment() {
 
 	if _shared_wake_mesh == null:
 		_shared_wake_mesh = CylinderMesh.new()
-		_shared_wake_mesh.top_radius = 0.015
-		_shared_wake_mesh.bottom_radius = 0.165
-		_shared_wake_mesh.height = 1.35
+		_shared_wake_mesh.top_radius = 0.024
+		_shared_wake_mesh.bottom_radius = 0.27
+		_shared_wake_mesh.height = 2.15
 		_shared_wake_mesh.radial_segments = 12
 		_shared_wake_mesh.rings = 1
 
@@ -185,8 +185,8 @@ void fragment() {
 		_shared_trail_pmat.initial_velocity_min = 3.2
 		_shared_trail_pmat.initial_velocity_max = 8.5
 		_shared_trail_pmat.gravity = Vector3(0.0, 0.5, 0.0)
-		_shared_trail_pmat.scale_min = 0.036
-		_shared_trail_pmat.scale_max = 0.095
+		_shared_trail_pmat.scale_min = 0.055
+		_shared_trail_pmat.scale_max = 0.140
 		_shared_trail_pmat.color = Color(0.50, 0.94, 1.0, 0.98)
 
 	if _shared_spark_mesh == null:
@@ -369,7 +369,7 @@ func _build_visuals() -> void:
 	wake.mesh = _shared_wake_mesh
 	wake.material_override = _shared_wake_mat
 	wake.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
-	wake.position = Vector3(0.0, 0.0, 0.72)
+	wake.position = Vector3(0.0, 0.0, 1.12)
 	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_orb_pivot.add_child(wake)
 
@@ -377,8 +377,8 @@ func _build_visuals() -> void:
 	if owner_id == "player" or owner_id == _local_actor_id() or _active_bombs.size() <= 3:
 		_orb_light = OmniLight3D.new()
 		_orb_light.light_color = Color(0.38, 0.90, 1.0)
-		_orb_light.light_energy = 5.4
-		_orb_light.omni_range = 10.5
+		_orb_light.light_energy = 6.2
+		_orb_light.omni_range = 13.5
 		_orb_light.shadow_enabled = false
 		add_child(_orb_light)
 

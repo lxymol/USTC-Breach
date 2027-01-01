@@ -26,6 +26,7 @@ var _decor_root: Node3D
 var _vista_root: Node3D
 var _al: Node = null
 var _rich_lawn_mat: Material = null
+var _destructible_ground: Node = null
 var _physics_building_count: int = 0
 var _env_layer_count: int = 0
 var _planter_seq: int = 0
@@ -33,6 +34,25 @@ var _planter_seq: int = 0
 
 func set_rich_lawn_material(mat: Material) -> void:
 	_rich_lawn_mat = mat
+
+
+func set_destructible_ground(dg: Node) -> void:
+	_destructible_ground = dg
+
+
+func _add_perimeter_curb_frame(rect: Rect2, base_y: float, height: float, curb_w: float, mat_key: String) -> void:
+	var cy: float = base_y + height * 0.5
+	var x0: float = rect.position.x
+	var x1: float = rect.position.x + rect.size.x
+	var z0: float = rect.position.y
+	var z1: float = rect.position.y + rect.size.y
+	var cx: float = (x0 + x1) * 0.5
+	var cz: float = (z0 + z1) * 0.5
+	var inner_z: float = maxf(0.1, rect.size.y - curb_w * 2.0)
+	_add_static_box(Vector3(cx, cy, z0 + curb_w * 0.5), Vector3(rect.size.x, height, curb_w), mat_key, true, true)
+	_add_static_box(Vector3(cx, cy, z1 - curb_w * 0.5), Vector3(rect.size.x, height, curb_w), mat_key, true, true)
+	_add_static_box(Vector3(x0 + curb_w * 0.5, cy, cz), Vector3(curb_w, height, inner_z), mat_key, true, true)
+	_add_static_box(Vector3(x1 - curb_w * 0.5, cy, cz), Vector3(curb_w, height, inner_z), mat_key, true, true)
 
 
 func get_physics_building_count() -> int:
@@ -157,18 +177,24 @@ func _build_guo_moruo_plaza_surface_and_lawns() -> void:
 	var loro_hedge_xforms: Array[Transform3D] = []
 	var hrng := RandomNumberGenerator.new()
 	hrng.seed = 19580930
+	var lawn_idx: int = 0
 	for lr in lawn_rects:
 		var cx: float = lr.position.x + lr.size.x * 0.5
 		var cz: float = lr.position.y + lr.size.y * 0.5
-		# 0.55m permanent raised plaza grass lawn terrain (NOT destructible — large shrubs/trees on top ARE destructible!)
-		var curb_mi := _add_static_box(Vector3(cx, 0.275, cz), Vector3(lr.size.x, 0.55, lr.size.y), "concrete_dark", true, true)
-		var lawn_top := MeshInstance3D.new()
-		var lawn_bm := BoxMesh.new()
-		lawn_bm.size = Vector3(lr.size.x - 0.55, 0.05, lr.size.y - 0.55)
-		lawn_top.mesh = lawn_bm
-		lawn_top.material_override = _rich_lawn_mat if _rich_lawn_mat != null else _al.call("get_material", "grass")
-		lawn_top.position = Vector3(0.0, 0.285, 0.0)
-		curb_mi.add_child(lawn_top)
+		# 0.55m dark-granite perimeter curb frame + physically 3D deformable raised green lawn interior!
+		if is_instance_valid(_destructible_ground) and _destructible_ground.has_method("register_raised_deformable_lawn"):
+			_add_perimeter_curb_frame(lr, 0.0, 0.55, 0.28, "concrete_dark")
+			_destructible_ground.call("register_raised_deformable_lawn", "plaza_lawn_%d" % lawn_idx, lr.grow(-0.26), 0.55, 0.46)
+		else:
+			var curb_mi := _add_static_box(Vector3(cx, 0.275, cz), Vector3(lr.size.x, 0.55, lr.size.y), "concrete_dark", true, true)
+			var lawn_top := MeshInstance3D.new()
+			var lawn_bm := BoxMesh.new()
+			lawn_bm.size = Vector3(lr.size.x - 0.55, 0.05, lr.size.y - 0.55)
+			lawn_top.mesh = lawn_bm
+			lawn_top.material_override = _rich_lawn_mat if _rich_lawn_mat != null else _al.call("get_material", "grass")
+			lawn_top.position = Vector3(0.0, 0.285, 0.0)
+			curb_mi.add_child(lawn_top)
+		lawn_idx += 1
 
 		# Sculpted summer boxwood spheres & burgundy 红花继木 hedges softening every raised lawn corner!
 		var corners: Array[Vector2] = [
@@ -349,37 +375,30 @@ func _build_reflecting_basin_and_planters() -> void:
 
 
 func _build_maroon_planter(pos: Vector3, size: Vector3) -> void:
-	# Permanent grass/soil raised planter terrain bed (keep_static = true; all large shrubs/hedges on top ARE destructible!)
-	_add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true, true)
-	var coping_mi := _add_static_box(Vector3(pos.x, size.y + 0.07, pos.z), Vector3(size.x + 0.18, 0.14, size.z + 0.18), "granite_maroon", true, true)
+	_planter_seq += 1
+	var base_rect := Rect2(pos.x - size.x * 0.5, pos.z - size.z * 0.5, size.x, size.z)
+	var coping_rect := Rect2(pos.x - (size.x + 0.18) * 0.5, pos.z - (size.z + 0.18) * 0.5, size.x + 0.18, size.z + 0.18)
+	# Perimeter dark granite wall + maroon coping frame enclosing physically 3D deformable raised green turf!
+	if is_instance_valid(_destructible_ground) and _destructible_ground.has_method("register_raised_deformable_lawn"):
+		_add_perimeter_curb_frame(base_rect, 0.0, size.y, 0.28, "concrete_dark")
+		_add_perimeter_curb_frame(coping_rect, size.y, 0.14, 0.34, "granite_maroon")
+		_destructible_ground.call("register_raised_deformable_lawn", "plaza_planter_%d" % _planter_seq, base_rect.grow(-0.24), size.y + 0.14, 0.52)
+	else:
+		_add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true, true)
+		var coping_mi := _add_static_box(Vector3(pos.x, size.y + 0.07, pos.z), Vector3(size.x + 0.18, 0.14, size.z + 0.18), "granite_maroon", true, true)
+		var turf_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
+		turf_mat.albedo_color = Color(0.24, 0.42, 0.20, 1.0)
+		turf_mat.roughness = 0.94
+		turf_mat.normal_scale = 1.25
+		var turf_mi := MeshInstance3D.new()
+		var turf_bm := BoxMesh.new()
+		turf_bm.size = Vector3(size.x - 0.34, 0.22, size.z - 0.34)
+		turf_mi.mesh = turf_bm
+		turf_mi.material_override = turf_mat
+		turf_mi.position = Vector3(0.0, 0.08, 0.0)
+		coping_mi.add_child(turf_mi)
 
-	# Textured AmbientCG grass/hedge base bed recessed cleanly inside the maroon granite coping
-	var turf_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
-	turf_mat.albedo_color = Color(0.24, 0.42, 0.20, 1.0)
-	turf_mat.roughness = 0.94
-	turf_mat.normal_scale = 1.25
-	var turf_mi := MeshInstance3D.new()
-	var turf_bm := BoxMesh.new()
-	turf_bm.size = Vector3(size.x - 0.34, 0.22, size.z - 0.34)
-	turf_mi.mesh = turf_bm
-	turf_mi.material_override = turf_mat
-	turf_mi.position = Vector3(0.0, 0.08, 0.0)
-	coping_mi.add_child(turf_mi)
-
-	# Low textured burgundy mulch/foliage core under the central 红花继木 shrubs
-	var core_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
-	core_mat.albedo_color = Color(0.42, 0.15, 0.24, 1.0)
-	core_mat.roughness = 0.92
-	core_mat.normal_scale = 1.25
-	var core_mi := MeshInstance3D.new()
-	var core_bm := BoxMesh.new()
-	core_bm.size = Vector3(maxf(0.8, size.x - 1.9), 0.28, maxf(0.8, size.z - 1.9))
-	core_mi.mesh = core_bm
-	core_mi.material_override = core_mat
-	core_mi.position = Vector3(0.0, 0.15, 0.0)
-	coping_mi.add_child(core_mi)
-
-	# GPU-instanced clusters of real Poly Haven shrub_01 meshes: dark-green boxwood rim + deep burgundy 红花继木 center!
+	# GPU-instanced clusters of real summer botanical hedges (100% destructible on top!)
 	_populate_planter_shrub_clusters(pos, size)
 
 

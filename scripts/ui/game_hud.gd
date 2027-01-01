@@ -1240,9 +1240,9 @@ func set_hero_preview_mode(mode: String) -> void:
 	if _loadout_preview_hint != null:
 		match normalized:
 			"rifle":
-				_loadout_preview_hint.text = "装备详情: QBZ-191 战术步枪 · 无限弹药 · 消音器+全息镜"
+				_loadout_preview_hint.text = "装备详情: QBZ-191 战术步枪 · 无限备弹 · 消音器+全息镜"
 			"sniper":
-				_loadout_preview_hint.text = "装备详情: CS/LR4 战术狙击枪 · 无限弹药 · 4× 密位高倍狙击镜"
+				_loadout_preview_hint.text = "装备详情: CS/LR4 战术狙击枪 · 无限备弹 · 4× 密位高倍狙击镜"
 			"magic":
 				_loadout_preview_hint.text = "装备详情: 量子奥术爆破 · 双手聚能 · 施放后自动切枪"
 			"grapple":
@@ -1858,6 +1858,8 @@ func _on_ammo_changed(mag: int, mag_max: int, reserve: int, is_reloading: bool) 
 	_reserve_ammo = reserve
 	if is_reloading and not _is_reloading:
 		_reload_elapsed = 0.0
+		var wcfg: Dictionary = _GameConfig.WEAPONS.get(_active_weapon_id, {})
+		_reload_duration = float(wcfg.get("reload_time", 1.85))
 	_is_reloading = is_reloading
 	if _reload_bar != null:
 		_reload_bar.visible = is_reloading
@@ -3728,21 +3730,13 @@ func _refresh_weapon_display() -> void:
 	else:
 		_weapon_name_label.text = _active_weapon_name
 		_weapon_name_label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.98, 0.86))
-		if _reserve_ammo < 0:
-			_ammo_mag_label.text = "∞"
-			_ammo_mag_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
-			_ammo_res_label.text = "无限弹药"
-			ratio = 1.0
-			is_low = false
-			is_empty = false
-		else:
-			_ammo_mag_label.text = str(_mag_ammo)
-			is_empty = _mag_ammo <= 0
-			is_low = _mag_ammo <= maxi(2, _mag_max / 5)
-			var mag_col := _Kit.COL_CRIMSON if is_empty else (_Kit.COL_AMBER if is_low else _Kit.COL_TEXT_PRIMARY)
-			_ammo_mag_label.add_theme_color_override("font_color", mag_col)
-			_ammo_res_label.text = "/ %d" % _reserve_ammo
-			ratio = float(_mag_ammo) / float(maxi(1, _mag_max))
+		_ammo_mag_label.text = str(_mag_ammo)
+		is_empty = _mag_ammo <= 0
+		is_low = _mag_ammo <= maxi(2, _mag_max / 5)
+		var mag_col := _Kit.COL_CRIMSON if is_empty else (_Kit.COL_AMBER if is_low else _Kit.COL_TEXT_PRIMARY)
+		_ammo_mag_label.add_theme_color_override("font_color", mag_col)
+		_ammo_res_label.text = "/ ∞" if _reserve_ammo < 0 else ("/ %d" % _reserve_ammo)
+		ratio = float(_mag_ammo) / float(maxi(1, _mag_max))
 
 	if _weapon_gauge != null:
 		_weapon_gauge.set_state(_active_weapon_id, ratio, _is_skill_equipped, is_low, is_empty, _is_wall_equipped)

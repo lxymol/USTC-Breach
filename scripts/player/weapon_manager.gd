@@ -99,8 +99,8 @@ const WEAPON_POSES: Dictionary = {
 		"sprint_rot": Vector3(-0.28, 0.50, -0.22),
 		"scale": 0.92,
 		"muzzle": Vector3(0.0, 0.203, -0.63),
-		"grip_r": Vector3(0.018, 0.016, 0.188), # Snugly seated on pistol grip — zero receiver clip & zero gap!
-		"grip_l": Vector3(-0.022, 0.094, -0.260), # Snugly cups angled foregrip from underneath-left (clean in ADS too!)
+		"grip_r": Vector3(0.005, 0.100, 0.130), # Exact palm grasp center wrapped tightly around raked pistol grip!
+		"grip_l": Vector3(-0.002, 0.112, -0.228), # Exact palm grasp center cupping angled foregrip cleanly below rail!
 		"optic_base_y": 0.240,
 		"optic_dot_y": 0.285,
 		"optic_z": 0.02,
@@ -114,8 +114,8 @@ const WEAPON_POSES: Dictionary = {
 		"sprint_rot": Vector3(-0.25, 0.48, -0.20),
 		"scale": 0.92,
 		"muzzle": Vector3(0.0, 0.204, -0.77),
-		"grip_r": Vector3(0.018, 0.018, 0.215),
-		"grip_l": Vector3(-0.006, 0.116, -0.255),
+		"grip_r": Vector3(0.005, 0.102, 0.136), # Exact palm grasp center wrapped tightly around precision sniper pistol grip!
+		"grip_l": Vector3(-0.002, 0.124, -0.236), # Exact palm grasp center cradling OD sniper chassis forend cleanly!
 	},
 	# Q Magic / F Barrier State: AAA lower-framing (Q orb floats centered BETWEEN both cupped hands; center 70%+ wide open!)
 	"magic": {
@@ -492,8 +492,8 @@ void fragment() {
 	_magic_core_mesh = MeshInstance3D.new()
 	_magic_core_mesh.name = "HoloGlass" # Marked translucent so ADS opaque-obstruction check ignores it!
 	var cm := SphereMesh.new()
-	cm.radius = 0.036
-	cm.height = 0.072
+	cm.radius = 0.050
+	cm.height = 0.100
 	cm.radial_segments = 18
 	cm.rings = 10
 	_magic_core_mesh.mesh = cm
@@ -507,15 +507,15 @@ void fragment() {
 	_magic_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_magic_aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_magic_aura_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_magic_aura_mat.albedo_color = Color(0.32, 0.86, 1.0, 0.24)
+	_magic_aura_mat.albedo_color = Color(0.32, 0.86, 1.0, 0.26)
 	_magic_aura_mat.emission_enabled = true
 	_magic_aura_mat.emission = Color(0.36, 0.88, 1.0)
-	_magic_aura_mat.emission_energy_multiplier = 2.8
+	_magic_aura_mat.emission_energy_multiplier = 3.0
 	_magic_aura_mesh = MeshInstance3D.new()
 	_magic_aura_mesh.name = "HoloGlass"
 	var am := SphereMesh.new()
-	am.radius = 0.056
-	am.height = 0.112
+	am.radius = 0.076
+	am.height = 0.152
 	am.radial_segments = 14
 	am.rings = 8
 	_magic_aura_mesh.mesh = am
@@ -558,7 +558,7 @@ void fragment() {
 	_magic_ring_inner_mat.set_shader_parameter("spin_speed", -4.2)
 
 	var ring_q1 := QuadMesh.new()
-	ring_q1.size = Vector2(0.185, 0.185)
+	ring_q1.size = Vector2(0.240, 0.240)
 	_magic_ring_outer = MeshInstance3D.new()
 	_magic_ring_outer.name = "HoloGlass"
 	_magic_ring_outer.mesh = ring_q1
@@ -567,7 +567,7 @@ void fragment() {
 	_magic_orb_pivot.add_child(_magic_ring_outer)
 
 	var ring_q2 := QuadMesh.new()
-	ring_q2.size = Vector2(0.135, 0.135)
+	ring_q2.size = Vector2(0.176, 0.176)
 	_magic_ring_inner = MeshInstance3D.new()
 	_magic_ring_inner.name = "HoloGlass"
 	_magic_ring_inner.mesh = ring_q2
@@ -579,8 +579,8 @@ void fragment() {
 	# 3. 8 Orbiting High-Luminance Arcane Energy Motes (zero runtime allocations!)
 	_magic_motes.clear()
 	var mote_mesh := SphereMesh.new()
-	mote_mesh.radius = 0.0068
-	mote_mesh.height = 0.0136
+	mote_mesh.radius = 0.0082
+	mote_mesh.height = 0.0164
 	mote_mesh.radial_segments = 6
 	mote_mesh.rings = 4
 	var mote_mat_cyan := StandardMaterial3D.new()
@@ -809,7 +809,7 @@ func _cache_finger_bones() -> void:
 				kind = "ring"
 			elif "pinky" in bname:
 				kind = "pinky"
-			var max_curl: float = deg_to_rad(24.0) if kind == "thumb" else deg_to_rad(38.0)
+			var max_curl: float = deg_to_rad(34.0) if kind == "thumb" else (deg_to_rad(48.0) if "1." in bname else deg_to_rad(64.0))
 			var is_right: bool = bname.ends_with(".r")
 			var sign_dir: float = -1.0 if is_right else 1.0
 			_finger_bones.append({
@@ -864,8 +864,30 @@ func _solve_arms_ik() -> void:
 		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(4.2, -3.0, 0.28), Vector3(0.58, 0.81, 0.08))
 		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-4.2, -3.0, 0.28), Vector3(-0.58, 0.81, 0.08))
 	else:
-		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(3.6, -3.1, 0.4), Vector3(0.18, 1.0, 0.0))
-		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-3.6, -3.1, 0.4), Vector3(-0.48, 0.88, 0.0))
+		# Firearm Hold: align BOTH hand palm grasp centers (socket.r / socket.l) directly onto the weapon's
+		# pistol grip and foregrip/handguard in weapon-local space so hands physically lock & wrap tightly!
+		var raw_wn: Variant = _weapon_nodes.get(active_key, null)
+		var w_to_skel: Basis = Basis.IDENTITY
+		if is_instance_valid(raw_wn) and raw_wn is Node3D:
+			var skel_g: Basis = _arms_skel.global_basis.orthonormalized()
+			var weap_g: Basis = (raw_wn as Node3D).global_basis.orthonormalized()
+			w_to_skel = (skel_g.inverse() * weap_g).orthonormalized()
+
+		# Right hand: palm (-X) clamps inward-left around raked pistol grip, index extends toward trigger!
+		var r_dir_skel: Vector3 = (w_to_skel * Vector3(-0.14, -0.22, -0.96).normalized()).normalized()
+		var r_hint_skel: Vector3 = (w_to_skel * Vector3(0.06, 0.94, -0.34).normalized()).normalized()
+		var r_wrist_basis: Basis = _basis_with_y_and_hint(r_dir_skel, r_hint_skel)
+		var r_wrist_target: Vector3 = target_r - r_wrist_basis * Vector3(-0.26, 0.66, 0.04)
+
+		# Left hand: palm (+X) faces UP cradling cleanly underneath foregrip/handguard, thumb flush along left rail (zero ADS rail poke!)
+		var l_dir_skel: Vector3 = (w_to_skel * Vector3(0.74, 0.06, -0.67).normalized()).normalized()
+		var l_hint_skel: Vector3 = (w_to_skel * Vector3(-0.18, 0.12, -0.97).normalized()).normalized()
+		var l_wrist_basis: Basis = _basis_with_y_and_hint(l_dir_skel, l_hint_skel)
+		var l_wrist_target: Vector3 = target_l - l_wrist_basis * Vector3(0.28, 0.68, 0.00)
+
+		var l_forearm_hint: Vector3 = l_hint_skel.lerp(Vector3(-0.45, 0.85, -0.20), 0.35).normalized()
+		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", r_wrist_target, Vector3(3.8, -3.5, 1.4), r_hint_skel, r_wrist_basis)
+		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", l_wrist_target, Vector3(-3.8, -3.6, 0.4), l_forearm_hint, l_wrist_basis)
 
 
 func _solve_two_bone_arm(
@@ -874,7 +896,8 @@ func _solve_two_bone_arm(
 	wrist_name: String,
 	target_skel: Vector3,
 	pole_skel: Vector3,
-	thumb_up_hint: Vector3
+	thumb_up_hint: Vector3,
+	explicit_wrist_basis: Variant = null
 ) -> void:
 	var i_bicep: int = int(_ik_bones.get(bicep_name, -1))
 	var i_forearm: int = int(_ik_bones.get(forearm_name, -1))
@@ -928,8 +951,12 @@ func _solve_two_bone_arm(
 	var forearm_local_basis: Basis = (bicep_global_basis.inverse() * forearm_global_basis).orthonormalized()
 	_arms_skel.set_bone_pose_rotation(i_forearm, forearm_local_basis.get_rotation_quaternion())
 
-	var wrist_dir: Vector3 = lower_dir.lerp(Vector3.FORWARD, 0.10).normalized()
-	var wrist_global_basis: Basis = _basis_with_y_and_hint(wrist_dir, roll_hint)
+	var wrist_global_basis: Basis
+	if explicit_wrist_basis is Basis:
+		wrist_global_basis = explicit_wrist_basis as Basis
+	else:
+		var wrist_dir: Vector3 = lower_dir.lerp(Vector3.FORWARD, 0.10).normalized()
+		wrist_global_basis = _basis_with_y_and_hint(wrist_dir, roll_hint)
 	var wrist_local_basis: Basis = (forearm_global_basis.inverse() * wrist_global_basis).orthonormalized()
 	_arms_skel.set_bone_pose_rotation(i_wrist, wrist_local_basis.get_rotation_quaternion())
 
@@ -1080,10 +1107,11 @@ func start_reload() -> bool:
 		return false
 	var cfg := get_current_weapon_config()
 	var st: Dictionary = _ammo_state.get(current_weapon_id, {"mag": 0, "reserve": 0})
-	if bool(cfg.get("infinite_ammo", false)) or int(st["reserve"]) < 0:
-		return false
 	var mag_size: int = int(cfg.get("mag_size", 30))
-	if int(st["mag"]) >= mag_size or int(st["reserve"]) <= 0:
+	var is_infinite: bool = bool(cfg.get("infinite_ammo", false)) or int(st["reserve"]) < 0
+	if int(st["mag"]) >= mag_size:
+		return false
+	if not is_infinite and int(st["reserve"]) <= 0:
 		return false
 
 	is_reloading = true
@@ -1136,16 +1164,14 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 	var st: Dictionary = _ammo_state[current_weapon_id]
 	var is_infinite: bool = bool(cfg.get("infinite_ammo", false)) or int(st["reserve"]) < 0
 	var is_sniper: bool = (current_weapon_id == "sniper")
-	if not is_infinite:
-		if int(st["mag"]) <= 0:
-			if int(st["reserve"]) > 0:
-				start_reload()
-			elif is_just_pressed and ev != null:
-				ev.emit_signal("sfx_requested", "empty_click", _player.global_position, -5.0, 1.0)
-			return false
-		st["mag"] = int(st["mag"]) - 1
-	else:
-		st["mag"] = int(cfg.get("mag_size", 30))
+	if int(st["mag"]) <= 0:
+		if is_infinite or int(st["reserve"]) > 0:
+			start_reload()
+		elif is_just_pressed and ev != null:
+			ev.emit_signal("sfx_requested", "empty_click", _player.global_position, -5.0, 1.0)
+		return false
+	st["mag"] = maxi(0, int(st["mag"]) - 1)
+	if is_infinite:
 		st["reserve"] = -1
 
 	var rpm: float = maxf(30.0, float(cfg.get("rpm", 600.0)))
@@ -1202,7 +1228,7 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 		var raw_col: Variant = hit.get("collider", null)
 		var collider: Variant = raw_col if is_instance_valid(raw_col) else null
 		var shape_idx: int = int(hit.get("shape", 0))
-		var surface: String = _detect_surface_type(collider)
+		var surface: String = _detect_surface_type(collider, hit_pos)
 
 		if p == 0 or (p % 2 == 0):
 			if ev != null:
@@ -1281,7 +1307,7 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 		)
 
 	_emit_ammo_only()
-	if not is_infinite and int(st["mag"]) <= 0 and int(st["reserve"]) > 0:
+	if int(st["mag"]) <= 0 and (is_infinite or int(st["reserve"]) > 0):
 		start_reload()
 	return true
 
@@ -1340,20 +1366,21 @@ func update_viewmodel(
 	var tgt_r: Dictionary
 	var tgt_l: Dictionary
 	if not _is_skill_equipped:
-		tgt_r = {"thumb": 1.0, "index": 0.92, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
-		tgt_l = {"thumb": 0.95, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
+		# Tight anatomical firearm wrap: middle/ring/pinky clamped firmly around grip, index on trigger, left thumb tucked!
+		tgt_r = {"thumb": 0.92, "index": 0.56, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
+		tgt_l = {"thumb": 0.90, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
 	elif _is_wall_preview:
 		# Barrier Wall: Flat straight architectural blade hands (both palms crisp & rigid!)
-		tgt_r = {"thumb": 0.22, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.04}
-		tgt_l = {"thumb": 0.22, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.04}
+		tgt_r = {"thumb": 0.16, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.03}
+		tgt_l = {"thumb": 0.16, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.03}
 	elif _cast_thrust_anim > 0.18:
 		# Arcane Cast LMB Thrust: BOTH palms snap wide open in twin-hand energy release!
 		tgt_r = {"thumb": 0.02, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.02}
 		tgt_l = {"thumb": 0.02, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.02}
 	else:
-		# Q Arcane Blast Channeling: BOTH hands symmetrically cupped cradling the floating plasma orb between them!
-		tgt_r = {"thumb": 0.26, "index": 0.34, "middle": 0.40, "ring": 0.46, "pinky": 0.52}
-		tgt_l = {"thumb": 0.26, "index": 0.34, "middle": 0.40, "ring": 0.46, "pinky": 0.52}
+		# Q Arcane Blast Channeling: BOTH hands symmetrically cupped cradling the larger floating plasma orb!
+		tgt_r = {"thumb": 0.20, "index": 0.24, "middle": 0.28, "ring": 0.32, "pinky": 0.36}
+		tgt_l = {"thumb": 0.20, "index": 0.24, "middle": 0.28, "ring": 0.32, "pinky": 0.36}
 
 	var f_lerp: float = clampf(16.0 * delta, 0.0, 1.0)
 	var finger_dirty: bool = false
@@ -1423,11 +1450,12 @@ func update_viewmodel(
 	_weapon_holder.position = _weapon_holder.position.lerp(final_pos, t)
 	_weapon_holder.rotation = _weapon_holder.rotation.lerp(final_rot, t)
 
-	# Drop shoulder/arm pivot smoothly to match lower AAA tactical hip pose, rising cleanly in ADS!
+	# Position shoulder/arm pivot so BOTH arms comfortably reach foregrip & pistol grip with natural elbow bend!
 	if _arms_root != null:
-		var gun_arm_pos: Vector3 = Vector3(0.02, -0.305, 0.04) if _is_ads else Vector3(0.03, -0.405, 0.01)
+		var gun_arm_pos: Vector3 = Vector3(0.01, -0.305, -0.04) if _is_ads else Vector3(0.04, -0.375, -0.08)
+		var gun_arm_sc: float = 0.136 if _is_ads else 0.144
 		var arm_tgt_pos: Vector3 = Vector3(0.0, -0.390, 0.17) if _is_skill_equipped else gun_arm_pos
-		var arm_tgt_sc: Vector3 = Vector3.ONE * (0.120 if _is_skill_equipped else 0.126)
+		var arm_tgt_sc: Vector3 = Vector3.ONE * (0.120 if _is_skill_equipped else gun_arm_sc)
 		var arm_t: float = clampf(14.0 * delta, 0.0, 1.0)
 		_arms_root.position = _arms_root.position.lerp(arm_tgt_pos, arm_t)
 		_arms_root.scale = _arms_root.scale.lerp(arm_tgt_sc, arm_t)
@@ -1475,16 +1503,16 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 			tgt_r += Vector3(0.05 * thrust, 0.03 * thrust, -0.11 * thrust)
 			tgt_l += Vector3(-0.05 * thrust, 0.03 * thrust, -0.11 * thrust)
 		elif _is_ads:
-			# Q Arcane Focus Aim: lift slightly for 52° narrow FOV so orb & hands sit cleanly ABOVE the Q/F HUD dock!
-			tgt_r = Vector3(0.220, -0.215 + hover * 0.4, -0.44)
-			tgt_l = Vector3(-0.220, -0.215 - hover * 0.4, -0.44)
+			# Q Arcane Focus Aim: lift cleanly for 52° narrow FOV so larger orb & rune rings sit well ABOVE Q/F HUD dock!
+			tgt_r = Vector3(0.248, -0.180 + hover * 0.4, -0.45)
+			tgt_l = Vector3(-0.248, -0.180 - hover * 0.4, -0.45)
 			tgt_r += Vector3(-0.04 * thrust, 0.05 * thrust, -0.14 * thrust)
 			tgt_l += Vector3(0.04 * thrust, 0.05 * thrust, -0.14 * thrust)
 		else:
 			# Q Arcane Blast Symmetric Spellcaster Stance:
-			# Both gloved palms cupped symmetrically around the floating plasma orb centered between them!
-			tgt_r = Vector3(0.235, -0.300 + hover * 0.5, -0.415)
-			tgt_l = Vector3(-0.235, -0.300 - hover * 0.5, -0.415)
+			# Both gloved palms cupped symmetrically around the larger floating plasma orb centered between them!
+			tgt_r = Vector3(0.262, -0.296 + hover * 0.5, -0.425)
+			tgt_l = Vector3(-0.262, -0.296 - hover * 0.5, -0.425)
 			tgt_r += Vector3(-0.05 * thrust, 0.055 * thrust, -0.14 * thrust)
 			tgt_l += Vector3(0.05 * thrust, 0.055 * thrust, -0.14 * thrust)
 		var lerp_t: float = clampf(16.0 * delta, 0.0, 1.0)
@@ -1519,12 +1547,12 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		return
 	_magic_orb_pivot.visible = true
 
-	# Float orb cleanly CENTERED BETWEEN BOTH cupped hands in lower-center (above Q/F HUD dock in both hip & 52° aim!)
-	var orb_target: Vector3 = Vector3(0.0, -0.145 + hover * 0.4, -0.54) if _is_ads else Vector3(0.0, -0.215 + hover, -0.52)
+	# Float larger orb cleanly CENTERED BETWEEN BOTH cupped hands in lower-center (above Q/F HUD dock in both hip & 52° aim!)
+	var orb_target: Vector3 = Vector3(0.0, -0.105 + hover * 0.4, -0.55) if _is_ads else Vector3(0.0, -0.205 + hover, -0.53)
 	orb_target.z -= 0.14 * thrust
 	_magic_orb_pivot.position = _magic_orb_pivot.position.lerp(orb_target, clampf(14.0 * delta, 0.0, 1.0))
 
-	var base_scale: float = (0.78 if _is_ads else 0.96) if has_charge else 0.42
+	var base_scale: float = (0.82 if _is_ads else 1.0) if has_charge else 0.44
 	var pulse_scale: float = base_scale * (1.0 + sin(_magic_time * 5.8) * 0.07 + thrust * 0.32)
 	_magic_orb_pivot.scale = _magic_orb_pivot.scale.lerp(Vector3.ONE * pulse_scale, clampf(15.0 * delta, 0.0, 1.0))
 
@@ -1537,7 +1565,7 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		_magic_ring_inner.rotation.z -= delta * 3.6 * spin_mult
 		_magic_ring_inner.rotation.y += delta * 1.9 * spin_mult
 
-	# 8 Orbiting Energy Motes on 3 tilted orbital rings (tight radius so zero hand clip!)
+	# 8 Orbiting Energy Motes on 3 tilted orbital rings (sized for larger plasma orb, zero hand clip!)
 	var m_cnt: int = maxi(1, _magic_motes.size())
 	for i in range(_magic_motes.size()):
 		var raw_m: Variant = _magic_motes[i]
@@ -1547,7 +1575,7 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		m.visible = has_charge
 		if has_charge:
 			var ang: float = _magic_time * (3.2 + float(i % 3) * 0.72) * spin_mult + float(i) * (TAU / float(m_cnt))
-			var rad: float = 0.072 + float(i % 2) * 0.018
+			var rad: float = 0.092 + float(i % 2) * 0.022
 			var tilt: float = float(i % 3 - 1) * 0.58
 			m.position = Vector3(
 				cos(ang) * rad,
@@ -1590,10 +1618,15 @@ func _finish_reload() -> void:
 	var cfg := get_current_weapon_config()
 	var st: Dictionary = _ammo_state.get(current_weapon_id, {"mag": 0, "reserve": 0})
 	var mag_size: int = int(cfg.get("mag_size", 30))
-	var needed: int = mag_size - int(st["mag"])
-	var transfer: int = mini(needed, int(st["reserve"]))
-	st["mag"] = int(st["mag"]) + transfer
-	st["reserve"] = int(st["reserve"]) - transfer
+	var is_infinite: bool = bool(cfg.get("infinite_ammo", false)) or int(st["reserve"]) < 0
+	if is_infinite:
+		st["mag"] = mag_size
+		st["reserve"] = -1
+	else:
+		var needed: int = mag_size - int(st["mag"])
+		var transfer: int = mini(needed, int(st["reserve"]))
+		st["mag"] = int(st["mag"]) + transfer
+		st["reserve"] = int(st["reserve"]) - transfer
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("sfx_requested", "reload_complete", _player.global_position if is_instance_valid(_player) else Vector3.ZERO, -2.5, 1.0)
@@ -1712,7 +1745,7 @@ func _apply_world_hit(
 				ds.call("damage_collider", collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
 
 
-func _detect_surface_type(collider: Variant) -> String:
+func _detect_surface_type(collider: Variant, hit_pos: Vector3 = Vector3.ZERO) -> String:
 	if not is_instance_valid(collider):
 		return "concrete"
 	if collider is Node:
@@ -1721,6 +1754,10 @@ func _detect_surface_type(collider: Variant) -> String:
 			return str(n.get_meta("material_type"))
 		if n.has_meta("surface_type"):
 			return str(n.get_meta("surface_type"))
+		if n.has_meta("destructible_ground"):
+			var p := n.get_parent()
+			if is_instance_valid(p) and p.has_method("get_surface_type_at"):
+				return str(p.call("get_surface_type_at", hit_pos.x, hit_pos.z))
 		var low := n.name.to_lower()
 		if "glass" in low or "window" in low:
 			return "glass"

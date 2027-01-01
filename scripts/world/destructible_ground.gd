@@ -41,6 +41,10 @@ var _crater_count: int = 0
 var _protected_rects: Array[Rect2] = []
 var _terrain_material: ShaderMaterial = null
 var _rich_lawn_material: ShaderMaterial = null
+var _deformable_lawn_material: ShaderMaterial = null
+var _raised_lawns: Array[Dictionary] = []
+var _dirty_raised_lawns: Dictionary = {}
+var _carved_raised_lawns: Dictionary = {}
 var _grass_mm: MultiMesh = null
 var _grass_mmi: MultiMeshInstance3D = null
 var _grass_positions: Array[Vector3] = []
@@ -56,6 +60,7 @@ func _ready() -> void:
 	_init_protected_rects()
 	_build_terrain_shader_material()
 	_build_rich_lawn_shader_material()
+	_build_deformable_lawn_shader_material()
 	_init_shared_grid()
 	_build_all_tiles()
 	# Manicured July USTC lawns rely on velvety Poly Haven Grass004 + sculpted summer boxwood/loropetalum hedges
@@ -442,14 +447,20 @@ void fragment() {
 	float rim = clamp(v_world_pos.y / 0.06, 0.0, 1.0);
 	float scorch = clamp(v_surf.a, 0.0, 1.0);
 	float n_detail = sin(wp.x * 2.9 + wp.y * 2.3) * 0.5 + 0.5;
+	bool is_grass_surf = !(is_road || is_sidewalk || is_slate_terrace || is_plaza_granite);
 
 	vec3 c_broken = texture(tex_crater, wp * 0.48).rgb * vec3(0.22, 0.21, 0.20);
 	vec3 c_soot   = texture(tex_crater, wp * 0.65).rgb * vec3(0.06, 0.05, 0.04);
+	if (is_grass_surf) {
+		vec3 g_torn = texture(tex_grass, wp * 0.52).rgb;
+		c_broken = g_torn * vec3(0.32, 0.58, 0.16);
+		c_soot   = mix(g_torn * vec3(0.08, 0.18, 0.045), texture(tex_crater, wp * 0.65).rgb * vec3(0.05, 0.11, 0.03), 0.40);
+	}
 
-	base_albedo = mix(base_albedo, c_broken * 1.15, rim * 0.72 * clamp(scorch * 1.5, 0.25, 1.0));
-	float crater_mask = clamp(depth * 1.15 + scorch * 0.55, 0.0, 1.0);
-	vec3 crater_col = mix(c_broken, c_soot, clamp(depth * 0.85 + scorch * 0.45 + n_detail * 0.15, 0.0, 1.0));
-	float bowl_ao = 1.0 - clamp(-v_world_pos.y * 0.38, 0.0, 0.45);
+	base_albedo = mix(base_albedo, c_broken * 1.12, rim * 0.75 * clamp(scorch * 1.6, 0.28, 1.0));
+	float crater_mask = clamp(depth * 1.20 + scorch * 0.55, 0.0, 1.0);
+	vec3 crater_col = mix(c_broken, c_soot, clamp(depth * 0.90 + scorch * 0.42 + n_detail * 0.14, 0.0, 1.0));
+	float bowl_ao = 1.0 - clamp(-v_world_pos.y * (is_grass_surf ? 0.56 : 0.38), 0.0, is_grass_surf ? 0.60 : 0.45);
 	ALBEDO = mix(base_albedo, crater_col * bowl_ao, crater_mask);
 	ROUGHNESS = mix(base_rough, 0.96, crater_mask);
 	METALLIC = 0.0;
@@ -596,6 +607,607 @@ void fragment() {
 
 func get_rich_lawn_material() -> ShaderMaterial:
 	return _rich_lawn_material
+
+
+## Dedicated vertex-color-aware lush green lawn shader for physically deformable raised & circular grass beds!
+## Vertex COLOR channels: r = normalized crater depth (0..1), g = normalized rim lift (0..1), a = scorch (0..1).
+func _build_deformable_lawn_shader_material() -> void:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back, specular_schlick_ggx;
+
+uniform sampler2D tex_grass  : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D nor_grass  : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D nor_crater : hint_normal, filter_linear_mipmap, repeat_enable;
+
+varying vec3 v_world_pos;
+varying vec4 v_crater;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y
+	);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_crater = COLOR;
+}
+
+void fragment() {
+	vec2 wp = v_world_pos.xz;
+	vec2 rot_uv = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80)) * wp;
+	vec3 g_fine = texture(tex_grass, wp * 0.34).rgb;
+	vec3 g_broad = texture(tex_grass, rot_uv * 0.105).rgb;
+	float macro_n = vnoise(wp * 0.048) * 0.62 + vnoise(wp * 0.15) * 0.38;
+	float mower_stripe = sin(wp.x * 0.72) * 0.035;
+	float micro_n = vnoise(wp * 0.90);
+	vec3 tint = mix(vec3(0.32, 0.56, 0.18), vec3(0.46, 0.70, 0.24), clamp(macro_n + mower_stripe, 0.0, 1.0));
+	vec3 base_albedo = mix(g_fine, g_broad, 0.44) * tint * mix(0.92, 1.08, micro_n);
+
+	float depth = clamp(v_crater.r, 0.0, 1.0);
+	float rim = clamp(v_crater.g, 0.0, 1.0);
+	float scorch = clamp(v_crater.a, 0.0, 1.0);
+	float n_detail = sin(wp.x * 3.1 + wp.y * 2.5) * 0.5 + 0.5;
+
+	// Torn green turf rim + rich dark mossy forest-green crater depression with strong 3D bowl AO!
+	vec3 g_torn = texture(tex_grass, wp * 0.54).rgb;
+	vec3 c_rim = g_torn * vec3(0.34, 0.62, 0.18);
+	vec3 c_deep = g_torn * vec3(0.07, 0.17, 0.04);
+	base_albedo = mix(base_albedo, c_rim, rim * 0.74 * clamp(scorch * 1.6, 0.28, 1.0));
+	float crater_mask = clamp(depth * 1.22 + scorch * 0.48, 0.0, 1.0);
+	vec3 crater_col = mix(c_rim * 0.78, c_deep, clamp(depth * 0.92 + scorch * 0.36 + n_detail * 0.14, 0.0, 1.0));
+	float bowl_ao = 1.0 - clamp(depth * 0.60, 0.0, 0.62);
+
+	ALBEDO = mix(base_albedo, crater_col * bowl_ao, crater_mask);
+	ROUGHNESS = mix(mix(0.84, 0.92, 1.0 - macro_n), 0.96, crater_mask);
+	METALLIC = 0.0;
+	vec3 n_g = texture(nor_grass, wp * 0.34).rgb;
+	vec3 n_c = texture(nor_crater, wp * 0.48).rgb;
+	NORMAL_MAP = mix(n_g, n_c, crater_mask);
+	NORMAL_MAP_DEPTH = mix(0.74, 1.18, crater_mask);
+}
+"""
+	_deformable_lawn_material = ShaderMaterial.new()
+	_deformable_lawn_material.shader = sh
+	var al := _assets()
+	if al != null:
+		if al.has_method("load_pbr_texture"):
+			var t_g: Variant = al.call("load_pbr_texture", "Grass004", "color")
+			var n_g: Variant = al.call("load_pbr_texture", "Grass004", "normal")
+			var n_c: Variant = al.call("load_pbr_texture", "Concrete034", "normal")
+			if t_g is Texture2D:
+				_deformable_lawn_material.set_shader_parameter("tex_grass", t_g)
+			if n_g is Texture2D:
+				_deformable_lawn_material.set_shader_parameter("nor_grass", n_g)
+			if n_c is Texture2D:
+				_deformable_lawn_material.set_shader_parameter("nor_crater", n_c)
+		if _deformable_lawn_material.get_shader_parameter("tex_grass") == null and _rich_lawn_material != null:
+			_deformable_lawn_material.set_shader_parameter("tex_grass", _rich_lawn_material.get_shader_parameter("tex_grass"))
+			_deformable_lawn_material.set_shader_parameter("nor_grass", _rich_lawn_material.get_shader_parameter("nor_grass"))
+
+
+# ---------------------------------------------------------------------------
+# Physically Deformable Raised & Circular Grass Lawns (Guo Moruo Plaza, 一教, 老图书馆)
+# Intact beds start as ultra-fast 1-box / simple dome; any bomb hit lazily subdivides and
+# carves a real walkable 3D sunken green crater + raised green turf rim sealed cleanly to curbs!
+# ---------------------------------------------------------------------------
+func register_raised_deformable_lawn(lawn_id: String, rect: Rect2, top_y: float, max_crater_depth: float = 0.44) -> int:
+	if rect.size.x < 0.8 or rect.size.y < 0.8:
+		return -1
+	var nx: int = clampi(int(round(rect.size.x / 0.80)), 2, 64)
+	var nz: int = clampi(int(round(rect.size.y / 0.80)), 2, 64)
+	var v_cnt: int = (nx + 1) * (nz + 1)
+	var heights := PackedFloat32Array()
+	heights.resize(v_cnt)
+	heights.fill(0.0)
+	var scorch := PackedFloat32Array()
+	scorch.resize(v_cnt)
+	scorch.fill(0.0)
+
+	var mi := MeshInstance3D.new()
+	mi.name = "RaisedLawnMesh_%s" % lawn_id
+	mi.material_override = _deformable_lawn_material
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+	var body := StaticBody3D.new()
+	body.name = "RaisedLawnBody_%s" % lawn_id
+	body.collision_layer = GameConfigScript.LAYER_WORLD
+	body.collision_mask = 0
+	body.set_meta("surface_type", "grass")
+	body.set_meta("destructible_ground", true)
+	add_child(body)
+
+	var cshape := CollisionShape3D.new()
+	body.add_child(cshape)
+
+	var idx: int = _raised_lawns.size()
+	var entry: Dictionary = {
+		"idx": idx,
+		"id": lawn_id,
+		"circular": false,
+		"rect": rect,
+		"top_y": top_y,
+		"max_depth": clampf(max_crater_depth, 0.22, maxf(0.24, top_y - 0.05)),
+		"nx": nx,
+		"nz": nz,
+		"heights": heights,
+		"scorch": scorch,
+		"carved": false,
+		"mi": mi,
+		"body": body,
+		"cshape": cshape,
+	}
+	_raised_lawns.append(entry)
+	_rebuild_raised_lawn(entry, false)
+	return idx
+
+
+func register_circular_deformable_lawn(
+	lawn_id: String,
+	center_xz: Vector2,
+	radius: float,
+	rim_y: float,
+	dome_height: float = 0.50,
+	max_crater_depth: float = 0.42
+) -> int:
+	if radius < 0.8:
+		return -1
+	var rings: int = clampi(int(round(radius / 0.55)), 4, 14)
+	var sectors: int = 24
+	var v_cnt: int = 1 + rings * sectors
+	var base_h := PackedFloat32Array()
+	base_h.resize(v_cnt)
+	base_h[0] = dome_height
+	for r_i in range(1, rings + 1):
+		var frac: float = float(r_i) / float(rings)
+		var bh: float = dome_height * maxf(0.0, 1.0 - frac * frac)
+		for s_i in range(sectors):
+			base_h[1 + (r_i - 1) * sectors + s_i] = bh
+
+	var heights := PackedFloat32Array()
+	heights.resize(v_cnt)
+	heights.fill(0.0)
+	var scorch := PackedFloat32Array()
+	scorch.resize(v_cnt)
+	scorch.fill(0.0)
+
+	var mi := MeshInstance3D.new()
+	mi.name = "CircularLawnMesh_%s" % lawn_id
+	mi.material_override = _deformable_lawn_material
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mi)
+
+	var body := StaticBody3D.new()
+	body.name = "CircularLawnBody_%s" % lawn_id
+	body.collision_layer = GameConfigScript.LAYER_WORLD
+	body.collision_mask = 0
+	body.set_meta("surface_type", "grass")
+	body.set_meta("destructible_ground", true)
+	add_child(body)
+
+	var cshape := CollisionShape3D.new()
+	body.add_child(cshape)
+
+	var idx: int = _raised_lawns.size()
+	var entry: Dictionary = {
+		"idx": idx,
+		"id": lawn_id,
+		"circular": true,
+		"center_xz": center_xz,
+		"radius": radius,
+		"rect": Rect2(center_xz.x - radius, center_xz.y - radius, radius * 2.0, radius * 2.0),
+		"top_y": rim_y,
+		"dome_height": dome_height,
+		"max_depth": clampf(max_crater_depth, 0.24, maxf(0.28, rim_y + dome_height - 0.10)),
+		"rings": rings,
+		"sectors": sectors,
+		"base_heights": base_h,
+		"heights": heights,
+		"scorch": scorch,
+		"carved": false,
+		"mi": mi,
+		"body": body,
+		"cshape": cshape,
+	}
+	_raised_lawns.append(entry)
+	_rebuild_raised_lawn(entry, false)
+	return idx
+
+
+func _rebuild_raised_lawn(lawn: Dictionary, use_concave_collider: bool) -> void:
+	if bool(lawn.get("circular", false)):
+		_rebuild_circular_lawn(lawn, use_concave_collider)
+		return
+	var rect: Rect2 = lawn["rect"] as Rect2
+	var top_y: float = float(lawn["top_y"])
+	var max_d: float = maxf(0.20, float(lawn["max_depth"]))
+	var nx: int = int(lawn["nx"])
+	var nz: int = int(lawn["nz"])
+	var is_carved: bool = bool(lawn["carved"])
+	var heights: PackedFloat32Array = lawn["heights"] as PackedFloat32Array
+	var scorch: PackedFloat32Array = lawn["scorch"] as PackedFloat32Array
+
+	var raw_mi: Variant = lawn.get("mi", null)
+	var mi: MeshInstance3D = raw_mi as MeshInstance3D if (is_instance_valid(raw_mi) and raw_mi is MeshInstance3D) else null
+	var raw_cs: Variant = lawn.get("cshape", null)
+	var cshape: CollisionShape3D = raw_cs as CollisionShape3D if (is_instance_valid(raw_cs) and raw_cs is CollisionShape3D) else null
+
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var collision_faces := PackedVector3Array()
+
+	if not is_carved:
+		var x0: float = rect.position.x
+		var x1: float = rect.position.x + rect.size.x
+		var z0: float = rect.position.y
+		var z1: float = rect.position.y + rect.size.y
+		verts = PackedVector3Array([
+			Vector3(x0, top_y, z0),
+			Vector3(x1, top_y, z0),
+			Vector3(x0, top_y, z1),
+			Vector3(x1, top_y, z1),
+		])
+		normals = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+		colors = PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0)])
+		uvs = PackedVector2Array([Vector2(x0 * 0.25, z0 * 0.25), Vector2(x1 * 0.25, z0 * 0.25), Vector2(x0 * 0.25, z1 * 0.25), Vector2(x1 * 0.25, z1 * 0.25)])
+		indices = PackedInt32Array([0, 1, 3, 0, 3, 2])
+	else:
+		var vx: int = nx + 1
+		var vz: int = nz + 1
+		var dx_step: float = rect.size.x / float(nx)
+		var dz_step: float = rect.size.y / float(nz)
+		verts.resize(vx * vz)
+		normals.resize(vx * vz)
+		colors.resize(vx * vz)
+		uvs.resize(vx * vz)
+
+		for lz in range(vz):
+			var wz: float = rect.position.y + float(lz) * dz_step
+			var row: int = lz * vx
+			for lx in range(vx):
+				var wx: float = rect.position.x + float(lx) * dx_step
+				var vi: int = row + lx
+				var h: float = heights[vi]
+				verts[vi] = Vector3(wx, top_y + h, wz)
+				var h_l: float = heights[row + maxi(0, lx - 1)]
+				var h_r: float = heights[row + mini(nx, lx + 1)]
+				var h_u: float = heights[maxi(0, lz - 1) * vx + lx]
+				var h_d: float = heights[mini(nz, lz + 1) * vx + lx]
+				normals[vi] = Vector3((h_l - h_r) / maxf(0.1, dx_step), 2.0, (h_u - h_d) / maxf(0.1, dz_step)).normalized()
+				var d_norm: float = clampf(-h / (max_d * 0.72), 0.0, 1.0)
+				var r_norm: float = clampf(h / 0.06, 0.0, 1.0)
+				colors[vi] = Color(d_norm, r_norm, 0.0, scorch[vi])
+				uvs[vi] = Vector2(wx * 0.25, wz * 0.25)
+
+		for lz in range(nz):
+			var r0: int = lz * vx
+			var r1: int = (lz + 1) * vx
+			for lx in range(nx):
+				var i00: int = r0 + lx
+				var i10: int = i00 + 1
+				var i01: int = r1 + lx
+				var i11: int = i01 + 1
+				indices.append(i00)
+				indices.append(i10)
+				indices.append(i11)
+				indices.append(i00)
+				indices.append(i11)
+				indices.append(i01)
+				if use_concave_collider:
+					collision_faces.append(verts[i00])
+					collision_faces.append(verts[i10])
+					collision_faces.append(verts[i11])
+					collision_faces.append(verts[i00])
+					collision_faces.append(verts[i11])
+					collision_faces.append(verts[i01])
+
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var arr_mesh := ArrayMesh.new()
+	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if mi != null:
+		mi.mesh = arr_mesh
+
+	if cshape != null:
+		if is_carved and use_concave_collider and not collision_faces.is_empty():
+			var concave := ConcavePolygonShape3D.new()
+			concave.set_faces(collision_faces)
+			cshape.position = Vector3.ZERO
+			cshape.shape = concave
+		else:
+			var box := BoxShape3D.new()
+			box.size = Vector3(rect.size.x, maxf(0.12, top_y), rect.size.y)
+			cshape.position = Vector3(rect.position.x + rect.size.x * 0.5, top_y * 0.5, rect.position.y + rect.size.y * 0.5)
+			cshape.shape = box
+
+
+func _rebuild_circular_lawn(lawn: Dictionary, use_concave_collider: bool) -> void:
+	var c_xz: Vector2 = lawn["center_xz"] as Vector2
+	var radius: float = float(lawn["radius"])
+	var rim_y: float = float(lawn["top_y"])
+	var dome_h: float = float(lawn["dome_height"])
+	var max_d: float = maxf(0.20, float(lawn["max_depth"]))
+	var rings: int = int(lawn["rings"])
+	var sectors: int = int(lawn["sectors"])
+	var base_h: PackedFloat32Array = lawn["base_heights"] as PackedFloat32Array
+	var heights: PackedFloat32Array = lawn["heights"] as PackedFloat32Array
+	var scorch: PackedFloat32Array = lawn["scorch"] as PackedFloat32Array
+	var is_carved: bool = bool(lawn["carved"])
+
+	var raw_mi: Variant = lawn.get("mi", null)
+	var mi: MeshInstance3D = raw_mi as MeshInstance3D if (is_instance_valid(raw_mi) and raw_mi is MeshInstance3D) else null
+	var raw_cs: Variant = lawn.get("cshape", null)
+	var cshape: CollisionShape3D = raw_cs as CollisionShape3D if (is_instance_valid(raw_cs) and raw_cs is CollisionShape3D) else null
+
+	var v_cnt: int = 1 + rings * sectors
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var collision_faces := PackedVector3Array()
+	verts.resize(v_cnt)
+	normals.resize(v_cnt)
+	colors.resize(v_cnt)
+	uvs.resize(v_cnt)
+
+	var h0: float = heights[0]
+	verts[0] = Vector3(c_xz.x, rim_y + base_h[0] + h0, c_xz.y)
+	normals[0] = Vector3.UP
+	colors[0] = Color(clampf(-h0 / (max_d * 0.72), 0.0, 1.0), clampf(h0 / 0.06, 0.0, 1.0), 0.0, scorch[0])
+	uvs[0] = Vector2(c_xz.x * 0.25, c_xz.y * 0.25)
+
+	for r_i in range(1, rings + 1):
+		var frac: float = float(r_i) / float(rings)
+		var rr: float = radius * frac
+		for s_i in range(sectors):
+			var ang: float = float(s_i) * (TAU / float(sectors))
+			var wx: float = c_xz.x + cos(ang) * rr
+			var wz: float = c_xz.y + sin(ang) * rr
+			var vi: int = 1 + (r_i - 1) * sectors + s_i
+			var h: float = heights[vi]
+			verts[vi] = Vector3(wx, rim_y + base_h[vi] + h, wz)
+			var slope: float = 2.0 * dome_h * frac / maxf(0.5, radius)
+			normals[vi] = Vector3(cos(ang) * slope, 1.0, sin(ang) * slope).normalized()
+			colors[vi] = Color(clampf(-h / (max_d * 0.72), 0.0, 1.0), clampf(h / 0.06, 0.0, 1.0), 0.0, scorch[vi])
+			uvs[vi] = Vector2(wx * 0.25, wz * 0.25)
+
+	# Build CW front-faces viewed from +Y!
+	for s_i in range(sectors):
+		var s_next: int = (s_i + 1) % sectors
+		var v1: int = 1 + s_i
+		var v2: int = 1 + s_next
+		indices.append(0)
+		indices.append(v1)
+		indices.append(v2)
+		if is_carved and use_concave_collider:
+			collision_faces.append(verts[0])
+			collision_faces.append(verts[v1])
+			collision_faces.append(verts[v2])
+
+	for r_i in range(1, rings):
+		var r0_off: int = 1 + (r_i - 1) * sectors
+		var r1_off: int = 1 + r_i * sectors
+		for s_i in range(sectors):
+			var s_next: int = (s_i + 1) % sectors
+			var a: int = r0_off + s_i
+			var b: int = r0_off + s_next
+			var c: int = r1_off + s_i
+			var d: int = r1_off + s_next
+			indices.append(a)
+			indices.append(c)
+			indices.append(d)
+			indices.append(a)
+			indices.append(d)
+			indices.append(b)
+			if is_carved and use_concave_collider:
+				collision_faces.append(verts[a])
+				collision_faces.append(verts[c])
+				collision_faces.append(verts[d])
+				collision_faces.append(verts[a])
+				collision_faces.append(verts[d])
+				collision_faces.append(verts[b])
+
+	# Recompute smooth vertex normals from carved triangles so bowl shading looks crisp in 3D!
+	if is_carved:
+		var n_acc := PackedVector3Array()
+		n_acc.resize(v_cnt)
+		n_acc.fill(Vector3.ZERO)
+		for ti in range(0, indices.size(), 3):
+			var ia: int = indices[ti]
+			var ib: int = indices[ti + 1]
+			var ic: int = indices[ti + 2]
+			var fn: Vector3 = (verts[ic] - verts[ia]).cross(verts[ib] - verts[ia])
+			n_acc[ia] += fn
+			n_acc[ib] += fn
+			n_acc[ic] += fn
+		for vi in range(v_cnt):
+			normals[vi] = n_acc[vi].normalized() if n_acc[vi].length_squared() > 0.0001 else Vector3.UP
+
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var arr_mesh := ArrayMesh.new()
+	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if mi != null:
+		mi.mesh = arr_mesh
+
+	if cshape != null:
+		if is_carved and use_concave_collider and not collision_faces.is_empty():
+			var concave := ConcavePolygonShape3D.new()
+			concave.set_faces(collision_faces)
+			cshape.position = Vector3.ZERO
+			cshape.shape = concave
+		else:
+			var cyl := CylinderShape3D.new()
+			cyl.radius = radius
+			cyl.height = maxf(0.40, rim_y + dome_h * 0.72)
+			cshape.position = Vector3(c_xz.x, cyl.height * 0.5, c_xz.y)
+			cshape.shape = cyl
+
+
+func _carve_raised_lawns(center: Vector3, eff_radius: float, radius: float, max_depth: float) -> Dictionary:
+	var outer_r: float = eff_radius * 1.28
+	var total_mod: int = 0
+	var deepest_abs: float = 0.0
+	var hit_top_y: float = 0.0
+	var hit_count: int = 0
+
+	for li in range(_raised_lawns.size()):
+		var lawn: Dictionary = _raised_lawns[li]
+		var top_y: float = float(lawn["top_y"])
+		var dome_extra: float = float(lawn.get("dome_height", 0.0))
+		if center.y > top_y + dome_extra + radius + 1.8 or center.y < -2.0:
+			continue
+		var rect: Rect2 = lawn["rect"] as Rect2
+		if not rect.grow(outer_r).has_point(Vector2(center.x, center.z)):
+			continue
+
+		var max_d: float = float(lawn["max_depth"])
+		var h_atten: float = clampf(1.0 - maxf(0.0, center.y - (top_y + dome_extra * 0.5)) / (radius + 1.8), 0.35, 1.0)
+		var target_d: float = clampf(max_depth * h_atten, 0.34, max_d)
+		var heights: PackedFloat32Array = lawn["heights"] as PackedFloat32Array
+		var scorch: PackedFloat32Array = lawn["scorch"] as PackedFloat32Array
+		var lawn_mod: int = 0
+
+		if bool(lawn.get("circular", false)):
+			var c_xz: Vector2 = lawn["center_xz"] as Vector2
+			var rad: float = float(lawn["radius"])
+			var rings: int = int(lawn["rings"])
+			var sectors: int = int(lawn["sectors"])
+			var v_cnt: int = heights.size()
+			for vi in range(v_cnt):
+				var wx: float = c_xz.x
+				var wz: float = c_xz.y
+				var r_from_c: float = 0.0
+				if vi > 0:
+					var r_i: int = ((vi - 1) / sectors) + 1
+					var s_i: int = (vi - 1) % sectors
+					r_from_c = rad * (float(r_i) / float(rings))
+					var ang_c: float = float(s_i) * (TAU / float(sectors))
+					wx = c_xz.x + cos(ang_c) * r_from_c
+					wz = c_xz.y + sin(ang_c) * r_from_c
+				var edge_fade: float = clampf((rad - r_from_c) / 0.50, 0.0, 1.0)
+				if edge_fade <= 0.001:
+					continue
+				var dx: float = wx - center.x
+				var dz: float = wz - center.z
+				var dist: float = sqrt(dx * dx + dz * dz)
+				var angle: float = atan2(dz, dx)
+				var jag: float = 0.86 + 0.16 * sin(angle * 3.0 + center.x * 0.7) + 0.10 * cos(angle * 5.0 - center.z * 0.9)
+				var local_r: float = eff_radius * jag
+				var local_rim_r: float = local_r * 1.24
+				if dist > local_rim_r:
+					continue
+				var cur_h: float = heights[vi]
+				if dist <= local_r:
+					var t: float = 1.0 - (dist / local_r)
+					var bowl: float = pow(t, 1.30) * target_d * edge_fade
+					var micro: float = 0.04 * sin(wx * 4.3 + wz * 3.7) * (1.0 - t * 0.5) * edge_fade
+					var new_h: float = clampf(minf(cur_h, 0.0) - bowl + micro, -max_d, 0.12)
+					heights[vi] = new_h
+					scorch[vi] = maxf(scorch[vi], clampf((0.45 + t * 0.55) * edge_fade, 0.0, 1.0))
+					deepest_abs = maxf(deepest_abs, absf(minf(0.0, new_h)))
+					lawn_mod += 1
+				else:
+					var rt: float = 1.0 - (dist - local_r) / maxf(0.1, local_rim_r - local_r)
+					var lip: float = sin(rt * PI) * 0.09 * edge_fade
+					if cur_h > -0.04:
+						heights[vi] = clampf(cur_h + lip, -max_d, 0.12)
+					scorch[vi] = maxf(scorch[vi], rt * 0.42 * edge_fade)
+					lawn_mod += 1
+		else:
+			var nx: int = int(lawn["nx"])
+			var nz: int = int(lawn["nz"])
+			var vx: int = nx + 1
+			var dx_step: float = rect.size.x / float(nx)
+			var dz_step: float = rect.size.y / float(nz)
+			var lx0: int = clampi(int(floor((center.x - outer_r - rect.position.x) / dx_step)), 1, nx - 1)
+			var lx1: int = clampi(int(ceil((center.x + outer_r - rect.position.x) / dx_step)), 1, nx - 1)
+			var lz0: int = clampi(int(floor((center.z - outer_r - rect.position.y) / dz_step)), 1, nz - 1)
+			var lz1: int = clampi(int(ceil((center.z + outer_r - rect.position.y) / dz_step)), 1, nz - 1)
+			if lx0 <= lx1 and lz0 <= lz1:
+				for lz in range(lz0, lz1 + 1):
+					var wz: float = rect.position.y + float(lz) * dz_step
+					var edge_z: float = minf(wz - rect.position.y, (rect.position.y + rect.size.y) - wz)
+					var dz: float = wz - center.z
+					var row: int = lz * vx
+					for lx in range(lx0, lx1 + 1):
+						var wx: float = rect.position.x + float(lx) * dx_step
+						var edge_x: float = minf(wx - rect.position.x, (rect.position.x + rect.size.x) - wx)
+						var edge_fade: float = clampf(minf(edge_x, edge_z) / 0.55, 0.0, 1.0)
+						if edge_fade <= 0.001:
+							continue
+						var dx: float = wx - center.x
+						var dist: float = sqrt(dx * dx + dz * dz)
+						var angle: float = atan2(dz, dx)
+						var jag: float = 0.86 + 0.16 * sin(angle * 3.0 + center.x * 0.7) + 0.10 * cos(angle * 5.0 - center.z * 0.9)
+						var local_r: float = eff_radius * jag
+						var local_rim_r: float = local_r * 1.24
+						if dist > local_rim_r:
+							continue
+						var vi: int = row + lx
+						var cur_h: float = heights[vi]
+						if dist <= local_r:
+							var t: float = 1.0 - (dist / local_r)
+							var bowl: float = pow(t, 1.30) * target_d * edge_fade
+							var micro: float = 0.045 * sin(wx * 4.3 + wz * 3.7) * (1.0 - t * 0.5) * edge_fade
+							var new_h: float = clampf(minf(cur_h, 0.0) - bowl + micro, -max_d, 0.13)
+							heights[vi] = new_h
+							scorch[vi] = maxf(scorch[vi], clampf((0.46 + t * 0.54) * edge_fade, 0.0, 1.0))
+							deepest_abs = maxf(deepest_abs, absf(minf(0.0, new_h)))
+							lawn_mod += 1
+						else:
+							var rt: float = 1.0 - (dist - local_r) / maxf(0.1, local_rim_r - local_r)
+							var lip: float = sin(rt * PI) * 0.095 * edge_fade
+							if cur_h > -0.04:
+								heights[vi] = clampf(cur_h + lip, -max_d, 0.13)
+							scorch[vi] = maxf(scorch[vi], rt * 0.44 * edge_fade)
+							lawn_mod += 1
+
+		if lawn_mod > 0:
+			# PackedFloat32Array is copy-on-write in GDScript — MUST write mutated arrays back into lawn dict!
+			lawn["heights"] = heights
+			lawn["scorch"] = scorch
+			lawn["carved"] = true
+			_carved_raised_lawns[li] = true
+			_dirty_raised_lawns[li] = true
+			total_mod += lawn_mod
+			hit_top_y = maxf(hit_top_y, top_y + dome_extra * 0.5)
+			hit_count += 1
+
+	return {
+		"modified": total_mod,
+		"deepest": deepest_abs,
+		"top_y": hit_top_y,
+		"lawns_touched": hit_count,
+	}
 
 
 # ---------------------------------------------------------------------------
@@ -1129,62 +1741,67 @@ func carve_crater(
 	var max_gx: int = clampi(int(ceil((center.x + outer_r - GRID_MIN_X) / CELL_SIZE)), 1, VERTS_X - 2)
 	var min_gz: int = clampi(int(floor((center.z - outer_r - GRID_MIN_Z) / CELL_SIZE)), 1, VERTS_Z - 2)
 	var max_gz: int = clampi(int(ceil((center.z + outer_r - GRID_MIN_Z) / CELL_SIZE)), 1, VERTS_Z - 2)
-	if min_gx > max_gx or min_gz > max_gz:
-		return {"carved": false, "depth": 0.0, "tiles_touched": 0}
 
 	var verts_modified: int = 0
 	var deepest_y: float = 0.0
 	var touched_tiles: Dictionary = {}
 
-	for gz in range(min_gz, max_gz + 1):
-		var wz: float = GRID_MIN_Z + float(gz) * CELL_SIZE
-		var dz: float = wz - center.z
-		var row_off: int = gz * VERTS_X
-		for gx in range(min_gx, max_gx + 1):
-			var wx: float = GRID_MIN_X + float(gx) * CELL_SIZE
-			if _is_protected_point(wx, wz):
-				continue
-			var dx: float = wx - center.x
-			var dist: float = sqrt(dx * dx + dz * dz)
-			# Organic jagged multi-harmonic crater profile (100% deterministic math across all peers!)
-			var angle: float = atan2(dz, dx)
-			var jag: float = 0.86 + 0.16 * sin(angle * 3.0 + center.x * 0.7) + 0.10 * cos(angle * 5.0 - center.z * 0.9)
-			var local_r: float = eff_radius * jag
-			var local_rim_r: float = local_r * 1.24
-			if dist > local_rim_r:
-				continue
+	if min_gx <= max_gx and min_gz <= max_gz:
+		for gz in range(min_gz, max_gz + 1):
+			var wz: float = GRID_MIN_Z + float(gz) * CELL_SIZE
+			var dz: float = wz - center.z
+			var row_off: int = gz * VERTS_X
+			for gx in range(min_gx, max_gx + 1):
+				var wx: float = GRID_MIN_X + float(gx) * CELL_SIZE
+				if _is_protected_point(wx, wz):
+					continue
+				var dx: float = wx - center.x
+				var dist: float = sqrt(dx * dx + dz * dz)
+				# Organic jagged multi-harmonic crater profile (100% deterministic math across all peers!)
+				var angle: float = atan2(dz, dx)
+				var jag: float = 0.86 + 0.16 * sin(angle * 3.0 + center.x * 0.7) + 0.10 * cos(angle * 5.0 - center.z * 0.9)
+				var local_r: float = eff_radius * jag
+				var local_rim_r: float = local_r * 1.24
+				if dist > local_rim_r:
+					continue
 
-			var idx: int = row_off + gx
-			var cur_h: float = _heights[idx]
-			if dist <= local_r:
-				var t: float = 1.0 - (dist / local_r)
-				var bowl: float = pow(t, 1.35) * target_depth
-				# Subtle rough rubble floor micro-bumpiness
-				var micro: float = 0.06 * sin(wx * 4.3 + wz * 3.7) * (1.0 - t * 0.5)
-				var new_h: float = clampf(minf(cur_h, 0.0) - bowl + micro, -MAX_CRATER_DEPTH, MAX_RIM_HEIGHT)
-				_heights[idx] = new_h
-				_scorch[idx] = maxf(_scorch[idx], clampf(0.42 + t * 0.58, 0.0, 1.0))
-				deepest_y = minf(deepest_y, new_h)
-				verts_modified += 1
-			else:
-				# Fractured raised crater lip (+0.08..+0.12m) around rim!
-				var rt: float = 1.0 - (dist - local_r) / maxf(0.1, local_rim_r - local_r)
-				var lip: float = sin(rt * PI) * 0.11
-				if cur_h > -0.04:
-					_heights[idx] = clampf(cur_h + lip, -MAX_CRATER_DEPTH, MAX_RIM_HEIGHT)
-				_scorch[idx] = maxf(_scorch[idx], rt * 0.45)
-				verts_modified += 1
+				var idx: int = row_off + gx
+				var cur_h: float = _heights[idx]
+				if dist <= local_r:
+					var t: float = 1.0 - (dist / local_r)
+					var bowl: float = pow(t, 1.35) * target_depth
+					# Subtle rough rubble floor micro-bumpiness
+					var micro: float = 0.06 * sin(wx * 4.3 + wz * 3.7) * (1.0 - t * 0.5)
+					var new_h: float = clampf(minf(cur_h, 0.0) - bowl + micro, -MAX_CRATER_DEPTH, MAX_RIM_HEIGHT)
+					_heights[idx] = new_h
+					_scorch[idx] = maxf(_scorch[idx], clampf(0.42 + t * 0.58, 0.0, 1.0))
+					deepest_y = minf(deepest_y, new_h)
+					verts_modified += 1
+				else:
+					# Fractured raised crater lip (+0.08..+0.12m) around rim!
+					var rt: float = 1.0 - (dist - local_r) / maxf(0.1, local_rim_r - local_r)
+					var lip: float = sin(rt * PI) * 0.11
+					if cur_h > -0.04:
+						_heights[idx] = clampf(cur_h + lip, -MAX_CRATER_DEPTH, MAX_RIM_HEIGHT)
+					_scorch[idx] = maxf(_scorch[idx], rt * 0.45)
+					verts_modified += 1
 
-			# Mark all tiles sharing this vertex (including shared tile borders so seams NEVER appear!)
-			var tx_lo: int = clampi((gx - 1) / TILE_CELLS, 0, TILES_X - 1)
-			var tx_hi: int = clampi(gx / TILE_CELLS, 0, TILES_X - 1)
-			var tz_lo: int = clampi((gz - 1) / TILE_CELLS, 0, TILES_Z - 1)
-			var tz_hi: int = clampi(gz / TILE_CELLS, 0, TILES_Z - 1)
-			for tzz in range(tz_lo, tz_hi + 1):
-				for txx in range(tx_lo, tx_hi + 1):
-					touched_tiles[tzz * TILES_X + txx] = true
+				# Mark all tiles sharing this vertex (including shared tile borders so seams NEVER appear!)
+				var tx_lo: int = clampi((gx - 1) / TILE_CELLS, 0, TILES_X - 1)
+				var tx_hi: int = clampi(gx / TILE_CELLS, 0, TILES_X - 1)
+				var tz_lo: int = clampi((gz - 1) / TILE_CELLS, 0, TILES_Z - 1)
+				var tz_hi: int = clampi(gz / TILE_CELLS, 0, TILES_Z - 1)
+				for tzz in range(tz_lo, tz_hi + 1):
+					for txx in range(tx_lo, tx_hi + 1):
+						touched_tiles[tzz * TILES_X + txx] = true
 
-	if verts_modified == 0:
+	var raised_res: Dictionary = _carve_raised_lawns(center, eff_radius, radius, max_depth)
+	var raised_mod: int = int(raised_res.get("modified", 0))
+	var raised_depth: float = float(raised_res.get("deepest", 0.0))
+	var raised_top_y: float = float(raised_res.get("top_y", 0.0))
+	var lawns_touched: int = int(raised_res.get("lawns_touched", 0))
+
+	if verts_modified == 0 and raised_mod == 0:
 		return {"carved": false, "depth": 0.0, "tiles_touched": 0}
 
 	_clear_grass_in_crater(center, eff_radius)
@@ -1199,37 +1816,50 @@ func carve_crater(
 		_flush_queued = true
 		call_deferred("_flush_dirty_tiles")
 
-	var surface_type: String = surface_override if surface_override != "" else get_surface_type_at(center.x, center.z)
-	var achieved_depth: float = absf(deepest_y)
+	var center_on_raised_lawn: bool = false
+	for lawn_d in _raised_lawns:
+		if (lawn_d["rect"] as Rect2).has_point(Vector2(center.x, center.z)):
+			center_on_raised_lawn = true
+			break
+	var surface_type: String = surface_override
+	if surface_type == "":
+		surface_type = "grass" if (raised_mod > 0 and (center_on_raised_lawn or verts_modified == 0)) else get_surface_type_at(center.x, center.z)
+	var achieved_depth: float = maxf(absf(deepest_y), raised_depth)
+	var fx_y: float = raised_top_y if (raised_mod > 0 and (center_on_raised_lawn or verts_modified == 0)) else 0.0
 
-	# Spawn 4-6 upward-blasting fractured granite/asphalt/dirt slab chunks (skipped on silent_replay!)
+	# Spawn 4-6 upward-blasting fractured granite/asphalt/GREEN-TURF chunks (skipped on silent_replay!)
 	if do_debris and not is_silent and is_instance_valid(destruction_system) and destruction_system.has_method("spawn_debris_chunk"):
 		var lrng: RandomNumberGenerator = _rng
 		if rng_seed != 0:
 			lrng = RandomNumberGenerator.new()
 			lrng.seed = rng_seed ^ 0x51A7B3
-		var mat_key: String = "concrete_dark" if surface_type == "asphalt" else ("granite_plaza" if surface_type == "granite" else "concrete")
-		var chunk_count: int = clampi(int(round(eff_radius * 1.15)), 4, 6)
+		var mat_key: String = (
+			"grass_clod" if surface_type == "grass"
+			else ("concrete_dark" if surface_type == "asphalt"
+			else ("granite_plaza" if surface_type == "granite" else "concrete"))
+		)
+		var chunk_count: int = clampi(int(round(eff_radius * 1.25)), 5, 7) if surface_type == "grass" else clampi(int(round(eff_radius * 1.15)), 4, 6)
 		for k in range(chunk_count):
 			var ang: float = float(k) * (TAU / float(chunk_count)) + lrng.randf_range(-0.3, 0.3)
 			var rad_off: float = lrng.randf_range(0.3, eff_radius * 0.65)
-			var spawn_p := Vector3(center.x + cos(ang) * rad_off, 0.28, center.z + sin(ang) * rad_off)
+			var spawn_p := Vector3(center.x + cos(ang) * rad_off, fx_y + 0.28, center.z + sin(ang) * rad_off)
 			var vel := Vector3(cos(ang) * lrng.randf_range(3.5, 8.5), lrng.randf_range(7.0, 13.5), sin(ang) * lrng.randf_range(3.5, 8.5))
 			var ang_v := Vector3(lrng.randf_range(-6.0, 6.0), lrng.randf_range(-6.0, 6.0), lrng.randf_range(-6.0, 6.0))
-			var csz := Vector3(lrng.randf_range(0.36, 0.68), lrng.randf_range(0.14, 0.26), lrng.randf_range(0.32, 0.60))
-			destruction_system.call("spawn_debris_chunk", spawn_p, csz, mat_key, lrng.randf_range(24.0, 52.0), vel, ang_v, attacker_id, attacker_name, attacker_node)
+			var csz := Vector3(lrng.randf_range(0.34, 0.62), lrng.randf_range(0.16, 0.28), lrng.randf_range(0.30, 0.56))
+			destruction_system.call("spawn_debris_chunk", spawn_p, csz, mat_key, lrng.randf_range(18.0, 42.0), vel, ang_v, attacker_id, attacker_name, attacker_node)
 
 	if do_emit and not is_silent:
 		var ge := _events()
 		if ge != null and ge.has_signal("ground_crater_requested"):
-			ge.ground_crater_requested.emit(Vector3(center.x, 0.0, center.z), eff_radius, achieved_depth, surface_type)
+			ge.ground_crater_requested.emit(Vector3(center.x, fx_y, center.z), eff_radius, achieved_depth, surface_type)
 
 	return {
 		"carved": true,
 		"depth": achieved_depth,
 		"radius": eff_radius,
 		"surface": surface_type,
-		"tiles_touched": touched_tiles.size(),
+		"tiles_touched": touched_tiles.size() + lawns_touched,
+		"lawns_touched": lawns_touched,
 	}
 
 
@@ -1253,14 +1883,20 @@ func flush_dirty_tiles_now() -> void:
 
 func _flush_dirty_tiles() -> void:
 	_flush_queued = false
-	if _dirty_tiles.is_empty():
-		return
-	var keys: Array = _dirty_tiles.keys()
-	_dirty_tiles.clear()
-	for tidx in keys:
-		var idx_i: int = int(tidx)
-		if idx_i >= 0 and idx_i < _tiles.size():
-			_rebuild_tile(_tiles[idx_i], bool(_tiles[idx_i]["carved"]))
+	if not _dirty_tiles.is_empty():
+		var keys: Array = _dirty_tiles.keys()
+		_dirty_tiles.clear()
+		for tidx in keys:
+			var idx_i: int = int(tidx)
+			if idx_i >= 0 and idx_i < _tiles.size():
+				_rebuild_tile(_tiles[idx_i], bool(_tiles[idx_i]["carved"]))
+	if not _dirty_raised_lawns.is_empty():
+		var lkeys: Array = _dirty_raised_lawns.keys()
+		_dirty_raised_lawns.clear()
+		for lidx in lkeys:
+			var li: int = int(lidx)
+			if li >= 0 and li < _raised_lawns.size():
+				_rebuild_raised_lawn(_raised_lawns[li], bool(_raised_lawns[li]["carved"]))
 
 
 func _on_explosion_requested(
@@ -1311,6 +1947,45 @@ func _on_building_collapsed(_building_id: String, _wing_id: String, center: Vect
 # Public Height Query, Stats & Reset API
 # ---------------------------------------------------------------------------
 func get_ground_height_at(x: float, z: float) -> float:
+	var p := Vector2(x, z)
+	for lawn in _raised_lawns:
+		var rect: Rect2 = lawn["rect"] as Rect2
+		if not rect.has_point(p):
+			continue
+		var top_y: float = float(lawn["top_y"])
+		var heights: PackedFloat32Array = lawn["heights"] as PackedFloat32Array
+		if bool(lawn.get("circular", false)):
+			var c_xz: Vector2 = lawn["center_xz"] as Vector2
+			var rad: float = float(lawn["radius"])
+			var d_c: float = p.distance_to(c_xz)
+			if d_c > rad:
+				continue
+			var rings: int = int(lawn["rings"])
+			var sectors: int = int(lawn["sectors"])
+			var base_h: PackedFloat32Array = lawn["base_heights"] as PackedFloat32Array
+			if d_c < 0.15:
+				return top_y + base_h[0] + heights[0]
+			var r_i: int = clampi(int(round((d_c / rad) * float(rings))), 1, rings)
+			var ang: float = wrapf(atan2(z - c_xz.y, x - c_xz.x), 0.0, TAU)
+			var s_i: int = clampi(int(round((ang / TAU) * float(sectors))) % sectors, 0, sectors - 1)
+			var vi: int = 1 + (r_i - 1) * sectors + s_i
+			return top_y + base_h[vi] + heights[vi]
+		else:
+			var nx: int = int(lawn["nx"])
+			var nz: int = int(lawn["nz"])
+			var vx: int = nx + 1
+			var fx_l: float = clampf((x - rect.position.x) / (rect.size.x / float(nx)), 0.0, float(nx))
+			var fz_l: float = clampf((z - rect.position.y) / (rect.size.y / float(nz)), 0.0, float(nz))
+			var gx0_l: int = clampi(int(floor(fx_l)), 0, nx - 1)
+			var gz0_l: int = clampi(int(floor(fz_l)), 0, nz - 1)
+			var tx_l: float = clampf(fx_l - float(gx0_l), 0.0, 1.0)
+			var tz_l: float = clampf(fz_l - float(gz0_l), 0.0, 1.0)
+			var h00_l: float = heights[gz0_l * vx + gx0_l]
+			var h10_l: float = heights[gz0_l * vx + gx0_l + 1]
+			var h01_l: float = heights[(gz0_l + 1) * vx + gx0_l]
+			var h11_l: float = heights[(gz0_l + 1) * vx + gx0_l + 1]
+			return top_y + lerpf(lerpf(h00_l, h10_l, tx_l), lerpf(h01_l, h11_l, tx_l), tz_l)
+
 	var fx: float = (x - GRID_MIN_X) / CELL_SIZE
 	var fz: float = (z - GRID_MIN_Z) / CELL_SIZE
 	if fx < 0.0 or fz < 0.0 or fx > float(VERTS_X - 1) or fz > float(VERTS_Z - 1):
@@ -1334,6 +2009,7 @@ func get_crater_count() -> int:
 
 func reset() -> void:
 	_dirty_tiles.clear()
+	_dirty_raised_lawns.clear()
 	_flush_queued = false
 	if not _cleared_grass.is_empty() and _grass_mm != null:
 		for idx_v in _cleared_grass.keys():
@@ -1341,6 +2017,21 @@ func reset() -> void:
 			if idx >= 0 and idx < _grass_orig_xforms.size():
 				_grass_mm.set_instance_transform(idx, _grass_orig_xforms[idx])
 		_cleared_grass.clear()
+	if not _carved_raised_lawns.is_empty():
+		var lkeys: Array = _carved_raised_lawns.keys()
+		_carved_raised_lawns.clear()
+		for lidx in lkeys:
+			var li: int = int(lidx)
+			if li >= 0 and li < _raised_lawns.size():
+				var lawn: Dictionary = _raised_lawns[li]
+				var lh: PackedFloat32Array = lawn["heights"] as PackedFloat32Array
+				var ls: PackedFloat32Array = lawn["scorch"] as PackedFloat32Array
+				lh.fill(0.0)
+				ls.fill(0.0)
+				lawn["heights"] = lh
+				lawn["scorch"] = ls
+				lawn["carved"] = false
+				_rebuild_raised_lawn(lawn, false)
 	if _carved_tiles.is_empty():
 		_crater_count = 0
 		return

@@ -118,17 +118,20 @@ func build_world() -> void:
 	# 3. Hero #4 — Guo Moruo Plaza, 1958 Café, Streetscape & Dense 360° Physical USTC Campus
 	plaza_and_campus = PlazaAndCampusScript.new()
 	plaza_and_campus.set_rich_lawn_material(destructible_ground.get_rich_lawn_material())
+	plaza_and_campus.set_destructible_ground(destructible_ground)
 	add_child(plaza_and_campus)
 	plaza_and_campus.build(destruction_system)
 
 	# 4. Hero #1 — 第一教学楼 (一教 201#)
 	first_teaching = FirstTeachingScript.new()
 	first_teaching.set_rich_lawn_material(destructible_ground.get_rich_lawn_material())
+	first_teaching.set_destructible_ground(destructible_ground)
 	add_child(first_teaching)
 	first_teaching.build(destruction_system)
 
 	# 5. Hero #2 — 东区老图书馆 (4F 15-Arch) + 东区图书馆新馆 (6F Crown)
 	library_complex = LibraryComplexScript.new()
+	library_complex.set_destructible_ground(destructible_ground)
 	add_child(library_complex)
 	library_complex.build(destruction_system)
 
