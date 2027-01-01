@@ -116,6 +116,19 @@ func run_qa(main_node: Node) -> void:
 	)
 
 	# 2. Join live remote Host!
+	if Engine.has_singleton("IEOS"):
+		IEOS.logging_interface_log_message.connect(func(msg: Dictionary) -> void:
+			var cat := str(msg.get("category", ""))
+			if cat == "LogEOSP2P":
+				print("[CLIENT_EOS_P2P lvl=%d] %s" % [int(msg.get("level", 0)), str(msg.get("message", ""))])
+		)
+	var et_c: Node = nm.get("_eos_transport")
+	if is_instance_valid(et_c) and room_code.to_upper().begins_with("USTCE-"):
+		await et_c.call("ensure_ready_async", nick)
+		if Engine.has_singleton("IEOS"):
+			EOS.Logging.LoggingInterface.set_log_level(EOS.Logging.LogCategory.P2P, EOS.Logging.LogLevel.VeryVerbose)
+			var c_nat: Dictionary = await EOS.wait(EOS.P2P.P2PInterface.query_nat_type(EOS.P2P.QueryNATTypeOptions.new()))
+			print("[E2E_CLIENT] query_nat_type=%s" % str(c_nat))
 	var jerr: int = int(nm.call("join_room", room_code, 7777, nick))
 	var t_conn := Time.get_ticks_msec() + 45000
 	while not _connected_ok and _connect_fail_reason == "" and Time.get_ticks_msec() < t_conn:
