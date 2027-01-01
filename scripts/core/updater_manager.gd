@@ -13,14 +13,16 @@ signal update_failed(reason: String)
 
 const DEFAULT_MANIFEST_URL := "https://github.com/lxymol/USTC-Breach/releases/latest/download/update_manifest.json"
 const NETWORK_CFG_JSON_PATH := "res://data/network_config.json"
+const DEFAULT_MIN_BASE_VERSION := "4.4.2"
 const DEFAULT_MIRROR_PREFIXES: Array[String] = [
-	"",
 	"https://gh-proxy.com/",
+	"",
 	"https://ghfast.top/",
 ]
 const UPDATER_CFG_PATH := "user://updater.cfg"
 const UPDATES_DIR := "user://updates"
 const ACTIVE_PATCH_META := "user://updates/active_patch.json"
+const ACTIVE_PATCH_META_TMP := "user://updates/active_patch.json.tmp"
 const VERSION_JSON_PATH := "res://version.json"
 const HASH_CHUNK_BYTES := 65536
 const REQUEST_TIMEOUT_SEC := 45.0
@@ -55,6 +57,10 @@ func _exit_tree() -> void:
 	_manifest_req = null
 	_cleanup_request(_download_req)
 	_download_req = null
+	if _state == "downloading" and _staged_tmp_path != "":
+		_remove_file_safe(_staged_tmp_path)
+	_remove_file_safe(ACTIVE_PATCH_META_TMP)
+	_state = "idle"
 
 
 func _process(_delta: float) -> void:
@@ -165,6 +171,94 @@ func is_busy() -> bool:
 	return _state == "checking" or _state == "downloading"
 
 
+func cancel_download() -> void:
+	set_process(false)
+	_cleanup_request(_manifest_req)
+	_manifest_req = null
+	_cleanup_request(_download_req)
+	_download_req = null
+	_remove_file_safe(_staged_tmp_path)
+	_remove_file_safe(ACTIVE_PATCH_META_TMP)
+	_staged_tmp_path = ""
+	_state = "idle"
+
+
+func evaluate_manifest(
+	manifest: Dictionary,
+	manifest_url: String = "",
+	os_name_override: String = "",
+	base_version_override: String = "",
+	current_code_override: int = -1
+) -> Dictionary:
+	var remote_version := str(manifest.get("version", "")).strip_edges()
+	var remote_code := int(manifest.get("version_code", 0))
+	if remote_version == "" or remote_code <= 0:
+		return {"ok": false}
+
+	var base_ver := base_version_override.strip_edges() if base_version_override.strip_edges() != "" else _get_base_version()
+	var current_ver := base_ver if base_version_override.strip_edges() != "" else get_current_version()
+	var current_code := current_code_override if current_code_override >= 0 else get_current_version_code()
+	var has_update := remote_code > current_code
+
+	var autoload_changed := bool(manifest.get("autoload_changed", false))
+	var requires_full_exe := bool(manifest.get("requires_full_exe", false)) or autoload_changed
+	var min_base_ver := str(manifest.get("min_base_version", "")).strip_edges()
+	if min_base_ver == "":
+		min_base_ver = str(_read_version_json().get("min_base_version", DEFAULT_MIN_BASE_VERSION)).strip_edges()
+	if min_base_ver == "":
+		min_base_ver = DEFAULT_MIN_BASE_VERSION
+	if _compare_semver(base_ver, min_base_ver) < 0:
+		requires_full_exe = true
+
+	var raw_patch: Variant = manifest.get("patch_pck", {})
+	var patch_dict: Dictionary = (raw_patch as Dictionary).duplicate(true) if raw_patch is Dictionary else {}
+	if patch_dict.has("url") and str(patch_dict.get("url", "")).strip_edges() != "":
+		patch_dict["url"] = _resolve_url(manifest_url, str(patch_dict.get("url", "")))
+	elif patch_dict.has("filename") and str(patch_dict.get("filename", "")).strip_edges() != "":
+		patch_dict["url"] = _resolve_url(manifest_url, str(patch_dict.get("filename", "")))
+
+	var os_name := os_name_override.strip_edges() if os_name_override.strip_edges() != "" else OS.get_name()
+	var raw_exe: Variant = manifest.get("full_exe", {})
+	var selected_full_key := "full_exe"
+	if os_name == "macOS":
+		var raw_mac: Variant = manifest.get("full_macos", {})
+		if raw_mac is Dictionary:
+			var mac_d := raw_mac as Dictionary
+			if str(mac_d.get("url", "")).strip_edges() != "" or str(mac_d.get("filename", "")).strip_edges() != "":
+				raw_exe = mac_d
+				selected_full_key = "full_macos"
+	var exe_dict: Dictionary = (raw_exe as Dictionary).duplicate(true) if raw_exe is Dictionary else {}
+	if exe_dict.has("url") and str(exe_dict.get("url", "")).strip_edges() != "":
+		exe_dict["url"] = _resolve_url(manifest_url, str(exe_dict.get("url", "")))
+	elif exe_dict.has("filename") and str(exe_dict.get("filename", "")).strip_edges() != "":
+		exe_dict["url"] = _resolve_url(manifest_url, str(exe_dict.get("filename", "")))
+
+	if str(patch_dict.get("url", "")).strip_edges() == "":
+		requires_full_exe = true
+
+	var changed_files_raw: Variant = manifest.get("changed_files", [])
+	var changed_files: Array = (changed_files_raw as Array).duplicate() if changed_files_raw is Array else []
+
+	return {
+		"ok": true,
+		"has_update": has_update,
+		"current_version": current_ver,
+		"current_version_code": current_code,
+		"base_version": base_ver,
+		"version": remote_version,
+		"version_code": remote_code,
+		"min_base_version": min_base_ver,
+		"requires_full_exe": requires_full_exe,
+		"autoload_changed": autoload_changed,
+		"selected_full_key": selected_full_key,
+		"patch_pck": patch_dict,
+		"full_exe": exe_dict,
+		"changed_files": changed_files,
+		"changelog": str(manifest.get("changelog", "")),
+		"manifest_url": manifest_url,
+	}
+
+
 # ---------------------------------------------------------------------------
 # Update Check Flow (with China Campus Mirror Automatic Failover)
 # ---------------------------------------------------------------------------
@@ -246,64 +340,17 @@ func _on_manifest_request_completed(result: int, response_code: int, _headers: P
 
 	_state = "idle"
 	var manifest: Dictionary = parsed
-	var remote_version := str(manifest.get("version", "")).strip_edges()
-	var remote_code := int(manifest.get("version_code", 0))
-	if remote_version == "" or remote_code <= 0:
+	var evaluated := evaluate_manifest(manifest, _active_manifest_url)
+	if not bool(evaluated.get("ok", false)):
 		if not _silent_check:
 			update_failed.emit("更新清单缺少版本信息")
 		return
 
 	_latest_manifest = manifest.duplicate(true)
+	evaluated.erase("ok")
+	_latest_info = evaluated
 
-	var current_ver := get_current_version()
-	var current_code := get_current_version_code()
-	var has_update := remote_code > current_code
-
-	var autoload_changed := bool(manifest.get("autoload_changed", false))
-	var requires_full_exe := bool(manifest.get("requires_full_exe", false)) or autoload_changed
-	var min_base_ver := str(manifest.get("min_base_version", "")).strip_edges()
-	if min_base_ver != "" and _compare_semver( _get_base_version(), min_base_ver ) < 0:
-		requires_full_exe = true
-
-	var raw_patch: Variant = manifest.get("patch_pck", {})
-	var patch_dict: Dictionary = (raw_patch as Dictionary).duplicate(true) if raw_patch is Dictionary else {}
-	if patch_dict.has("url"):
-		patch_dict["url"] = _resolve_url(_active_manifest_url, str(patch_dict.get("url", "")))
-	elif patch_dict.has("filename") and str(patch_dict.get("filename", "")) != "":
-		patch_dict["url"] = _resolve_url(_active_manifest_url, str(patch_dict.get("filename", "")))
-
-	var raw_exe: Variant = manifest.get("full_exe", {})
-	if OS.get_name() == "macOS":
-		var raw_mac: Variant = manifest.get("full_macos", {})
-		if raw_mac is Dictionary and str((raw_mac as Dictionary).get("url", "")).strip_edges() != "":
-			raw_exe = raw_mac
-	var exe_dict: Dictionary = (raw_exe as Dictionary).duplicate(true) if raw_exe is Dictionary else {}
-	if exe_dict.has("url") and str(exe_dict.get("url", "")) != "":
-		exe_dict["url"] = _resolve_url(_active_manifest_url, str(exe_dict.get("url", "")))
-
-	if str(patch_dict.get("url", "")) == "":
-		requires_full_exe = true
-
-	var changed_files_raw: Variant = manifest.get("changed_files", [])
-	var changed_files: Array = (changed_files_raw as Array).duplicate() if changed_files_raw is Array else []
-
-	_latest_info = {
-		"has_update": has_update,
-		"current_version": current_ver,
-		"current_version_code": current_code,
-		"version": remote_version,
-		"version_code": remote_code,
-		"min_base_version": min_base_ver,
-		"requires_full_exe": requires_full_exe,
-		"autoload_changed": autoload_changed,
-		"patch_pck": patch_dict,
-		"full_exe": exe_dict,
-		"changed_files": changed_files,
-		"changelog": str(manifest.get("changelog", "")),
-		"manifest_url": _active_manifest_url,
-	}
-
-	update_check_completed.emit(has_update, _latest_info.duplicate(true))
+	update_check_completed.emit(bool(_latest_info.get("has_update", false)), _latest_info.duplicate(true))
 
 
 # ---------------------------------------------------------------------------
@@ -457,13 +504,33 @@ func _on_patch_download_completed(result: int, response_code: int, _headers: Pac
 		"filename": _staged_filename,
 		"sha256": actual_sha,
 	}
-	var meta_file := FileAccess.open(ACTIVE_PATCH_META, FileAccess.WRITE)
+	_remove_file_safe(ACTIVE_PATCH_META_TMP)
+	var meta_file := FileAccess.open(ACTIVE_PATCH_META_TMP, FileAccess.WRITE)
 	if meta_file == null:
 		_state = "idle"
+		_remove_file_safe(final_user_path)
 		update_failed.emit("无法写入 active_patch.json")
 		return
-	meta_file.store_string(JSON.stringify(meta, "\t"))
+	var store_ok := meta_file.store_string(JSON.stringify(meta, "\t"))
 	meta_file.close()
+	if not store_ok:
+		_state = "idle"
+		_remove_file_safe(ACTIVE_PATCH_META_TMP)
+		_remove_file_safe(final_user_path)
+		update_failed.emit("写入 active_patch.json 失败")
+		return
+
+	var global_meta_tmp := ProjectSettings.globalize_path(ACTIVE_PATCH_META_TMP)
+	var global_meta_final := ProjectSettings.globalize_path(ACTIVE_PATCH_META)
+	if FileAccess.file_exists(ACTIVE_PATCH_META):
+		DirAccess.remove_absolute(global_meta_final)
+	var meta_rename_err := DirAccess.rename_absolute(global_meta_tmp, global_meta_final)
+	if meta_rename_err != OK:
+		_state = "idle"
+		_remove_file_safe(ACTIVE_PATCH_META_TMP)
+		_remove_file_safe(final_user_path)
+		update_failed.emit("提交 active_patch.json 失败 (错误码 %d)" % meta_rename_err)
+		return
 
 	_state = "ready"
 	update_download_progress.emit(final_size, final_size)
@@ -655,11 +722,11 @@ func _is_valid_sha256_hex(hex_str: String) -> bool:
 
 
 func _compare_semver(a: String, b: String) -> int:
-	var pa := a.trim_prefix("v").split(".")
-	var pb := b.trim_prefix("v").split(".")
+	var pa := a.strip_edges().trim_prefix("v").trim_prefix("V").split(".")
+	var pb := b.strip_edges().trim_prefix("v").trim_prefix("V").split(".")
 	for i in range(3):
-		var va := int(pa[i]) if i < pa.size() else 0
-		var vb := int(pb[i]) if i < pb.size() else 0
+		var va := pa[i].to_int() if i < pa.size() else 0
+		var vb := pb[i].to_int() if i < pb.size() else 0
 		if va < vb:
 			return -1
 		if va > vb:

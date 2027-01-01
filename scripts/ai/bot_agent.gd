@@ -34,6 +34,11 @@ const BOMB_MIN_RANGE: float = 10.0
 const BOMB_MAX_RANGE: float = 35.0
 const SCAN_RANGE: float = 88.0
 
+# Exact 3 L-Shaped Corridor Playable Rects matching ustc_plaza_and_campus.gd airwalls
+const CENTRAL_CORRIDOR_RECT: Rect2 = Rect2(-87.0, -81.0, 222.0, 242.0) # X[-87..+135], Z[-81..+161]
+const NORTH_CORRIDOR_RECT: Rect2 = Rect2(-88.5, -249.0, 175.5, 168.0)  # X[-88.5..+87], Z[-249..-81]
+const WEST_CORRIDOR_RECT: Rect2 = Rect2(-213.0, -51.0, 126.0, 137.5)   # X[-213..-87], Z[-51..+86.5]
+
 # Public Combatant Contract
 var actor_id: String = "bot_1"
 var actor_name: String = "墨子号"
@@ -52,6 +57,7 @@ var is_network_proxy: bool = false
 var _nav: BotNavClass = null
 var _destruction_damage_cb: Callable = Callable()
 var _launch_bomb_cb: Callable = Callable()
+var _deploy_wall_cb: Callable = Callable()
 var _respawn_provider_cb: Callable = Callable()
 var _can_launch_bomb_cb: Callable = Callable()
 var _host_damage_cb: Callable = Callable()
@@ -66,15 +72,20 @@ var _net_grounded: bool = true
 var _net_aiming: bool = false
 var _net_grappling: bool = false
 var _net_grapple_target: Vector3 = Vector3.ZERO
+var _net_weapon_idx: int = 0
+var _net_crouching: bool = false
 var _net_has_snapshot: bool = false
 
-# Difficulty Profile Parameters
+# Difficulty Profile Parameters & Tactical AI Tuning (from data/gameplay_tuning.json)
 var _difficulty_key: String = "normal"
 var _aim_spread: float = 0.048
 var _reaction_time: float = 0.32
 var _fire_burst_interval: float = 0.72
 var _damage_mult: float = 0.90
 var _move_speed: float = 5.4
+var _sniper_switch_dist_m: float = 38.0
+var _barrier_cover_hp_threshold: float = 45.0
+var _flank_weight: float = 0.45
 
 # Rig & Physics Colliders
 var _rig: BotRigClass = null
@@ -110,11 +121,25 @@ var _unstuck_strafe_dir: float = 1.0
 # Combat Strafing & Weapons
 var _strafe_dir: float = 1.0
 var _strafe_swap_timer: float = 1.4
+var _weapon_idx: int = 0 # 0 = QBZ-191 Tactical Rifle, 1 = CS/LR4 Precision Sniper
+var _weapon_switch_cooldown: float = 0.0
+var _mag_rifle: int = 30
+var _mag_sniper: int = 5
+var _is_reloading: bool = false
+var _reload_timer: float = 0.0
 var _burst_shots_left: int = 0
 var _shot_cooldown: float = 0.0
 var _burst_pause_timer: float = 0.0
 var _bomb_cooldown: float = 9.0
 var _grapple_cooldown: float = 12.0
+var _wall_cooldown: float = 6.0
+var _wall_seq: int = 0
+var _recent_damage_timer: float = 0.0
+var _last_attacker_pos: Vector3 = Vector3.ZERO
+var _is_crouching: bool = false
+var _crouch_timer: float = 0.0
+var _crouch_cooldown: float = 1.8
+var _target_behind_cover: bool = false
 var _retreat_hold_timer: float = 0.0
 var _aim_pitch: float = 0.0
 var _ground_probe_timer: float = 0.0
@@ -142,10 +167,45 @@ func configure(params: Dictionary) -> void:
 	_nav = params.get("nav", _nav) as BotNavClass
 	_destruction_damage_cb = params.get("destruction_damage_cb", _destruction_damage_cb)
 	_launch_bomb_cb = params.get("launch_bomb_cb", _launch_bomb_cb)
+	_deploy_wall_cb = params.get("deploy_wall_cb", _deploy_wall_cb)
 	_respawn_provider_cb = params.get("respawn_provider_cb", _respawn_provider_cb)
 	_can_launch_bomb_cb = params.get("can_launch_bomb_cb", _can_launch_bomb_cb)
 	_host_damage_cb = params.get("host_damage_cb", _host_damage_cb)
+	_load_ai_tactics_tuning()
 	apply_difficulty(str(params.get("difficulty", "normal")))
+
+
+func _load_ai_tactics_tuning() -> void:
+	var tactics: Dictionary = {}
+	if ResourceLoader.exists("res://scripts/player/tuning_loader.gd"):
+		var tl_res: Variant = load("res://scripts/player/tuning_loader.gd")
+		if is_instance_valid(tl_res) and tl_res is Script:
+			var tl_script := tl_res as Script
+			if tl_script.has_method("get_ai_tactics"):
+				var res: Variant = tl_script.call("get_ai_tactics")
+				if res is Dictionary:
+					tactics = res as Dictionary
+			elif tl_script.has_method("get_section"):
+				var res2: Variant = tl_script.call("get_section", "ai_tactics")
+				if res2 is Dictionary:
+					tactics = res2 as Dictionary
+			elif tl_script.has_method("load_tuning"):
+				var root_d: Variant = tl_script.call("load_tuning")
+				if root_d is Dictionary and (root_d as Dictionary).get("ai_tactics") is Dictionary:
+					tactics = (root_d as Dictionary)["ai_tactics"] as Dictionary
+			elif tl_script.has_method("get_tuning"):
+				var root_d2: Variant = tl_script.call("get_tuning")
+				if root_d2 is Dictionary and (root_d2 as Dictionary).get("ai_tactics") is Dictionary:
+					tactics = (root_d2 as Dictionary)["ai_tactics"] as Dictionary
+	if tactics.is_empty() and FileAccess.file_exists("res://data/gameplay_tuning.json"):
+		var txt := FileAccess.get_file_as_string("res://data/gameplay_tuning.json")
+		if txt != "":
+			var parsed: Variant = JSON.parse_string(txt)
+			if parsed is Dictionary and (parsed as Dictionary).get("ai_tactics") is Dictionary:
+				tactics = (parsed as Dictionary)["ai_tactics"] as Dictionary
+	_sniper_switch_dist_m = maxf(18.0, float(tactics.get("sniper_switch_dist_m", 38.0)))
+	_barrier_cover_hp_threshold = clampf(float(tactics.get("barrier_cover_hp_threshold", 45.0)), 10.0, 95.0)
+	_flank_weight = clampf(float(tactics.get("flank_weight", 0.45)), 0.0, 1.0)
 
 
 func apply_difficulty(diff_key: String) -> void:
@@ -198,11 +258,15 @@ func _ready() -> void:
 
 	_build_colliders()
 	_build_rig()
+	_load_ai_tactics_tuning()
 
 	# Stagger per-bot scan/skill timers so bots never spike raycasts or bombs simultaneously
 	_scan_timer = randf_range(0.05, 0.28)
 	_bomb_cooldown = randf_range(9.0, 15.0)
 	_grapple_cooldown = randf_range(10.0, 18.0)
+	_wall_cooldown = randf_range(4.0, 9.0)
+	_mag_rifle = int(_GameConfig.WEAPONS["rifle"].get("mag_size", 30))
+	_mag_sniper = int(_GameConfig.WEAPONS["sniper"].get("mag_size", 5))
 	_strafe_dir = 1.0 if randf() < 0.5 else -1.0
 	_stuck_last_pos = global_position
 	_air_peak_y = global_position.y
@@ -214,6 +278,7 @@ func _exit_tree() -> void:
 	_nav = null
 	_destruction_damage_cb = Callable()
 	_launch_bomb_cb = Callable()
+	_deploy_wall_cb = Callable()
 	_respawn_provider_cb = Callable()
 	_can_launch_bomb_cb = Callable()
 	_host_damage_cb = Callable()
@@ -277,11 +342,30 @@ func _physics_process(delta: float) -> void:
 	_time_since_saw_target += delta
 	_bomb_cooldown = maxf(0.0, _bomb_cooldown - delta)
 	_grapple_cooldown = maxf(0.0, _grapple_cooldown - delta)
+	_wall_cooldown = maxf(0.0, _wall_cooldown - delta)
+	_recent_damage_timer = maxf(0.0, _recent_damage_timer - delta)
+	_weapon_switch_cooldown = maxf(0.0, _weapon_switch_cooldown - delta)
 	_shot_cooldown = maxf(0.0, _shot_cooldown - delta)
 	_burst_pause_timer = maxf(0.0, _burst_pause_timer - delta)
 	_repath_timer = maxf(0.0, _repath_timer - delta)
 	_grapple_fall_protection = maxf(0.0, _grapple_fall_protection - delta)
 	_unstuck_strafe_timer = maxf(0.0, _unstuck_strafe_timer - delta)
+	_crouch_cooldown = maxf(0.0, _crouch_cooldown - delta)
+	if _crouch_timer > 0.0:
+		_crouch_timer = maxf(0.0, _crouch_timer - delta)
+		if _crouch_timer <= 0.0:
+			_is_crouching = false
+	if _is_reloading:
+		_reload_timer -= delta
+		if _reload_timer <= 0.0:
+			_is_reloading = false
+			if _weapon_idx == 1:
+				_mag_sniper = int(_GameConfig.WEAPONS["sniper"].get("mag_size", 5))
+			else:
+				_mag_rifle = int(_GameConfig.WEAPONS["rifle"].get("mag_size", 30))
+			var ev_rel := _events()
+			if ev_rel != null:
+				ev_rel.sfx_requested.emit("reload_complete", global_position, -8.0, 1.0)
 
 	# Out-of-bounds void recovery without fall damage (if somehow knocked below terrain mesh)
 	if global_position.y < -12.0:
@@ -374,6 +458,7 @@ func _tick_engage(delta: float) -> Vector3:
 	var tgt := _get_valid_target()
 	if tgt == null or not _is_actor_alive(tgt) or not _is_enemy(tgt):
 		_target_actor = null
+		_is_crouching = false
 		if _has_last_known_target and _time_since_saw_target < 5.0:
 			_enter_state(AIState.ADVANCE)
 		else:
@@ -402,20 +487,36 @@ func _tick_engage(delta: float) -> Vector3:
 			if _try_fire_demolition_bomb(_last_known_target_pos + Vector3(0.0, 0.85, 0.0)):
 				return Vector3.ZERO
 		if _time_since_saw_target > 1.75:
+			_is_crouching = false
 			_enter_state(AIState.ADVANCE)
 			return Vector3.ZERO
+
+	# Defensive vertical F Barrier Wall when taking fire below HP threshold in open/exposed zone
+	if _recent_damage_timer > 0.0 and hp <= _barrier_cover_hp_threshold and _wall_cooldown <= 0.0:
+		var threat_pt := _last_attacker_pos if _last_attacker_pos != Vector3.ZERO else tgt.global_position
+		_try_deploy_tactical_barrier(threat_pt)
+
+	# Dynamic QBZ-191 <-> CS/LR4 tactical weapon switch based on range & vantage
+	_update_tactical_weapon(dist, has_los and not _target_behind_cover)
 
 	# Straight-line Demolition Bomb skill (every 12-17s at 10-35m range)
 	if _bomb_cooldown <= 0.0 and dist >= BOMB_MIN_RANGE and dist <= BOMB_MAX_RANGE and _target_seen_duration >= _reaction_time:
 		if _try_fire_demolition_bomb(tgt.global_position + Vector3(0.0, 0.75, 0.0)):
 			return Vector3.ZERO
 
-	# Burst rifle fire once reaction time is met
+	# Fire active weapon (QBZ-191 bursts or CS/LR4 precision bolt shots) with magazine reload cycles
 	if has_los and _target_seen_duration >= _reaction_time:
-		_tick_rifle_burst(target_eye)
-	elif _time_since_saw_target < 1.0 and _target_seen_duration >= _reaction_time and randf() < delta * 1.4:
-		# Shoot through destructible cover right where enemy disappeared!
-		_tick_rifle_burst(_last_known_target_pos + Vector3(0.0, 1.15, 0.0))
+		_tick_weapon_fire(target_eye)
+	elif _time_since_saw_target < 1.4 and _target_seen_duration >= _reaction_time and (_target_behind_cover or randf() < delta * 1.6):
+		# Engage targets behind low-HP destructibles / glass or right where enemy slipped behind cover
+		_tick_weapon_fire(_last_known_target_pos + Vector3(0.0, 1.15, 0.0))
+
+	# Crouch-strafe peeking cadence in firefight
+	if not _is_crouching and _crouch_cooldown <= 0.0 and is_on_floor():
+		if _is_reloading or (has_los and randf() < delta * 1.15):
+			_is_crouching = true
+			_crouch_timer = randf_range(0.68, 1.15)
+			_crouch_cooldown = randf_range(2.2, 3.8)
 
 	# Tactical combat strafing + optimal engagement distance
 	_strafe_swap_timer -= delta
@@ -425,11 +526,13 @@ func _tick_engage(delta: float) -> Vector3:
 
 	var right_vec := Vector3(-horiz_dir.z, 0.0, horiz_dir.x)
 	var move_dir := right_vec * _strafe_dir
-	if dist < 8.5:
+	var min_range_pref := 18.0 if _weapon_idx == 1 else 8.5
+	var max_range_pref := 54.0 if _weapon_idx == 1 else 32.0
+	if dist < min_range_pref:
 		move_dir -= horiz_dir * 0.75
-	elif dist > 32.0:
+	elif dist > max_range_pref:
 		move_dir += horiz_dir * 0.72
-	elif dist > 20.0:
+	elif dist > 20.0 and _weapon_idx == 0:
 		move_dir += horiz_dir * 0.25
 
 	if move_dir.length_squared() > 0.001:
@@ -445,7 +548,8 @@ func _tick_engage(delta: float) -> Vector3:
 		_ground_ahead_ok = true
 		move_dir = -move_dir * 0.5
 
-	return move_dir * (_move_speed * 0.76)
+	var strafe_mult := 0.56 if _is_crouching else 0.76
+	return move_dir * (_move_speed * strafe_mult)
 
 
 func _tick_advance(delta: float) -> Vector3:
@@ -471,7 +575,7 @@ func _tick_advance(delta: float) -> Vector3:
 		var dest := _last_known_target_pos
 		if _nav != null and not _nav.is_empty():
 			var flank := _nav.find_flank_node(global_position, _last_known_target_pos)
-			if not flank.is_empty() and randf() < 0.55:
+			if not flank.is_empty() and randf() < _flank_weight:
 				dest = flank["pos"]
 		_set_destination(dest)
 
@@ -563,10 +667,15 @@ func _tick_retreat(delta: float) -> Vector3:
 		if hold_tgt != null and _is_actor_alive(hold_tgt) and _is_enemy(hold_tgt) and _time_since_saw_target < 0.35:
 			_turn_toward(_get_actor_eye(hold_tgt), delta, 9.0)
 			if _target_seen_duration >= _reaction_time:
-				_tick_rifle_burst(_get_actor_eye(hold_tgt))
+				_tick_weapon_fire(_get_actor_eye(hold_tgt))
 		if _retreat_hold_timer <= 0.0:
 			_enter_state(AIState.PATROL)
 		return Vector3.ZERO
+
+	if _recent_damage_timer > 0.0 and hp <= _barrier_cover_hp_threshold and _wall_cooldown <= 0.0:
+		var threat_pt := _last_attacker_pos if _last_attacker_pos != Vector3.ZERO else _last_known_target_pos
+		if threat_pt != Vector3.ZERO:
+			_try_deploy_tactical_barrier(threat_pt)
 
 	if not _has_active_path() and not _has_direct_goal:
 		var threat := _last_known_target_pos if _has_last_known_target else (global_position - global_transform.basis.z * 12.0)
@@ -596,6 +705,8 @@ func _enter_state(new_state: AIState) -> void:
 	_state = new_state
 	_state_timer = 0.0
 	_retreat_hold_timer = 0.0
+	if new_state != AIState.ENGAGE:
+		_is_crouching = false
 	if new_state == AIState.ENGAGE:
 		_clear_path()
 		_strafe_swap_timer = randf_range(0.8, 1.8)
@@ -604,33 +715,96 @@ func _enter_state(new_state: AIState) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Combat Actions: Rifle Burst, Straight-Line Demolition Bomb & Rooftop Grapple
+# Combat Actions: QBZ-191 / CS/LR4 Weapon Switching, Magazine Reload,
+#                 Defensive F Barrier Wall, Demolition Bomb & Rooftop Grapple
 # ---------------------------------------------------------------------------
-func _tick_rifle_burst(target_world_pos: Vector3) -> void:
+func _update_tactical_weapon(dist: float, has_clear_los: bool) -> void:
+	if _is_reloading or _weapon_switch_cooldown > 0.0:
+		return
+	var on_high_vantage := global_position.y >= 7.5
+	var want_sniper := false
+	if _weapon_idx == 1:
+		want_sniper = (dist >= (_sniper_switch_dist_m - 6.0)) or (on_high_vantage and dist >= 22.0)
+	else:
+		want_sniper = (dist >= _sniper_switch_dist_m and has_clear_los) or (on_high_vantage and dist >= 26.0 and has_clear_los)
+	var desired_idx := 1 if want_sniper else 0
+	if desired_idx != _weapon_idx:
+		_set_active_weapon_idx(desired_idx)
+		_weapon_switch_cooldown = 1.4
+		_burst_shots_left = 0
+
+
+func _set_active_weapon_idx(idx: int) -> void:
+	_weapon_idx = 1 if idx == 1 else 0
+	if is_instance_valid(_rig):
+		_rig.set_weapon_idx(_weapon_idx)
+
+
+func _start_reload() -> void:
+	if _is_reloading:
+		return
+	_is_reloading = true
+	_burst_shots_left = 0
+	var wid := "sniper" if _weapon_idx == 1 else "rifle"
+	_reload_timer = float(_GameConfig.WEAPONS[wid].get("reload_time", 2.10 if _weapon_idx == 1 else 1.65))
+	var ev := _events()
+	if ev != null:
+		ev.sfx_requested.emit("reload", global_position, -7.0, randf_range(0.95, 1.05))
+
+
+func _tick_weapon_fire(target_world_pos: Vector3) -> void:
+	if _is_reloading:
+		return
+	if _weapon_idx == 1:
+		if _mag_sniper <= 0:
+			_start_reload()
+			return
+		if _shot_cooldown > 0.0:
+			return
+		_fire_hitscan_shot(target_world_pos, "sniper")
+		_mag_sniper -= 1
+		_shot_cooldown = 1.18
+		if _mag_sniper <= 0:
+			_start_reload()
+		return
+
+	if _mag_rifle <= 0:
+		_start_reload()
+		return
 	if _shot_cooldown > 0.0:
 		return
 	if _burst_shots_left <= 0:
 		if _burst_pause_timer > 0.0:
 			return
-		_burst_shots_left = randi_range(3, 5)
+		_burst_shots_left = mini(_mag_rifle, randi_range(3, 5))
 
-	_fire_rifle_shot(target_world_pos)
+	_fire_hitscan_shot(target_world_pos, "rifle")
+	_mag_rifle -= 1
 	_burst_shots_left -= 1
 	_shot_cooldown = 0.11
-	if _burst_shots_left <= 0:
+	if _mag_rifle <= 0:
+		_start_reload()
+	elif _burst_shots_left <= 0:
 		_burst_pause_timer = _fire_burst_interval * randf_range(0.82, 1.24)
 
 
-func _fire_rifle_shot(target_world_pos: Vector3) -> void:
+func _tick_rifle_burst(target_world_pos: Vector3) -> void:
+	_tick_weapon_fire(target_world_pos)
+
+
+func _fire_hitscan_shot(target_world_pos: Vector3, weapon_id: String) -> void:
 	var space := get_world_3d().direct_space_state
 	if space == null:
 		return
 
+	var is_sniper := (weapon_id == "sniper")
 	var muzzle := get_muzzle_world_pos()
 	var eye := get_eye_position()
 	var base_dir := (target_world_pos - eye).normalized()
-	var shot_dir := _apply_angular_spread(base_dir, _aim_spread)
-	var range_m: float = float(_GameConfig.WEAPONS["rifle"].get("range", 180.0))
+	var spread := _aim_spread * (0.28 if is_sniper else 1.0)
+	var shot_dir := _apply_angular_spread(base_dir, spread)
+	var wcfg: Dictionary = _GameConfig.WEAPONS[weapon_id]
+	var range_m: float = float(wcfg.get("range", 340.0 if is_sniper else 195.0))
 	var ray_end := eye + shot_dir * range_m
 
 	var query := PhysicsRayQueryParameters3D.create(eye, ray_end, _GameConfig.MASK_BOT_SHOT)
@@ -649,17 +823,35 @@ func _fire_rifle_shot(target_world_pos: Vector3) -> void:
 		var raw_collider: Variant = hit.get("collider", null)
 		var shape_idx: int = int(hit.get("shape", 0))
 		if is_instance_valid(raw_collider):
-			hit_surface = _resolve_hit_and_apply_damage(raw_collider, shape_idx, hit_pos, hit_normal, shot_dir)
+			hit_surface = _resolve_hit_and_apply_damage(raw_collider, shape_idx, hit_pos, hit_normal, shot_dir, weapon_id)
+			# Sniper pierces through shattered glass pane onto target behind it
+			if is_sniper and hit_surface == "glass":
+				var cont_from := hit_pos + shot_dir * 0.16
+				var q2 := PhysicsRayQueryParameters3D.create(cont_from, ray_end, _GameConfig.MASK_BOT_SHOT)
+				q2.exclude = _get_self_exclude_rids()
+				q2.collide_with_areas = false
+				q2.collide_with_bodies = true
+				var hit2 := space.intersect_ray(q2)
+				if not hit2.is_empty():
+					var p2: Vector3 = hit2["position"]
+					var n2: Vector3 = hit2["normal"]
+					var c2: Variant = hit2.get("collider", null)
+					var s2: int = int(hit2.get("shape", 0))
+					if is_instance_valid(c2):
+						hit_pos = p2
+						hit_normal = n2
+						hit_surface = _resolve_hit_and_apply_damage(c2, s2, p2, n2, shot_dir, weapon_id)
 
 	if _rig != null:
 		_rig.trigger_muzzle_flash()
 	var ev := _events()
+	var sfx_id := "sniper_fire" if is_sniper else "rifle_fire"
 	if ev != null:
-		ev.weapon_fired.emit(self, "rifle", muzzle, hit_pos, hit_normal, hit_surface)
-		ev.sfx_requested.emit("rifle_fire", muzzle, -4.5, randf_range(0.93, 1.07))
+		ev.weapon_fired.emit(self, weapon_id, muzzle, hit_pos, hit_normal, hit_surface)
+		ev.sfx_requested.emit(sfx_id, muzzle, -3.5 if is_sniper else -4.5, randf_range(0.94, 1.06))
 	var net := _net()
 	if net != null and net.is_host():
-		net.broadcast_bullet_vfx(actor_id, muzzle, hit_pos, hit_normal, hit_surface, "rifle")
+		net.broadcast_bullet_vfx(actor_id, muzzle, hit_pos, hit_normal, hit_surface, weapon_id)
 
 
 func _resolve_hit_and_apply_damage(
@@ -667,10 +859,13 @@ func _resolve_hit_and_apply_damage(
 	shape_idx: int,
 	hit_pos: Vector3,
 	hit_normal: Vector3,
-	shot_dir: Vector3
+	shot_dir: Vector3,
+	weapon_id: String = "rifle"
 ) -> String:
 	if not is_instance_valid(collider_raw):
 		return "concrete"
+
+	var is_sniper := (weapon_id == "sniper")
 
 	# Check dedicated head hitbox or combatant body (ALWAYS check is_instance_valid before is/as!)
 	var hit_actor: Node3D = null
@@ -692,42 +887,44 @@ func _resolve_hit_and_apply_damage(
 
 	if is_instance_valid(hit_actor) and hit_actor != self:
 		if _is_enemy(hit_actor):
-			var base_dmg := 10.5 * _damage_mult
-			var final_dmg := base_dmg * (1.55 if is_head else 1.0)
+			var base_dmg := (34.0 if is_sniper else 10.5) * _damage_mult
+			var hs_mult := 1.90 if is_sniper else 1.55
+			var final_dmg := base_dmg * (hs_mult if is_head else 1.0)
+			var impulse_vec := shot_dir * (9.0 if is_sniper else 4.5)
 			var net := _net()
 			var is_remote_human := (net != null and net.is_host() and not hit_actor.is_in_group("bots") and not hit_actor.is_in_group("player"))
 			if is_remote_human:
 				var vic_id := str(hit_actor.get("actor_id")) if hit_actor.get("actor_id") != null else ""
 				if _host_damage_cb.is_valid() and vic_id != "":
-					_host_damage_cb.call(vic_id, final_dmg, "rifle", actor_id, actor_name, team, hit_pos, shot_dir * 4.5, is_head)
+					_host_damage_cb.call(vic_id, final_dmg, weapon_id, actor_id, actor_name, team, hit_pos, impulse_vec, is_head)
 				elif hit_actor.has_method("apply_authoritative_damage"):
-					hit_actor.call("apply_authoritative_damage", final_dmg, "rifle", actor_id, actor_name, hit_pos, shot_dir * 4.5, is_head)
+					hit_actor.call("apply_authoritative_damage", final_dmg, weapon_id, actor_id, actor_name, hit_pos, impulse_vec, is_head)
 				elif vic_id != "":
-					net.request_damage(vic_id, final_dmg, "rifle", hit_pos, shot_dir * 4.5, is_head)
+					net.request_damage(vic_id, final_dmg, weapon_id, hit_pos, impulse_vec, is_head)
 			elif hit_actor.has_method("take_damage"):
-				hit_actor.take_damage(final_dmg, "rifle", actor_id, actor_name, hit_pos, shot_dir * 4.5, is_head)
+				hit_actor.take_damage(final_dmg, weapon_id, actor_id, actor_name, hit_pos, impulse_vec, is_head)
 			var ev_hit := _events()
 			if ev_hit != null:
-				ev_hit.impact_vfx_requested.emit(hit_pos, hit_normal, "armor", 0.9)
+				ev_hit.impact_vfx_requested.emit(hit_pos, hit_normal, "armor", 1.1 if is_sniper else 0.9)
 		return "armor"
 
 	# Check destructible architecture / trees / props (LAYER_DESTRUCTIBLE)
 	if is_instance_valid(collider_raw) and collider_raw is CollisionObject3D:
 		var col_obj := collider_raw as CollisionObject3D
 		if (col_obj.collision_layer & _GameConfig.LAYER_DESTRUCTIBLE) != 0:
-			var wall_dmg: float = float(_GameConfig.WEAPONS["rifle"].get("wall_damage", 22.0))
+			var wall_dmg: float = float(_GameConfig.WEAPONS[weapon_id].get("wall_damage", 92.0 if is_sniper else 24.0))
 			if _destruction_damage_cb.is_valid():
-				_destruction_damage_cb.call(col_obj, shape_idx, wall_dmg, hit_pos, shot_dir, actor_id, actor_name, "rifle")
+				_destruction_damage_cb.call(col_obj, shape_idx, wall_dmg, hit_pos, shot_dir, actor_id, actor_name, weapon_id)
 			elif col_obj.has_method("apply_damage"):
 				col_obj.call("apply_damage", wall_dmg, hit_pos, shot_dir, actor_id, actor_name)
-			var surf := str(col_obj.get_meta("surface_type", "brick")) if (is_instance_valid(col_obj) and col_obj.has_meta("surface_type")) else "brick"
+			var surf := _detect_destructible_surface(col_obj)
 			var ev_dest := _events()
 			if ev_dest != null:
-				ev_dest.impact_vfx_requested.emit(hit_pos, hit_normal, surf, 0.95)
+				ev_dest.impact_vfx_requested.emit(hit_pos, hit_normal, surf, 1.15 if is_sniper else 0.95)
 			return surf
 		if (col_obj.collision_layer & _GameConfig.LAYER_DEBRIS) != 0 and is_instance_valid(collider_raw) and collider_raw is RigidBody3D:
 			var rb := collider_raw as RigidBody3D
-			rb.apply_impulse(shot_dir * 28.0, hit_pos - rb.global_position)
+			rb.apply_impulse(shot_dir * (48.0 if is_sniper else 28.0), hit_pos - rb.global_position)
 			var ev_deb := _events()
 			if ev_deb != null:
 				ev_deb.impact_vfx_requested.emit(hit_pos, hit_normal, "concrete", 0.8)
@@ -737,6 +934,91 @@ func _resolve_hit_and_apply_damage(
 	if ev_def != null:
 		ev_def.impact_vfx_requested.emit(hit_pos, hit_normal, "concrete", 0.85)
 	return "concrete"
+
+
+func _detect_destructible_surface(col_obj: CollisionObject3D) -> String:
+	if not is_instance_valid(col_obj):
+		return "brick"
+	if col_obj.has_meta("material_key"):
+		var mk := str(col_obj.get_meta("material_key")).to_lower()
+		if mk.contains("glass"):
+			return "glass"
+		if mk.contains("wood") or mk.contains("tree") or mk.contains("foliage"):
+			return "wood"
+		if mk.contains("concrete") or mk.contains("terrazzo") or mk.contains("granite"):
+			return "concrete"
+	if col_obj.has_meta("surface_type"):
+		return str(col_obj.get_meta("surface_type"))
+	var n_low := col_obj.name.to_lower()
+	if n_low.contains("glass"):
+		return "glass"
+	return "brick"
+
+
+func _try_deploy_tactical_barrier(threat_pos: Vector3) -> bool:
+	if _wall_cooldown > 0.0 or not is_on_floor() or hp > _barrier_cover_hp_threshold:
+		return false
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return false
+	var to_threat := threat_pos - global_position
+	to_threat.y = 0.0
+	var fwd_xz := to_threat.normalized() if to_threat.length_squared() > 0.01 else (-global_transform.basis.z).normalized()
+	fwd_xz.y = 0.0
+	if fwd_xz.length_squared() < 0.001:
+		fwd_xz = Vector3.FORWARD
+	fwd_xz = fwd_xz.normalized()
+
+	# Only deploy if actually exposed (no solid cover within 2.5m between bot and threat)
+	var chest := global_position + Vector3(0.0, 1.0, 0.0)
+	var exp_q := PhysicsRayQueryParameters3D.create(chest, chest + fwd_xz * 2.55, _GameConfig.MASK_SOLID_WORLD)
+	exp_q.exclude = _get_self_exclude_rids()
+	if not space.intersect_ray(exp_q).is_empty():
+		return false
+
+	var deploy_cb := _deploy_wall_cb
+	if not deploy_cb.is_valid():
+		var tree := get_tree()
+		if tree != null and tree.current_scene != null:
+			var cw := tree.current_scene.get_node_or_null("CampusWorld")
+			if is_instance_valid(cw):
+				var ds: Variant = cw.get("destruction_system")
+				if is_instance_valid(ds) and ds is Object and (ds as Object).has_method("deploy_player_wall"):
+					deploy_cb = Callable(ds as Object, "deploy_player_wall")
+					_deploy_wall_cb = deploy_cb
+	if not deploy_cb.is_valid():
+		return false
+
+	var wall_yaw := atan2(-fwd_xz.x, -fwd_xz.z)
+	var wall_height := float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
+	var forward_dist := float(_GameConfig.BARRIER_SKILL.get("forward_dist", 2.55))
+	var center := Vector3(
+		global_position.x + fwd_xz.x * forward_dist,
+		global_position.y + wall_height * 0.5 - 0.04,
+		global_position.z + fwd_xz.z * forward_dist
+	)
+	_wall_seq += 1
+	var wall_id := "%s_w%d" % [actor_id, _wall_seq]
+	var dep_res: Variant = deploy_cb.call(wall_id, center, wall_yaw, actor_id, actor_name, false, 0.0)
+	if (dep_res is bool and not bool(dep_res)) or (dep_res is int and int(dep_res) < 0):
+		return false
+
+	_wall_cooldown = randf_range(12.0, 16.0)
+	_is_crouching = true
+	_crouch_timer = 1.35
+	_crouch_cooldown = 2.8
+
+	var net := _net()
+	if net != null and net.is_host() and net.has_method("broadcast_deploy_wall"):
+		net.broadcast_deploy_wall(wall_id, center, wall_yaw, actor_id, actor_name, 0.0)
+	var ev := _events()
+	if ev != null:
+		if ev.has_signal("barrier_wall_vfx_requested"):
+			ev.barrier_wall_vfx_requested.emit(center, wall_yaw, 0.0)
+		if ev.has_signal("barrier_wall_deployed"):
+			ev.barrier_wall_deployed.emit(actor_id, wall_id, center, true)
+		ev.sfx_requested.emit("wall_deploy", center, 0.0, randf_range(0.95, 1.05))
+	return true
 
 
 func _try_fire_demolition_bomb(aim_target_pos: Vector3) -> bool:
@@ -831,6 +1113,7 @@ func _scan_for_targets() -> void:
 	var current_target := _get_valid_target()
 	var best_enemy: Node3D = null
 	var best_score: float = INF
+	var best_behind_cover := false
 	var combatants := tree.get_nodes_in_group("combatants")
 	var scan_range_sq := SCAN_RANGE * SCAN_RANGE
 	var candidates: Array = []
@@ -879,6 +1162,7 @@ func _scan_for_targets() -> void:
 		if not is_instance_valid(raw_hit_col):
 			continue
 		var hit_matches: bool = (raw_hit_col == candidate)
+		var through_destructible := false
 		if not hit_matches and raw_hit_col is Node:
 			var cn := raw_hit_col as Node
 			if cn.has_meta("bot_owner"):
@@ -889,16 +1173,45 @@ func _scan_for_targets() -> void:
 				var oa: Variant = cn.get_meta("owner_actor")
 				if is_instance_valid(oa) and oa == candidate:
 					hit_matches = true
+		if not hit_matches and raw_hit_col is CollisionObject3D:
+			var col_obj := raw_hit_col as CollisionObject3D
+			if (col_obj.collision_layer & _GameConfig.LAYER_DESTRUCTIBLE) != 0:
+				var hit_p: Vector3 = hit["position"]
+				var ray_dir := (enemy_eye - my_eye).normalized()
+				var cont_from := hit_p + ray_dir * 0.24
+				if cont_from.distance_to(enemy_eye) > 0.3:
+					var q2 := PhysicsRayQueryParameters3D.create(
+						cont_from,
+						enemy_eye,
+						_GameConfig.LAYER_WORLD | _GameConfig.LAYER_DESTRUCTIBLE | _GameConfig.LAYER_PLAYER | _GameConfig.LAYER_BOT | _GameConfig.LAYER_BOT_HEAD
+					)
+					q2.exclude = self_rids
+					var hit2 := space.intersect_ray(q2)
+					if not hit2.is_empty():
+						var c2: Variant = hit2.get("collider", null)
+						if is_instance_valid(c2):
+							if c2 == candidate:
+								hit_matches = true
+								through_destructible = true
+							elif c2 is Node:
+								var cn2 := c2 as Node
+								if cn2.has_meta("bot_owner") and is_instance_valid(cn2.get_meta("bot_owner")) and cn2.get_meta("bot_owner") == candidate:
+									hit_matches = true
+									through_destructible = true
+								elif cn2.has_meta("owner_actor") and is_instance_valid(cn2.get_meta("owner_actor")) and cn2.get_meta("owner_actor") == candidate:
+									hit_matches = true
+									through_destructible = true
 		if not hit_matches:
 			continue
 
 		# Prefer closer targets and sticky focus on current target
-		var score := dist
+		var score := dist + (5.0 if through_destructible else 0.0)
 		if candidate == current_target:
 			score -= 6.0
 		if score < best_score:
 			best_score = score
 			best_enemy = candidate
+			best_behind_cover = through_destructible
 
 	if is_instance_valid(best_enemy):
 		if best_enemy != current_target:
@@ -907,6 +1220,9 @@ func _scan_for_targets() -> void:
 		_last_known_target_pos = best_enemy.global_position
 		_has_last_known_target = true
 		_time_since_saw_target = 0.0
+		_target_behind_cover = best_behind_cover
+	elif not is_instance_valid(current_target):
+		_target_behind_cover = false
 
 
 func _pick_patrol_destination() -> void:
@@ -917,12 +1233,35 @@ func _pick_patrol_destination() -> void:
 			_set_destination(pick["pos"])
 			return
 
-	# Clean fallback when no nav graph has been injected yet
-	var b := _GameConfig.PLAYABLE_BOUNDS
-	var rx := randf_range(b.position.x + 12.0, b.position.x + b.size.x - 12.0)
-	var rz := randf_range(b.position.y + 12.0, b.position.y + b.size.y - 12.0)
+	# Clean fallback across the 3 L-corridor rects when no nav graph has been injected yet
+	var rects: Array[Rect2] = [CENTRAL_CORRIDOR_RECT, NORTH_CORRIDOR_RECT, WEST_CORRIDOR_RECT]
+	var b := rects[randi() % rects.size()]
+	var rx := randf_range(b.position.x + 8.0, b.end.x - 8.0)
+	var rz := randf_range(b.position.y + 8.0, b.end.y - 8.0)
 	_direct_goal = Vector3(rx, global_position.y, rz)
 	_has_direct_goal = true
+
+
+func on_wing_collapsed(_wing_id: String, wing_box: AABB) -> void:
+	if _state == AIState.GRAPPLE_ROOF and _grapple_anchor.y > 2.0 and wing_box.has_point(_grapple_anchor):
+		if _rig != null:
+			_rig.clear_grapple_line()
+		_enter_state(AIState.PATROL)
+	if _has_active_path():
+		var path_dirty := false
+		for i in range(_path_index, _path_nodes.size()):
+			var node: Dictionary = _path_nodes[i]
+			if _nav != null and _nav.is_node_disabled(node["id"]):
+				path_dirty = true
+				break
+			var npos: Vector3 = node["pos"]
+			if npos.y > 2.0 and wing_box.has_point(npos):
+				path_dirty = true
+				break
+		if path_dirty:
+			_clear_path()
+	if _has_direct_goal and _direct_goal.y > 2.0 and wing_box.has_point(_direct_goal):
+		_has_direct_goal = false
 
 
 func _set_destination(world_goal: Vector3) -> void:
@@ -1133,7 +1472,8 @@ func _update_rig_visuals(delta: float, is_aiming: bool) -> void:
 		is_aiming,
 		_state == AIState.GRAPPLE_ROOF,
 		not _alive,
-		_aim_pitch
+		_aim_pitch,
+		_is_crouching
 	)
 
 
@@ -1145,7 +1485,7 @@ func is_alive() -> bool:
 
 
 func get_eye_position() -> Vector3:
-	return global_position + Vector3(0.0, 1.56, 0.0)
+	return global_position + Vector3(0.0, 1.24 if _is_crouching else 1.56, 0.0)
 
 
 func get_head_world_pos() -> Vector3:
@@ -1270,8 +1610,13 @@ func take_damage(
 
 	var actual_hit_pos := hit_pos if hit_pos != Vector3.ZERO else (get_head_world_pos() if is_headshot else global_position + Vector3(0.0, 1.1, 0.0))
 	hp = maxf(0.0, hp - amount)
+	_recent_damage_timer = 2.8
+	if is_instance_valid(source_node):
+		_last_attacker_pos = source_node.global_position
+	elif hit_pos != Vector3.ZERO:
+		_last_attacker_pos = hit_pos
 
-	# Knockback impulse from explosions / shotgun / falling debris
+	# Knockback impulse from explosions / sniper / falling debris
 	if impulse.length_squared() > 0.01:
 		var push := impulse * 0.22
 		push.y = clampf(push.y, -4.0, 7.5)
@@ -1380,6 +1725,18 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_grapple_fall_protection = 1.5
 	_bomb_cooldown = randf_range(6.0, 11.0)
 	_grapple_cooldown = randf_range(8.0, 15.0)
+	_wall_cooldown = randf_range(3.0, 6.0)
+	_recent_damage_timer = 0.0
+	_last_attacker_pos = Vector3.ZERO
+	_is_crouching = false
+	_crouch_timer = 0.0
+	_crouch_cooldown = 1.5
+	_target_behind_cover = false
+	_is_reloading = false
+	_reload_timer = 0.0
+	_mag_rifle = int(_GameConfig.WEAPONS["rifle"].get("mag_size", 30))
+	_mag_sniper = int(_GameConfig.WEAPONS["sniper"].get("mag_size", 5))
+	_set_active_weapon_idx(0)
 	_burst_shots_left = 0
 	_shot_cooldown = 0.0
 	_burst_pause_timer = 0.0
@@ -1476,12 +1833,18 @@ func _apply_angular_spread(dir: Vector3, spread_rad: float) -> Vector3:
 
 
 func _clamp_to_playable(pos: Vector3) -> Vector3:
-	var b := _GameConfig.PLAYABLE_BOUNDS
-	return Vector3(
-		clampf(pos.x, b.position.x + 2.0, b.position.x + b.size.x - 2.0),
-		pos.y,
-		clampf(pos.z, b.position.y + 2.0, b.position.y + b.size.y - 2.0)
-	)
+	var p2 := Vector2(pos.x, pos.z)
+	var best_p := p2
+	var best_d2 := INF
+	for rect: Rect2 in [CENTRAL_CORRIDOR_RECT, NORTH_CORRIDOR_RECT, WEST_CORRIDOR_RECT]:
+		var cand := p2.clamp(rect.position, rect.end)
+		var d2 := p2.distance_squared_to(cand)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_p = cand
+			if d2 <= 0.00001:
+				break
+	return Vector3(best_p.x, pos.y, best_p.y)
 
 
 func _events() -> _GameEvents:
@@ -1518,6 +1881,8 @@ func get_network_snapshot() -> Dictionary:
 		"vel": velocity,
 		"grounded": is_on_floor(),
 		"aiming": _state == AIState.ENGAGE or (_state == AIState.ADVANCE and _time_since_saw_target < 1.2),
+		"weapon_idx": _weapon_idx,
+		"crouching": _is_crouching,
 		"alive": _alive,
 		"hp": hp,
 		"max_hp": max_hp,
@@ -1545,6 +1910,10 @@ func apply_network_snapshot(snap: Dictionary) -> void:
 	_net_aiming = bool(snap.get("aiming", false))
 	_net_grappling = bool(snap.get("grappling", false))
 	_net_grapple_target = snap.get("grapple_target", Vector3.ZERO) as Vector3
+	_net_weapon_idx = int(snap.get("weapon_idx", 0))
+	_net_crouching = bool(snap.get("crouching", false))
+	if is_instance_valid(_rig) and _rig.get_weapon_idx() != _net_weapon_idx:
+		_rig.set_weapon_idx(_net_weapon_idx)
 	if snap.has("vel") and snap["vel"] is Vector3:
 		_net_vel = snap["vel"] as Vector3
 	else:
@@ -1636,7 +2005,7 @@ func _tick_network_proxy(delta: float) -> void:
 		else:
 			_rig.clear_grapple_line()
 		var local_vel := global_transform.basis.inverse() * _net_vel
-		_rig.update_animation(delta, local_vel, _net_grounded, _net_aiming, _net_grappling, false, _aim_pitch)
+		_rig.update_animation(delta, local_vel, _net_grounded, _net_aiming, _net_grappling, false, _aim_pitch, _net_crouching)
 
 	_sync_head_hitbox()
 
@@ -1719,16 +2088,14 @@ static func team_to_int(val: Variant) -> int:
 
 static func _weapon_id_to_label(weapon_id: String, is_debris_crush: bool) -> String:
 	if is_debris_crush:
-		return "🧱 建筑碎块砸杀"
+		return "建筑碎块砸杀"
 	match weapon_id:
 		"rifle":
 			return "步枪"
 		"sniper":
 			return "狙击"
-		"shotgun":
-			return "狙击"
 		"bomb", "demolition_bomb", "rocket":
-			return "💥 直线爆破"
+			return "奥术爆破"
 		"fall":
 			return "高空坠落"
 		_:

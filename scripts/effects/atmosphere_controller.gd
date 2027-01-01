@@ -40,6 +40,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_flash_exposure_boost = 0.0
+	if environment_res != null:
+		environment_res.tonemap_exposure = _base_exposure
 	var ev := _get_events()
 	if ev != null and ev.is_connected("explosion_requested", _on_explosion_flash):
 		ev.disconnect("explosion_requested", _on_explosion_flash)
@@ -244,6 +247,10 @@ func _normalize_preset(preset: String) -> String:
 			return PRESET_HIGH
 
 
+func set_quality_preset(preset: String) -> void:
+	set_graphics_preset(preset)
+
+
 ## Switches Forward+ rendering quality cleanly between "ultra", "high", and "performance".
 func set_graphics_preset(preset: String) -> void:
 	var normalized := _normalize_preset(preset)
@@ -251,6 +258,7 @@ func set_graphics_preset(preset: String) -> void:
 	if environment_res == null:
 		return
 
+	var has_sun := sun_light != null and is_instance_valid(sun_light)
 	var vp := get_viewport()
 	match normalized:
 		PRESET_ULTRA:
@@ -263,6 +271,8 @@ func set_graphics_preset(preset: String) -> void:
 			environment_res.ssao_radius = 2.60
 			environment_res.ssao_intensity = 2.50
 			environment_res.ssao_detail = 0.82
+			environment_res.ssao_horizon = 0.06
+			environment_res.ssao_sharpness = 0.95
 			environment_res.ssao_light_affect = 0.34
 			environment_res.ssil_enabled = true
 			environment_res.ssil_intensity = 0.88
@@ -272,10 +282,14 @@ func set_graphics_preset(preset: String) -> void:
 			environment_res.fog_aerial_perspective = 0.82
 			environment_res.volumetric_fog_enabled = true
 			environment_res.volumetric_fog_density = 0.00070
-			if sun_light != null:
+			if has_sun:
+				sun_light.rotation_degrees = Vector3(-25.0, -71.0, 0.0)
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 				sun_light.directional_shadow_max_distance = 245.0
 				sun_light.directional_shadow_blend_splits = true
+				sun_light.shadow_bias = 0.042
+				sun_light.shadow_normal_bias = 0.92
+				sun_light.shadow_blur = 1.15
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_4X
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
@@ -292,15 +306,21 @@ func set_graphics_preset(preset: String) -> void:
 			environment_res.ssao_intensity = 2.55
 			environment_res.ssao_power = 1.85
 			environment_res.ssao_detail = 0.72
+			environment_res.ssao_horizon = 0.06
+			environment_res.ssao_sharpness = 0.95
 			environment_res.ssao_light_affect = 0.36
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
 			environment_res.fog_density = 0.00105
 			environment_res.fog_aerial_perspective = 0.80
-			if sun_light != null:
+			if has_sun:
+				sun_light.rotation_degrees = Vector3(-25.0, -71.0, 0.0)
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 				sun_light.directional_shadow_max_distance = 195.0
 				sun_light.directional_shadow_blend_splits = true
+				sun_light.shadow_bias = 0.042
+				sun_light.shadow_normal_bias = 0.92
+				sun_light.shadow_blur = 1.15
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_2X
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
@@ -309,20 +329,27 @@ func set_graphics_preset(preset: String) -> void:
 			environment_res.ssao_enabled = true
 			environment_res.ssao_radius = 1.35
 			environment_res.ssao_intensity = 1.95
+			environment_res.ssao_power = 1.85
 			environment_res.ssao_detail = 0.50
+			environment_res.ssao_horizon = 0.06
+			environment_res.ssao_sharpness = 0.95
 			environment_res.ssao_light_affect = 0.28
 			environment_res.ssil_enabled = false
 			environment_res.volumetric_fog_enabled = false
-			environment_res.ambient_light_sky_contribution = 0.58
-			environment_res.ambient_light_energy = 0.38
+			environment_res.ambient_light_sky_contribution = 0.56
+			environment_res.ambient_light_energy = 0.36
 			environment_res.glow_enabled = true
 			environment_res.fog_enabled = true
 			environment_res.fog_density = 0.00112
 			environment_res.fog_aerial_perspective = 0.76
-			if sun_light != null:
+			if has_sun:
+				sun_light.rotation_degrees = Vector3(-25.0, -71.0, 0.0)
 				sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 				sun_light.directional_shadow_max_distance = 160.0
 				sun_light.directional_shadow_blend_splits = false
+				sun_light.shadow_bias = 0.046
+				sun_light.shadow_normal_bias = 1.04
+				sun_light.shadow_blur = 1.00
 			if vp != null:
 				vp.msaa_3d = Viewport.MSAA_DISABLED
 				vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA

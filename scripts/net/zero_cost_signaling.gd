@@ -20,6 +20,10 @@ const WSS_BROKERS: Array[String] = [
 const NTFY_BASE_URL: String = "https://ntfy.sh/"
 const WSS_CONNECT_TIMEOUT_SEC: float = 2.5
 const NTFY_POLL_INTERVAL_SEC: float = 0.85
+const NTFY_BURST_POLL_SEC: float = 0.45
+const NTFY_IDLE_POLL_SEC: float = 1.20
+const NTFY_BURST_WINDOW_SEC: float = 6.0
+const NETWORK_CFG_JSON_PATH: String = "res://data/network_config.json"
 
 signal punch_signal_received(msg: Dictionary)
 signal signaling_ready(transport_name: String)
@@ -54,6 +58,13 @@ var _ntfy_poll_accum: float = 0.0
 var _ntfy_poll_busy: bool = false
 var _ntfy_pub_busy: bool = false
 var _ntfy_pub_queue: Array[PackedByteArray] = []
+var _ntfy_burst_poll_sec: float = NTFY_BURST_POLL_SEC
+var _ntfy_idle_poll_sec: float = NTFY_IDLE_POLL_SEC
+var _ntfy_burst_window_sec: float = NTFY_BURST_WINDOW_SEC
+var _ntfy_burst_remaining_sec: float = 0.0
+var _ntfy_base_urls: Array[String] = [NTFY_BASE_URL]
+var _ntfy_url_idx: int = 0
+var _ntfy_fail_streak: int = 0
 
 # Bounded deduplication ring
 var _seen_nonces: Array[String] = []
@@ -61,10 +72,52 @@ var _seen_nonces: Array[String] = []
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_reload_network_config()
 
 
 func _exit_tree() -> void:
 	stop()
+	clear_mock_transport()
+
+
+func _reload_network_config() -> void:
+	if not FileAccess.file_exists(NETWORK_CFG_JSON_PATH):
+		return
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(NETWORK_CFG_JSON_PATH))
+	if parsed is Dictionary:
+		apply_wave3_config(parsed as Dictionary)
+
+
+func apply_wave3_config(cfg: Dictionary) -> void:
+	_ntfy_burst_poll_sec = clampf(float(cfg.get("ntfy_burst_poll_sec", NTFY_BURST_POLL_SEC)), 0.2, 2.0)
+	_ntfy_idle_poll_sec = clampf(float(cfg.get("ntfy_idle_poll_sec", NTFY_IDLE_POLL_SEC)), _ntfy_burst_poll_sec, 5.0)
+	_ntfy_burst_window_sec = clampf(float(cfg.get("ntfy_burst_window_sec", NTFY_BURST_WINDOW_SEC)), 1.5, 20.0)
+	var raw_urls: Variant = cfg.get("signaling_ntfy_base_urls", [])
+	if raw_urls is Array and not (raw_urls as Array).is_empty():
+		var cleaned: Array[String] = []
+		for u in (raw_urls as Array):
+			var s := str(u).strip_edges()
+			if s != "":
+				if not s.ends_with("/"):
+					s += "/"
+				if not cleaned.has(s):
+					cleaned.append(s)
+		if not cleaned.is_empty():
+			_ntfy_base_urls = cleaned
+			_ntfy_url_idx = clampi(_ntfy_url_idx, 0, _ntfy_base_urls.size() - 1)
+
+
+func trigger_burst_polling(duration_sec: float = -1.0) -> void:
+	var dur := duration_sec if duration_sec > 0.0 else _ntfy_burst_window_sec
+	_ntfy_burst_remaining_sec = maxf(_ntfy_burst_remaining_sec, dur)
+
+
+func is_burst_polling() -> bool:
+	return _ntfy_burst_remaining_sec > 0.0
+
+
+func get_ntfy_poll_interval() -> float:
+	return _ntfy_burst_poll_sec if _ntfy_burst_remaining_sec > 0.0 else _ntfy_idle_poll_sec
 
 
 func _process(delta: float) -> void:
@@ -80,8 +133,11 @@ func _process(delta: float) -> void:
 		return
 
 	if _transport_mode == "ntfy":
+		if _ntfy_burst_remaining_sec > 0.0:
+			_ntfy_burst_remaining_sec = maxf(0.0, _ntfy_burst_remaining_sec - delta)
+		var target_interval := get_ntfy_poll_interval()
 		_ntfy_poll_accum += delta
-		if _ntfy_poll_accum >= NTFY_POLL_INTERVAL_SEC and not _ntfy_poll_busy:
+		if _ntfy_poll_accum >= target_interval and not _ntfy_poll_busy:
 			_ntfy_poll_accum = 0.0
 			_start_ntfy_poll()
 		if not _ntfy_pub_busy and not _ntfy_pub_queue.is_empty():
@@ -352,6 +408,8 @@ func stop() -> void:
 	_ntfy_pub_queue.clear()
 	_ntfy_poll_busy = false
 	_ntfy_pub_busy = false
+	_ntfy_burst_remaining_sec = 0.0
+	_ntfy_fail_streak = 0
 	_seen_nonces.clear()
 
 	if _ws != null:
@@ -360,11 +418,15 @@ func stop() -> void:
 
 	if is_instance_valid(_http_poll):
 		_http_poll.cancel_request()
+		if _http_poll.get_parent() == self:
+			remove_child(_http_poll)
 		_http_poll.queue_free()
 	_http_poll = null
 
 	if is_instance_valid(_http_pub):
 		_http_pub.cancel_request()
+		if _http_pub.get_parent() == self:
+			remove_child(_http_pub)
 		_http_pub.queue_free()
 	_http_pub = null
 
@@ -402,6 +464,7 @@ func publish_punch_signal(
 		return true
 
 	if _transport_mode == "ntfy":
+		trigger_burst_polling()
 		if _ntfy_pub_busy:
 			if _ntfy_pub_queue.size() < 8:
 				_ntfy_pub_queue.append(raw)
@@ -425,6 +488,7 @@ func _handle_incoming_payload(raw_bytes: PackedByteArray) -> void:
 	if _seen_nonces.size() >= NONCE_RING_CAP:
 		_seen_nonces.remove_at(0)
 	_seen_nonces.append(dedup_key)
+	trigger_burst_polling()
 	punch_signal_received.emit(data)
 
 
@@ -551,12 +615,18 @@ func _process_mqtt_packets(buf: PackedByteArray) -> void:
 # ---------------------------------------------------------------------------
 # HTTPRequest ntfy.sh Fallback Transport
 # ---------------------------------------------------------------------------
+func _active_ntfy_base_url() -> String:
+	if _ntfy_base_urls.is_empty():
+		return NTFY_BASE_URL
+	return _ntfy_base_urls[clampi(_ntfy_url_idx, 0, _ntfy_base_urls.size() - 1)]
+
+
 func _switch_to_ntfy() -> void:
 	if _ws != null:
 		_ws.close()
 		_ws = null
 	_transport_mode = "ntfy"
-	_ntfy_poll_accum = NTFY_POLL_INTERVAL_SEC # Poll immediately
+	_ntfy_poll_accum = _ntfy_burst_poll_sec # Poll immediately
 	if not _pending_publishes.is_empty():
 		_ntfy_pub_queue.append_array(_pending_publishes)
 		_pending_publishes.clear()
@@ -579,7 +649,7 @@ func _start_ntfy_poll() -> void:
 	if not _active or not is_instance_valid(_http_poll) or _ntfy_topic == "":
 		return
 	_ntfy_poll_busy = true
-	var url := "%s%s/json?poll=1&since=30s" % [NTFY_BASE_URL, _ntfy_topic]
+	var url := "%s%s/json?poll=1&since=30s" % [_active_ntfy_base_url(), _ntfy_topic]
 	var err := _http_poll.request(url)
 	if err != OK:
 		_ntfy_poll_busy = false
@@ -588,7 +658,12 @@ func _start_ntfy_poll() -> void:
 func _on_ntfy_poll_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	_ntfy_poll_busy = false
 	if not _active or result != HTTPRequest.RESULT_SUCCESS or response_code < 200 or response_code >= 300:
+		_ntfy_fail_streak += 1
+		if _ntfy_fail_streak >= 3 and _ntfy_base_urls.size() > 1:
+			_ntfy_fail_streak = 0
+			_ntfy_url_idx = (_ntfy_url_idx + 1) % _ntfy_base_urls.size()
 		return
+	_ntfy_fail_streak = 0
 	if body.is_empty() or not _is_valid_utf8(body):
 		return
 	var text := body.get_string_from_utf8()
@@ -613,7 +688,7 @@ func _send_ntfy_publish(raw: PackedByteArray) -> void:
 	if not _active or not is_instance_valid(_http_pub) or _ntfy_topic == "":
 		return
 	_ntfy_pub_busy = true
-	var url := "%s%s" % [NTFY_BASE_URL, _ntfy_topic]
+	var url := "%s%s" % [_active_ntfy_base_url(), _ntfy_topic]
 	var headers := PackedStringArray(["Content-Type: text/plain; charset=utf-8"])
 	var err := _http_pub.request(url, headers, HTTPClient.METHOD_POST, raw.get_string_from_utf8())
 	if err != OK:

@@ -22,6 +22,7 @@ const VIRTUAL_LAN_KEYWORDS: Array[String] = [
 const PUNCH_DEFAULT_BURSTS: int = 8
 const PUNCH_DEFAULT_INTERVAL_MS: int = 70
 const STUN_KEEPALIVE_INTERVAL_SEC: float = 15.0
+const NETWORK_CFG_JSON_PATH: String = "res://data/network_config.json"
 
 signal upnp_mapping_completed(result: Dictionary)
 signal stun_probe_completed(result: Dictionary)
@@ -44,10 +45,35 @@ var _enet_peer_ref: ENetMultiplayerPeer = null
 var _keepalive_accum: float = 0.0
 var _keepalive_stun_ip: String = ""
 var _keepalive_stun_port: int = 3478
+var _keepalive_interval_sec: float = STUN_KEEPALIVE_INTERVAL_SEC
+var _configured_punch_bursts: int = PUNCH_DEFAULT_BURSTS
+var _configured_punch_interval_ms: int = PUNCH_DEFAULT_INTERVAL_MS
+var _configured_stun_servers: Array = []
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_reload_network_config()
+
+
+func _reload_network_config() -> void:
+	if not FileAccess.file_exists(NETWORK_CFG_JSON_PATH):
+		return
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(NETWORK_CFG_JSON_PATH))
+	if parsed is Dictionary:
+		apply_wave3_config(parsed as Dictionary)
+
+
+func apply_wave3_config(cfg: Dictionary) -> void:
+	_keepalive_interval_sec = clampf(float(cfg.get("campus_keepalive_sec", STUN_KEEPALIVE_INTERVAL_SEC)), 5.0, 60.0)
+	_configured_punch_bursts = clampi(int(cfg.get("ipv6_punch_bursts", PUNCH_DEFAULT_BURSTS)), 2, 24)
+	_configured_punch_interval_ms = clampi(int(cfg.get("ipv6_punch_interval_ms", PUNCH_DEFAULT_INTERVAL_MS)), 20, 300)
+	var raw_stun: Variant = cfg.get("stun_servers", [])
+	if raw_stun is Array and not (raw_stun as Array).is_empty():
+		_configured_stun_servers = (raw_stun as Array).duplicate(true)
+		var stun_sc: GDScript = StunClientScript
+		if is_instance_valid(stun_sc) and stun_sc.has_method("set_runtime_stun_servers"):
+			stun_sc.call("set_runtime_stun_servers", _configured_stun_servers)
 
 
 func _exit_tree() -> void:
@@ -114,11 +140,52 @@ static func is_virtual_lan_adapter(iface_name: String, friendly: String) -> bool
 	return detect_virtual_lan_tag(iface_name, friendly) != ""
 
 
+static func rank_ipv6_candidate(ip: String) -> int:
+	var low := ip.strip_edges().to_lower()
+	if low == "" or not low.contains(":"):
+		return 0
+	if low == "::" or low == "::1" or low.begins_with("fe80:") or low.begins_with("ff") or low.begins_with("::ffff:") or low.begins_with("fc") or low.begins_with("fd"):
+		return 0
+	if low.begins_with("2001:da8:"):
+		return 4 # Native USTC / CERNET2 global unicast IPv6
+	if low.begins_with("2001:") or low.begins_with("240") or low.begins_with("260") or low.begins_with("2a0"):
+		return 3 # Global unicast IPv6
+	if low.begins_with("2") or low.begins_with("3"):
+		return 2
+	return 1
+
+
+static func collect_prioritized_ipv6_addresses() -> Array[String]:
+	var scored: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	for raw_ip in IP.get_local_addresses():
+		var ip := str(raw_ip).strip_edges()
+		if ip == "" or seen.has(ip):
+			continue
+		var r := rank_ipv6_candidate(ip)
+		if r <= 0:
+			continue
+		seen[ip] = true
+		scored.append({"ip": ip, "rank": r})
+	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["rank"]) > int(b["rank"])
+	)
+	var out: Array[String] = []
+	for item in scored:
+		out.append(str(item["ip"]))
+	return out
+
+
 static func classify_local_interfaces() -> Dictionary:
 	var virtual_adapters: Array[Dictionary] = []
 	var campus_cgnat_ips: Array[String] = []
 	var private_lan_ips: Array[String] = []
 	var other_v4_ips: Array[String] = []
+	var ipv6_global: Array[String] = collect_prioritized_ipv6_addresses()
+	var cernet2_ipv6: Array[String] = []
+	for ip6 in ipv6_global:
+		if ip6.to_lower().begins_with("2001:da8:"):
+			cernet2_ipv6.append(ip6)
 	var seen: Dictionary = {}
 
 	for raw_iface in IP.get_local_interfaces():
@@ -159,6 +226,8 @@ static func classify_local_interfaces() -> Dictionary:
 		"campus_cgnat_ips": campus_cgnat_ips,
 		"private_lan_ips": private_lan_ips,
 		"other_v4_ips": other_v4_ips,
+		"ipv6_global": ipv6_global,
+		"cernet2_ipv6": cernet2_ipv6,
 	}
 
 
@@ -273,12 +342,13 @@ func start_stun_probe(local_port: int, timeout_ms: int = 900, max_endpoints: int
 	_stun_generation += 1
 	_stun_cancel_requested = false
 	var gen := _stun_generation
+	var custom_eps: Array = _configured_stun_servers.duplicate(true)
 	_stun_thread = Thread.new()
-	_stun_thread.start(_thread_stun_probe.bind(gen, local_port, timeout_ms, max_endpoints))
+	_stun_thread.start(_thread_stun_probe.bind(gen, local_port, timeout_ms, max_endpoints, custom_eps))
 
 
-func _thread_stun_probe(gen: int, local_port: int, timeout_ms: int, max_endpoints: int) -> void:
-	var res: Dictionary = StunClientScript.discover_nat(local_port, timeout_ms, max_endpoints)
+func _thread_stun_probe(gen: int, local_port: int, timeout_ms: int, max_endpoints: int, custom_eps: Array) -> void:
+	var res: Dictionary = StunClientScript.discover_nat(local_port, timeout_ms, max_endpoints, custom_eps)
 	res["gen"] = gen
 	call_deferred("_on_stun_thread_done", res)
 
@@ -361,11 +431,28 @@ func tick_host_keepalive(delta: float, enet_peer: ENetMultiplayerPeer) -> void:
 	if enet_peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		return
 	_keepalive_accum += delta
-	if _keepalive_accum < STUN_KEEPALIVE_INTERVAL_SEC:
+	if _keepalive_accum < _keepalive_interval_sec:
 		return
 	_keepalive_accum = 0.0
 	if _keepalive_stun_ip == "":
-		_keepalive_stun_ip = StunClientScript._resolve_ipv4_with_timeout("stun.miwifi.com", 180)
+		var ep_list: Array = []
+		var stun_sc: GDScript = StunClientScript
+		if is_instance_valid(stun_sc) and stun_sc.has_method("get_effective_stun_servers"):
+			var raw_eps: Variant = stun_sc.call("get_effective_stun_servers", _configured_stun_servers)
+			if raw_eps is Array:
+				ep_list = raw_eps as Array
+		if ep_list.is_empty():
+			ep_list = _configured_stun_servers if not _configured_stun_servers.is_empty() else StunClientScript.STUN_SERVERS
+		for ep in ep_list:
+			if ep is Dictionary:
+				var h := str((ep as Dictionary).get("host", "")).strip_edges()
+				var p := int((ep as Dictionary).get("port", 3478))
+				if h != "":
+					var ip := StunClientScript._resolve_ipv4_with_timeout(h, 180)
+					if ip != "":
+						_keepalive_stun_ip = ip
+						_keepalive_stun_port = clampi(p, 1, 65535)
+						break
 		if _keepalive_stun_ip == "":
 			return
 	var ec: ENetConnection = enet_peer.get_host()

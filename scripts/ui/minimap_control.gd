@@ -114,8 +114,10 @@ func _process(delta: float) -> void:
 # Public API (100% Backward Compatible)
 # ---------------------------------------------------------------------------
 func update_radar(p_pos: Vector3, p_yaw: float, entity_list: Array = []) -> void:
-	player_pos = p_pos
-	player_yaw = p_yaw
+	if p_pos.is_finite():
+		player_pos = p_pos
+	if is_finite(p_yaw):
+		player_yaw = p_yaw
 	entities = entity_list
 	queue_redraw()
 
@@ -126,6 +128,8 @@ func set_landmarks(landmarks: Array) -> void:
 
 
 func add_explosion_ping(world_pos: Vector3, radius: float = 7.2) -> void:
+	if not world_pos.is_finite() or not is_finite(radius):
+		return
 	_explosion_pings.append({
 		"pos": world_pos,
 		"radius": maxf(radius, 3.8),
@@ -138,6 +142,9 @@ func add_explosion_ping(world_pos: Vector3, radius: float = 7.2) -> void:
 
 
 func set_grapple_anchor(active: bool, world_pos: Vector3 = Vector3.ZERO) -> void:
+	if not world_pos.is_finite():
+		_grapple_active = false
+		return
 	_grapple_active = active
 	_grapple_pos = world_pos
 
@@ -182,12 +189,16 @@ func _world_to_radar(world_xz: Vector2, center: Vector2, radius_px: float) -> Ve
 
 
 func _draw() -> void:
+	if not player_pos.is_finite() or not is_finite(player_yaw):
+		return
 	var legend_reserve := 20.0
 	var radar_diam := minf(size.x, size.y - legend_reserve)
 	var r := radar_diam * 0.5 - 6.0
-	if r < 24.0:
+	if r < 24.0 or not is_finite(r):
 		return
 	var center := Vector2(size.x * 0.5, radar_diam * 0.5 + 1.0)
+	if not center.is_finite():
+		return
 	var inner_r := r - 3.0
 	var px_per_m := inner_r / RADAR_WORLD_RADIUS
 
@@ -207,8 +218,13 @@ func _draw() -> void:
 
 	# 3. Active Explosion Rings (Amber -> Crimson pulse)
 	for ping in _explosion_pings:
-		var p_world := ping["pos"] as Vector3
+		var p_raw: Variant = ping.get("pos", null)
+		if not (p_raw is Vector3) or not (p_raw as Vector3).is_finite():
+			continue
+		var p_world := p_raw as Vector3
 		var p_screen := _world_to_radar(Vector2(p_world.x, p_world.z), center, inner_r)
+		if not p_screen.is_finite():
+			continue
 		var age := float(ping["age"])
 		var dur := maxf(0.01, float(ping["duration"]))
 		var t := clampf(age / dur, 0.0, 1.0)
@@ -217,8 +233,8 @@ func _draw() -> void:
 			var ring_r := lerpf(3.0, maxf(9.0, float(ping["radius"]) * px_per_m * 1.85), 1.0 - pow(1.0 - t, 2.2))
 			var alpha := (1.0 - t) * 0.94
 			var clipped_pos := p_screen
-			if dist > inner_r - 2.0:
-				clipped_pos = center + (p_screen - center).normalized() * (inner_r - 2.0)
+			if dist > inner_r - 2.0 and dist > 0.001:
+				clipped_pos = center + ((p_screen - center) / dist) * (inner_r - 2.0)
 				ring_r = minf(ring_r, 7.5)
 			var ring_col := COL_GOLD.lerp(COL_HUMAN_ENEMY, t)
 			ring_col.a = alpha
@@ -226,20 +242,22 @@ func _draw() -> void:
 			draw_circle(clipped_pos, 2.2 * (1.0 - t * 0.5), Color(COL_WHITE.r, COL_WHITE.g, COL_WHITE.b, alpha))
 
 	# 4. Grapple Anchor Tether & Diamond
-	if _grapple_active:
+	if _grapple_active and _grapple_pos.is_finite():
 		var gp := _world_to_radar(Vector2(_grapple_pos.x, _grapple_pos.z), center, inner_r)
-		var g_rel := gp - center
-		if g_rel.length() > inner_r - 5.0:
-			gp = center + g_rel.normalized() * (inner_r - 5.0)
-		draw_line(center, gp, Color(0.133, 0.722, 0.812, 0.72), 1.4, true)
-		var d_pts := PackedVector2Array([
-			gp + Vector2(0.0, -3.6),
-			gp + Vector2(3.6, 0.0),
-			gp + Vector2(0.0, 3.6),
-			gp + Vector2(-3.6, 0.0),
-			gp + Vector2(0.0, -3.6),
-		])
-		draw_polyline(d_pts, Color(0.133, 0.722, 0.812, 0.98), 1.4, true)
+		if gp.is_finite():
+			var g_rel := gp - center
+			var g_len := g_rel.length()
+			if g_len > inner_r - 5.0 and g_len > 0.001:
+				gp = center + (g_rel / g_len) * (inner_r - 5.0)
+			draw_line(center, gp, Color(0.133, 0.722, 0.812, 0.72), 1.4, true)
+			var d_pts := PackedVector2Array([
+				gp + Vector2(0.0, -3.6),
+				gp + Vector2(3.6, 0.0),
+				gp + Vector2(0.0, 3.6),
+				gp + Vector2(-3.6, 0.0),
+				gp + Vector2(0.0, -3.6),
+			])
+			draw_polyline(d_pts, Color(0.133, 0.722, 0.812, 0.98), 1.4, true)
 
 	# 5. Combatants: Distinct Human (◆ Diamond) vs AI Bot (● Circle) Markers
 	# Draw AI Bots first, then Human Diamonds on top so players remain crisp & readable!
@@ -249,12 +267,18 @@ func _draw() -> void:
 		if not (ent is Dictionary):
 			continue
 		var ed := ent as Dictionary
-		if not bool(ed.get("alive", true)):
+		if not _read_flag(ed.get("alive", true), true):
 			continue
-		if bool(ed.get("is_player", false)):
+		if _read_flag(ed.get("is_player", false), false):
 			continue
 		var e_pos_raw: Variant = ed.get("pos", null)
-		if typeof(e_pos_raw) != TYPE_VECTOR3 and typeof(e_pos_raw) != TYPE_VECTOR2:
+		if e_pos_raw is Vector3:
+			if not (e_pos_raw as Vector3).is_finite():
+				continue
+		elif e_pos_raw is Vector2:
+			if not (e_pos_raw as Vector2).is_finite():
+				continue
+		else:
 			continue
 		if _is_entity_bot(ed):
 			bot_ents.append(ed)
@@ -263,6 +287,8 @@ func _draw() -> void:
 
 	for ed in bot_ents:
 		var sp := _project_entity_pos(ed, center, inner_r, 4.5)
+		if not sp.is_finite():
+			continue
 		var is_ally := _is_entity_ally(ed)
 		var dot_col := COL_BOT_ALLY if is_ally else COL_BOT_ENEMY
 		draw_circle(sp, 3.9, Color(0.02, 0.03, 0.05, 0.76))
@@ -270,6 +296,8 @@ func _draw() -> void:
 
 	for ed in human_ents:
 		var sp := _project_entity_pos(ed, center, inner_r, 6.0)
+		if not sp.is_finite():
+			continue
 		var is_ally := _is_entity_ally(ed)
 		var dr := 5.0
 		var diamond := PackedVector2Array([
@@ -294,7 +322,8 @@ func _draw() -> void:
 			_Kit.Poly.outline(self, diamond, COL_HUMAN_ENEMY_RIM, 1.2)
 
 	# 6. Player FOV Cone & Crisp White Directional Chevron
-	var fwd_2d := Vector2(-sin(player_yaw), -cos(player_yaw)).normalized()
+	var raw_fwd := Vector2(-sin(player_yaw), -cos(player_yaw))
+	var fwd_2d := raw_fwd.normalized() if (raw_fwd.is_finite() and raw_fwd.length_squared() > 0.0001) else Vector2.UP
 	var right_2d := Vector2(-fwd_2d.y, fwd_2d.x)
 	var fov_len := inner_r * 0.44
 	var half_angle := deg_to_rad(30.0)
@@ -357,21 +386,44 @@ func _draw() -> void:
 			draw_string(_cjk_font, Vector2(cx_pos + 6.0, ly + 3.2), "AI", HORIZONTAL_ALIGNMENT_LEFT, 30.0, 9, Color(0.76, 0.80, 0.86, 0.80))
 
 
+static func _read_flag(val: Variant, fallback: bool = false) -> bool:
+	return val if val is bool else fallback
+
+
 func _project_entity_pos(ent: Dictionary, center: Vector2, inner_r: float, margin: float) -> Vector2:
 	var e_pos_v: Variant = ent.get("pos", null)
-	if typeof(e_pos_v) != TYPE_VECTOR3 and typeof(e_pos_v) != TYPE_VECTOR2:
-		return Vector2.ZERO
-	var e_xz := Vector2(e_pos_v.x, e_pos_v.z) if e_pos_v is Vector3 else Vector2(e_pos_v.x, e_pos_v.y)
+	var e_xz := Vector2.ZERO
+	if e_pos_v is Vector3:
+		var v3 := e_pos_v as Vector3
+		if not v3.is_finite():
+			return center
+		e_xz = Vector2(v3.x, v3.z)
+	elif e_pos_v is Vector2:
+		var v2 := e_pos_v as Vector2
+		if not v2.is_finite():
+			return center
+		e_xz = v2
+	else:
+		return center
+	if not e_xz.is_finite():
+		return center
 	var sp := _world_to_radar(e_xz, center, inner_r)
+	if not sp.is_finite():
+		return center
 	var rel := sp - center
-	if rel.length() > inner_r - margin:
-		sp = center + rel.normalized() * (inner_r - margin)
+	var rel_len := rel.length()
+	if not is_finite(rel_len):
+		return center
+	var max_r := maxf(1.0, inner_r - margin)
+	if rel_len > max_r and rel_len > 0.001:
+		sp = center + (rel / rel_len) * max_r
 	return sp
 
 
 func _is_entity_bot(ent: Dictionary) -> bool:
-	if ent.has("is_bot"):
-		return bool(ent["is_bot"])
+	var is_bot_v: Variant = ent.get("is_bot", null)
+	if is_bot_v is bool:
+		return is_bot_v
 	var eid := str(ent.get("id", ""))
 	if eid.begins_with("peer_") or str(ent.get("state", "")) == "remote":
 		return false
@@ -381,43 +433,182 @@ func _is_entity_bot(ent: Dictionary) -> bool:
 func _draw_campus_roads(center: Vector2, inner_r: float) -> void:
 	var rw := float(_GameConfig.ROADS.get("road_width", 8.4))
 	var half_rw := rw * 0.5
-	for z_key: String in ["qinfen_z", "hongzhuan_z", "hanhai_z"]:
-		var z := float(_GameConfig.ROADS[z_key])
-		_draw_clipped_world_rect(Rect2(-95.0, z - half_rw, 235.0, rw), COL_ROAD, center, inner_r)
-	for x_key: String in ["guomoruo_x", "tianshi_x"]:
-		var x := float(_GameConfig.ROADS[x_key])
-		_draw_clipped_world_rect(Rect2(x - half_rw, -105.0, rw, 275.0), COL_ROAD, center, inner_r)
+
+	# East-West roads: 勤奋路, 红专路, 瀚海路, 中直路
+	var qinfen_z := float(_GameConfig.ROADS.get("qinfen_z", -11.5))
+	_draw_clipped_world_rect(Rect2(-82.0, qinfen_z - half_rw, 162.0, rw), COL_ROAD, center, inner_r)
+
+	var hongzhuan_z := float(_GameConfig.ROADS.get("hongzhuan_z", 93.0))
+	_draw_clipped_world_rect(Rect2(-82.0, hongzhuan_z - half_rw, 210.0, rw), COL_ROAD, center, inner_r)
+
+	var hanhai_z := float(_GameConfig.ROADS.get("hanhai_z", -93.8))
+	_draw_clipped_world_rect(Rect2(-88.0, hanhai_z - half_rw, 170.0, rw), COL_ROAD, center, inner_r)
+
+	var zhongzhi_z := float(_GameConfig.ROADS.get("zhongzhi_z", 44.5))
+	_draw_clipped_world_rect(Rect2(-214.0, zhongzhi_z - half_rw, 140.0, rw), COL_ROAD, center, inner_r)
+
+	# North-South roads: 郭沫若路, 天使路, 樱花大道
+	var guomoruo_x := float(_GameConfig.ROADS.get("guomoruo_x", -77.6))
+	_draw_clipped_world_rect(Rect2(guomoruo_x - half_rw, -98.0, rw, 255.0), COL_ROAD, center, inner_r)
+
+	var tianshi_x := float(_GameConfig.ROADS.get("tianshi_x", 75.3))
+	_draw_clipped_world_rect(Rect2(tianshi_x - half_rw, -98.0, rw, 255.0), COL_ROAD, center, inner_r)
+
+	var vistas: Dictionary = _GameConfig.LANDMARKS.get("vistas", {}) as Dictionary
+	var cherry_x := float(vistas.get("cherry_avenue_x", 0.0))
+	_draw_clipped_world_rect(Rect2(cherry_x - half_rw, -244.0, rw, 152.0), COL_ROAD, center, inner_r)
+
+	# Subtle campus road labels inside radar disc bounds
+	var road_col := Color(0.84, 0.88, 0.94, 0.46)
+	_draw_landmark_label(Vector2(cherry_x, -152.0), "樱花大道", center, inner_r, road_col)
+	_draw_landmark_label(Vector2(-132.0, zhongzhi_z), "中直路", center, inner_r, road_col)
+	_draw_landmark_label(Vector2(tianshi_x, 45.0), "天使路", center, inner_r, road_col)
+	_draw_landmark_label(Vector2(-24.0, qinfen_z), "勤奋路", center, inner_r, road_col)
+	_draw_landmark_label(Vector2(34.0, hongzhuan_z), "红专路", center, inner_r, road_col)
 
 
 func _draw_campus_landmarks(center: Vector2, inner_r: float) -> void:
 	var lm := _GameConfig.LANDMARKS
 
+	# Guo Moruo Plaza lawn tint & Glasses Lake basins
 	_draw_clipped_world_rect(lm["guo_moruo_plaza"]["bounds"] as Rect2, Color(0.24, 0.56, 0.30, 0.12), center, inner_r)
-	_draw_clipped_world_rect(lm["guo_moruo_plaza"]["reflecting_basin"] as Rect2, COL_WATER, center, inner_r)
+	_draw_clipped_world_rect(Rect2(13.0, -183.0, 50.0, 61.0), COL_WATER, center, inner_r)
+	_draw_clipped_world_rect(Rect2(-54.0, -172.0, 41.0, 54.0), COL_WATER, center, inner_r)
 
-	var h2o := lm["h2o_auditorium"] as Dictionary
-	_draw_clipped_world_rect(h2o["pond_rect"] as Rect2, COL_WATER, center, inner_r)
-	_draw_clipped_world_rect(h2o["main_box"] as Rect2, COL_BRICK, center, inner_r)
-	_draw_clipped_world_rect(h2o["lobby_box"] as Rect2, COL_STONE, center, inner_r)
-	_draw_landmark_label(Vector2(104.0, 22.0), "水报", center, inner_r, Color(0.94, 0.96, 1.0, 0.86))
+	var label_queue: Array[Dictionary] = []
 
-	var yj := lm["first_teaching_building"] as Dictionary
-	for part: String in ["main_spine", "central_hall", "west_wing", "west_head", "east_wing", "east_head"]:
-		_draw_clipped_world_rect(yj[part] as Rect2, COL_BRICK, center, inner_r)
-	_draw_landmark_label(Vector2(0.0, -68.0), "一教", center, inner_r, Color(1.0, 0.96, 0.92, 0.90))
+	if not custom_landmarks.is_empty():
+		var has_west_gate := false
+		var has_north_gate := false
+		var has_statue := false
+		for raw_item in custom_landmarks:
+			if not (raw_item is Dictionary):
+				continue
+			var item := raw_item as Dictionary
+			var lid := str(item.get("id", "")).to_lower()
+			var lname := str(item.get("name", ""))
+			var llabel := str(item.get("label", ""))
+			var kind := str(item.get("kind", "building")).to_lower()
 
-	var lib := lm["old_library"] as Dictionary
-	for part: String in ["center_block", "west_wing", "east_wing"]:
-		_draw_clipped_world_rect(lib[part] as Rect2, COL_BRICK, center, inner_r)
-	var new_lib := lm["new_library_crown"] as Dictionary
-	_draw_clipped_world_rect(new_lib["bounds"] as Rect2, COL_STONE, center, inner_r)
-	_draw_landmark_label(Vector2(2.0, 134.0), "老图", center, inner_r, Color(1.0, 0.96, 0.92, 0.90))
+			if lid.contains("west_gate") or lid.contains("west_main_gate") or lname.contains("西大门") or llabel.contains("西大门"):
+				has_west_gate = true
+			if lid.contains("north_gate") or lname.contains("老北门") or llabel.contains("老北门"):
+				has_north_gate = true
+			if lid == "guo_moruo_statue":
+				has_statue = true
 
-	var cafe := lm["ustc_1958_cafe"] as Dictionary
-	_draw_clipped_world_rect(cafe["bounds"] as Rect2, COL_STONE, center, inner_r)
-	_draw_landmark_label(Vector2(-44.5, 3.5), "1958", center, inner_r, Color(0.94, 0.90, 0.82, 0.82))
+			var draw_col := COL_BRICK
+			var raw_col_v: Variant = item.get("color", null)
+			if kind == "water":
+				draw_col = COL_WATER
+			elif kind == "vista":
+				draw_col = COL_STONE
+			elif kind == "monument":
+				if lid == "guo_moruo_statue":
+					draw_col = COL_GOLD
+				elif raw_col_v is Color:
+					var mc := raw_col_v as Color
+					draw_col = Color(mc.r, mc.g, mc.b, 0.62)
+				else:
+					draw_col = COL_STONE
+			elif raw_col_v is Color:
+				var bc := raw_col_v as Color
+				draw_col = Color(bc.r, bc.g, bc.b, 0.56)
 
-	var stat_p := _world_to_radar(Vector2(0.0, 0.0), center, inner_r)
+			var rect_v: Variant = item.get("rect", null)
+			if rect_v is Rect2 and lid != "guo_moruo_statue":
+				_draw_clipped_world_rect(rect_v as Rect2, draw_col, center, inner_r)
+
+			var pos_xz := Vector2.ZERO
+			var has_pos := false
+			var pos_v: Variant = item.get("pos", null)
+			if pos_v is Vector3:
+				pos_xz = Vector2((pos_v as Vector3).x, (pos_v as Vector3).z)
+				has_pos = true
+			elif pos_v is Vector2:
+				pos_xz = pos_v as Vector2
+				has_pos = true
+			elif rect_v is Rect2:
+				pos_xz = (rect_v as Rect2).get_center()
+				has_pos = true
+
+			if lid == "guo_moruo_statue" and has_pos:
+				_draw_statue_diamond(pos_xz, center, inner_r)
+
+			if llabel != "" and has_pos and lid != "guo_moruo_statue":
+				var lbl_col := Color(1.0, 0.96, 0.92, 0.90) if kind == "building" else Color(0.92, 0.94, 0.98, 0.80)
+				label_queue.append({"pos": pos_xz, "text": llabel, "col": lbl_col})
+
+		# Supplement First Teaching Building central hall & side wing heads for crisp silhouette
+		var yj := lm["first_teaching_building"] as Dictionary
+		for part: String in ["central_hall", "west_head", "east_head"]:
+			_draw_clipped_world_rect(yj[part] as Rect2, COL_BRICK, center, inner_r)
+
+		if not has_statue:
+			_draw_statue_diamond(Vector2.ZERO, center, inner_r)
+
+		var vistas := lm.get("vistas", {}) as Dictionary
+		if not has_west_gate:
+			var wg_v: Variant = vistas.get("west_main_gate", Vector3(-205.6, 0.0, 29.6))
+			var wg_xz := Vector2((wg_v as Vector3).x, (wg_v as Vector3).z) if wg_v is Vector3 else Vector2(-205.6, 29.6)
+			_draw_clipped_world_rect(Rect2(wg_xz.x - 6.0, wg_xz.y - 8.5, 12.0, 17.0), COL_BRICK, center, inner_r)
+			label_queue.append({"pos": wg_xz, "text": "西大门", "col": Color(1.0, 0.96, 0.92, 0.90)})
+
+		if not has_north_gate:
+			var ng_v: Variant = vistas.get("old_north_gate", Vector3(-1.1, 0.0, -241.3))
+			var ng_xz := Vector2((ng_v as Vector3).x, (ng_v as Vector3).z) if ng_v is Vector3 else Vector2(-1.1, -241.3)
+			_draw_clipped_world_rect(Rect2(ng_xz.x - 10.5, ng_xz.y - 3.8, 21.0, 7.6), COL_BRICK, center, inner_r)
+			label_queue.append({"pos": ng_xz, "text": "老北门", "col": Color(1.0, 0.96, 0.92, 0.90)})
+	else:
+		# Fallback when MinimapControl is used standalone without set_landmarks()
+		_draw_clipped_world_rect(lm["guo_moruo_plaza"]["reflecting_basin"] as Rect2, COL_WATER, center, inner_r)
+
+		var h2o := lm["h2o_auditorium"] as Dictionary
+		_draw_clipped_world_rect(h2o["pond_rect"] as Rect2, COL_WATER, center, inner_r)
+		_draw_clipped_world_rect(h2o["main_box"] as Rect2, COL_BRICK, center, inner_r)
+		_draw_clipped_world_rect(h2o["lobby_box"] as Rect2, COL_STONE, center, inner_r)
+		label_queue.append({"pos": Vector2(104.0, 21.6), "text": "水上报告厅", "col": Color(0.94, 0.96, 1.0, 0.88)})
+
+		var yj := lm["first_teaching_building"] as Dictionary
+		for part: String in ["main_spine", "central_hall", "west_wing", "west_head", "east_wing", "east_head"]:
+			_draw_clipped_world_rect(yj[part] as Rect2, COL_BRICK, center, inner_r)
+		label_queue.append({"pos": Vector2(0.0, -68.4), "text": "一教", "col": Color(1.0, 0.96, 0.92, 0.90)})
+
+		var lib := lm["old_library"] as Dictionary
+		for part: String in ["center_block", "west_wing", "east_wing"]:
+			_draw_clipped_world_rect(lib[part] as Rect2, COL_BRICK, center, inner_r)
+		var new_lib := lm["new_library_crown"] as Dictionary
+		_draw_clipped_world_rect(new_lib["bounds"] as Rect2, COL_STONE, center, inner_r)
+		label_queue.append({"pos": Vector2(2.0, 134.0), "text": "老图书馆", "col": Color(1.0, 0.96, 0.92, 0.90)})
+
+		var cafe := lm["ustc_1958_cafe"] as Dictionary
+		_draw_clipped_world_rect(cafe["bounds"] as Rect2, COL_STONE, center, inner_r)
+		label_queue.append({"pos": Vector2(-44.45, 3.35), "text": "1958咖啡", "col": Color(0.94, 0.90, 0.82, 0.86)})
+
+		var vistas := lm.get("vistas", {}) as Dictionary
+		var sgy_rect := vistas.get("scgy_building", Rect2(88.5, 49.9, 16.3, 49.0)) as Rect2
+		_draw_clipped_world_rect(sgy_rect, COL_BRICK, center, inner_r)
+		label_queue.append({"pos": sgy_rect.get_center(), "text": "少年班", "col": Color(1.0, 0.96, 0.92, 0.90)})
+
+		var erj_rect := Rect2(124.0, 58.0, 35.0, 44.0)
+		_draw_clipped_world_rect(erj_rect, COL_STONE, center, inner_r)
+		label_queue.append({"pos": erj_rect.get_center(), "text": "二教", "col": Color(0.94, 0.96, 1.0, 0.86)})
+
+		var wg_v: Variant = vistas.get("west_main_gate", Vector3(-205.6, 0.0, 29.6))
+		var wg_xz := Vector2((wg_v as Vector3).x, (wg_v as Vector3).z) if wg_v is Vector3 else Vector2(-205.6, 29.6)
+		_draw_clipped_world_rect(Rect2(wg_xz.x - 6.0, wg_xz.y - 8.5, 12.0, 17.0), COL_BRICK, center, inner_r)
+		label_queue.append({"pos": wg_xz, "text": "西大门", "col": Color(1.0, 0.96, 0.92, 0.90)})
+
+		_draw_statue_diamond(Vector2.ZERO, center, inner_r)
+
+	label_queue.append({"pos": Vector2(36.0, -152.0), "text": "眼镜湖", "col": Color(0.72, 0.90, 1.0, 0.78)})
+
+	for lbl in label_queue:
+		_draw_landmark_label(lbl["pos"] as Vector2, str(lbl["text"]), center, inner_r, lbl["col"] as Color)
+
+
+func _draw_statue_diamond(world_xz: Vector2, center: Vector2, inner_r: float) -> void:
+	var stat_p := _world_to_radar(world_xz, center, inner_r)
 	if stat_p.distance_to(center) < inner_r - 6.0:
 		var d_pts := PackedVector2Array([
 			stat_p + Vector2(0.0, -4.0),
@@ -429,12 +620,15 @@ func _draw_campus_landmarks(center: Vector2, inner_r: float) -> void:
 
 
 func _draw_landmark_label(world_xz: Vector2, text: String, center: Vector2, inner_r: float, col: Color) -> void:
-	if _cjk_font == null:
+	if _cjk_font == null or text == "":
 		return
 	var p := _world_to_radar(world_xz, center, inner_r)
-	if p.distance_to(center) > inner_r - 15.0:
+	var text_w := _cjk_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+	if text_w < 4.0:
+		text_w = float(text.length()) * 8.5
+	var margin_r := maxf(15.0, text_w * 0.5 + 3.0)
+	if p.distance_to(center) > maxf(0.0, inner_r - margin_r):
 		return
-	var text_w := float(text.length()) * 9.0
 	var draw_p := p + Vector2(-text_w * 0.5, 3.5)
 	draw_string(_cjk_font, draw_p + Vector2(0.0, 1.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.0, 0.0, 0.0, 0.82))
 	draw_string(_cjk_font, draw_p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, col)
@@ -483,6 +677,8 @@ func _clip_polygon_to_circle(poly: Array[Vector2], center: Vector2, radius: floa
 		var e0 := center + Vector2(cos(a0), sin(a0)) * radius
 		var e1 := center + Vector2(cos(a1), sin(a1)) * radius
 		var edge := e1 - e0
+		if edge.length_squared() < 0.000001:
+			continue
 		var inward := Vector2(-edge.y, edge.x).normalized()
 		if inward.dot(center - e0) < 0.0:
 			inward = -inward
@@ -515,9 +711,12 @@ func _line_plane_intersect(a: Vector2, b: Vector2, plane_pt: Vector2, normal: Ve
 
 
 func _is_entity_ally(ent: Dictionary) -> bool:
-	if ent.has("is_ally"):
-		return bool(ent["is_ally"])
+	var is_ally_v: Variant = ent.get("is_ally", null)
+	if is_ally_v is bool:
+		return is_ally_v
 	var team_val: Variant = ent.get("team", "red")
+	if team_val == null:
+		return false
 	if team_val is int:
 		return int(team_val) == _GameConfig.TEAM_DEFENDERS
 	var t_str := str(team_val).to_lower()

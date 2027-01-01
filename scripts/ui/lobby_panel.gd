@@ -826,7 +826,7 @@ func _populate_lan_rooms(rooms: Array) -> void:
 		var r_port := int(r.get("port", 7777))
 		var r_name := str(r.get("room_name", "校园房间"))
 		var r_host := str(r.get("host_name", "房主"))
-		var r_mode := "红蓝对抗" if str(r.get("mode", "tdm")) == "tdm" else "单人混战"
+		var r_mode := "红蓝对抗" if str(r.get("mode", "tdm")) == "tdm" else "混战模式"
 		var r_cnt := int(r.get("player_count", 1))
 		var r_max := int(r.get("max_players", 8))
 		var in_match := bool(r.get("in_match", false))
@@ -860,8 +860,8 @@ func _populate_lan_rooms(rooms: Array) -> void:
 		info_v.add_child(title)
 
 		var meta := Label.new()
-		meta.text = "%s · 房主 %s · %s · %s:%d" % [
-			r_mode, r_host, ("对战中" if in_match else "等待部署"), r_addr, r_port
+		meta.text = "%s · 房主 %s · %s" % [
+			r_mode, r_host, ("对战中" if in_match else "等待部署")
 		]
 		meta.clip_text = true
 		meta.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1284,9 +1284,9 @@ func _populate_chips(parent: HBoxContainer, options: Array, dict_out: Dictionary
 
 func _refresh_chips(group: Dictionary, selected_key: String) -> void:
 	for k in group.keys():
-		var chip := group[k] as _Kit.SkewChipButton
-		if chip != null:
-			chip.set_selected(str(k) == selected_key)
+		var raw_chip: Variant = group[k]
+		if is_instance_valid(raw_chip) and raw_chip is _Kit.SkewChipButton:
+			(raw_chip as _Kit.SkewChipButton).set_selected(str(k) == selected_key)
 
 
 func _make_gold_cta(text: String, height: float) -> _Kit.KineticButton:

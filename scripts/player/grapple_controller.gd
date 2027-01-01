@@ -65,6 +65,9 @@ var _post_grapple_target_y: float = 0.0
 var _player: CharacterBody3D = null
 var _anchor_collider_ref: WeakRef = null
 var _grapple_elapsed: float = 0.0
+var _max_range: float = MAX_RANGE
+var _pull_speed: float = PULL_SPEED
+var _cooldown_time: float = COOLDOWN_TIME
 var _rest_length: float = 2.0
 var _phase: int = PHASE_IDLE
 var _extend_timer: float = 0.0
@@ -99,7 +102,37 @@ func _events() -> Node:
 
 func setup(player: CharacterBody3D) -> void:
 	_player = player
+	apply_gameplay_tuning()
 	_build_visual_rig()
+
+
+func apply_gameplay_tuning() -> void:
+	var mv: Dictionary = _load_movement_tuning()
+	_max_range = maxf(5.0, float(mv.get("grapple_max_range", MAX_RANGE)))
+	_pull_speed = maxf(5.0, float(mv.get("grapple_pull_speed", PULL_SPEED)))
+	_cooldown_time = maxf(0.1, float(mv.get("grapple_cooldown", COOLDOWN_TIME)))
+
+
+func _load_movement_tuning() -> Dictionary:
+	const LOADER_PATH := "res://scripts/player/tuning_loader.gd"
+	if ResourceLoader.exists(LOADER_PATH):
+		var res: Variant = load(LOADER_PATH)
+		if is_instance_valid(res) and res is GDScript:
+			var sc := res as GDScript
+			if sc.has_method("get_movement"):
+				var got: Variant = sc.call("get_movement")
+				if got is Dictionary:
+					return got as Dictionary
+			elif sc.has_method("load_tuning"):
+				var full: Variant = sc.call("load_tuning")
+				if full is Dictionary and (full as Dictionary).get("movement") is Dictionary:
+					return (full as Dictionary)["movement"] as Dictionary
+	if FileAccess.file_exists(_GameConfig.TUNING_JSON_PATH):
+		var raw: String = FileAccess.get_file_as_string(_GameConfig.TUNING_JSON_PATH)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary and (parsed as Dictionary).get("movement") is Dictionary:
+			return (parsed as Dictionary)["movement"] as Dictionary
+	return {}
 
 
 func _exit_tree() -> void:
@@ -321,10 +354,14 @@ func get_pull_speed() -> float:
 	return pull_speed if is_grappling else 0.0
 
 
+func get_pull_speed_max() -> float:
+	return _pull_speed
+
+
 func get_cooldown_ratio() -> float:
 	if _cooldown_remaining <= 0.0:
 		return 0.0
-	var cd_total: float = maxf(0.1, float(_GameConfig.GRAPPLE.get("cooldown", COOLDOWN_TIME)))
+	var cd_total: float = maxf(0.1, _cooldown_time)
 	return clampf(_cooldown_remaining / cd_total, 0.0, 1.0)
 
 
@@ -362,7 +399,7 @@ func update_targeting(cam: Camera3D, delta: float) -> void:
 			var forward: Vector3 = -cam.global_basis.z
 			var query := PhysicsRayQueryParameters3D.create(
 				origin,
-				origin + forward * MAX_RANGE,
+				origin + forward * _max_range,
 				_GameConfig.MASK_GRAPPLE
 			)
 			query.collide_with_bodies = true
@@ -373,7 +410,7 @@ func update_targeting(cam: Camera3D, delta: float) -> void:
 				var pt: Vector3 = hit["position"]
 				var dist: float = origin.distance_to(pt)
 				var raw_col: Variant = hit.get("collider", null)
-				if is_instance_valid(raw_col) and dist >= float(_GameConfig.GRAPPLE.get("min_distance", 2.2)) and dist <= MAX_RANGE:
+				if is_instance_valid(raw_col) and dist >= float(_GameConfig.GRAPPLE.get("min_distance", 2.2)) and dist <= _max_range:
 					can_attach = true
 					target_point = pt
 					target_normal = hit.get("normal", Vector3.UP)
@@ -401,13 +438,13 @@ func try_fire_grapple(cam: Camera3D) -> bool:
 	var ev := _events()
 	if not can_attach:
 		if ev != null:
-			ev.emit_signal("grapple_fired", cam.global_position, cam.global_position - cam.global_basis.z * MAX_RANGE, false)
+			ev.emit_signal("grapple_fired", cam.global_position, cam.global_position - cam.global_basis.z * _max_range, false)
 			ev.emit_signal("sfx_requested", "empty_click", _player.global_position, -6.0, 0.9)
 		return false
 
 	is_grappling = true
 	# Start cooldown IMMEDIATELY on launch/attach (ticks continuously even during active pull/swing!)
-	_cooldown_remaining = float(_GameConfig.GRAPPLE.get("cooldown", COOLDOWN_TIME))
+	_cooldown_remaining = _cooldown_time
 	anchor_point = target_point
 	anchor_normal = target_normal
 	anchor_surface = _detect_anchor_surface(target_collider)
@@ -610,7 +647,7 @@ func apply_grapple_physics(
 	var radial_vel: float = _player.velocity.dot(pull_dir)
 	var damping_term: float = -SPRING_DAMPING * radial_vel if radial_vel < 0.0 else 0.0
 
-	var desired_vel: Vector3 = pull_dir * PULL_SPEED
+	var desired_vel: Vector3 = pull_dir * _pull_speed
 	if anchor_point.y > player_center.y + 0.4:
 		desired_vel.y += 1.6
 	elif _player.is_on_floor():
@@ -634,7 +671,7 @@ func apply_grapple_physics(
 		_player.velocity.y = maxf(_player.velocity.y, OBSTACLE_LIFT_VY)
 
 	pull_speed = _player.velocity.length()
-	var speed_ratio: float = clampf(pull_speed / PULL_SPEED, 0.2, 1.0)
+	var speed_ratio: float = clampf(pull_speed / maxf(_pull_speed, 1.0), 0.2, 1.0)
 
 	# Subtle high-speed winch micro camera rumble
 	_rumble_accum += delta

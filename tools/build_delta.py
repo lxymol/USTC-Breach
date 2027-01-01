@@ -292,7 +292,32 @@ def verify_pck_eos_credentials(pck_path: Path) -> None:
             raise RuntimeError(f"{pck_path.name}: EOS field '{field}' is missing or too short (len={len(val)})")
         if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in val):
             raise RuntimeError(f"{pck_path.name}: EOS field '{field}' contains invalid/non-ASCII/BOM character!")
+    enc_key = str(parsed.get("encryption_key", ""))
+    if enc_key and any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in enc_key):
+        raise RuntimeError(f"{pck_path.name}: EOS field 'encryption_key' contains invalid/non-ASCII/BOM character!")
     print(f"[build_delta] Verified clean BOM-free EOS credentials inside {pck_path.name} (5/5 fields valid ASCII)")
+
+
+def validate_from_base_path(
+    from_base: str | None,
+    project_dir: Path,
+    out_dir: Path,
+    export_modular: bool,
+) -> Path | None:
+    if not from_base:
+        return None
+    raw_path = Path(from_base)
+    base_pck_path = raw_path.resolve() if raw_path.is_absolute() else (project_dir / raw_path).resolve()
+    if export_modular:
+        pkg_dir = (out_dir / DEFAULT_PKG_FOLDER).resolve()
+        if base_pck_path == pkg_dir or pkg_dir in base_pck_path.parents:
+            raise ValueError(
+                f"--from-base ({base_pck_path}) points inside modular output directory ({pkg_dir}), "
+                f"which is wiped by shutil.rmtree during --export-modular; copy the baseline .pck outside {pkg_dir} first."
+            )
+    if not base_pck_path.exists():
+        raise FileNotFoundError(f"Baseline .pck not found: {base_pck_path}")
+    return base_pck_path
 
 
 def bundle_vcrt_runtime_dlls(pkg_dir: Path) -> list[str]:
@@ -364,6 +389,9 @@ def build_delta(args: argparse.Namespace) -> int:
         out_dir = (project_dir / out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Validate --from-base BEFORE build_modular_folder() calls shutil.rmtree(out_dir / "CampusFight")
+    base_pck_path = validate_from_base_path(args.from_base, project_dir, out_dir, bool(args.export_modular))
+
     godot_bin = find_godot_executable(project_dir, args.godot)
     default_ver, default_code = parse_project_version(project_dir)
 
@@ -415,14 +443,6 @@ def build_delta(args: argparse.Namespace) -> int:
         default_zip = out_dir / DEFAULT_ZIP_NAME
         if default_zip.exists():
             full_pkg_path = default_zip
-
-    base_pck_path: Path | None = None
-    if args.from_base:
-        base_pck_path = Path(args.from_base)
-        if not base_pck_path.is_absolute():
-            base_pck_path = (project_dir / base_pck_path).resolve()
-        if not base_pck_path.exists():
-            raise FileNotFoundError(f"Baseline .pck not found: {base_pck_path}")
 
     if not args.export_modular and (
         args.export_base or args.export_base_only or (args.synthetic_delta_test and base_pck_path is None)
@@ -534,7 +554,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--preset", default=DEFAULT_PRESET, help="Core export preset name in export_presets.cfg")
     p.add_argument("--version", default=None, help="Release semver (e.g. 4.3.0)")
     p.add_argument("--version-code", type=int, default=None, help="Monotonic integer version code")
-    p.add_argument("--min-base-version", default="4.3.0", help="Minimum base version compatible with delta")
+    p.add_argument("--min-base-version", default="4.4.2", help="Minimum base version compatible with delta")
     p.add_argument("--out-dir", default="build", help="Output directory for packs & update_manifest.json")
     p.add_argument("--from-base", default=None, help="Path to baseline USTC_Base.pck for --export-patch")
     p.add_argument("--export-modular", action="store_true", help="Export full modular CampusFight/ folder + packs/*.pck + CampusFight_Win64.zip")

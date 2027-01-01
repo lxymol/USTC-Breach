@@ -300,6 +300,7 @@ func _sync_config_tuning() -> void:
 			skill_cfg = live_cfg as Dictionary
 	speed = maxf(38.0, float(skill_cfg.get("speed", 42.0)))
 	gravity = float(skill_cfg.get("gravity", 0.0))
+	max_lifetime = clampf(float(skill_cfg.get("max_lifetime", 4.5)), 1.5, 10.0)
 	blast_radius = clampf(float(skill_cfg.get("blast_radius", 4.4)), 3.0, 6.5)
 	structural_damage = clampf(float(skill_cfg.get("structural_damage", 175.0)), 80.0, 260.0)
 	player_damage_max = clampf(float(skill_cfg.get("player_damage_max", skill_cfg.get("entity_damage", 100.0))), 50.0, 140.0)
@@ -606,17 +607,12 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 		knock_dir = (knock_dir + Vector3(0.0, 0.45, 0.0)).normalized()
 		var knock_impulse: Vector3 = knock_dir * (11.5 * falloff)
 
-		var was_alive: bool = true
-		if actor.has_method("is_alive"):
-			was_alive = bool(actor.call("is_alive"))
-
 		if is_mp:
+			# 3-Way Authoritative Hitmarker Contract:
+			# In MP (both Host and Client), suppress hit_marker_triggered & hitmarker/kill SFX here;
+			# main.gd emits them once authoritatively upon Host damage confirmation!
 			if owner_id == local_id:
 				net.call("request_damage", target_id, final_dmg, "demolition_bomb", target_center, knock_impulse, false)
-				if not is_self and ev != null and is_instance_valid(actor):
-					var mp_killed: bool = was_alive and actor.has_method("is_alive") and not bool(actor.call("is_alive"))
-					ev.emit_signal("hit_marker_triggered", false, mp_killed, final_dmg)
-					ev.emit_signal("sfx_requested", "kill_confirm" if mp_killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)
 			elif bool(net.call("is_host")):
 				actor.call(
 					"take_damage",
@@ -629,6 +625,9 @@ func _apply_entity_blast_damage(det_pos: Vector3) -> void:
 					false
 				)
 		else:
+			var was_alive: bool = true
+			if actor.has_method("is_alive"):
+				was_alive = bool(actor.call("is_alive"))
 			actor.call(
 				"take_damage",
 				final_dmg,

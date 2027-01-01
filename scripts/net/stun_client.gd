@@ -18,6 +18,24 @@ const STUN_MAGIC_COOKIE: int = 0x2112A442
 const ATTR_MAPPED_ADDRESS: int = 0x0001
 const ATTR_XOR_MAPPED_ADDRESS: int = 0x0020
 
+static var _runtime_stun_servers: Array = []
+
+
+static func set_runtime_stun_servers(servers: Array) -> void:
+	_runtime_stun_servers = servers.duplicate(true)
+
+
+static func get_effective_stun_servers(custom_endpoints: Array = []) -> Array:
+	if not custom_endpoints.is_empty():
+		return custom_endpoints
+	if not _runtime_stun_servers.is_empty():
+		return _runtime_stun_servers
+	return STUN_SERVERS
+
+
+static func is_cernet2_ipv6(ip: String) -> bool:
+	return ip.strip_edges().to_lower().begins_with("2001:da8:")
+
 
 static func generate_transaction_id() -> PackedByteArray:
 	var crypto := Crypto.new()
@@ -186,7 +204,7 @@ static func discover_nat(local_port: int = 0, timeout_ms: int = 900, max_endpoin
 		"error": "",
 	}
 
-	var endpoints: Array = custom_endpoints if not custom_endpoints.is_empty() else STUN_SERVERS
+	var endpoints: Array = get_effective_stun_servers(custom_endpoints)
 	var target_limit: int = clampi(max_endpoints, 1, 2)
 
 	var sock := PacketPeerUDP.new()

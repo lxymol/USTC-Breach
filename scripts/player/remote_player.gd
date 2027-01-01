@@ -24,8 +24,17 @@ const SOLDIER_SCALE: float = 0.96
 const STAND_HEIGHT: float = 1.75
 const CROUCH_HEIGHT: float = 1.15
 const SNAP_DISTANCE: float = 8.0
-const INTERP_POS_SPEED: float = 16.0
-const INTERP_ROT_SPEED: float = 18.0
+const SNAP_DISTANCE_SQ: float = SNAP_DISTANCE * SNAP_DISTANCE
+const MAX_SNAPSHOT_BUFFER: int = 4
+const RENDER_DELAY_MIN_MS: float = 45.0
+const RENDER_DELAY_RELAY_MIN_MS: float = 68.0
+const RENDER_DELAY_MAX_MS: float = 85.0
+const RELAY_INTERVAL_THRESHOLD_MS: float = 50.0
+const MAX_EXTRAPOLATION_MS: float = 140.0
+const MAX_EXTRAP_SPEED: float = 16.0
+const MAX_EXTRAP_GRAPPLE_SPEED: float = 30.0
+const INTERP_POS_SPEED: float = 22.0
+const INTERP_ROT_SPEED: float = 20.0
 const BLEND_TIME: float = 0.15
 const OVERHEAD_VISIBLE_DIST: float = 42.0
 const OVERHEAD_DAMAGED_DIST: float = 70.0
@@ -61,18 +70,31 @@ var hp: float = _GameConfig.PLAYER_MAX_HP
 var max_hp: float = _GameConfig.PLAYER_MAX_HP
 var alive: bool = true
 
-# Latest network snapshot targets
+# Latest network snapshot targets & adaptive jitter buffer
 var _has_received_state: bool = false
+var _snapshot_buffer: Array[Dictionary] = []
+var _render_delay_ms: float = RENDER_DELAY_MIN_MS
+var _avg_interval_ms: float = 33.3
+var _has_interval_sample: bool = false
+var _last_accepted_recv_msec: int = 0
+var _has_accepted_recv_msec: bool = false
+var _interp_clock_ms: float = 0.0
 var _target_pos: Vector3 = Vector3.ZERO
 var _target_yaw: float = 0.0
 var _target_pitch: float = 0.0
 var _target_vel: Vector3 = Vector3.ZERO
 var _net_flags: int = FLAG_GROUNDED | FLAG_ALIVE
-var _weapon_idx: int = 0 # 0 = rifle, 1 = shotgun
+var _weapon_idx: int = 0 # 0 = rifle, 1 = sniper
 var _grapple_active: bool = false
 var _grapple_target: Vector3 = Vector3.ZERO
+var _grapple_target_smoothed: Vector3 = Vector3.ZERO
+var _was_grapple_active: bool = false
 var _current_pitch: float = 0.0
 var _current_height: float = STAND_HEIGHT
+var _overhead_y: float = STAND_HEIGHT + 0.35
+var _skill_visual_blend: float = 0.0
+var _weapon_swap_dip: float = 0.0
+var _last_visual_weapon_idx: int = 0
 
 # Visual & Animation Timers
 var _current_anim: String = ""
@@ -163,7 +185,17 @@ func setup(
 	_target_yaw = spawn_yaw
 	_target_pitch = 0.0
 	_target_vel = Vector3.ZERO
-	_has_received_state = false
+	_current_pitch = 0.0
+	_current_height = STAND_HEIGHT
+	_overhead_y = STAND_HEIGHT + 0.35
+	_grapple_active = false
+	_grapple_target = Vector3.ZERO
+	_grapple_target_smoothed = Vector3.ZERO
+	_was_grapple_active = false
+	_skill_visual_blend = 0.0
+	_weapon_swap_dip = 0.0
+	_last_visual_weapon_idx = _weapon_idx
+	reset_interpolation_buffer()
 
 	if is_inside_tree():
 		global_position = spawn_pos
@@ -197,6 +229,7 @@ func _exit_tree() -> void:
 	if is_instance_valid(_skeleton):
 		_skeleton.clear_bones_global_pose_override()
 	_body_meshes.clear()
+	_snapshot_buffer.clear()
 
 
 func _build_hitboxes() -> void:
@@ -645,18 +678,8 @@ func _physics_process(delta: float) -> void:
 		_clear_grapple_visual()
 		return
 
-	# Smoothly interpolate network transform & velocity (snap if teleported > SNAP_DISTANCE)
-	if _has_received_state:
-		var dist_sq: float = global_position.distance_squared_to(_target_pos)
-		if dist_sq > SNAP_DISTANCE * SNAP_DISTANCE:
-			global_position = _target_pos
-			rotation.y = _target_yaw
-		else:
-			var predicted: Vector3 = _target_pos + _target_vel * minf(delta * 0.5, 0.04)
-			global_position = global_position.lerp(predicted, clampf(INTERP_POS_SPEED * delta, 0.0, 1.0))
-			rotation.y = lerp_angle(rotation.y, _target_yaw, clampf(INTERP_ROT_SPEED * delta, 0.0, 1.0))
-		_current_pitch = lerpf(_current_pitch, _target_pitch, clampf(16.0 * delta, 0.0, 1.0))
-		velocity = velocity.lerp(_target_vel, clampf(14.0 * delta, 0.0, 1.0))
+	# Advance timestamped jitter-buffer interpolation & velocity-clamped dead-reckoning
+	step_network_interpolation(delta)
 
 	var is_grounded: bool = (_net_flags & FLAG_GROUNDED) != 0
 	var is_sprinting: bool = (_net_flags & FLAG_SPRINTING) != 0
@@ -665,11 +688,11 @@ func _physics_process(delta: float) -> void:
 	var is_skill: bool = (_net_flags & FLAG_SKILL_ACTIVE) != 0
 
 	# Crouch hitbox & rig scale polish
-	var target_h: float = CROUCH_HEIGHT if is_crouching else STAND_HEIGHT
-	_current_height = lerpf(_current_height, target_h, clampf(14.0 * delta, 0.0, 1.0))
 	if is_instance_valid(_body_capsule) and is_instance_valid(_body_col_shape):
 		_body_capsule.height = _current_height
 		_body_col_shape.position.y = _current_height * 0.5
+	if is_instance_valid(_overhead_root):
+		_overhead_root.position.y = _overhead_y
 	if is_instance_valid(_rig_pivot):
 		_rig_pivot.scale.y = lerpf(_rig_pivot.scale.y, 0.78 if is_crouching else 1.0, clampf(12.0 * delta, 0.0, 1.0))
 		if _flinch_timer > 0.0:
@@ -722,10 +745,17 @@ func _physics_process(delta: float) -> void:
 		var head_world: Vector3 = get_head_world_pos()
 		_head_hitbox.global_position = head_world
 
-	# Update 3D Braided Steel Grapple Cable
+	# Update 3D Braided Steel Grapple Cable smoothly
 	if _grapple_active and _grapple_target != Vector3.ZERO:
-		_update_grapple_visual(_get_left_hand_world_pos(), _grapple_target)
+		if not _was_grapple_active or _grapple_target_smoothed == Vector3.ZERO:
+			_grapple_target_smoothed = _grapple_target
+		else:
+			_grapple_target_smoothed = _grapple_target_smoothed.lerp(_grapple_target, clampf(delta * 20.0, 0.0, 1.0))
+		_was_grapple_active = true
+		_update_grapple_visual(_get_left_hand_world_pos(), _grapple_target_smoothed)
 	else:
+		_was_grapple_active = false
+		_grapple_target_smoothed = Vector3.ZERO
 		_clear_grapple_visual()
 
 	if is_instance_valid(_overhead_root) and _overhead_root.visible:
@@ -734,8 +764,16 @@ func _physics_process(delta: float) -> void:
 
 func _sync_weapon_and_magic_visuals(delta: float, is_ads: bool, is_skill: bool) -> void:
 	var clamped_pitch: float = clampf(_current_pitch, -0.65, 0.65)
+	_skill_visual_blend = lerpf(_skill_visual_blend, 1.0 if (alive and is_skill) else 0.0, clampf(delta * 14.0, 0.0, 1.0))
+	if _weapon_idx != _last_visual_weapon_idx:
+		_last_visual_weapon_idx = _weapon_idx
+		_weapon_swap_dip = 1.0
+		_apply_weapon_and_skill_visibility()
+	if _weapon_swap_dip > 0.0:
+		_weapon_swap_dip = maxf(0.0, _weapon_swap_dip - delta * 6.5)
+
 	if is_instance_valid(_weapon_mount):
-		_weapon_mount.visible = alive and not is_skill
+		_weapon_mount.visible = alive and _skill_visual_blend < 0.55
 		var bob := Vector3.ZERO
 		if is_instance_valid(_skeleton) and _spine_bone_idx >= 0 and _skeleton.is_inside_tree():
 			var sp_world: Vector3 = (_skeleton.global_transform * _skeleton.get_bone_global_pose(_spine_bone_idx)).origin
@@ -743,14 +781,17 @@ func _sync_weapon_and_magic_visuals(delta: float, is_ads: bool, is_skill: bool) 
 			if sp_local.y > 0.8 and sp_local.y < 1.65:
 				bob = (sp_local - _spine_rest_local).clamp(Vector3(-0.08, -0.12, -0.08), Vector3(0.08, 0.12, 0.08))
 		var base_pos: Vector3 = Vector3(0.18, 1.29, -0.35) if is_ads else Vector3(0.19, 1.22, -0.32)
+		if _weapon_swap_dip > 0.0:
+			base_pos.y -= sin(_weapon_swap_dip * PI) * 0.07
 		var base_yaw: float = 0.04 if is_ads else 0.16
 		_weapon_mount.position = _weapon_mount.position.lerp(base_pos + bob, clampf(delta * 16.0, 0.0, 1.0))
 		_weapon_mount.rotation.x = lerpf(_weapon_mount.rotation.x, clamped_pitch, clampf(delta * 15.0, 0.0, 1.0))
 		_weapon_mount.rotation.y = lerpf(_weapon_mount.rotation.y, base_yaw, clampf(delta * 12.0, 0.0, 1.0))
 
 	if is_instance_valid(_magic_aura_root):
-		_magic_aura_root.visible = alive and is_skill
+		_magic_aura_root.visible = alive and _skill_visual_blend > 0.04
 		if _magic_aura_root.visible:
+			_magic_aura_root.scale = Vector3.ONE * clampf(_skill_visual_blend, 0.05, 1.0)
 			_magic_aura_root.position.y = 1.30 + sin(_magic_time * 5.0) * 0.04
 			if is_instance_valid(_magic_ring_a):
 				_magic_ring_a.rotation.z += delta * 2.8
@@ -882,6 +923,8 @@ func _apply_weapon_and_skill_visibility() -> void:
 		_shotgun_prop.visible = (_weapon_idx == 1)
 	if is_instance_valid(_magic_aura_root):
 		_magic_aura_root.visible = alive and is_skill
+		if not _magic_aura_root.visible:
+			_magic_aura_root.scale = Vector3.ONE * 0.05
 
 
 func _set_hit_overlay(active: bool) -> void:
@@ -944,9 +987,18 @@ func _enter_dead_state() -> void:
 	_death_fall_dir = 1.0 if randf() < 0.7 else -1.0
 	_death_fall_side = randf_range(-0.36, 0.36)
 	_hit_flash_timer = 0.0
+	_muzzle_flash_timer = 0.0
+	if is_instance_valid(_muzzle_flash_mesh):
+		_muzzle_flash_mesh.visible = false
 	if _hit_overlay_active:
 		_set_hit_overlay(false)
+	_net_flags &= ~(FLAG_ALIVE | FLAG_FIRING | FLAG_SKILL_ACTIVE)
 	_grapple_active = false
+	_grapple_target = Vector3.ZERO
+	_grapple_target_smoothed = Vector3.ZERO
+	_was_grapple_active = false
+	_skill_visual_blend = 0.0
+	_snapshot_buffer.clear()
 	_clear_grapple_visual()
 	if is_instance_valid(_skeleton):
 		_skeleton.clear_bones_global_pose_override()
@@ -995,47 +1047,293 @@ func _play_anim(anim_name: String, blend: float, speed_scale: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Public Network Sync & Combatant API (called by main.gd & WeaponManager!)
+# Public Network Sync, Snapshot Buffer & Combatant API (called by main.gd & QA!)
 # ---------------------------------------------------------------------------
+func _get_interp_pos() -> Vector3:
+	return global_position if is_inside_tree() else position
+
+
+func _set_interp_pos(pos: Vector3) -> void:
+	if is_inside_tree():
+		global_position = pos
+	else:
+		position = pos
+
+
+func get_smoothed_position() -> Vector3:
+	return _get_interp_pos()
+
+
+func get_render_delay_ms() -> float:
+	return _render_delay_ms
+
+
+func get_snapshot_buffer_size() -> int:
+	return _snapshot_buffer.size()
+
+
+func get_observed_interval_ms() -> float:
+	return _avg_interval_ms
+
+
+func reset_interpolation_buffer() -> void:
+	_snapshot_buffer.clear()
+	_has_received_state = false
+	_render_delay_ms = RENDER_DELAY_MIN_MS
+	_avg_interval_ms = 33.3
+	_has_interval_sample = false
+	_last_accepted_recv_msec = 0
+	_has_accepted_recv_msec = false
+	_interp_clock_ms = 0.0
+
+
 func apply_network_state(state: Dictionary) -> void:
-	var pos: Vector3 = state.get("pos", _target_pos)
+	var raw_pos: Variant = state.get("pos", _target_pos)
+	var raw_vel: Variant = state.get("vel", Vector3.ZERO)
+	var raw_g_tgt: Variant = state.get("grapple_target", state.get("grapple_anchor", Vector3.ZERO))
+	if not (raw_pos is Vector3) or not (raw_vel is Vector3) or not (raw_g_tgt is Vector3):
+		return
+	var pos: Vector3 = raw_pos as Vector3
+	var vel: Vector3 = raw_vel as Vector3
+	var g_tgt: Vector3 = raw_g_tgt as Vector3
 	var yaw: float = float(state.get("yaw", _target_yaw))
 	var pitch: float = float(state.get("pitch", _target_pitch))
-	var vel: Vector3 = state.get("vel", Vector3.ZERO)
+	if not pos.is_finite() or not vel.is_finite() or not g_tgt.is_finite() or not is_finite(yaw) or not is_finite(pitch):
+		return
+
+	var recv_msec: int = int(state.get("recv_msec", Time.get_ticks_msec()))
+	if not _snapshot_buffer.is_empty():
+		var prev_buf_msec: int = int(_snapshot_buffer[_snapshot_buffer.size() - 1]["recv_msec"])
+		if recv_msec < prev_buf_msec:
+			return
+	elif _has_accepted_recv_msec and recv_msec < _last_accepted_recv_msec:
+		return
+
 	var flags: int = int(state.get("flags", _net_flags))
-	var w_idx: int = int(state.get("weapon_idx", _weapon_idx))
+	if state.has("crouch"):
+		if bool(state.get("crouch", false)):
+			flags |= FLAG_CROUCHING
+		else:
+			flags &= ~FLAG_CROUCHING
+	if state.has("alive"):
+		if bool(state.get("alive", true)):
+			flags |= FLAG_ALIVE
+		else:
+			flags &= ~FLAG_ALIVE
+	var w_idx: int = clampi(int(state.get("weapon_idx", state.get("weapon", _weapon_idx))), 0, 1)
 	var g_act: bool = bool(state.get("grapple_active", false))
-	var g_tgt: Vector3 = state.get("grapple_target", Vector3.ZERO)
+
+	var net_alive: bool = (flags & FLAG_ALIVE) != 0
+	if alive and not net_alive:
+		_last_accepted_recv_msec = recv_msec
+		_has_accepted_recv_msec = true
+		_target_pos = pos
+		_target_yaw = yaw
+		_target_pitch = pitch
+		_target_vel = Vector3.ZERO
+		_net_flags = flags
+		_weapon_idx = w_idx
+		_enter_dead_state()
+		_apply_weapon_and_skill_visibility()
+		return
+	elif not alive and net_alive:
+		respawn_at(pos, yaw)
+
+	_last_accepted_recv_msec = recv_msec
+	_has_accepted_recv_msec = true
+
+	var is_snap: bool = (not _has_received_state) or (pos.distance_squared_to(_target_pos) > SNAP_DISTANCE_SQ)
 
 	_target_pos = pos
 	_target_yaw = yaw
 	_target_pitch = pitch
 	_target_vel = vel
 	_net_flags = flags
-	_weapon_idx = clampi(w_idx, 0, 1)
+	_weapon_idx = w_idx
 	_grapple_active = g_act
 	_grapple_target = g_tgt
-
-	if not _has_received_state:
-		_has_received_state = true
-		if is_inside_tree():
-			global_position = pos
-			rotation.y = yaw
-		else:
-			position = pos
-			rotation.y = yaw
-		_current_pitch = pitch
-
-	var net_alive: bool = (flags & FLAG_ALIVE) != 0
-	if alive and not net_alive:
-		_enter_dead_state()
-	elif not alive and net_alive:
-		respawn_at(pos, yaw)
 
 	if alive and (flags & FLAG_FIRING) != 0 and (flags & FLAG_SKILL_ACTIVE) == 0:
 		trigger_muzzle_flash()
 
+	if not alive:
+		_apply_weapon_and_skill_visibility()
+		return
+
+	var snap_entry := {
+		"recv_msec": recv_msec,
+		"pos": pos,
+		"vel": vel,
+		"yaw": yaw,
+		"pitch": pitch,
+		"flags": flags,
+		"weapon_idx": w_idx,
+		"grapple_active": g_act,
+		"grapple_target": g_tgt,
+	}
+
+	if is_snap:
+		_snapshot_buffer.clear()
+		_snapshot_buffer.append(snap_entry)
+		_has_received_state = true
+		_set_interp_pos(pos)
+		rotation.y = yaw
+		_current_pitch = pitch
+		velocity = vel
+		_interp_clock_ms = float(recv_msec) - _render_delay_ms
+		_grapple_target_smoothed = g_tgt if g_act else Vector3.ZERO
+		_was_grapple_active = g_act
+		_apply_weapon_and_skill_visibility()
+		return
+
+	if not _snapshot_buffer.is_empty():
+		var last_entry: Dictionary = _snapshot_buffer[_snapshot_buffer.size() - 1]
+		var prev_msec: int = int(last_entry["recv_msec"])
+		if recv_msec == prev_msec:
+			_snapshot_buffer[_snapshot_buffer.size() - 1] = snap_entry
+			_apply_weapon_and_skill_visibility()
+			return
+		var raw_dt_ms: float = float(recv_msec - prev_msec)
+		if raw_dt_ms <= 500.0:
+			var clamped_dt_ms: float = clampf(raw_dt_ms, 5.0, 220.0)
+			if not _has_interval_sample:
+				_avg_interval_ms = clamped_dt_ms
+				_has_interval_sample = true
+			else:
+				_avg_interval_ms = lerpf(_avg_interval_ms, clamped_dt_ms, 0.25)
+			var target_delay_ms: float = RENDER_DELAY_MIN_MS
+			if _avg_interval_ms >= RELAY_INTERVAL_THRESHOLD_MS:
+				var relay_t: float = clampf((_avg_interval_ms - RELAY_INTERVAL_THRESHOLD_MS) / 30.0, 0.0, 1.0)
+				target_delay_ms = lerpf(RENDER_DELAY_RELAY_MIN_MS, RENDER_DELAY_MAX_MS, relay_t)
+			var adapt_rate: float = 0.35 if target_delay_ms >= _render_delay_ms else 0.15
+			_render_delay_ms = lerpf(_render_delay_ms, target_delay_ms, adapt_rate)
+
+	_snapshot_buffer.append(snap_entry)
+	while _snapshot_buffer.size() > MAX_SNAPSHOT_BUFFER:
+		_snapshot_buffer.remove_at(0)
+
+	if _snapshot_buffer.size() >= 2:
+		var first_msec: float = float(_snapshot_buffer[0]["recv_msec"])
+		var desired_ms: float = float(recv_msec) - _render_delay_ms
+		if _interp_clock_ms < first_msec and desired_ms >= first_msec:
+			_interp_clock_ms = desired_ms
+
 	_apply_weapon_and_skill_visibility()
+
+
+func step_network_interpolation(delta: float) -> Vector3:
+	if not alive or not _has_received_state or _snapshot_buffer.is_empty():
+		return _get_interp_pos()
+
+	var dt: float = maxf(0.0, delta)
+	var newest: Dictionary = _snapshot_buffer[_snapshot_buffer.size() - 1]
+	var newest_msec: float = float(newest["recv_msec"])
+	var desired_clock: float = newest_msec - _render_delay_ms
+	var drift: float = desired_clock - _interp_clock_ms
+	if drift > 280.0:
+		_interp_clock_ms = desired_clock
+	else:
+		var rate: float = clampf(1.0 + drift / 140.0, 0.70, 1.35)
+		_interp_clock_ms += dt * 1000.0 * rate
+
+	var sampled: Dictionary = _sample_snapshot_buffer(_interp_clock_ms)
+	var s_pos: Vector3 = sampled["pos"]
+	var s_vel: Vector3 = sampled["vel"]
+	var s_yaw: float = float(sampled["yaw"])
+	var s_pitch: float = float(sampled["pitch"])
+	var s_flags: int = int(sampled["flags"])
+	var cur_pos: Vector3 = _get_interp_pos()
+
+	if bool(sampled.get("snap", false)) or cur_pos.distance_squared_to(s_pos) > SNAP_DISTANCE_SQ:
+		_set_interp_pos(s_pos)
+		rotation.y = s_yaw
+		_current_pitch = s_pitch
+		velocity = s_vel
+	else:
+		var pos_t: float = clampf(INTERP_POS_SPEED * dt, 0.0, 1.0)
+		var rot_t: float = clampf(INTERP_ROT_SPEED * dt, 0.0, 1.0)
+		_set_interp_pos(cur_pos.lerp(s_pos, pos_t))
+		rotation.y = lerp_angle(rotation.y, s_yaw, rot_t)
+		_current_pitch = lerpf(_current_pitch, s_pitch, clampf(16.0 * dt, 0.0, 1.0))
+		velocity = velocity.lerp(s_vel, clampf(14.0 * dt, 0.0, 1.0))
+
+	var is_crouching: bool = (s_flags & FLAG_CROUCHING) != 0
+	var target_h: float = CROUCH_HEIGHT if is_crouching else STAND_HEIGHT
+	_current_height = lerpf(_current_height, target_h, clampf(14.0 * dt, 0.0, 1.0))
+	_overhead_y = lerpf(_overhead_y, _current_height + 0.35, clampf(14.0 * dt, 0.0, 1.0))
+
+	return _get_interp_pos()
+
+
+func _sample_snapshot_buffer(render_ms: float) -> Dictionary:
+	var count: int = _snapshot_buffer.size()
+	if count == 0:
+		return {
+			"pos": _target_pos,
+			"vel": _target_vel,
+			"yaw": _target_yaw,
+			"pitch": _target_pitch,
+			"flags": _net_flags,
+			"snap": false,
+		}
+
+	var first: Dictionary = _snapshot_buffer[0]
+	if render_ms <= float(first["recv_msec"]):
+		return {
+			"pos": first["pos"],
+			"vel": first["vel"],
+			"yaw": first["yaw"],
+			"pitch": first["pitch"],
+			"flags": first["flags"],
+			"snap": false,
+		}
+
+	for i in range(count - 1):
+		var s0: Dictionary = _snapshot_buffer[i]
+		var s1: Dictionary = _snapshot_buffer[i + 1]
+		var t0: float = float(s0["recv_msec"])
+		var t1: float = float(s1["recv_msec"])
+		if render_ms <= t1:
+			var p0: Vector3 = s0["pos"]
+			var p1: Vector3 = s1["pos"]
+			if p0.distance_squared_to(p1) > SNAP_DISTANCE_SQ:
+				return {
+					"pos": p1,
+					"vel": s1["vel"],
+					"yaw": s1["yaw"],
+					"pitch": s1["pitch"],
+					"flags": s1["flags"],
+					"snap": true,
+				}
+			var span: float = maxf(1.0, t1 - t0)
+			var alpha: float = clampf((render_ms - t0) / span, 0.0, 1.0)
+			var v0: Vector3 = s0["vel"]
+			var v1: Vector3 = s1["vel"]
+			return {
+				"pos": p0.lerp(p1, alpha),
+				"vel": v0.lerp(v1, alpha),
+				"yaw": lerp_angle(float(s0["yaw"]), float(s1["yaw"]), alpha),
+				"pitch": lerpf(float(s0["pitch"]), float(s1["pitch"]), alpha),
+				"flags": int(s1["flags"]) if alpha >= 0.5 else int(s0["flags"]),
+				"snap": false,
+			}
+
+	var newest: Dictionary = _snapshot_buffer[count - 1]
+	var newest_ms: float = float(newest["recv_msec"])
+	var extrap_ms: float = clampf(render_ms - newest_ms, 0.0, MAX_EXTRAPOLATION_MS)
+	var extrap_sec: float = extrap_ms * 0.001
+	var max_spd: float = MAX_EXTRAP_GRAPPLE_SPEED if bool(newest["grapple_active"]) else MAX_EXTRAP_SPEED
+	var clamped_vel: Vector3 = (newest["vel"] as Vector3).limit_length(max_spd)
+	var decay: float = 1.0 - 0.30 * (extrap_ms / MAX_EXTRAPOLATION_MS)
+	var n_pos: Vector3 = newest["pos"]
+	return {
+		"pos": n_pos + clamped_vel * extrap_sec * decay,
+		"vel": clamped_vel * decay,
+		"yaw": newest["yaw"],
+		"pitch": newest["pitch"],
+		"flags": newest["flags"],
+		"snap": false,
+	}
 
 
 func set_network_health(new_hp: float, is_alive_now: bool = true, new_max_hp: float = -1.0) -> void:
@@ -1076,13 +1374,26 @@ func respawn_at(pos: Vector3, yaw: float = 0.0) -> void:
 	_net_flags = FLAG_GROUNDED | FLAG_ALIVE
 	_grapple_active = false
 	_grapple_target = Vector3.ZERO
+	_grapple_target_smoothed = Vector3.ZERO
+	_was_grapple_active = false
+	_skill_visual_blend = 0.0
+	_weapon_swap_dip = 0.0
 	_target_pos = pos
 	_target_yaw = yaw
 	_target_pitch = 0.0
 	_target_vel = Vector3.ZERO
 	_current_pitch = 0.0
 	_current_height = STAND_HEIGHT
+	_overhead_y = STAND_HEIGHT + 0.35
 	velocity = Vector3.ZERO
+	_snapshot_buffer.clear()
+	_has_received_state = false
+	_last_accepted_recv_msec = 0
+	_has_accepted_recv_msec = false
+	_interp_clock_ms = 0.0
+	_muzzle_flash_timer = 0.0
+	if is_instance_valid(_muzzle_flash_mesh):
+		_muzzle_flash_mesh.visible = false
 
 	if is_inside_tree():
 		global_position = pos
@@ -1108,6 +1419,7 @@ func respawn_at(pos: Vector3, yaw: float = 0.0) -> void:
 	_update_health_bar_visual(1.0, false)
 	_apply_weapon_and_skill_visibility()
 	if is_instance_valid(_overhead_root):
+		_overhead_root.position.y = _overhead_y
 		_overhead_root.visible = true
 
 
@@ -1143,14 +1455,14 @@ func get_eye_position() -> Vector3:
 
 
 func get_head_world_pos() -> Vector3:
-	var base: Vector3 = global_position if is_inside_tree() else position
+	var base: Vector3 = _get_interp_pos()
 	if is_inside_tree() and is_instance_valid(_skeleton) and _head_bone_idx >= 0 and _skeleton.is_inside_tree():
 		var pose: Transform3D = _skeleton.global_transform * _skeleton.get_bone_global_pose(_head_bone_idx)
 		var world_head: Vector3 = pose.origin + Vector3(0.0, 0.12, 0.0)
 		var rel: Vector3 = world_head - base
 		if rel.y >= 0.45 and rel.y <= 2.15 and rel.length() <= 2.4:
 			return world_head
-	return base + Vector3(0.0, 1.58, 0.0)
+	return base + Vector3(0.0, clampf(_current_height - 0.17, 0.90, 1.65), 0.0)
 
 
 func get_muzzle_world_pos() -> Vector3:
@@ -1207,6 +1519,8 @@ func _find_node_by_type(node: Node, class_str: String) -> Node:
 
 
 func _collect_meshes(node: Node, out: Array) -> void:
+	if not is_instance_valid(node):
+		return
 	if node is MeshInstance3D:
 		out.append(node)
 	for child in node.get_children():

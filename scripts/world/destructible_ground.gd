@@ -159,7 +159,22 @@ func _is_protected_point(x: float, z: float) -> bool:
 	return false
 
 
+func _is_point_on_raised_lawn(x: float, z: float) -> bool:
+	var p := Vector2(x, z)
+	for lawn_d in _raised_lawns:
+		if bool(lawn_d.get("circular", false)):
+			var c_xz: Vector2 = lawn_d["center_xz"] as Vector2
+			var rad: float = float(lawn_d["radius"])
+			if p.distance_squared_to(c_xz) <= rad * rad:
+				return true
+		elif (lawn_d["rect"] as Rect2).has_point(p):
+			return true
+	return false
+
+
 func get_surface_type_at(x: float, z: float) -> String:
+	if _is_point_on_raised_lawn(x, z):
+		return "grass"
 	# 1. Campus Asphalt Roads & 一教 Forecourt Vehicular Drives
 	if absf(z - (-11.5)) <= 4.15:
 		return "asphalt"
@@ -721,6 +736,8 @@ func register_raised_deformable_lawn(lawn_id: String, rect: Rect2, top_y: float,
 	mi.name = "RaisedLawnMesh_%s" % lawn_id
 	mi.material_override = _deformable_lawn_material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 0.0
+	mi.ignore_occlusion_culling = true
 	add_child(mi)
 
 	var body := StaticBody3D.new()
@@ -789,6 +806,8 @@ func register_circular_deformable_lawn(
 	mi.name = "CircularLawnMesh_%s" % lawn_id
 	mi.material_override = _deformable_lawn_material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.visibility_range_end = 0.0
+	mi.ignore_occlusion_culling = true
 	add_child(mi)
 
 	var body := StaticBody3D.new()
@@ -1543,6 +1562,8 @@ func _build_all_tiles() -> void:
 			mi.name = "GroundTile_%d_%d" % [tx, tz]
 			mi.material_override = _terrain_material
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = 0.0
+			mi.ignore_occlusion_culling = true
 			add_child(mi)
 
 			var body := StaticBody3D.new()
@@ -1816,11 +1837,7 @@ func carve_crater(
 		_flush_queued = true
 		call_deferred("_flush_dirty_tiles")
 
-	var center_on_raised_lawn: bool = false
-	for lawn_d in _raised_lawns:
-		if (lawn_d["rect"] as Rect2).has_point(Vector2(center.x, center.z)):
-			center_on_raised_lawn = true
-			break
+	var center_on_raised_lawn: bool = _is_point_on_raised_lawn(center.x, center.z)
 	var surface_type: String = surface_override
 	if surface_type == "":
 		surface_type = "grass" if (raised_mod > 0 and (center_on_raised_lawn or verts_modified == 0)) else get_surface_type_at(center.x, center.z)

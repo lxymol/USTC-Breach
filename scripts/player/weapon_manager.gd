@@ -9,6 +9,7 @@ extends Node3D
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const _WeaponMeshFactory := preload("res://scripts/player/weapon_mesh_factory.gd")
+const _TuningLoader := preload("res://scripts/player/tuning_loader.gd")
 
 const SWAY_AMOUNT: float = 0.0022
 const SWAY_MAX: float = 0.032
@@ -35,6 +36,14 @@ var _fire_cooldown: float = 0.0
 var _equip_anim: float = 0.0
 var _muzzle_flash_timer: float = 0.0
 var _cast_thrust_anim: float = 0.0 # Forward palm-thrust impulse on LMB Skill Cast!
+var _bolt_cycle_timer: float = 0.0
+var _bolt_cycle_duration: float = 0.68
+var _breath_phase: float = 0.0
+var _tuning_cache: Dictionary = {}
+var _weapon_configs_cache: Dictionary = {}
+var _glass_penetration_mult: float = 0.88
+var _sniper_sway_amp: float = 0.0012
+var _rifle_recoil_recovery_rate: float = 8.5
 var _finger_curls_r: Dictionary = {"thumb": 1.0, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
 var _finger_curls_l: Dictionary = {"thumb": 1.0, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
 
@@ -61,6 +70,10 @@ var _grip_r_markers: Dictionary = {}
 var _grip_l_markers: Dictionary = {}
 var _muzzle_light: OmniLight3D = null
 var _muzzle_star: MeshInstance3D = null
+var _sniper_bolt_group: Node3D = null
+var _sniper_bolt_rest_pos: Vector3 = Vector3(0.010, 0.206, 0.045)
+var _barrel_heat_mats: Dictionary = {}
+var _barrel_heat_level: Dictionary = {}
 
 # Arcane / Quantum Floating Magic Orb Rig (active ONLY in Q Magic State!)
 var _magic_orb_pivot: Node3D = null
@@ -158,10 +171,22 @@ func setup(
 	_player = player
 	_camera_recoil_cb = camera_recoil_cb
 	_destruction_damage_cb = destruction_damage_cb
+	_refresh_tuning()
 	_init_ammo()
 	_build_viewmodel()
 	_apply_active_weapon_visibility()
 	_emit_weapon_and_ammo()
+
+
+func _refresh_tuning() -> void:
+	_tuning_cache = _TuningLoader.load_tuning()
+	var combat_cfg: Dictionary = _TuningLoader.get_combat(_tuning_cache)
+	_glass_penetration_mult = clampf(float(combat_cfg.get("glass_penetration_mult", 0.88)), 0.1, 1.0)
+	_sniper_sway_amp = clampf(float(combat_cfg.get("sniper_sway_amp", 0.0012)), 0.0, 0.02)
+	_rifle_recoil_recovery_rate = clampf(float(combat_cfg.get("rifle_recoil_recovery_rate", 8.5)), 2.0, 30.0)
+	_weapon_configs_cache.clear()
+	for wid in _GameConfig.WEAPONS.keys():
+		_weapon_configs_cache[wid] = _TuningLoader.get_weapon(str(wid), _tuning_cache)
 
 
 func set_destruction_damage_callback(cb: Callable) -> void:
@@ -171,7 +196,7 @@ func set_destruction_damage_callback(cb: Callable) -> void:
 func _init_ammo() -> void:
 	_ammo_state.clear()
 	for wid in _GameConfig.WEAPONS.keys():
-		var cfg: Dictionary = _GameConfig.WEAPONS[wid]
+		var cfg: Dictionary = _weapon_configs_cache.get(wid, _GameConfig.WEAPONS[wid])
 		_ammo_state[wid] = {
 			"mag": int(cfg.get("mag_size", 30)),
 			"reserve": int(cfg.get("reserve_max", 150)),
@@ -179,11 +204,14 @@ func _init_ammo() -> void:
 
 
 func reset_weapons() -> void:
+	_refresh_tuning()
 	_init_ammo()
 	is_reloading = false
 	_reload_timer = 0.0
 	_fire_cooldown = 0.0
+	_bolt_cycle_timer = 0.0
 	_cast_thrust_anim = 0.0
+	_barrel_heat_level.clear()
 	_is_skill_equipped = false
 	_is_wall_preview = false
 	_is_wall_horizontal = false
@@ -191,6 +219,7 @@ func reset_weapons() -> void:
 	_sniper_scope_blend = 0.0
 	current_weapon_id = "rifle"
 	_equip_anim = 0.35
+	_reset_sniper_bolt_pose()
 	_apply_active_weapon_visibility()
 	_emit_weapon_and_ammo()
 
@@ -261,6 +290,14 @@ func _build_weapon_slot(slot_key: String, _scene_key: String) -> void:
 		model = _WeaponMeshFactory.build_tactical_rifle(false)
 	if model != null:
 		slot_root.add_child(model)
+		var raw_heat_mat: Variant = model.get_meta("barrel_heat_mat", null)
+		if is_instance_valid(raw_heat_mat) and raw_heat_mat is StandardMaterial3D:
+			_barrel_heat_mats[slot_key] = raw_heat_mat
+		if slot_key == "sniper":
+			var raw_bolt: Variant = model.get_meta("bolt_group", null)
+			if is_instance_valid(raw_bolt) and raw_bolt is Node3D:
+				_sniper_bolt_group = raw_bolt as Node3D
+				_sniper_bolt_rest_pos = _sniper_bolt_group.position
 
 	# Mount sleek, low-profile contoured curved-arch reflex optic on flat-top Picatinny rail
 	if pose.has("optic_dot_y"):
@@ -384,6 +421,18 @@ func _build_sleek_reflex_sight(slot_root: Node3D, base_y: float, dot_y: float, z
 	dot.material_override = _optic_dot_mat
 	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	optic.add_child(dot)
+
+	# Subtle holographic flanking micro-ticks for fast ADS target framing without obstructing window
+	for sx: float in [-1.0, 1.0]:
+		var tick := MeshInstance3D.new()
+		tick.name = "HoloReticleTick"
+		var tm := BoxMesh.new()
+		tm.size = Vector3(0.0042, 0.0009, 0.0008)
+		tick.mesh = tm
+		tick.position = Vector3(sx * 0.0068, dot_y, z_pos - 0.002)
+		tick.material_override = _optic_dot_mat
+		tick.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		optic.add_child(tick)
 
 
 ## Procedurally generates a smooth thin contoured curved-arch bezel ArrayMesh (no blocky square corners!).
@@ -1009,6 +1058,8 @@ func is_sniper_scoped() -> bool:
 
 
 func get_current_weapon_config() -> Dictionary:
+	if _weapon_configs_cache.has(current_weapon_id):
+		return _weapon_configs_cache[current_weapon_id]
 	return _GameConfig.WEAPONS.get(current_weapon_id, _GameConfig.WEAPONS["rifle"])
 
 
@@ -1056,6 +1107,9 @@ func set_skill_equipped_visual(equipped: bool) -> void:
 	if equipped and is_reloading:
 		is_reloading = false
 		_reload_timer = 0.0
+	if equipped and _bolt_cycle_timer > 0.0:
+		_bolt_cycle_timer = 0.0
+		_reset_sniper_bolt_pose()
 	_equip_anim = 0.52
 	_snap_holder_for_clean_draw()
 	_apply_active_weapon_visibility()
@@ -1100,6 +1154,8 @@ func switch_weapon(weapon_id: String) -> bool:
 	is_reloading = false
 	_reload_timer = 0.0
 	_fire_cooldown = 0.0
+	_bolt_cycle_timer = 0.0
+	_reset_sniper_bolt_pose()
 	_equip_anim = 0.68
 	_snap_holder_for_clean_draw()
 	_apply_active_weapon_visibility()
@@ -1134,6 +1190,8 @@ func start_reload() -> bool:
 		return false
 
 	is_reloading = true
+	_bolt_cycle_timer = 0.0
+	_reset_sniper_bolt_pose()
 	_reload_timer = float(cfg.get("reload_time", 1.85))
 	var ev := _events()
 	if ev != null:
@@ -1226,66 +1284,87 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 		var spread_x: float = randf_range(-total_spread, total_spread)
 		var spread_y: float = randf_range(-total_spread, total_spread)
 		var ray_dir: Vector3 = (-cam_basis.z + cam_basis.x * spread_x + cam_basis.y * spread_y).normalized()
-		var ray_end: Vector3 = cam_origin + ray_dir * max_range
+		var seg_origin: Vector3 = cam_origin
+		var remaining_range: float = max_range
+		var dmg_mult: float = 1.0
+		var glass_penetrations: int = 0
+		var final_end: Vector3 = cam_origin + ray_dir * max_range
+		var final_normal: Vector3 = -ray_dir
+		var final_surface: String = "air"
 
-		var query := PhysicsRayQueryParameters3D.create(cam_origin, ray_end, _GameConfig.MASK_PLAYER_SHOT)
-		query.collide_with_bodies = true
-		query.collide_with_areas = true
-		query.exclude = exclude_rids
-		var hit: Dictionary = space_state.intersect_ray(query)
+		while remaining_range > 0.2:
+			var seg_end: Vector3 = seg_origin + ray_dir * remaining_range
+			var query := PhysicsRayQueryParameters3D.create(seg_origin, seg_end, _GameConfig.MASK_PLAYER_SHOT)
+			query.collide_with_bodies = true
+			query.collide_with_areas = true
+			query.exclude = exclude_rids
+			var hit: Dictionary = space_state.intersect_ray(query)
 
-		if hit.is_empty():
-			if p == 0:
-				if ev != null:
-					ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, ray_end, -ray_dir, "air")
-				if is_mp:
-					net.call("broadcast_bullet_vfx", shooter_id, muzzle_world, ray_end, -ray_dir, "air", current_weapon_id)
-			continue
+			if hit.is_empty():
+				final_end = seg_end
+				final_normal = -ray_dir
+				final_surface = "air"
+				break
 
-		var hit_pos: Vector3 = hit["position"]
-		var hit_normal: Vector3 = hit.get("normal", -ray_dir)
-		var raw_col: Variant = hit.get("collider", null)
-		var collider: Variant = raw_col if is_instance_valid(raw_col) else null
-		var shape_idx: int = int(hit.get("shape", 0))
-		var surface: String = _detect_surface_type(collider, hit_pos)
+			var hit_pos: Vector3 = hit["position"]
+			var hit_normal: Vector3 = hit.get("normal", -ray_dir)
+			var raw_col: Variant = hit.get("collider", null)
+			var collider: Variant = raw_col if is_instance_valid(raw_col) else null
+			var shape_idx: int = int(hit.get("shape", 0))
+			var surface: String = _detect_surface_type(collider, hit_pos)
+
+			final_end = hit_pos
+			final_normal = hit_normal
+			final_surface = surface
+
+			var victim_info := _resolve_victim(collider, hit_pos)
+			var raw_victim: Variant = victim_info.get("victim", null)
+			if is_instance_valid(raw_victim) and raw_victim is Node3D:
+				var victim := raw_victim as Node3D
+				var is_hs: bool = bool(victim_info["is_headshot"])
+				if victim != _player and not _is_friendly(victim):
+					var dmg: float = base_dmg * dmg_mult * (hs_mult if is_hs else 1.0)
+					var impulse_vec: Vector3 = ray_dir * (3.6 if is_sniper else 1.4) * dmg_mult
+					var was_alive: bool = not victim.has_method("is_alive") or bool(victim.call("is_alive"))
+					if is_mp:
+						# Multiplayer: Host is authoritative for HP/kills; route via NetworkManager.request_damage!
+						net.call("request_damage", str(victim.get("actor_id")), dmg, current_weapon_id, hit_pos, impulse_vec, is_hs)
+					elif victim.has_method("take_damage"):
+						victim.call(
+							"take_damage",
+							dmg,
+							current_weapon_id,
+							shooter_id,
+							str(_player.get("actor_name")),
+							hit_pos,
+							impulse_vec,
+							is_hs
+						)
+					var killed: bool = was_alive and is_instance_valid(victim) and victim.has_method("is_alive") and not bool(victim.call("is_alive"))
+					total_actor_dmg += dmg
+					hit_any_headshot = hit_any_headshot or is_hs
+					hit_any_kill = hit_any_kill or killed
+					if ev != null:
+						ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, "flesh", 0.9 if is_hs else 0.7)
+				break
+			elif is_instance_valid(collider):
+				var world_res: Dictionary = _apply_world_hit(collider, shape_idx, wall_dmg_per_pellet * dmg_mult, hit_pos, ray_dir, hit_normal, surface)
+				var eff_surface: String = str(world_res.get("surface", surface))
+				if eff_surface == "glass" and int(world_res.get("destroyed", 0)) > 0 and glass_penetrations < 2:
+					# Never add GlassBatchCollider to exclude_rids: advance past shattered pane & continue!
+					var traveled: float = seg_origin.distance_to(hit_pos) + 0.14
+					remaining_range -= traveled
+					seg_origin = hit_pos + ray_dir * 0.14
+					dmg_mult *= _glass_penetration_mult
+					glass_penetrations += 1
+					continue
+			break
 
 		if p == 0 or (p % 2 == 0):
 			if ev != null:
-				ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, hit_pos, hit_normal, surface)
+				ev.emit_signal("weapon_fired", _player, current_weapon_id, muzzle_world, final_end, final_normal, final_surface)
 			if is_mp:
-				net.call("broadcast_bullet_vfx", shooter_id, muzzle_world, hit_pos, hit_normal, surface, current_weapon_id)
-
-		var victim_info := _resolve_victim(collider, hit_pos)
-		var raw_victim: Variant = victim_info.get("victim", null)
-		if is_instance_valid(raw_victim) and raw_victim is Node3D:
-			var victim := raw_victim as Node3D
-			var is_hs: bool = bool(victim_info["is_headshot"])
-			if victim != _player and not _is_friendly(victim):
-				var dmg: float = base_dmg * (hs_mult if is_hs else 1.0)
-				var impulse_vec: Vector3 = ray_dir * (3.6 if is_sniper else 1.4)
-				var was_alive: bool = not victim.has_method("is_alive") or bool(victim.call("is_alive"))
-				if is_mp:
-					# Multiplayer: Host is authoritative for HP/kills; route via NetworkManager.request_damage!
-					net.call("request_damage", str(victim.get("actor_id")), dmg, current_weapon_id, hit_pos, impulse_vec, is_hs)
-				elif victim.has_method("take_damage"):
-					victim.call(
-						"take_damage",
-						dmg,
-						current_weapon_id,
-						shooter_id,
-						str(_player.get("actor_name")),
-						hit_pos,
-						impulse_vec,
-						is_hs
-					)
-				var killed: bool = was_alive and is_instance_valid(victim) and victim.has_method("is_alive") and not bool(victim.call("is_alive"))
-				total_actor_dmg += dmg
-				hit_any_headshot = hit_any_headshot or is_hs
-				hit_any_kill = hit_any_kill or killed
-				if ev != null:
-					ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, "flesh", 0.9 if is_hs else 0.7)
-		elif is_instance_valid(collider):
-			_apply_world_hit(collider, shape_idx, wall_dmg_per_pellet, hit_pos, ray_dir, hit_normal, surface)
+				net.call("broadcast_bullet_vfx", shooter_id, muzzle_world, final_end, final_normal, final_surface, current_weapon_id)
 
 	if total_actor_dmg > 0.0 and ev != null:
 		ev.emit_signal("hit_marker_triggered", hit_any_headshot, hit_any_kill, total_actor_dmg)
@@ -1310,6 +1389,13 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 		Color(1.0, 0.90, 0.54) if is_sniper else Color(1.0, 0.78, 0.36),
 		7.2 if is_sniper else 4.8
 	)
+	_barrel_heat_level[current_weapon_id] = clampf(
+		float(_barrel_heat_level.get(current_weapon_id, 0.0)) + (0.42 if is_sniper else 0.14),
+		0.0,
+		1.0
+	)
+	if is_sniper:
+		_bolt_cycle_timer = _bolt_cycle_duration
 	if ev != null:
 		ev.emit_signal(
 			"sfx_requested",
@@ -1356,6 +1442,17 @@ func update_viewmodel(
 
 	if _cast_thrust_anim > 0.0:
 		_cast_thrust_anim = maxf(0.0, _cast_thrust_anim - delta * 4.2)
+
+	if _bolt_cycle_timer > 0.0:
+		_bolt_cycle_timer = maxf(0.0, _bolt_cycle_timer - delta)
+		_update_sniper_bolt_anim()
+
+	for wid_k in _barrel_heat_mats.keys():
+		var h_val: float = maxf(0.0, float(_barrel_heat_level.get(wid_k, 0.0)) - delta * 0.34)
+		_barrel_heat_level[wid_k] = h_val
+		var raw_hm: Variant = _barrel_heat_mats[wid_k]
+		if is_instance_valid(raw_hm) and raw_hm is StandardMaterial3D:
+			(raw_hm as StandardMaterial3D).emission_energy_multiplier = h_val * h_val * 2.2
 
 	if _muzzle_flash_timer > 0.0:
 		_muzzle_flash_timer -= delta
@@ -1420,8 +1517,9 @@ func update_viewmodel(
 		return
 
 	_sway_offset = _sway_offset.lerp(Vector2.ZERO, clampf(SWAY_SMOOTH * delta, 0.0, 1.0))
-	_recoil_pos_target = _recoil_pos_target.lerp(Vector3.ZERO, clampf(RECOIL_RECOVER_SPEED * delta, 0.0, 1.0))
-	_recoil_rot_target = _recoil_rot_target.lerp(Vector3.ZERO, clampf(RECOIL_RECOVER_SPEED * delta, 0.0, 1.0))
+	var recover_rate: float = _rifle_recoil_recovery_rate if current_weapon_id == "rifle" else RECOIL_RECOVER_SPEED
+	_recoil_pos_target = _recoil_pos_target.lerp(Vector3.ZERO, clampf(recover_rate * delta, 0.0, 1.0))
+	_recoil_rot_target = _recoil_rot_target.lerp(Vector3.ZERO, clampf(recover_rate * delta, 0.0, 1.0))
 	_recoil_pos = _recoil_pos.lerp(_recoil_pos_target, clampf(RECOIL_SNAP_SPEED * delta, 0.0, 1.0))
 	_recoil_rot = _recoil_rot.lerp(_recoil_rot_target, clampf(RECOIL_SNAP_SPEED * delta, 0.0, 1.0))
 
@@ -1465,7 +1563,22 @@ func update_viewmodel(
 		target_pos.y -= _equip_anim * (0.14 if _is_skill_equipped else 0.24)
 		target_rot.x -= _equip_anim * (0.20 if _is_skill_equipped else 0.55)
 
-	var final_pos: Vector3 = target_pos + Vector3(_sway_offset.x, _sway_offset.y, 0.0) + _bob_offset + _recoil_pos
+	# Crisp sniper bolt-cycle body cant & subtle ADS breathing sway
+	var breath_pos := Vector3.ZERO
+	if not _is_skill_equipped and current_weapon_id == "sniper" and not is_reloading:
+		if _bolt_cycle_timer > 0.0:
+			var bolt_env: float = _get_sniper_bolt_envelope()
+			target_pos += Vector3(-0.012 * bolt_env, 0.006 * bolt_env, 0.015 * bolt_env)
+			target_rot += Vector3(deg_to_rad(2.2 * bolt_env), deg_to_rad(-2.8 * bolt_env), deg_to_rad(5.8 * bolt_env))
+		if _is_ads:
+			_breath_phase += delta * 1.65
+			breath_pos = Vector3(
+				sin(_breath_phase) * _sniper_sway_amp,
+				cos(_breath_phase * 1.45) * _sniper_sway_amp * 0.72,
+				0.0
+			)
+
+	var final_pos: Vector3 = target_pos + Vector3(_sway_offset.x, _sway_offset.y, 0.0) + breath_pos + _bob_offset + _recoil_pos
 	var final_rot: Vector3 = target_rot + Vector3(_sway_offset.y * 1.4, _sway_offset.x * 1.8, -_sway_offset.x * 2.2) + _recoil_rot
 
 	var t: float = clampf(POSE_LERP_SPEED * delta, 0.0, 1.0)
@@ -1735,9 +1848,10 @@ func _apply_world_hit(
 	ray_dir: Vector3,
 	hit_normal: Vector3,
 	surface: String
-) -> void:
+) -> Dictionary:
+	var result: Dictionary = {"hit": false, "destroyed": 0, "surface": surface}
 	if not is_instance_valid(collider):
-		return
+		return result
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, surface, 1.25 if current_weapon_id == "sniper" else 1.0)
@@ -1745,7 +1859,8 @@ func _apply_world_hit(
 	if collider is RigidBody3D:
 		var rb := collider as RigidBody3D
 		rb.apply_impulse(ray_dir * (11.5 if current_weapon_id == "sniper" else 5.5), hit_pos - rb.global_position)
-		return
+		result["hit"] = true
+		return result
 
 	var can_damage_world: bool = false
 	if collider is CollisionObject3D:
@@ -1757,14 +1872,61 @@ func _apply_world_hit(
 	if can_damage_world:
 		var aid: String = str(_player.get("actor_id")) if is_instance_valid(_player) else "player"
 		var aname: String = str(_player.get("actor_name")) if is_instance_valid(_player) else "科大战士"
+		var dmg_res: Variant = null
 		if _destruction_damage_cb.is_valid():
-			_destruction_damage_cb.call(collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
+			dmg_res = _destruction_damage_cb.call(collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
 		elif collider.has_method("damage_collider"):
-			collider.call("damage_collider", collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
+			dmg_res = collider.call("damage_collider", collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
 		elif get_tree() != null:
 			var ds := get_tree().get_first_node_in_group("destruction_system")
 			if is_instance_valid(ds) and ds.has_method("damage_collider"):
-				ds.call("damage_collider", collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
+				dmg_res = ds.call("damage_collider", collider, shape_idx, wall_dmg, hit_pos, ray_dir, aid, aname, current_weapon_id)
+		if dmg_res is Dictionary:
+			var d := dmg_res as Dictionary
+			result["hit"] = bool(d.get("hit", true))
+			result["destroyed"] = int(d.get("destroyed", 0))
+			var res_surf: String = str(d.get("surface", ""))
+			if res_surf != "":
+				result["surface"] = res_surf
+		else:
+			result["hit"] = true
+	return result
+
+
+func _get_sniper_bolt_envelope() -> float:
+	if _bolt_cycle_timer <= 0.0 or _bolt_cycle_duration <= 0.001:
+		return 0.0
+	var elapsed: float = _bolt_cycle_duration - _bolt_cycle_timer
+	var u: float = clampf((elapsed - 0.10) / maxf(0.10, _bolt_cycle_duration - 0.10), 0.0, 1.0)
+	return sin(u * PI)
+
+
+func _reset_sniper_bolt_pose() -> void:
+	if is_instance_valid(_sniper_bolt_group):
+		_sniper_bolt_group.position = _sniper_bolt_rest_pos
+		_sniper_bolt_group.rotation = Vector3.ZERO
+
+
+func _update_sniper_bolt_anim() -> void:
+	if not is_instance_valid(_sniper_bolt_group):
+		return
+	if _bolt_cycle_timer <= 0.0:
+		_reset_sniper_bolt_pose()
+		return
+	var elapsed: float = _bolt_cycle_duration - _bolt_cycle_timer
+	var u: float = clampf((elapsed - 0.10) / maxf(0.10, _bolt_cycle_duration - 0.10), 0.0, 1.0)
+	if u <= 0.0 or u >= 1.0:
+		_reset_sniper_bolt_pose()
+		return
+	# Crisp 3-phase bolt cycle: lift handle (0..0.22) -> pull back & push forward (0.22..0.78) -> lock down (0.78..1.0)
+	var lift: float = clampf(sin(clampf(u / 0.28, 0.0, 1.0) * PI * 0.5), 0.0, 1.0)
+	if u > 0.72:
+		lift = clampf((1.0 - u) / 0.28, 0.0, 1.0)
+	var pull: float = 0.0
+	if u > 0.20 and u < 0.80:
+		pull = sin(((u - 0.20) / 0.60) * PI)
+	_sniper_bolt_group.position = _sniper_bolt_rest_pos + Vector3(0.0, 0.0, 0.058 * pull)
+	_sniper_bolt_group.rotation = Vector3(0.0, 0.0, deg_to_rad(52.0 * lift))
 
 
 func _detect_surface_type(collider: Variant, hit_pos: Vector3 = Vector3.ZERO) -> String:
@@ -1772,6 +1934,23 @@ func _detect_surface_type(collider: Variant, hit_pos: Vector3 = Vector3.ZERO) ->
 		return "concrete"
 	if collider is Node:
 		var n := collider as Node
+		var mk: String = str(n.get_meta("material_key", "")).to_lower()
+		if mk != "":
+			if "glass" in mk:
+				return "glass"
+			if "brick" in mk or "terracotta" in mk:
+				return "brick"
+			if "wood" in mk or "slat" in mk or "tree" in mk:
+				return "wood"
+			if "grass" in mk or "lawn" in mk:
+				return "grass"
+			if "metal" in mk or "steel" in mk or "mullion" in mk:
+				return "metal"
+			if "plaster" in mk:
+				return "plaster"
+			if "concrete" in mk or "granite" in mk or "terrazzo" in mk:
+				return "concrete"
+			return mk
 		if n.has_meta("material_type"):
 			return str(n.get_meta("material_type"))
 		if n.has_meta("surface_type"):

@@ -131,6 +131,11 @@ class CameraShakeHelper extends RefCounted:
 
 var camera_shake: CameraShakeHelper = CameraShakeHelper.new()
 var _quality_scale: float = 1.0
+var _quality_preset: String = "high"
+var _active_scorch_budget: int = MAX_SCORCH_DECALS
+var _active_bullet_budget: int = MAX_BULLET_DECALS
+var _allow_secondary_lights: bool = true
+var _max_active_lights: int = MAX_OMNI_LIGHTS
 
 # Shared meshes & procedural textures (built ONCE in _ready)
 var _blast_dome_mesh: Mesh = null
@@ -161,6 +166,7 @@ var _mat_sparks: StandardMaterial3D = null
 var _mat_metal_sparks: StandardMaterial3D = null
 var _mat_hit_sparks: StandardMaterial3D = null
 var _mat_hit_head_sparks: StandardMaterial3D = null
+var _mat_glass_glint_sparks: StandardMaterial3D = null
 var _mat_glass: StandardMaterial3D = null
 var _mat_wood: StandardMaterial3D = null
 var _mat_chip_brick: StandardMaterial3D = null
@@ -369,25 +375,58 @@ func _disconnect_events() -> void:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-func set_graphics_preset(preset: String) -> void:
+func set_quality_preset(preset: String) -> void:
 	match preset.strip_edges().to_lower():
 		"ultra", "极致", "极致 forward+":
-			_quality_scale = 1.15
-		"performance", "low", "fast", "流畅":
-			_quality_scale = 0.60
-		_:
+			_quality_preset = "ultra"
 			_quality_scale = 1.0
+			_active_scorch_budget = MAX_SCORCH_DECALS
+			_active_bullet_budget = MAX_BULLET_DECALS
+			_allow_secondary_lights = true
+			_max_active_lights = MAX_OMNI_LIGHTS
+		"performance", "low", "fast", "流畅":
+			_quality_preset = "performance"
+			_quality_scale = 0.50
+			_active_scorch_budget = 16
+			_active_bullet_budget = 16
+			_allow_secondary_lights = false
+			_max_active_lights = 2
+		_:
+			_quality_preset = "high"
+			_quality_scale = 0.85
+			_active_scorch_budget = 32
+			_active_bullet_budget = 32
+			_allow_secondary_lights = true
+			_max_active_lights = 3
 	_apply_quality_to_pools()
 
 
+func set_graphics_preset(preset: String) -> void:
+	set_quality_preset(preset)
+
+
 func _apply_quality_to_pools() -> void:
-	var ratio := clampf(_quality_scale, 0.5, 1.0)
+	var ratio := clampf(_quality_scale, 0.45, 1.0)
+	var sec_ratio := clampf(_quality_scale * 0.92, 0.42, 1.0)
 	for slot in _explosion_pool:
 		(slot["fireball"] as GPUParticles3D).amount_ratio = ratio
 		(slot["smoke"] as GPUParticles3D).amount_ratio = ratio
 		(slot["sparks"] as GPUParticles3D).amount_ratio = ratio
 		(slot["arcane_motes"] as GPUParticles3D).amount_ratio = ratio
 		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
+	for slot in _impact_masonry_pool:
+		(slot["dust"] as GPUParticles3D).amount_ratio = sec_ratio
+		(slot["chips"] as GPUParticles3D).amount_ratio = sec_ratio
+	for gp in _impact_glass_pool:
+		gp.amount_ratio = ratio
+	for mp in _impact_metal_pool:
+		mp.amount_ratio = sec_ratio
+	for wp in _impact_wood_pool:
+		wp.amount_ratio = sec_ratio
+	for fp in _impact_flesh_pool:
+		fp.amount_ratio = ratio
+	for wtp in _impact_water_pool:
+		wtp.amount_ratio = sec_ratio
 	for slot in _breach_pool:
 		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
 		(slot["chips"] as GPUParticles3D).amount_ratio = ratio
@@ -399,6 +438,44 @@ func _apply_quality_to_pools() -> void:
 	for slot in _crater_pool:
 		(slot["clods"] as GPUParticles3D).amount_ratio = ratio
 		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
+	for slot in _grapple_pool:
+		(slot["co2"] as GPUParticles3D).amount_ratio = sec_ratio
+		(slot["anchor_sparks"] as GPUParticles3D).amount_ratio = ratio
+		(slot["anchor_dust"] as GPUParticles3D).amount_ratio = sec_ratio
+	for slot in _wall_deploy_pool:
+		(slot["shards"] as GPUParticles3D).amount_ratio = ratio
+	for slot in _tree_pool:
+		(slot["splinters"] as GPUParticles3D).amount_ratio = ratio
+		(slot["petals"] as GPUParticles3D).amount_ratio = ratio
+	_enforce_decal_and_light_budgets()
+
+
+func _enforce_decal_and_light_budgets() -> void:
+	for i in range(_active_scorch_budget, _scorch_pool.size()):
+		var sd := _scorch_pool[i]
+		if is_instance_valid(sd):
+			sd.visible = false
+	if _active_scorch_budget > 0:
+		_scorch_cursor = _scorch_cursor % _active_scorch_budget
+	for i in range(_active_bullet_budget, _bullet_pool.size()):
+		var bd := _bullet_pool[i]
+		if is_instance_valid(bd):
+			bd.visible = false
+	if _active_bullet_budget > 0:
+		_bullet_cursor = _bullet_cursor % _active_bullet_budget
+	for i in range(_light_pool.size()):
+		var slot: Dictionary = _light_pool[i]
+		if not bool(slot["active"]):
+			continue
+		var over_budget := i >= _max_active_lights
+		var blocked_secondary := (not _allow_secondary_lights) and int(slot["priority"]) <= 1
+		if over_budget or blocked_secondary:
+			slot["active"] = false
+			slot["priority"] = 0
+			var l := slot["node"] as OmniLight3D
+			if is_instance_valid(l):
+				l.light_energy = 0.0
+				l.visible = false
 
 
 func get_camera_shake_helper() -> CameraShakeHelper:
@@ -510,10 +587,10 @@ func _init_shared_materials() -> void:
 	_mat_smoke = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 
 	_mat_dust_brick = _make_soft_billboard_material(_soft_smoke_tex, false, true)
-	_mat_dust_brick.albedo_color = Color(0.62, 0.36, 0.27, 0.90)
+	_mat_dust_brick.albedo_color = Color(0.70, 0.34, 0.24, 0.92)
 
 	_mat_dust_concrete = _make_soft_billboard_material(_soft_smoke_tex, false, true)
-	_mat_dust_concrete.albedo_color = Color(0.58, 0.59, 0.60, 0.88)
+	_mat_dust_concrete.albedo_color = Color(0.66, 0.68, 0.70, 0.88)
 
 	_mat_dust_plaster = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_dust_plaster.albedo_color = Color(0.78, 0.76, 0.71, 0.86)
@@ -522,7 +599,7 @@ func _init_shared_materials() -> void:
 	_mat_dust_dirt.albedo_color = Color(0.42, 0.34, 0.24, 0.88)
 
 	_mat_dust_grass = _make_soft_billboard_material(_soft_smoke_tex, false, true)
-	_mat_dust_grass.albedo_color = Color(0.24, 0.44, 0.16, 0.84)
+	_mat_dust_grass.albedo_color = Color(0.22, 0.48, 0.14, 0.88)
 
 	_mat_dust_asphalt = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_dust_asphalt.albedo_color = Color(0.28, 0.29, 0.31, 0.90)
@@ -583,8 +660,16 @@ func _init_shared_materials() -> void:
 	_mat_hit_head_sparks.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_hit_head_sparks.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mat_hit_head_sparks.emission_enabled = true
-	_mat_hit_head_sparks.emission = Color(1.0, 0.86, 0.26)
-	_mat_hit_head_sparks.emission_energy_multiplier = 4.5
+	_mat_hit_head_sparks.emission = Color(1.0, 0.90, 0.30)
+	_mat_hit_head_sparks.emission_energy_multiplier = 5.4
+
+	_mat_glass_glint_sparks = StandardMaterial3D.new()
+	_mat_glass_glint_sparks.vertex_color_use_as_albedo = true
+	_mat_glass_glint_sparks.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_glass_glint_sparks.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_glass_glint_sparks.emission_enabled = true
+	_mat_glass_glint_sparks.emission = Color(0.84, 0.96, 1.0)
+	_mat_glass_glint_sparks.emission_energy_multiplier = 4.8
 
 	_mat_glass = StandardMaterial3D.new()
 	_mat_glass.vertex_color_use_as_albedo = true
@@ -638,7 +723,7 @@ func _init_shared_materials() -> void:
 	_mat_clod_dirt.roughness = 0.95
 
 	_mat_clod_grass = StandardMaterial3D.new()
-	_mat_clod_grass.albedo_color = Color(0.18, 0.40, 0.12, 1.0)
+	_mat_clod_grass.albedo_color = Color(0.18, 0.44, 0.11, 1.0)
 	_mat_clod_grass.vertex_color_use_as_albedo = true
 	_mat_clod_grass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_clod_grass.roughness = 0.92
@@ -1663,7 +1748,9 @@ func _on_bomb_detonated(pos: Vector3, normal: Vector3, radius: float, _shooter: 
 
 func _on_impact_vfx_requested(pos: Vector3, normal: Vector3, surface_type: String, scale_val: float) -> void:
 	var n := normal.normalized() if normal.length_squared() > 0.001 else Vector3.UP
-	spawn_impact(pos, n, surface_type, scale_val)
+	var surf_low := surface_type.strip_edges().to_lower()
+	var is_hs_hint := surf_low.contains("head") or surf_low.contains("crit") or (surf_low == "flesh" and scale_val >= 0.88)
+	spawn_impact(pos, n, surface_type, scale_val, false, is_hs_hint)
 
 
 func _on_blocks_destroyed(_building_id: String, count: int, center: Vector3, material_type: String) -> void:
@@ -1853,7 +1940,8 @@ func spawn_impact(
 	normal: Vector3,
 	surface_type: String,
 	scale_val: float = 1.0,
-	high_priority: bool = false
+	high_priority: bool = false,
+	is_headshot_hint: bool = false
 ) -> void:
 	if _is_duplicate_event(_recent_impacts, pos, 0.28, 0.05):
 		return
@@ -1870,6 +1958,10 @@ func spawn_impact(
 		var gp := _impact_glass_pool[_impact_glass_cursor]
 		_impact_glass_cursor = (_impact_glass_cursor + 1) % _impact_glass_pool.size()
 		_fire_gpu_particles(gp, pos, y_basis, sv)
+		if not _impact_flesh_pool.is_empty():
+			var glp := _impact_flesh_pool[_impact_flesh_cursor]
+			_impact_flesh_cursor = (_impact_flesh_cursor + 1) % _impact_flesh_pool.size()
+			_fire_gpu_particles(glp, pos, y_basis, sv * 0.62, _mat_glass_glint_sparks)
 	elif surf.contains("metal") or surf.contains("steel") or surf.contains("bronze"):
 		var mp := _impact_metal_pool[_impact_metal_cursor]
 		_impact_metal_cursor = (_impact_metal_cursor + 1) % _impact_metal_pool.size()
@@ -1880,11 +1972,16 @@ func spawn_impact(
 		_impact_wood_cursor = (_impact_wood_cursor + 1) % _impact_wood_pool.size()
 		_fire_gpu_particles(wp, pos + n * 0.04, y_basis, sv)
 		_place_bullet_decal(pos, n, 0.20 * s)
-	elif surf.contains("flesh") or surf.contains("armor") or surf.contains("bot") or surf.contains("player") or surf.contains("head"):
+	elif surf.contains("flesh") or surf.contains("armor") or surf.contains("bot") or surf.contains("player") or surf.contains("head") or surf.contains("crit"):
+		var is_headshot := is_headshot_hint or surf.contains("head") or surf.contains("crit")
 		var fp := _impact_flesh_pool[_impact_flesh_cursor]
 		_impact_flesh_cursor = (_impact_flesh_cursor + 1) % _impact_flesh_pool.size()
-		var hit_mat := _mat_hit_head_sparks if surf.contains("head") else _mat_hit_sparks
+		var hit_mat := _mat_hit_head_sparks if is_headshot else _mat_hit_sparks
 		_fire_gpu_particles(fp, pos, y_basis, sv, hit_mat)
+		if is_headshot and not _impact_metal_pool.is_empty():
+			var hsp := _impact_metal_pool[_impact_metal_cursor]
+			_impact_metal_cursor = (_impact_metal_cursor + 1) % _impact_metal_pool.size()
+			_fire_gpu_particles(hsp, pos, y_basis, sv * 0.56)
 	elif surf.contains("water") or surf.contains("pond"):
 		var wtp := _impact_water_pool[_impact_water_cursor]
 		_impact_water_cursor = (_impact_water_cursor + 1) % _impact_water_pool.size()
@@ -1892,7 +1989,7 @@ func spawn_impact(
 	else:
 		var is_brick := surf.contains("brick") or surf.contains("terracotta")
 		var is_plaster := surf.contains("plaster") or surf.contains("cream")
-		var is_grass := surf.contains("grass") or surf.contains("lawn")
+		var is_grass := surf.contains("grass") or surf.contains("lawn") or surf.contains("turf") or surf.contains("clod")
 		var is_dirt := surf.contains("dirt") or surf.contains("soil")
 		var is_asphalt := surf.contains("asphalt") or surf.contains("road")
 		var d_mat := _mat_dust_brick if is_brick else (
@@ -1932,14 +2029,27 @@ func spawn_breach_dust(center: Vector3, count: int, material_type: String) -> vo
 		var gp := _impact_glass_pool[_impact_glass_cursor]
 		_impact_glass_cursor = (_impact_glass_cursor + 1) % _impact_glass_pool.size()
 		_fire_gpu_particles(gp, center, Basis.IDENTITY, Vector3.ONE * 1.15)
+		if not _impact_flesh_pool.is_empty():
+			var glp := _impact_flesh_pool[_impact_flesh_cursor]
+			_impact_flesh_cursor = (_impact_flesh_cursor + 1) % _impact_flesh_pool.size()
+			_fire_gpu_particles(glp, center, Basis.IDENTITY, Vector3.ONE * 0.65, _mat_glass_glint_sparks)
 		return
 
 	var d_mat := _mat_dust_brick
 	var c_mat := _mat_chip_brick
-	if mat_key.contains("plaster") or mat_key.contains("cream"):
+	if mat_key.contains("grass") or mat_key.contains("lawn") or mat_key.contains("turf") or mat_key.contains("clod"):
+		d_mat = _mat_dust_grass
+		c_mat = _mat_clod_grass
+	elif mat_key.contains("asphalt") or mat_key.contains("road"):
+		d_mat = _mat_dust_asphalt
+		c_mat = _mat_clod_asphalt
+	elif mat_key.contains("dirt") or mat_key.contains("soil"):
+		d_mat = _mat_dust_dirt
+		c_mat = _mat_clod_dirt
+	elif mat_key.contains("plaster") or mat_key.contains("cream"):
 		d_mat = _mat_dust_plaster
 		c_mat = _mat_chip_plaster
-	elif mat_key.contains("concrete") or mat_key.contains("granite") or mat_key.contains("stone"):
+	elif mat_key.contains("concrete") or mat_key.contains("granite") or mat_key.contains("stone") or mat_key.contains("terrazzo"):
 		d_mat = _mat_dust_concrete
 		c_mat = _mat_chip_concrete
 	elif mat_key.contains("wood"):
@@ -2021,7 +2131,7 @@ func spawn_ground_crater_vfx(
 	var surf := surface_type.strip_edges().to_lower()
 	var c_mat := _mat_clod_granite
 	var d_mat := _mat_dust_concrete
-	var is_grass := surf.contains("grass") or surf.contains("lawn")
+	var is_grass := surf.contains("grass") or surf.contains("lawn") or surf.contains("turf") or surf.contains("clod")
 	if surf.contains("asphalt") or surf.contains("road"):
 		c_mat = _mat_clod_asphalt
 		d_mat = _mat_dust_asphalt
@@ -2202,24 +2312,26 @@ func spawn_bullet_tracer(start_pos: Vector3, end_pos: Vector3, is_heavy: bool = 
 	if total_len < 0.4:
 		return
 	var dir := diff / total_len
-	var beam_len := clampf(total_len * (0.48 if is_heavy else 0.35), 1.8 if is_heavy else 1.2, 11.5 if is_heavy else 6.5)
+	var beam_len := clampf(total_len * (0.54 if is_heavy else 0.35), 2.2 if is_heavy else 1.2, 13.5 if is_heavy else 6.5)
 
 	var slot: Dictionary = _tracer_pool[_tracer_cursor]
 	_tracer_cursor = (_tracer_cursor + 1) % _tracer_pool.size()
 	var mi := slot["node"] as MeshInstance3D
 	var mat := slot["mat"] as StandardMaterial3D
-	var col := Color(1.0, 0.96, 0.78, 0.96) if is_heavy else Color(1.0, 0.92, 0.56, 0.90)
+	# Sniper supersonic vapor trail: crisp icy cyan-white core; tactical rifle: warm brass tracer
+	var col := Color(0.76, 0.94, 1.0, 0.94) if is_heavy else Color(1.0, 0.90, 0.54, 0.88)
 	mat.albedo_color = col
-	mat.emission = Color(col.r, col.g, col.b)
+	mat.emission = Color(0.68, 0.92, 1.0) if is_heavy else Color(1.0, 0.90, 0.54)
+	mat.emission_energy_multiplier = 5.2 if is_heavy else 4.2
 	mi.basis = _basis_y_aligned(dir)
-	mi.scale = Vector3(1.30 if is_heavy else 0.85, beam_len, 1.30 if is_heavy else 0.85)
+	mi.scale = Vector3(1.38 if is_heavy else 0.85, beam_len, 1.38 if is_heavy else 0.85)
 	var sp := start_pos + dir * (beam_len * 0.5)
 	mi.global_position = sp
 	mi.visible = true
 
 	slot["active"] = true
 	slot["elapsed"] = 0.0
-	slot["duration"] = clampf(total_len / (260.0 if is_heavy else 240.0), 0.065 if is_heavy else 0.045, 0.16 if is_heavy else 0.11)
+	slot["duration"] = clampf(total_len / (220.0 if is_heavy else 240.0), 0.085 if is_heavy else 0.045, 0.22 if is_heavy else 0.11)
 	slot["start_pos"] = sp
 	slot["end_pos"] = end_pos - dir * minf(beam_len * 0.35, total_len * 0.45)
 
@@ -2238,22 +2350,27 @@ func _trigger_pooled_light(
 ) -> void:
 	if _light_pool.is_empty():
 		return
+	if priority <= 1 and not _allow_secondary_lights:
+		return
+	var light_cap := mini(_max_active_lights, _light_pool.size())
+	if light_cap <= 0:
+		return
 	var chosen_idx := -1
 	# Prefer inactive slot first
-	for i in range(_light_pool.size()):
+	for i in range(light_cap):
 		if not bool(_light_pool[i]["active"]):
 			chosen_idx = i
 			break
 	# Otherwise steal lowest-priority or round-robin slot (never let muzzle steal explosion!)
 	if chosen_idx == -1:
-		for i in range(_light_pool.size()):
-			var idx := (_light_cursor + i) % _light_pool.size()
+		for i in range(light_cap):
+			var idx := (_light_cursor + i) % light_cap
 			if int(_light_pool[idx]["priority"]) <= priority:
 				chosen_idx = idx
 				break
 	if chosen_idx == -1:
 		return
-	_light_cursor = (chosen_idx + 1) % _light_pool.size()
+	_light_cursor = (chosen_idx + 1) % light_cap
 	var slot: Dictionary = _light_pool[chosen_idx]
 	var l := slot["node"] as OmniLight3D
 	l.global_position = pos
@@ -2272,10 +2389,12 @@ func _trigger_pooled_light(
 
 
 func _place_scorch_decal(pos: Vector3, normal: Vector3, diameter: float) -> void:
-	if _scorch_pool.is_empty():
+	var budget := mini(_active_scorch_budget, _scorch_pool.size())
+	if budget <= 0:
 		return
-	var decal := _scorch_pool[_scorch_cursor]
-	_scorch_cursor = (_scorch_cursor + 1) % _scorch_pool.size()
+	var idx := _scorch_cursor % budget
+	_scorch_cursor = (idx + 1) % budget
+	var decal := _scorch_pool[idx]
 	decal.global_position = pos + normal * 0.05
 	decal.basis = _basis_y_aligned(normal)
 	decal.rotate_object_local(Vector3.UP, randf_range(0.0, TAU))
@@ -2284,10 +2403,12 @@ func _place_scorch_decal(pos: Vector3, normal: Vector3, diameter: float) -> void
 
 
 func _place_bullet_decal(pos: Vector3, normal: Vector3, diameter: float = 0.24) -> void:
-	if _bullet_pool.is_empty():
+	var budget := mini(_active_bullet_budget, _bullet_pool.size())
+	if budget <= 0:
 		return
-	var decal := _bullet_pool[_bullet_cursor]
-	_bullet_cursor = (_bullet_cursor + 1) % _bullet_pool.size()
+	var idx := _bullet_cursor % budget
+	_bullet_cursor = (idx + 1) % budget
+	var decal := _bullet_pool[idx]
 	decal.global_position = pos + normal * 0.02
 	decal.basis = _basis_y_aligned(normal)
 	decal.rotate_object_local(Vector3.UP, randf_range(0.0, TAU))

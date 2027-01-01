@@ -101,9 +101,10 @@ func refresh_bindings() -> void:
 		if not (entry is Dictionary):
 			continue
 		var act := str((entry as Dictionary).get("action", ""))
-		var btn := _action_buttons.get(act) as Button
-		if btn == null:
+		var raw_btn: Variant = _action_buttons.get(act)
+		if not is_instance_valid(raw_btn) or not (raw_btn is Button):
 			continue
+		var btn := raw_btn as Button
 		if _listening_action == act:
 			btn.text = "请按下新按键..."
 			_style_key_button(btn, true)
@@ -396,6 +397,20 @@ static func format_action_from_input_map(action: String, default_txt: String = "
 				return "Tab"
 			KEY_ESCAPE:
 				return "Esc"
+			KEY_CAPSLOCK:
+				return "Caps"
+			KEY_ENTER, KEY_KP_ENTER:
+				return "Enter"
+			KEY_BACKSPACE:
+				return "Back"
+			KEY_UP:
+				return "↑"
+			KEY_DOWN:
+				return "↓"
+			KEY_LEFT:
+				return "←"
+			KEY_RIGHT:
+				return "→"
 			_:
 				var s := OS.get_keycode_string(code)
 				return s if s != "" else default_txt

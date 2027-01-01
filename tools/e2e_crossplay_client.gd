@@ -21,6 +21,8 @@ var _wall_recv_ok: bool = false
 var _damage_ack_ok: bool = false
 var _damage_ack_hp: float = 100.0
 var _bot_snap_packets: int = 0
+var _ieos_log_cb: Callable = Callable()
+var _nm_signal_conns: Array[Dictionary] = []
 
 
 func _get_arg(flag: String, default_val: String) -> String:
@@ -52,11 +54,13 @@ func run_qa(main_node: Node) -> void:
 	if out_dir != "":
 		DirAccess.make_dir_recursive_absolute(out_dir)
 
-	print("[E2E_CLIENT] Starting | OS=%s arch=%s renderer=%s exported=%s nick=%s code_prefix=%s" % [
+	var is_eos_room: bool = room_code.to_upper().begins_with("USTCE-")
+	print("[E2E_CLIENT] Starting | OS=%s arch=%s renderer=%s exported=%s mode=%s nick=%s code_prefix=%s" % [
 		OS.get_name(),
 		Engine.get_architecture_name(),
 		DisplayServer.get_name(),
 		str(not OS.has_feature("editor")),
+		"EOS" if is_eos_room else "LAN",
 		nick,
 		room_code.left(14),
 	])
@@ -65,10 +69,13 @@ func run_qa(main_node: Node) -> void:
 	# 1. Modular Packs & World Integrity
 	var is_exported: bool = not OS.has_feature("editor")
 	var mounted: PackedStringArray = ProjectSettings.get_setting("campus_fight/mounted_packs", PackedStringArray())
-	var cw: Node = _main.get("campus_world")
-	var ds: Node = cw.get("destruction_system") if is_instance_valid(cw) else null
+	var cw_raw: Variant = _main.get("campus_world")
+	var cw: Node = (cw_raw as Node) if (is_instance_valid(cw_raw) and cw_raw is Node) else null
+	var ds_raw: Variant = cw.get("destruction_system") if is_instance_valid(cw) else null
+	var ds: Node = (ds_raw as Node) if (is_instance_valid(ds_raw) and ds_raw is Node) else null
 	var blocks: int = int(ds.call("get_total_block_count")) if is_instance_valid(ds) else 0
-	var stats: Dictionary = cw.call("get_world_stats") as Dictionary if is_instance_valid(cw) else {}
+	var stats_raw: Variant = cw.call("get_world_stats") if is_instance_valid(cw) else {}
+	var stats: Dictionary = (stats_raw as Dictionary) if stats_raw is Dictionary else {}
 	var trees: int = int(stats.get("total_trees", 0))
 	_check("packs_and_world_integrity",
 		((not is_exported) or mounted.size() == 5) and blocks >= 160000 and trees >= 500,
@@ -77,38 +84,38 @@ func run_qa(main_node: Node) -> void:
 
 	var nm: Node = get_node_or_null("/root/NetworkManager")
 	if not is_instance_valid(nm) or room_code == "":
-		_check("valid_room_code_supplied", false, {"room_code_empty": room_code == ""})
+		_check("valid_room_code_supplied", false, {"room_code_empty": room_code == "", "nm_valid": is_instance_valid(nm)})
 		_finish_and_quit(nm, out_dir)
 		return
 
-	nm.connected_to_host.connect(func() -> void:
+	_connect_nm(nm, "connected_to_host", func() -> void:
 		_connected_ok = true
 		print("[E2E_CLIENT] CONNECTED_TO_HOST!")
 	)
-	nm.connection_failed.connect(func(reason: String) -> void:
+	_connect_nm(nm, "connection_failed", func(reason: String) -> void:
 		_connect_fail_reason = reason
 		print("[E2E_CLIENT] CONNECTION_FAILED: %s" % reason)
 	)
-	nm.net_match_started.connect(func(_settings: Dictionary, _spawn_map: Dictionary, seed_val: int) -> void:
+	_connect_nm(nm, "net_match_started", func(_settings: Dictionary, _spawn_map: Dictionary, seed_val: int) -> void:
 		_match_started_ok = true
 		print("[E2E_CLIENT] NET_MATCH_STARTED seed=%d" % seed_val)
 	)
-	nm.remote_player_state_received.connect(func(pid: int, _st: Dictionary) -> void:
+	_connect_nm(nm, "remote_player_state_received", func(pid: int, _st: Dictionary) -> void:
 		if pid == 1:
 			_host_state_packets += 1
 	)
-	nm.remote_bot_snapshots_received.connect(func(_snaps: Array) -> void:
+	_connect_nm(nm, "remote_bot_snapshots_received", func(_snaps: Array) -> void:
 		_bot_snap_packets += 1
 	)
-	nm.net_explosion_received.connect(func(center: Vector3, radius: float, _dmg: float, _aid: String, _aname: String, rseed: int) -> void:
+	_connect_nm(nm, "net_explosion_received", func(center: Vector3, radius: float, _dmg: float, _aid: String, _aname: String, rseed: int) -> void:
 		_explosion_recv_ok = true
 		print("[E2E_CLIENT] NET_EXPLOSION_RECEIVED center=%s r=%.1f seed=%d" % [str(center), radius, rseed])
 	)
-	nm.net_wall_deployed_received.connect(func(wid: String, center: Vector3, _yaw: float, _oid: String, _oname: String, _pitch: float) -> void:
+	_connect_nm(nm, "net_wall_deployed_received", func(wid: String, center: Vector3, _yaw: float, _oid: String, _oname: String, _pitch: float) -> void:
 		_wall_recv_ok = true
 		print("[E2E_CLIENT] NET_WALL_DEPLOYED_RECEIVED id=%s center=%s" % [wid, str(center)])
 	)
-	nm.net_actor_damaged_received.connect(func(victim: String, dmg: float, new_hp: float, _max_hp: float, _pos: Vector3, _aid: String, _aname: String, _wep: String, _hs: bool) -> void:
+	_connect_nm(nm, "net_actor_damaged_received", func(victim: String, dmg: float, new_hp: float, _max_hp: float, _pos: Vector3, _aid: String, _aname: String, _wep: String, _hs: bool) -> void:
 		print("[E2E_CLIENT] NET_ACTOR_DAMAGED_RECEIVED victim=%s dmg=%.1f new_hp=%.1f" % [victim, dmg, new_hp])
 		if victim == "peer_1" and dmg > 0.0 and new_hp < 100.0:
 			_damage_ack_ok = true
@@ -117,15 +124,17 @@ func run_qa(main_node: Node) -> void:
 
 	# 2. Join live remote Host!
 	var force_relays: bool = _has_flag("--force-relays")
-	if Engine.has_singleton("IEOS"):
-		IEOS.logging_interface_log_message.connect(func(msg: Dictionary) -> void:
+	if is_eos_room and Engine.has_singleton("IEOS"):
+		_ieos_log_cb = func(msg: Dictionary) -> void:
 			var cat := str(msg.get("category", ""))
 			var txt := str(msg.get("message", ""))
 			if (cat == "LogEOSP2P" or cat == "LogEOSRTC") and not txt.contains("TickTracker"):
 				print("[CLIENT_%s lvl=%d] %s" % [cat, int(msg.get("level", 0)), txt])
-		)
-	var et_c: Node = nm.get("_eos_transport")
-	if is_instance_valid(et_c) and room_code.to_upper().begins_with("USTCE-"):
+		if not IEOS.logging_interface_log_message.is_connected(_ieos_log_cb):
+			IEOS.logging_interface_log_message.connect(_ieos_log_cb)
+	var et_raw: Variant = nm.get("_eos_transport")
+	var et_c: Node = (et_raw as Node) if (is_instance_valid(et_raw) and et_raw is Node) else null
+	if is_instance_valid(et_c) and is_eos_room:
 		await et_c.call("ensure_ready_async", nick)
 		if Engine.has_singleton("IEOS"):
 			EOS.Logging.LoggingInterface.set_log_level(EOS.Logging.LogCategory.P2P, EOS.Logging.LogLevel.VeryVerbose)
@@ -160,14 +169,17 @@ func run_qa(main_node: Node) -> void:
 	var t_match := Time.get_ticks_msec() + 25000
 	while not _match_started_ok and Time.get_ticks_msec() < t_match:
 		await get_tree().process_frame
-	_check("entered_multiplayer_match", _match_started_ok, {"peers_count": (nm.get("peers") as Dictionary).size()})
+	var peers_raw: Variant = nm.get("peers")
+	var peers_dict: Dictionary = (peers_raw as Dictionary) if peers_raw is Dictionary else {}
+	_check("entered_multiplayer_match", _match_started_ok, {"peers_count": peers_dict.size()})
 	if not _match_started_ok:
 		_finish_and_quit(nm, out_dir)
 		return
 
 	await _wait_seconds(1.5)
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	var player: Node3D = _main.get("player") as Node3D
+	var player_raw: Variant = _main.get("player")
+	var player: Node3D = (player_raw as Node3D) if (is_instance_valid(player_raw) and player_raw is Node3D) else null
 	if is_instance_valid(player):
 		player.set("input_enabled", false)
 		# Place Client right in front of Host on Guo Moruo Plaza so Host sees us clearly!
@@ -180,7 +192,8 @@ func run_qa(main_node: Node) -> void:
 	while (not _explosion_recv_ok or not _wall_recv_ok or _host_state_packets < 10) and Time.get_ticks_msec() < t_sync:
 		await get_tree().process_frame
 
-	var remote_players_dict: Dictionary = _main.get("_remote_players") as Dictionary
+	var rp_raw: Variant = _main.get("_remote_players")
+	var remote_players_dict: Dictionary = (rp_raw as Dictionary) if rp_raw is Dictionary else {}
 	var sees_host_node: bool = remote_players_dict.has(1) and is_instance_valid(remote_players_dict[1])
 	_check("bidirectional_30hz_player_and_bot_sync",
 		sees_host_node and _host_state_packets >= 10,
@@ -253,7 +266,31 @@ func run_qa(main_node: Node) -> void:
 	_finish_and_quit(nm, out_dir)
 
 
+func _connect_nm(nm: Node, sig_name: String, cb: Callable) -> void:
+	if is_instance_valid(nm) and nm.has_signal(sig_name):
+		if not nm.is_connected(sig_name, cb):
+			nm.connect(sig_name, cb)
+		_nm_signal_conns.append({"node": nm, "sig": sig_name, "cb": cb})
+
+
+func _cleanup_diagnostics_hooks() -> void:
+	for entry in _nm_signal_conns:
+		var node_v: Variant = entry.get("node", null)
+		var sig_name := str(entry.get("sig", ""))
+		var cb: Callable = entry.get("cb", Callable())
+		if is_instance_valid(node_v) and node_v is Object and cb.is_valid():
+			var obj := node_v as Object
+			if obj.is_connected(sig_name, cb):
+				obj.disconnect(sig_name, cb)
+	_nm_signal_conns.clear()
+	if _ieos_log_cb.is_valid() and Engine.has_singleton("IEOS"):
+		if IEOS.logging_interface_log_message.is_connected(_ieos_log_cb):
+			IEOS.logging_interface_log_message.disconnect(_ieos_log_cb)
+	_ieos_log_cb = Callable()
+
+
 func _finish_and_quit(nm: Node, out_dir: String) -> void:
+	_cleanup_diagnostics_hooks()
 	if is_instance_valid(nm):
 		nm.call("leave_room", false, "e2e_finish")
 	await _wait_frames(8)

@@ -16,6 +16,8 @@ signal eos_failed(reason: String)
 const CREDS_USER_PATH := "user://eos_credentials.json"
 const CREDS_LOCAL_RES_PATH := "res://data/eos_credentials.local.json"
 const CREDS_DEFAULT_RES_PATH := "res://data/eos_credentials.json"
+const VERSION_JSON_PATH := "res://version.json"
+const FALLBACK_PRODUCT_VERSION := "4.5.3"
 const DIAG_LOG_PATH := "user://network_diag.log"
 const PACKET_QUEUE_BYTES := 8 * 1024 * 1024 # 8 MiB send/recv queue for destruction bursts
 const MAX_DIAG_LINES := 160
@@ -33,6 +35,7 @@ var _creds_loaded_once: bool = false
 var _signals_bound: bool = false
 var _tick_enabled: bool = false
 var _relay_control_override: int = -1
+var _product_version_override: String = ""
 var _diag_lines: Array[String] = []
 
 
@@ -55,7 +58,7 @@ static func sanitize_credential_token(raw_val: Variant) -> String:
 	var s := str(raw_val)
 	if s.is_empty():
 		return ""
-	# Strip UTF-8 BOM (\ufeff), invisible Unicode marks, quotes, and whitespace; keep printable ASCII only!
+	# Strip UTF-8 BOM (U+FEFF), invisible Unicode marks, quotes, and whitespace; keep printable ASCII only!
 	var out := ""
 	for i in range(s.length()):
 		var c := s.unicode_at(i)
@@ -142,9 +145,53 @@ func get_local_product_user_id() -> String:
 	return _local_puid
 
 
+static func resolve_product_version() -> String:
+	if FileAccess.file_exists(VERSION_JSON_PATH):
+		var raw := FileAccess.get_file_as_string(VERSION_JSON_PATH)
+		while raw.length() > 0 and raw.unicode_at(0) == 0xFEFF:
+			raw = raw.substr(1)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary:
+			var v := sanitize_ascii_label((parsed as Dictionary).get("version", ""), "", 24)
+			if v != "":
+				return v
+	return FALLBACK_PRODUCT_VERSION
+
+
+func get_product_version() -> String:
+	if _product_version_override != "":
+		return _product_version_override
+	var dyn := resolve_product_version()
+	if dyn != "" and dyn != FALLBACK_PRODUCT_VERSION:
+		return dyn
+	if FileAccess.file_exists(VERSION_JSON_PATH):
+		return dyn
+	return sanitize_ascii_label(_cached_creds.get("product_version", FALLBACK_PRODUCT_VERSION), FALLBACK_PRODUCT_VERSION, 24)
+
+
+func set_product_version_override(ver: String) -> void:
+	var clean := sanitize_ascii_label(ver, "", 24)
+	_product_version_override = clean
+	if clean != "" and not _cached_creds.is_empty():
+		_cached_creds["product_version"] = clean
+
+
+func apply_wave3_config(cfg: Dictionary) -> void:
+	var ver_str := str(cfg.get("product_version", "")).strip_edges()
+	if ver_str != "":
+		set_product_version_override(ver_str)
+	else:
+		set_product_version_override(resolve_product_version())
+
+
+func append_diag_log(line: String) -> void:
+	_log_diag(line)
+
+
 func reload_credentials() -> void:
 	_cached_creds.clear()
 	_creds_loaded_once = true
+	var dynamic_ver := resolve_product_version()
 	for p in [CREDS_USER_PATH, CREDS_LOCAL_RES_PATH, CREDS_DEFAULT_RES_PATH]:
 		if not FileAccess.file_exists(p):
 			continue
@@ -154,9 +201,12 @@ func reload_credentials() -> void:
 		var parsed: Variant = JSON.parse_string(raw_text)
 		if parsed is Dictionary:
 			var d := parsed as Dictionary
+			var resolved_ver := _product_version_override if _product_version_override != "" else (
+				dynamic_ver if FileAccess.file_exists(VERSION_JSON_PATH) else sanitize_ascii_label(d.get("product_version", dynamic_ver), dynamic_ver, 24)
+			)
 			var clean_d := {
 				"product_name": sanitize_ascii_label(d.get("product_name", "Campus Fight"), "Campus Fight", 48),
-				"product_version": sanitize_ascii_label(d.get("product_version", "4.5.3"), "4.5.3", 24),
+				"product_version": sanitize_ascii_label(resolved_ver, dynamic_ver, 24),
 				"product_id": sanitize_credential_token(d.get("product_id", "")),
 				"sandbox_id": sanitize_credential_token(d.get("sandbox_id", "")),
 				"deployment_id": sanitize_credential_token(d.get("deployment_id", "")),
@@ -227,7 +277,8 @@ func ensure_ready_async(_display_name: String = "CF_Player") -> Dictionary:
 	if not EOS.Platform.PlatformInterface.is_initialized():
 		var init_opts := EOS.Platform.InitializeOptions.new()
 		init_opts.product_name = sanitize_ascii_label(_cached_creds.get("product_name", "Campus Fight"), "Campus Fight", 48)
-		init_opts.product_version = sanitize_ascii_label(_cached_creds.get("product_version", "4.5.3"), "4.5.3", 24)
+		var prod_ver := get_product_version()
+		init_opts.product_version = sanitize_ascii_label(prod_ver, resolve_product_version(), 24)
 		var init_res: int = int(EOS.Platform.PlatformInterface.initialize(init_opts))
 		if not (EOS.is_success(init_res) or init_res == EOS.Result.AlreadyConfigured):
 			var msg := "全球联机引擎初始化失败 (%s)" % EOS.result_str(init_res)
@@ -279,10 +330,19 @@ func ensure_ready_async(_display_name: String = "CF_Player") -> Dictionary:
 
 	# 4. Anonymous Device ID Connect Login (ZERO Epic Account popup, strict pure-ASCII fields!)
 	var login_attempt := await _login_anonymous_device_id(false)
+	if not _platform_ready or not is_inside_tree():
+		_init_in_progress = false
+		return {"ok": false, "puid": "", "error": "已退出"}
 	if not bool(login_attempt.get("ok", false)) and bool(login_attempt.get("retry_with_fresh_device", false)):
 		_log_diag("Stale/corrupt local DeviceID detected (%s); recreating cleanly..." % str(login_attempt.get("code_str", "")))
 		await EOS.wait(EOS.Connect.ConnectInterface.delete_device_id(EOS.Connect.DeleteDeviceIdOptions.new()))
+		if not _platform_ready or not is_inside_tree():
+			_init_in_progress = false
+			return {"ok": false, "puid": "", "error": "已退出"}
 		login_attempt = await _login_anonymous_device_id(true)
+		if not _platform_ready or not is_inside_tree():
+			_init_in_progress = false
+			return {"ok": false, "puid": "", "error": "已退出"}
 
 	if not bool(login_attempt.get("ok", false)):
 		var msg := str(login_attempt.get("error", "全球联机连接失败，请检查网络或切换局域网联机"))
@@ -335,6 +395,8 @@ func _login_anonymous_device_id(is_retry: bool) -> Dictionary:
 	# Always use clean pure-ASCII device_model so localized OS OEM names never fail EOS_InvalidParameters
 	dev_opts.device_model = "macOS Mac" if OS.get_name() == "macOS" else "Windows PC"
 	var dev_ret: Dictionary = await EOS.wait(EOS.Connect.ConnectInterface.create_device_id(dev_opts))
+	if not _platform_ready or not is_inside_tree():
+		return {"ok": false, "puid": "", "code_str": "Shutdown", "retry_with_fresh_device": false, "error": "已退出"}
 	var dev_res: int = int(dev_ret.get("result_code", -1))
 	if not (EOS.is_success(dev_res) or dev_res == EOS.Result.DuplicateNotAllowed):
 		var cstr := EOS.result_str(dev_res)
@@ -477,6 +539,7 @@ func create_client_peer(socket_id: String, host_puid: String) -> MultiplayerPeer
 
 
 func shutdown() -> void:
+	_init_in_progress = false
 	_tick_enabled = false
 	set_process(false)
 	_unbind_eos_signals()
@@ -484,10 +547,28 @@ func shutdown() -> void:
 	_local_puid = ""
 	if _platform_ready and is_extension_loaded():
 		_platform_ready = false
+		_teardown_mediator_before_release()
 		if EOS.Platform.PlatformInterface.is_created():
 			EOS.Platform.PlatformInterface.release()
 		if EOS.Platform.PlatformInterface.is_initialized():
 			EOS.Platform.PlatformInterface.shutdown()
+
+
+static func _teardown_mediator_before_release() -> void:
+	if not Engine.has_singleton("IEOS"):
+		return
+	if Engine.has_singleton("EOSGPacketPeerMediator"):
+		var med: Variant = Engine.get_singleton("EOSGPacketPeerMediator")
+		if is_instance_valid(med) and med is Object:
+			var cb := Callable(med as Object, "_on_connect_login_status_changed")
+			if IEOS.is_connected("connect_interface_login_status_changed", cb):
+				IEOS.disconnect("connect_interface_login_status_changed", cb)
+	if EOS.Platform.PlatformInterface.is_created():
+		var nids: Dictionary = EOS.Platform.PlatformInterface.get_notification_ids()
+		if nids.has("connect_interface_login_status_changed"):
+			IEOS.connect_interface_remove_notify_login_status_changed(int(nids["connect_interface_login_status_changed"]))
+		if nids.has("connect_interface_auth_expiration"):
+			IEOS.connect_interface_remove_notify_auth_expiration(int(nids["connect_interface_auth_expiration"]))
 
 
 func _bind_eos_signals() -> void:

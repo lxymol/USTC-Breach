@@ -13,7 +13,7 @@ const MAX_FALLING_TREES: int = 8
 const TOPPLE_LIFETIME: float = 12.0
 const SETTLE_SPEED_SQ: float = 0.0625
 const SETTLE_TIME: float = 1.5
-const TREE_CRUSH_MIN_OWN_SPEED: float = 4.8
+const TREE_CRUSH_MIN_OWN_SPEED: float = 4.6
 const TREE_CRUSH_MIN_IMPACT_SPEED: float = 4.2
 const TREE_CRUSH_ACTIVE_WINDOW: float = 2.4
 const CRUSH_MIN_DAMAGE: float = 14.0
@@ -168,6 +168,7 @@ func _physics_process(delta: float) -> void:
 					rb.max_contacts_reported = 0
 					rb.linear_velocity = Vector3.ZERO
 					rb.angular_velocity = Vector3.ZERO
+					rb.sleeping = true
 					rb.freeze = true
 			else:
 				entry["settle_time"] = 0.0
@@ -1000,12 +1001,25 @@ func _instantiate_summer_tree_visual(al: Node, species_key: String, tree_scale: 
 			mi.scale = tree_scale
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			mi.extra_cull_margin = 4.0
+			mi.visibility_range_end = 0.0
 			mi.ignore_occlusion_culling = true
 			return mi
 	var fallback: Node3D = al.call("instantiate_scene", species_key) if al != null else null
 	if fallback != null:
 		fallback.scale = tree_scale
+		_disable_occlusion_culling_recursive(fallback)
 	return fallback
+
+
+func _disable_occlusion_culling_recursive(node: Variant) -> void:
+	if not is_instance_valid(node) or not (node is Node):
+		return
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.visibility_range_end = 0.0
+		gi.ignore_occlusion_culling = true
+	for ch in (node as Node).get_children():
+		_disable_occlusion_culling_recursive(ch)
 
 
 func _get_trunk_radius(scene_key: String) -> float:
@@ -1457,8 +1471,13 @@ func _on_falling_tree_body_entered(other: Variant, entry: Dictionary) -> void:
 	elif other_node is Node3D and (other_node.is_in_group("combatants") or other_node.is_in_group("player") or other_node.is_in_group("bots") or other_node.has_method("take_damage")):
 		victim = other_node as Node3D
 	if victim == null:
-		# Track ground landings -> permanently disarm once fallen trunk bounces on ground twice!
-		if other_node is StaticBody3D:
+		# Track ground landings -> permanently disarm once fallen trunk hits ground after tipping,
+		# or bounces on static structures twice (ignore t<0.15s initial stump contact!).
+		var contact_age: float = float(entry.get("age", 0.0))
+		if other_node.has_meta("destructible_ground") and contact_age >= 0.35:
+			entry["ground_hits"] = maxi(2, int(entry.get("ground_hits", 0)) + 1)
+			entry["can_damage"] = false
+		elif other_node is StaticBody3D and contact_age >= 0.15:
 			var gh: int = int(entry.get("ground_hits", 0)) + 1
 			entry["ground_hits"] = gh
 			if gh >= 2:

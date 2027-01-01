@@ -2,13 +2,17 @@ class_name BotNav
 extends RefCounted
 ## Multi-Story Campus 3D Binary-Heap A* Pathfinding over CampusWorld's NavGraph.
 ## Expects nodes formatted as:
-##   {id, pos: Vector3, floor: int, building: String, kind: String, neighbors: Array, grapple_point: bool}
-## Gracefully handles empty, single-node, or disconnected graphs without errors.
+##   {id, pos: Vector3, floor: int, building: String, kind: String, neighbors: Array, grapple_point: bool, wing?: String}
+## Supports dynamic wing collapse node disabling & clean match reset.
+
+const _CampusNav := preload("res://scripts/world/campus_nav.gd")
+const WING_COLLAPSE_AABBS: Dictionary = _CampusNav.WING_COLLAPSE_AABBS
 
 var _nodes_by_id: Dictionary = {}
 var _node_list: Array[Dictionary] = []
 var _high_ground_cache: Array[Dictionary] = []
 var _grapple_cache: Array[Dictionary] = []
+var _disabled_node_ids: Dictionary = {}
 
 
 func set_nav_graph(nodes: Variant) -> void:
@@ -16,6 +20,7 @@ func set_nav_graph(nodes: Variant) -> void:
 	_node_list.clear()
 	_high_ground_cache.clear()
 	_grapple_cache.clear()
+	_disabled_node_ids.clear()
 
 	var raw_list: Array = []
 	if nodes is Array:
@@ -43,19 +48,23 @@ func set_nav_graph(nodes: Variant) -> void:
 					norm_neighbors.append(nb["id"])
 				else:
 					norm_neighbors.append(nb)
+		var pos_v: Vector3 = pos_val as Vector3
+		var wing_str: String = str(d.get("wing", ""))
+		if wing_str == "" and pos_v.y > 2.0:
+			wing_str = _CampusNav.resolve_elevated_wing_id(pos_v)
 		var clean_node := {
 			"id": d["id"],
-			"pos": pos_val as Vector3,
+			"pos": pos_v,
 			"floor": int(d.get("floor", 1)),
 			"building": str(d.get("building", "plaza")),
 			"kind": str(d.get("kind", "plaza")),
 			"neighbors": norm_neighbors,
 			"grapple_point": bool(d.get("grapple_point", false)),
+			"wing": wing_str,
 		}
 		_nodes_by_id[clean_node["id"]] = clean_node
 		_node_list.append(clean_node)
 
-		var pos_v: Vector3 = clean_node["pos"]
 		var kind_l: String = str(clean_node["kind"]).to_lower()
 		var fl: int = int(clean_node["floor"])
 		var is_grapple: bool = bool(clean_node["grapple_point"])
@@ -92,6 +101,61 @@ func get_all_nodes() -> Array[Dictionary]:
 	return _node_list
 
 
+func is_node_disabled(node_id: Variant) -> bool:
+	return _disabled_node_ids.has(node_id)
+
+
+func set_node_disabled(node_id: Variant, disabled: bool = true) -> void:
+	if disabled:
+		if _nodes_by_id.has(node_id):
+			_disabled_node_ids[node_id] = true
+	else:
+		_disabled_node_ids.erase(node_id)
+
+
+func reset_disabled_nodes() -> void:
+	_disabled_node_ids.clear()
+
+
+func get_disabled_node_count() -> int:
+	return _disabled_node_ids.size()
+
+
+func disable_wing_nodes(wing_id: String, min_y: float = 2.0) -> int:
+	if wing_id == "" or _node_list.is_empty():
+		return 0
+	var has_box: bool = WING_COLLAPSE_AABBS.has(wing_id)
+	var box: AABB = (WING_COLLAPSE_AABBS[wing_id] as AABB) if has_box else AABB()
+	var newly_disabled: int = 0
+	for node in _node_list:
+		var nid: Variant = node["id"]
+		if _disabled_node_ids.has(nid):
+			continue
+		var npos: Vector3 = node["pos"]
+		if npos.y <= min_y:
+			continue
+		var node_wing: String = str(node.get("wing", ""))
+		if node_wing == wing_id or (has_box and box.has_point(npos)):
+			_disabled_node_ids[nid] = true
+			newly_disabled += 1
+	return newly_disabled
+
+
+func disable_nodes_in_aabb(aabb: AABB, min_y: float = 2.0) -> int:
+	if _node_list.is_empty():
+		return 0
+	var newly_disabled: int = 0
+	for node in _node_list:
+		var nid: Variant = node["id"]
+		if _disabled_node_ids.has(nid):
+			continue
+		var npos: Vector3 = node["pos"]
+		if npos.y > min_y and aabb.has_point(npos):
+			_disabled_node_ids[nid] = true
+			newly_disabled += 1
+	return newly_disabled
+
+
 func find_nearest_node(pos: Vector3, max_vertical_diff: float = 999.0) -> Variant:
 	if _node_list.is_empty():
 		return null
@@ -102,18 +166,21 @@ func find_nearest_node(pos: Vector3, max_vertical_diff: float = 999.0) -> Varian
 	var fallback_dist_sq: float = INF
 
 	for node in _node_list:
+		var nid: Variant = node["id"]
+		if _disabled_node_ids.has(nid):
+			continue
 		var npos: Vector3 = node["pos"]
 		var dy: float = absf(npos.y - pos.y)
 		var d_sq: float = pos.distance_squared_to(npos)
 		if d_sq < fallback_dist_sq:
 			fallback_dist_sq = d_sq
-			fallback_id = node["id"]
+			fallback_id = nid
 		if dy <= max_vertical_diff:
 			# Slight vertical weighting so bots prefer nodes on their current floor
 			var score: float = d_sq + dy * dy * 2.2
 			if score < best_score:
 				best_score = score
-				best_id = node["id"]
+				best_id = nid
 
 	return best_id if best_id != null else fallback_id
 
@@ -124,8 +191,11 @@ func find_path(start_id: Variant, goal_id: Variant, max_expansions: int = 512) -
 		return result
 	if not _nodes_by_id.has(start_id) or not _nodes_by_id.has(goal_id):
 		return result
+	if _disabled_node_ids.has(goal_id):
+		return result
 	if start_id == goal_id:
-		result.append(_nodes_by_id[start_id])
+		if not _disabled_node_ids.has(start_id):
+			result.append(_nodes_by_id[start_id])
 		return result
 
 	var goal_pos: Vector3 = _nodes_by_id[goal_id]["pos"]
@@ -164,7 +234,7 @@ func find_path(start_id: Variant, goal_id: Variant, max_expansions: int = 512) -
 		var cur_g: float = float(g_score.get(current_id, INF))
 		var neighbors: Array = cur_node["neighbors"]
 		for nb_id in neighbors:
-			if closed.has(nb_id) or not _nodes_by_id.has(nb_id):
+			if closed.has(nb_id) or _disabled_node_ids.has(nb_id) or not _nodes_by_id.has(nb_id):
 				continue
 			var nb_node: Dictionary = _nodes_by_id[nb_id]
 			var nb_pos: Vector3 = nb_node["pos"]
@@ -204,25 +274,42 @@ func get_random_node(kind_filter: String = "") -> Dictionary:
 	if _node_list.is_empty():
 		return {}
 	if kind_filter == "":
-		return _node_list[randi() % _node_list.size()]
+		var enabled: Array[Dictionary] = []
+		for node in _node_list:
+			if not _disabled_node_ids.has(node["id"]):
+				enabled.append(node)
+		if enabled.is_empty():
+			return {}
+		return enabled[randi() % enabled.size()]
 
 	var needle := kind_filter.to_lower()
 	var matching: Array[Dictionary] = []
+	var enabled_all: Array[Dictionary] = []
 	for node in _node_list:
+		if _disabled_node_ids.has(node["id"]):
+			continue
+		enabled_all.append(node)
 		var k := str(node["kind"]).to_lower()
 		var b := str(node["building"]).to_lower()
 		if k == needle or k.contains(needle) or b.contains(needle):
 			matching.append(node)
 	if not matching.is_empty():
 		return matching[randi() % matching.size()]
-	return _node_list[randi() % _node_list.size()]
+	if not enabled_all.is_empty():
+		return enabled_all[randi() % enabled_all.size()]
+	return {}
 
 
 func get_high_ground_nodes(min_y: float = 3.2) -> Array[Dictionary]:
-	if min_y <= 3.25:
-		return _high_ground_cache
 	var out: Array[Dictionary] = []
+	if min_y <= 3.25:
+		for node in _high_ground_cache:
+			if not _disabled_node_ids.has(node["id"]):
+				out.append(node)
+		return out
 	for node in _node_list:
+		if _disabled_node_ids.has(node["id"]):
+			continue
 		var p: Vector3 = node["pos"]
 		if p.y >= min_y or bool(node["grapple_point"]):
 			out.append(node)
@@ -230,16 +317,21 @@ func get_high_ground_nodes(min_y: float = 3.2) -> Array[Dictionary]:
 
 
 func get_grapple_nodes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
 	if not _grapple_cache.is_empty():
-		return _grapple_cache
+		for node in _grapple_cache:
+			if not _disabled_node_ids.has(node["id"]):
+				out.append(node)
+		return out
 	# Graceful fallback: treat high rooftop nodes as grapple anchors if explicit flag wasn't set
-	var fallback: Array[Dictionary] = []
 	for node in _high_ground_cache:
+		if _disabled_node_ids.has(node["id"]):
+			continue
 		var p: Vector3 = node["pos"]
 		var k := str(node["kind"]).to_lower()
 		if p.y >= 7.5 or k.contains("roof"):
-			fallback.append(node)
-	return fallback
+			out.append(node)
+	return out
 
 
 func find_retreat_node(pos: Vector3, threat_pos: Vector3, min_dist: float = 10.0, max_dist: float = 44.0) -> Dictionary:
@@ -256,6 +348,8 @@ func find_retreat_node(pos: Vector3, threat_pos: Vector3, min_dist: float = 10.0
 	var cur_threat_dist := pos.distance_to(threat_pos)
 
 	for node in _node_list:
+		if _disabled_node_ids.has(node["id"]):
+			continue
 		var npos: Vector3 = node["pos"]
 		var dist_from_me := pos.distance_to(npos)
 		if dist_from_me < 4.5 or dist_from_me > max_dist:
@@ -293,6 +387,8 @@ func find_flank_node(pos: Vector3, target_pos: Vector3) -> Dictionary:
 	var best_node: Dictionary = {}
 	var best_score: float = -INF
 	for node in _node_list:
+		if _disabled_node_ids.has(node["id"]):
+			continue
 		var npos: Vector3 = node["pos"]
 		var d_target := npos.distance_to(target_pos)
 		if d_target < 6.0 or d_target > 34.0:

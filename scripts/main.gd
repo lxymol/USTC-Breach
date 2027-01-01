@@ -64,9 +64,20 @@ var _eos_client_needs_policy_restore: bool = false
 var _eos_host_bound_peer_id: int = 0
 var _eos_host_established_puids: Dictionary = {} # puid -> true
 var _eos_host_unestablished_fails: Dictionary = {} # puid -> int
+var _eos_stage1_sec: float = EOS_STAGE1_TIMEOUT_SEC
+var _eos_stage2_sec: float = EOS_STAGE2_TIMEOUT_SEC
+var _eos_stage3_sec: float = EOS_STAGE3_TIMEOUT_SEC
+var _eos_settle_sec: float = EOS_RETRY_COOLDOWN_SEC
+var _eos_host_allow_hold_sec: float = EOS_HOST_ALLOW_HOLD_SEC
+var _eos_host_allow_relays_hold_remaining: float = 0.0
+var _wave3_net_patched: bool = false
 
-const EOS_RETRY_STALL_SEC: float = 8.5
+const EOS_STAGE1_TIMEOUT_SEC: float = 8.0
+const EOS_STAGE2_TIMEOUT_SEC: float = 8.0
+const EOS_STAGE3_TIMEOUT_SEC: float = 28.0
+const EOS_RETRY_STALL_SEC: float = 8.0
 const EOS_RETRY_COOLDOWN_SEC: float = 0.70
+const EOS_HOST_ALLOW_HOLD_SEC: float = 12.0
 const EOS_MAX_AUTO_RETRIES: int = 2
 
 var _has_started_once: bool = false
@@ -86,6 +97,9 @@ const HEALTH_REGEN_DELAY: float = 5.0
 const HEALTH_REGEN_RATE: float = 12.0
 const HEALTH_SYNC_INTERVAL: float = 0.10 # ~10Hz Host -> Client regen health sync
 
+var _health_regen_delay: float = HEALTH_REGEN_DELAY
+var _health_regen_rate: float = HEALTH_REGEN_RATE
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -100,6 +114,7 @@ func _ready() -> void:
 		menu_camera.far = 1100.0
 		add_child(menu_camera)
 
+	_apply_wave3_runtime_net_patches()
 	_bind_eos_force_relay_guard()
 	_mount_subsystems()
 	_connect_signals()
@@ -118,8 +133,143 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_unbind_eos_force_relay_guard()
+	_on_eos_transport_tree_exiting()
 	_disconnect_signals()
 	_clear_remote_players()
+
+
+func _resolve_dynamic_product_version() -> String:
+	const VER_PATH := "res://version.json"
+	if FileAccess.file_exists(VER_PATH):
+		var raw := FileAccess.get_file_as_string(VER_PATH)
+		while raw.length() > 0 and raw.unicode_at(0) == 0xFEFF:
+			raw = raw.substr(1)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary:
+			var v := str((parsed as Dictionary).get("version", "")).strip_edges()
+			if v != "":
+				return v
+	return "4.5.3"
+
+
+func _load_network_config_dict() -> Dictionary:
+	const NET_CFG_PATH := "res://data/network_config.json"
+	if FileAccess.file_exists(NET_CFG_PATH):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(NET_CFG_PATH))
+		if parsed is Dictionary:
+			return (parsed as Dictionary).duplicate(true)
+	return {}
+
+
+func get_eos_resilience_config() -> Dictionary:
+	return {
+		"stage1_sec": _eos_stage1_sec,
+		"stage2_sec": _eos_stage2_sec,
+		"stage3_sec": _eos_stage3_sec,
+		"settle_sec": _eos_settle_sec,
+		"max_retries": EOS_MAX_AUTO_RETRIES,
+		"host_allow_hold_sec": _eos_host_allow_hold_sec,
+		"host_allow_hold_remaining": _eos_host_allow_relays_hold_remaining,
+		"product_version": _resolve_dynamic_product_version(),
+	}
+
+
+func _log_eos_diag(line: String) -> void:
+	var nm := _net()
+	if is_instance_valid(nm):
+		var et: Variant = nm.get("_eos_transport")
+		if is_instance_valid(et) and et is Object:
+			var et_obj := et as Object
+			if et_obj.has_method("append_diag_log"):
+				et_obj.call("append_diag_log", line)
+				return
+			if et_obj.has_method("_log_diag"):
+				et_obj.call("_log_diag", line)
+				return
+	var stamp := Time.get_datetime_string_from_system()
+	var prev := FileAccess.get_file_as_string("user://network_diag.log") if FileAccess.file_exists("user://network_diag.log") else ""
+	var f := FileAccess.open("user://network_diag.log", FileAccess.WRITE)
+	if f != null:
+		f.store_string(prev + "[%s] %s\n" % [stamp, line])
+		f.close()
+
+
+func _apply_wave3_runtime_net_patches() -> void:
+	var net_cfg: Dictionary = _load_network_config_dict()
+	var prod_ver: String = _resolve_dynamic_product_version()
+	_eos_stage1_sec = clampf(float(net_cfg.get("eos_stage1_sec", EOS_STAGE1_TIMEOUT_SEC)), 2.0, 20.0)
+	_eos_stage2_sec = clampf(float(net_cfg.get("eos_stage2_sec", EOS_STAGE2_TIMEOUT_SEC)), 2.0, 20.0)
+	_eos_stage3_sec = clampf(float(net_cfg.get("eos_stage3_sec", EOS_STAGE3_TIMEOUT_SEC)), 10.0, 60.0)
+	_eos_settle_sec = clampf(float(net_cfg.get("eos_settle_sec", EOS_RETRY_COOLDOWN_SEC)), 0.2, 5.0)
+	_eos_host_allow_hold_sec = clampf(float(net_cfg.get("eos_host_allow_hold_sec", EOS_HOST_ALLOW_HOLD_SEC)), 4.0, 45.0)
+
+	var nm := _net()
+	if not is_instance_valid(nm):
+		return
+	if int(nm.get("role")) != 0:
+		return
+
+	if nm.has_method("reload_patchable_modules"):
+		nm.call("reload_patchable_modules")
+
+	var et: Variant = nm.get_node_or_null("EosTransport")
+	if not is_instance_valid(et):
+		et = nm.get("_eos_transport")
+	var sig: Variant = nm.get_node_or_null("ZeroCostSignaling")
+	if not is_instance_valid(sig):
+		sig = nm.get("_signaling")
+	var nat: Variant = nm.get_node_or_null("NatTraversal")
+	if not is_instance_valid(nat):
+		nat = nm.get("_nat_traversal")
+
+	# Keep NetworkManager's preloaded child instances intact (no runtime script replacement):
+	# NetworkManager holds statically-typed preloaded script fields (_eos_transport, _signaling, _nat_traversal)
+	# and swapping .gdc script instances at runtime triggers 0xC0000005 in exported delta builds.
+	if is_instance_valid(et) and et is Object:
+		var et_obj := et as Object
+		_safe_connect(et_obj, "tree_exiting", _on_eos_transport_tree_exiting)
+		if et_obj.has_method("apply_wave3_config"):
+			if et_obj.has_method("set_product_version_override"):
+				et_obj.call("set_product_version_override", prod_ver)
+			net_cfg["product_version"] = prod_ver
+			et_obj.call("apply_wave3_config", net_cfg)
+			if et_obj.has_method("reload_credentials"):
+				et_obj.call("reload_credentials")
+		else:
+			if et_obj.has_method("reload_credentials"):
+				et_obj.call("reload_credentials")
+			var raw_creds: Variant = et_obj.get("_cached_creds")
+			if raw_creds is Dictionary:
+				(raw_creds as Dictionary)["product_version"] = prod_ver
+
+	if is_instance_valid(sig) and sig is Object:
+		var sig_obj := sig as Object
+		if sig_obj.has_method("apply_wave3_config"):
+			sig_obj.call("apply_wave3_config", net_cfg)
+
+	if is_instance_valid(nat) and nat is Object:
+		var nat_obj := nat as Object
+		if nat_obj.has_method("apply_wave3_config"):
+			nat_obj.call("apply_wave3_config", net_cfg)
+
+	_wave3_net_patched = true
+
+
+func _on_eos_transport_tree_exiting() -> void:
+	if not Engine.has_singleton("IEOS"):
+		return
+	if Engine.has_singleton("EOSGPacketPeerMediator"):
+		var med: Variant = Engine.get_singleton("EOSGPacketPeerMediator")
+		if is_instance_valid(med) and med is Object:
+			var cb := Callable(med as Object, "_on_connect_login_status_changed")
+			if IEOS.is_connected("connect_interface_login_status_changed", cb):
+				IEOS.disconnect("connect_interface_login_status_changed", cb)
+	if ClassDB.class_exists("EOSGMultiplayerPeer") and EOS.Platform.PlatformInterface.is_created():
+		var nids: Dictionary = EOS.Platform.PlatformInterface.get_notification_ids()
+		if nids.has("connect_interface_login_status_changed"):
+			IEOS.connect_interface_remove_notify_login_status_changed(int(nids["connect_interface_login_status_changed"]))
+		if nids.has("connect_interface_auth_expiration"):
+			IEOS.connect_interface_remove_notify_auth_expiration(int(nids["connect_interface_auth_expiration"]))
 
 
 func _bind_eos_force_relay_guard() -> void:
@@ -152,6 +302,7 @@ func _unbind_eos_force_relay_guard() -> void:
 		var et_obj := et as Object
 		_safe_disconnect(et_obj, "eos_logged_in", _on_eos_logged_in_enforce_relay)
 		_safe_disconnect(et_obj, "eos_status_changed", _on_eos_status_enforce_relay)
+		_safe_disconnect(et_obj, "tree_exiting", _on_eos_transport_tree_exiting)
 
 
 func _on_eos_logged_in_enforce_relay(_puid: String) -> void:
@@ -180,23 +331,33 @@ func _enforce_eos_relay_control(force_relays: bool) -> void:
 	EOS.P2P.P2PInterface.set_relay_control(rc_opts)
 
 
-func _on_eos_resilience_connected() -> void:
+func _reset_eos_client_resilience_state(restore_force_relays: bool = true) -> void:
+	_eos_join_target_code = ""
 	_eos_join_stall_elapsed = 0.0
 	_eos_join_retry_count = 0
 	_eos_retry_wait_sec = 0.0
 	_eos_retry_code = ""
+	_eos_retry_nick = ""
+	_eos_retry_use_allow_relays = false
+	_eos_client_needs_policy_restore = false
+	if restore_force_relays:
+		_enforce_eos_relay_control(true)
+
+
+func _on_eos_resilience_connected() -> void:
+	_eos_join_target_code = ""
+	_eos_join_stall_elapsed = 0.0
+	_eos_join_retry_count = 0
+	_eos_retry_wait_sec = 0.0
+	_eos_retry_code = ""
+	_eos_retry_nick = ""
 	if _eos_retry_use_allow_relays:
 		_eos_client_needs_policy_restore = true
 	_eos_retry_use_allow_relays = false
 
 
 func _on_eos_resilience_failed(_reason: String) -> void:
-	_eos_join_stall_elapsed = 0.0
-	_eos_join_retry_count = 0
-	_eos_retry_wait_sec = 0.0
-	_eos_retry_code = ""
-	_eos_retry_use_allow_relays = false
-	_enforce_eos_relay_control(true)
+	_reset_eos_client_resilience_state(true)
 
 
 func _bind_eos_host_peer_signals(ep_obj: Object) -> void:
@@ -218,16 +379,24 @@ func _unbind_eos_host_peer_signals() -> void:
 	_eos_host_bound_peer_id = 0
 	_eos_host_established_puids.clear()
 	_eos_host_unestablished_fails.clear()
+	_eos_host_allow_relays_hold_remaining = 0.0
 
 
 func _on_eos_host_peer_established(data: Variant) -> void:
+	var ruid := ""
 	if data is Dictionary:
-		var ruid := str((data as Dictionary).get("remote_user_id", "")).strip_edges()
+		ruid = str((data as Dictionary).get("remote_user_id", "")).strip_edges()
 		if ruid != "":
 			_eos_host_established_puids[ruid] = true
 			_eos_host_unestablished_fails.erase(ruid)
-	# Peer connected cleanly -> restore ForceRelays default for future joins
+	# Hold AllowRelays throughout the 12s hysteresis window so staggered multi-client Attempt 3 peers aren't sabotaged!
+	if _eos_host_allow_relays_hold_remaining > 0.0:
+		_log_eos_diag("Host peer established (%s...) during AllowRelays hysteresis (%.1fs remaining); keeping AllowRelays" % [
+			ruid.left(10), _eos_host_allow_relays_hold_remaining
+		])
+		return
 	_enforce_eos_relay_control(true)
+	_log_eos_diag("Host peer established (%s...) -> relay policy=ForceRelays" % ruid.left(10))
 
 
 func _on_eos_host_peer_closed(data: Variant) -> void:
@@ -241,11 +410,16 @@ func _on_eos_host_peer_closed(data: Variant) -> void:
 		return
 	# Peer disconnected BEFORE establishing (stalled ForceRelays TURN allocation):
 	# After 2 failed attempts from this peer, symmetrically switch Host to AllowRelays
-	# right before Client's Attempt 3 arrives!
+	# and hold for the configured hysteresis window!
 	var fail_cnt: int = int(_eos_host_unestablished_fails.get(ruid, 0)) + 1
 	_eos_host_unestablished_fails[ruid] = fail_cnt
 	if fail_cnt >= 2:
-		print("[Main][EOS] Peer %s... failed %d ForceRelays handshakes -> escalating Host to AllowRelays for Attempt 3" % [ruid.left(10), fail_cnt])
+		_eos_host_allow_relays_hold_remaining = _eos_host_allow_hold_sec
+		var msg := "Host peer %s... failed %d ForceRelays handshakes -> escalating Host to AllowRelays (hold=%.1fs)" % [
+			ruid.left(10), fail_cnt, _eos_host_allow_hold_sec
+		]
+		print("[Main][EOS] " + msg)
+		_log_eos_diag(msg)
 		_enforce_eos_relay_control(false)
 
 
@@ -254,13 +428,18 @@ func _tick_eos_handshake_resilience(delta: float) -> void:
 	if not is_instance_valid(nm):
 		return
 
-	# 1. Host side: attach peer_connection_established / closed listeners to active EOS Host peer
+	# 1. Host side: attach peer_connection_established / closed listeners to active EOS Host peer & tick AllowRelays hysteresis
 	if bool(nm.call("is_host")) and bool(nm.call("is_eos_mode")):
 		var ep: Variant = nm.get("_eos_peer")
 		if is_instance_valid(ep) and ep is Object:
 			var ep_id := (ep as Object).get_instance_id()
 			if ep_id != _eos_host_bound_peer_id:
 				_bind_eos_host_peer_signals(ep as Object)
+		if _eos_host_allow_relays_hold_remaining > 0.0:
+			_eos_host_allow_relays_hold_remaining = maxf(0.0, _eos_host_allow_relays_hold_remaining - delta)
+			if _eos_host_allow_relays_hold_remaining <= 0.0:
+				_enforce_eos_relay_control(true)
+				_log_eos_diag("Host AllowRelays hysteresis window expired -> restored ForceRelays")
 	elif _eos_host_bound_peer_id != 0:
 		_unbind_eos_host_peer_signals()
 		if not _eos_retry_use_allow_relays:
@@ -279,13 +458,21 @@ func _tick_eos_handshake_resilience(delta: float) -> void:
 			_eos_retry_code = ""
 			if retry_code != "":
 				_enforce_eos_relay_control(not _eos_retry_use_allow_relays)
+				var policy_name := "AllowRelays" if _eos_retry_use_allow_relays else "ForceRelays"
 				var step_label := "正在切换智能直连/中继通道 (3/3)..." if _eos_retry_use_allow_relays else "全球中继握手较慢，正在自动重连 (2/3)..."
-				print("[Main][EOS] Auto-retry %d/%d | policy=%s" % [
-					_eos_join_retry_count + 1,
+				var attempt_num := _eos_join_retry_count + 1
+				var budget_sec := _eos_stage3_sec if _eos_retry_use_allow_relays else _eos_stage2_sec
+				var retry_msg := "Client Attempt %d/%d | policy=%s | budget=%.1fs" % [
+					attempt_num,
 					EOS_MAX_AUTO_RETRIES + 1,
-					"AllowRelays" if _eos_retry_use_allow_relays else "ForceRelays",
-				])
+					policy_name,
+					budget_sec,
+				]
+				print("[Main][EOS] " + retry_msg)
+				_log_eos_diag(retry_msg)
 				nm.call("join_room", retry_code, 7777, retry_nick)
+				if _eos_retry_use_allow_relays:
+					nm.set("_connect_timeout_sec", _eos_stage3_sec)
 				if nm.has_signal("connection_progress"):
 					nm.emit_signal("connection_progress", step_label)
 		return
@@ -298,14 +485,21 @@ func _tick_eos_handshake_resilience(delta: float) -> void:
 			_eos_join_retry_count = 0
 			_eos_join_stall_elapsed = 0.0
 			_eos_retry_use_allow_relays = false
+			_log_eos_diag("Client Attempt 1/%d | policy=ForceRelays | budget=%.1fs" % [EOS_MAX_AUTO_RETRIES + 1, _eos_stage1_sec])
 		_eos_join_stall_elapsed += delta
-		if _eos_join_stall_elapsed >= EOS_RETRY_STALL_SEC and _eos_join_retry_count < EOS_MAX_AUTO_RETRIES and cur_code != "":
+		var stage_budget: float = _eos_stage1_sec if _eos_join_retry_count == 0 else _eos_stage2_sec
+		if _eos_join_stall_elapsed >= stage_budget and _eos_join_retry_count < EOS_MAX_AUTO_RETRIES and cur_code != "":
+			var finished_stage := _eos_join_retry_count + 1
 			_eos_join_stall_elapsed = 0.0
 			_eos_join_retry_count += 1
 			_eos_retry_use_allow_relays = (_eos_join_retry_count >= EOS_MAX_AUTO_RETRIES)
 			_eos_retry_code = cur_code
 			_eos_retry_nick = str(nm.get("local_nickname"))
-			_eos_retry_wait_sec = EOS_RETRY_COOLDOWN_SEC
+			_eos_retry_wait_sec = _eos_settle_sec
+			var next_policy := "AllowRelays" if _eos_retry_use_allow_relays else "ForceRelays"
+			_log_eos_diag("Client Stage %d stalled at %.1fs -> scheduling Stage %d (%s) after %.2fs settle" % [
+				finished_stage, stage_budget, _eos_join_retry_count + 1, next_policy, _eos_settle_sec
+			])
 			var prep_msg := "正在切换智能直连/中继通道 (3/3)..." if _eos_retry_use_allow_relays else "全球中继握手较慢，正在自动重连 (2/3)..."
 			if nm.has_signal("connection_progress"):
 				nm.emit_signal("connection_progress", prep_msg)
@@ -313,9 +507,10 @@ func _tick_eos_handshake_resilience(delta: float) -> void:
 			nm.call("leave_room", false, "eos_auto_retry")
 	else:
 		_eos_join_stall_elapsed = 0.0
-		if _eos_client_needs_policy_restore and bool(nm.call("is_offline")):
-			_eos_client_needs_policy_restore = false
-			_enforce_eos_relay_control(true)
+		if bool(nm.call("is_offline")) and _eos_retry_wait_sec <= 0.0:
+			var had_stale: bool = (_eos_join_target_code != "" or _eos_join_retry_count > 0 or _eos_retry_use_allow_relays or _eos_client_needs_policy_restore)
+			if had_stale:
+				_reset_eos_client_resilience_state(true)
 
 
 func _net() -> Node:
@@ -927,6 +1122,12 @@ func _begin_match_internal(settings: Dictionary, spawn_map: Dictionary, _match_s
 		var ms: Dictionary = cfg_node.get("match_settings")
 		for k in current_settings.keys():
 			ms[k] = current_settings[k]
+		if cfg_node.has_method("reload_tuning_from_pack"):
+			cfg_node.call("reload_tuning_from_pack")
+
+	_refresh_wave1b_combat_tuning()
+	if is_instance_valid(player) and player.has_method("apply_gameplay_tuning"):
+		player.call("apply_gameplay_tuning")
 
 	if current_settings.has("graphics_preset"):
 		var preset := str(current_settings["graphics_preset"])
@@ -1293,6 +1494,7 @@ func _on_hud_multiplayer_match_start_requested(settings: Dictionary) -> void:
 
 
 func _on_hud_multiplayer_leave_requested() -> void:
+	_reset_eos_client_resilience_state(true)
 	var nm := _net()
 	if nm != null:
 		nm.call("leave_room", false)
@@ -1345,8 +1547,10 @@ func _on_net_peer_left(peer_id: int) -> void:
 		_remote_players.erase(peer_id)
 
 
-func _on_net_disconnected_from_network(_reason: String) -> void:
+func _on_net_disconnected_from_network(reason: String) -> void:
 	_auto_started_mp = false
+	if reason != "eos_auto_retry":
+		_reset_eos_client_resilience_state(true)
 	if in_match:
 		_enter_title_menu_state(true, false)
 
@@ -1472,6 +1676,96 @@ func _is_friendly_fire_blocked(attacker_id: String, attacker_team: String, victi
 	return attacker_team == victim_team
 
 
+func _load_tuning_block_main(section_key: String) -> Dictionary:
+	const LOADER_PATH := "res://scripts/player/tuning_loader.gd"
+	if ResourceLoader.exists(LOADER_PATH):
+		var res: Variant = load(LOADER_PATH)
+		if is_instance_valid(res) and res is GDScript:
+			var sc := res as GDScript
+			if section_key == "combat" and sc.has_method("get_combat"):
+				var got_cb: Variant = sc.call("get_combat")
+				if got_cb is Dictionary:
+					return got_cb as Dictionary
+			elif section_key == "movement" and sc.has_method("get_movement"):
+				var got_mv: Variant = sc.call("get_movement")
+				if got_mv is Dictionary:
+					return got_mv as Dictionary
+			elif sc.has_method("load_tuning"):
+				var full: Variant = sc.call("load_tuning")
+				if full is Dictionary and (full as Dictionary).get(section_key) is Dictionary:
+					return (full as Dictionary)[section_key] as Dictionary
+	if FileAccess.file_exists(_GameConfig.TUNING_JSON_PATH):
+		var raw: String = FileAccess.get_file_as_string(_GameConfig.TUNING_JSON_PATH)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary and (parsed as Dictionary).get(section_key) is Dictionary:
+			return (parsed as Dictionary)[section_key] as Dictionary
+	return {}
+
+
+func _load_weapon_tuning_main(weapon_id: String) -> Dictionary:
+	var key := "sniper" if weapon_id == "shotgun" else weapon_id
+	const LOADER_PATH := "res://scripts/player/tuning_loader.gd"
+	if ResourceLoader.exists(LOADER_PATH):
+		var res: Variant = load(LOADER_PATH)
+		if is_instance_valid(res) and res is GDScript:
+			var sc := res as GDScript
+			if sc.has_method("get_weapon"):
+				var got_w: Variant = sc.call("get_weapon", key)
+				if got_w is Dictionary and not (got_w as Dictionary).is_empty():
+					return got_w as Dictionary
+	var out: Dictionary = (_GameConfig.WEAPONS.get(key, {}) as Dictionary).duplicate(true)
+	var weapons_blk: Dictionary = _load_tuning_block_main("weapons")
+	if weapons_blk.get(key) is Dictionary:
+		var src: Dictionary = weapons_blk[key] as Dictionary
+		for k in src.keys():
+			out[k] = src[k]
+	return out
+
+
+func _refresh_wave1b_combat_tuning() -> void:
+	var cb: Dictionary = _load_tuning_block_main("combat")
+	_health_regen_delay = maxf(0.5, float(cb.get("regen_delay_sec", HEALTH_REGEN_DELAY)))
+	_health_regen_rate = maxf(0.5, float(cb.get("regen_rate_hp_s", HEALTH_REGEN_RATE)))
+
+
+func _validate_and_clamp_damage(amount: float, weapon_id: String, _is_headshot: bool, is_crush: bool) -> float:
+	if is_nan(amount) or is_inf(amount) or amount <= 0.0:
+		return 0.0
+	var wid := weapon_id.to_lower()
+	if wid == "fall":
+		return 0.0
+	if is_crush or wid in ["debris", "crush", "falling_debris"]:
+		var crush_cap: float = maxf(float(_GameConfig.DESTRUCTION.get("crush_max_damage", 120.0)), 120.0)
+		return clampf(amount, 0.0, crush_cap * 1.05)
+	if wid in ["demolition_bomb", "bomb", "explosion"]:
+		var bomb_cfg: Dictionary = _load_tuning_block_main("bomb_skill")
+		var b_max: float = maxf(
+			float(bomb_cfg.get("player_damage_max", _GameConfig.BOMB_SKILL.get("player_damage_max", 100.0))),
+			float(bomb_cfg.get("entity_damage", _GameConfig.BOMB_SKILL.get("entity_damage", 100.0)))
+		)
+		return clampf(amount, 0.0, maxf(b_max, 1.0) * 1.05)
+	if wid in ["rifle", "sniper", "shotgun"]:
+		var w_cfg: Dictionary = _load_weapon_tuning_main(wid)
+		var base_dmg: float = float(w_cfg.get("damage", 88.0 if wid != "rifle" else 28.0))
+		var pellets: int = maxi(1, int(w_cfg.get("pellets", 1)))
+		var hs_mult: float = maxf(1.0, float(w_cfg.get("headshot_mult", 2.4 if wid != "rifle" else 2.1)))
+		var max_allowed: float = base_dmg * float(pellets) * hs_mult * 1.05
+		return clampf(amount, 0.0, maxf(max_allowed, 1.0))
+	return clampf(amount, 0.0, 260.0)
+
+
+func _team_str_to_int(team_str: String) -> int:
+	var mode_str := str(current_settings.get("mode", "tdm")).to_lower()
+	var low := team_str.to_lower()
+	if mode_str == "ffa" or low == "ffa":
+		return -1
+	if low == "blue" or low == "0" or low == "defenders":
+		return _GameConfig.TEAM_DEFENDERS
+	if low == "red" or low == "1" or low == "raiders":
+		return _GameConfig.TEAM_RAIDERS
+	return -1
+
+
 func _host_apply_authoritative_damage(
 	victim_actor_id: String,
 	amount: float,
@@ -1484,11 +1778,13 @@ func _host_apply_authoritative_damage(
 	is_headshot: bool,
 	is_crush: bool
 ) -> void:
-	if amount <= 0.0 or victim_actor_id == "":
+	var applied_dmg: float = _validate_and_clamp_damage(amount, weapon_id, is_headshot, is_crush)
+	if applied_dmg <= 0.0 or victim_actor_id == "":
 		return
 	var nm := _net()
 	if nm == null:
 		return
+	var is_non_bullet_hit: bool = is_crush or weapon_id in ["debris", "crush", "falling_debris", "explosion", "demolition_bomb", "bomb"]
 
 	# Case 1: Victim is Host local player ("peer_1" or "player")
 	if is_instance_valid(player) and (victim_actor_id == player.actor_id or victim_actor_id == "peer_1"):
@@ -1496,11 +1792,11 @@ func _host_apply_authoritative_damage(
 			return
 		if _is_friendly_fire_blocked(attacker_id, attacker_team, player.actor_id, player.team, weapon_id):
 			return
-		var new_hp := maxf(0.0, player.hp - amount)
+		var new_hp := maxf(0.0, player.hp - applied_dmg)
 		_peer_last_damage_elapsed[1] = 0.0
 		_host_last_synced_hp = new_hp
-		player.apply_authoritative_damage(amount, new_hp, player.max_hp, weapon_id, attacker_id, attacker_name, hit_pos, impulse, is_headshot)
-		nm.call("broadcast_actor_damaged", player.actor_id, amount, new_hp, player.max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
+		player.apply_authoritative_damage(applied_dmg, new_hp, player.max_hp, weapon_id, attacker_id, attacker_name, hit_pos, impulse, is_headshot)
+		nm.call("broadcast_actor_damaged", player.actor_id, applied_dmg, new_hp, player.max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
 		if new_hp <= 0.0:
 			_host_finalize_actor_kill(player.actor_id, player.actor_name, player.team, attacker_id, attacker_name, attacker_team, weapon_id, is_headshot, is_crush)
 		return
@@ -1521,27 +1817,29 @@ func _host_apply_authoritative_damage(
 
 		var cur_hp := float(vp.get("hp", 100.0))
 		var max_hp_v := float(vp.get("max_hp", 100.0))
-		var new_hp := maxf(0.0, cur_hp - amount)
+		var new_hp := maxf(0.0, cur_hp - applied_dmg)
 		vp["hp"] = new_hp
 		vp["alive"] = new_hp > 0.0
 		_peer_last_damage_elapsed[vpid] = 0.0
 		_peer_last_synced_hp[vpid] = new_hp
 
 		var rp_node: Node = null
-		if _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]):
+		if _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]) and _remote_players[vpid] is RemotePlayerScript:
 			var rp := _remote_players[vpid] as RemotePlayerScript
-			rp.apply_network_damage(amount, new_hp, max_hp_v, hit_pos, is_headshot)
+			rp.apply_network_damage(applied_dmg, new_hp, max_hp_v, hit_pos, is_headshot)
 			rp_node = rp
 
-		nm.call("broadcast_actor_damaged", victim_actor_id, amount, new_hp, max_hp_v, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
+		nm.call("broadcast_actor_damaged", victim_actor_id, applied_dmg, new_hp, max_hp_v, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
 
-		# Give Host floating damage number & hitmarker feedback when Host scored the hit
+		# Give Host floating damage number & hitmarker+SFX feedback once when Host scored the hit
 		if attacker_id == "peer_1":
 			var ev := get_node_or_null("/root/GameEvents")
 			if ev != null:
-				ev.emit_signal("actor_damaged", rp_node, amount, hit_pos, player, weapon_id, is_headshot)
-				if is_crush or weapon_id == "explosion" or weapon_id == "demolition_bomb":
-					ev.emit_signal("hit_marker_triggered", is_headshot, new_hp <= 0.0, amount)
+				ev.emit_signal("actor_damaged", rp_node, applied_dmg, hit_pos, player, weapon_id, is_headshot)
+				if is_non_bullet_hit:
+					var victim_killed: bool = new_hp <= 0.0
+					ev.emit_signal("hit_marker_triggered", is_headshot, victim_killed, applied_dmg)
+					ev.emit_signal("sfx_requested", "kill_confirm" if victim_killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)
 
 		if new_hp <= 0.0:
 			_host_finalize_actor_kill(victim_actor_id, v_name, v_team, attacker_id, attacker_name, attacker_team, weapon_id, is_headshot, is_crush)
@@ -1553,7 +1851,12 @@ func _host_apply_authoritative_damage(
 		if is_instance_valid(bot) and bot.is_alive():
 			if _is_friendly_fire_blocked(attacker_id, attacker_team, bot.actor_id, bot.team, weapon_id):
 				return
-			bot.take_damage(amount, weapon_id, attacker_id, attacker_name, hit_pos, impulse, is_headshot)
+			var victim_killed: bool = bool(bot.take_damage(applied_dmg, weapon_id, attacker_id, attacker_name, hit_pos, impulse, is_headshot))
+			if attacker_id == "peer_1" and is_non_bullet_hit:
+				var ev := get_node_or_null("/root/GameEvents")
+				if ev != null:
+					ev.emit_signal("hit_marker_triggered", is_headshot, victim_killed, applied_dmg)
+					ev.emit_signal("sfx_requested", "kill_confirm" if victim_killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)
 
 
 func _host_finalize_actor_kill(
@@ -1570,8 +1873,8 @@ func _host_finalize_actor_kill(
 	var nm := _net()
 	if nm == null:
 		return
-	var v_tid: int = _GameConfig.TEAM_DEFENDERS if victim_team_str == "blue" else _GameConfig.TEAM_RAIDERS
-	var k_tid: int = _GameConfig.TEAM_DEFENDERS if killer_team_str == "blue" else _GameConfig.TEAM_RAIDERS
+	var v_tid: int = _team_str_to_int(victim_team_str)
+	var k_tid: int = _team_str_to_int(killer_team_str)
 
 	# Broadcast kill (also increments peer kills/deaths inside NetworkManager.peers!)
 	nm.call("broadcast_actor_killed", victim_actor_id, victim_name, v_tid, killer_id, killer_name, k_tid, weapon_id, is_headshot, is_crush)
@@ -1579,7 +1882,7 @@ func _host_finalize_actor_kill(
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
 		# When local Host player died, PlayerController._on_death() already emitted actor_killed & player_died!
-		var is_local_host_victim := is_instance_valid(player) and victim_actor_id == player.actor_id
+		var is_local_host_victim := is_instance_valid(player) and (victim_actor_id == player.actor_id or victim_actor_id == "peer_1" or victim_actor_id == "player")
 		if not is_local_host_victim:
 			ev.emit_signal("actor_killed", victim_name, v_tid, killer_name, k_tid, weapon_id, is_headshot, is_crush)
 			ev.emit_signal("killfeed_entry", killer_name, victim_name, weapon_id, is_headshot, is_crush)
@@ -1611,7 +1914,7 @@ func _on_net_actor_damaged_received(
 		victim_node = player
 	else:
 		var vpid := _peer_id_from_actor(victim_actor_id)
-		if vpid > 0 and _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]):
+		if vpid > 0 and _remote_players.has(vpid) and is_instance_valid(_remote_players[vpid]) and _remote_players[vpid] is RemotePlayerScript:
 			var rp := _remote_players[vpid] as RemotePlayerScript
 			rp.apply_network_damage(amount, new_hp, max_hp, hit_pos, is_headshot)
 			victim_node = rp
@@ -1619,13 +1922,16 @@ func _on_net_actor_damaged_received(
 			bot_manager.apply_network_bot_damage(victim_actor_id, amount, new_hp, max_hp, hit_pos, attacker_id, attacker_name, weapon_id, is_headshot)
 			victim_node = bot_manager.find_bot_by_actor_id(victim_actor_id)
 
-	# Show floating damage numbers & hitmarker on Client when local Client dealt the damage!
+	# Show floating damage numbers & authoritative hitmarker/SFX on Client when local Client dealt the damage!
 	if attacker_id == local_aid and victim_actor_id != local_aid:
 		var ev := get_node_or_null("/root/GameEvents")
 		if ev != null:
 			ev.emit_signal("actor_damaged", victim_node, amount, hit_pos, player, weapon_id, is_headshot)
-			if new_hp <= 0.0 or weapon_id == "debris" or weapon_id == "explosion" or weapon_id == "demolition_bomb":
-				ev.emit_signal("hit_marker_triggered", is_headshot, new_hp <= 0.0, amount)
+			var is_killed: bool = new_hp <= 0.0
+			var is_non_bullet_hit: bool = weapon_id in ["debris", "crush", "falling_debris", "explosion", "demolition_bomb", "bomb"]
+			if is_non_bullet_hit:
+				ev.emit_signal("hit_marker_triggered", is_headshot, is_killed, amount)
+				ev.emit_signal("sfx_requested", "kill_confirm" if is_killed else "hitmarker", Vector3.ZERO, -3.5, 1.0)
 
 
 func _host_process_mp_health_regen(delta: float) -> void:
@@ -1670,9 +1976,9 @@ func _host_process_mp_health_regen(delta: float) -> void:
 			continue
 		var elapsed: float = float(_peer_last_damage_elapsed.get(pid, 0.0)) + delta
 		_peer_last_damage_elapsed[pid] = elapsed
-		if elapsed < HEALTH_REGEN_DELAY:
+		if elapsed < _health_regen_delay:
 			continue
-		var new_hp: float = minf(max_hp_v, cur_hp + HEALTH_REGEN_RATE * delta)
+		var new_hp: float = minf(max_hp_v, cur_hp + _health_regen_rate * delta)
 		p["hp"] = new_hp
 		if _remote_players.has(pid) and is_instance_valid(_remote_players[pid]) and (_remote_players[pid] is RemotePlayerScript):
 			(_remote_players[pid] as RemotePlayerScript).set_network_health(new_hp, true, max_hp_v)
@@ -1880,7 +2186,7 @@ func _build_leaderboard_rows() -> Array:
 				"id": str(p.get("actor_id", "peer_%d" % pid)),
 				"name": str(p.get("name", "玩家_%d" % pid)),
 				"team": p_team,
-				"team_id": _GameConfig.TEAM_DEFENDERS if p_team == "blue" else _GameConfig.TEAM_RAIDERS,
+				"team_id": _team_str_to_int(p_team),
 				"kills": k_cnt,
 				"deaths": d_cnt,
 				"crush_kills": player_crush_kills if pid == my_id else 0,
@@ -1893,7 +2199,7 @@ func _build_leaderboard_rows() -> Array:
 			"id": "player",
 			"name": player.actor_name if player != null else _resolve_local_nickname(),
 			"team": "ffa" if mode_str == "ffa" else "blue",
-			"team_id": _GameConfig.TEAM_DEFENDERS,
+			"team_id": -1 if mode_str == "ffa" else _GameConfig.TEAM_DEFENDERS,
 			"kills": player_kills,
 			"deaths": player_deaths,
 			"crush_kills": player_crush_kills,

@@ -98,7 +98,55 @@ def verify_pck_eos_credentials(pck_path: Path) -> None:
         val = str(parsed.get(field, ""))
         if len(val) < 16 or any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in val):
             raise RuntimeError(f"{pck_path.name}: invalid EOS field '{field}' (len={len(val)})")
+    enc_key = str(parsed.get("encryption_key", ""))
+    if enc_key and any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in enc_key):
+        raise RuntimeError(f"{pck_path.name}: invalid EOS field 'encryption_key'")
     print(f"[build_macos] Verified clean BOM-free EOS credentials inside {pck_path.name} (5/5 ASCII fields)")
+
+
+def verify_universal_macho(app_path: Path) -> None:
+    """Verify Universal arm64 + x86_64 slices on main executable, libeosg framework, and EOSSDK dylib."""
+    if sys.platform != "darwin":
+        return
+
+    targets: list[Path] = []
+    macos_dir = app_path / "Contents" / "MacOS"
+    if macos_dir.is_dir():
+        for entry in sorted(macos_dir.iterdir()):
+            if entry.is_file() and not entry.is_symlink():
+                targets.append(entry)
+
+    frameworks_dir = app_path / "Contents" / "Frameworks"
+    if frameworks_dir.is_dir():
+        for dylib in sorted(frameworks_dir.rglob("libEOSSDK-Mac-Shipping.dylib")):
+            if dylib.is_file() and not dylib.is_symlink():
+                targets.append(dylib)
+        for fw in sorted(frameworks_dir.glob("libeosg*.framework")):
+            # Check actual Mach-O binary inside Versions/Current or framework root
+            for cand in sorted(fw.rglob("libeosg*")):
+                if cand.is_file() and not cand.is_symlink() and cand.suffix == "":
+                    targets.append(cand)
+
+    if not targets:
+        raise RuntimeError(f"No Mach-O binaries found under {app_path} for Universal arch check")
+
+    for bin_path in targets:
+        proc = subprocess.run(
+            ["lipo", "-archs", str(bin_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"lipo -archs failed for {bin_path}: {proc.stderr.strip()}")
+        archs = set(proc.stdout.strip().split())
+        if "arm64" not in archs or "x86_64" not in archs:
+            raise RuntimeError(
+                f"Binary {bin_path.relative_to(app_path)} is NOT Universal arm64+x86_64 (found: {sorted(archs)})"
+            )
+        print(f"[build_macos] Universal archs verified ({' '.join(sorted(archs))}): {bin_path.relative_to(app_path)}")
 
 
 def adhoc_codesign_app(app_path: Path) -> None:
@@ -123,12 +171,19 @@ def adhoc_codesign_app(app_path: Path) -> None:
 def copy_launch_helper(project_dir: Path, stage_dir: Path) -> None:
     src = project_dir / "Fix_macOS_Launch.command"
     if not src.exists():
-        return
+        raise FileNotFoundError(f"Required Gatekeeper helper missing: {src}")
     dst = stage_dir / src.name
     # Force pure Unix LF line endings so macOS Terminal executes cleanly even when checked out on Windows
-    text = src.read_text(encoding="utf-8").replace("\r\n", "\n")
+    text = src.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
     dst.write_text(text, encoding="utf-8", newline="\n")
+    if b"\r" in dst.read_bytes():
+        raise RuntimeError(f"{dst.name} still contains CR bytes after LF normalization")
     os.chmod(dst, 0o755)
+    mode = dst.stat().st_mode
+    if os.name != "nt" and not (mode & stat.S_IXUSR):
+        raise RuntimeError(f"{dst.name} missing +x executable permission")
+    if sys.platform == "darwin":
+        run_cmd(["bash", "-n", str(dst)])
 
 
 def build_macos(args: argparse.Namespace) -> int:
@@ -167,6 +222,9 @@ def build_macos(args: argparse.Namespace) -> int:
     if not eos_dylibs:
         raise RuntimeError("libEOSSDK-Mac-Shipping.dylib was NOT bundled into CampusFight.app!")
     print(f"[build_macos] Verified bundled EOS SDK: {eos_dylibs[0].relative_to(app_path)}")
+
+    # Verify Universal arm64 + x86_64 Mach-O slices
+    verify_universal_macho(app_path)
 
     # Export all 5 modular asset packs directly into CampusFight.app/Contents/Resources/packs/
     packs_dir = resources_dir / "packs"

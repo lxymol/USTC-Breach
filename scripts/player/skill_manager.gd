@@ -76,6 +76,12 @@ func _net() -> Node:
 func setup(player: CharacterBody3D, weapon_manager: Node3D) -> void:
 	_player = player
 	_weapon_manager = weapon_manager
+	max_charges = int(_GameConfig.BOMB_SKILL.get("max_charges", 2))
+	charges = clampi(charges, 0, max_charges)
+	cooldown_duration = float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0))
+	barrier_max_charges = int(_GameConfig.BARRIER_SKILL.get("max_charges", 2))
+	barrier_charges = clampi(barrier_charges, 0, barrier_max_charges)
+	barrier_cooldown_duration = float(_GameConfig.BARRIER_SKILL.get("cooldown", 9.0))
 	_build_arcane_targeting_rig()
 	_build_wall_preview_rig()
 	_emit_charges_update(true)
@@ -317,6 +323,11 @@ func set_skill_equipped(equipped: bool) -> bool:
 	if not is_skill_equipped and _sight_root != null:
 		_sight_root.visible = false
 
+	if is_instance_valid(_weapon_manager):
+		_weapon_manager.call("set_skill_equipped_visual", is_skill_equipped or is_wall_equipped)
+		if _weapon_manager.has_method("set_wall_preview_visual"):
+			_weapon_manager.call("set_wall_preview_visual", is_wall_equipped)
+
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("skill_equip_toggled", is_skill_equipped)
@@ -354,11 +365,16 @@ func set_wall_equipped(equipped: bool) -> bool:
 	# ALWAYS reset Barrier Wall orientation to Vertical ("竖直") on every fresh activation — NEVER remember prior Horizontal!
 	if is_wall_equipped:
 		wall_is_horizontal = false
-		if _weapon_manager != null and _weapon_manager.has_method("set_wall_horizontal_visual"):
+		if is_instance_valid(_weapon_manager) and _weapon_manager.has_method("set_wall_horizontal_visual"):
 			_weapon_manager.call("set_wall_horizontal_visual", false)
 
 	if not is_wall_equipped and _wall_preview_root != null:
 		_wall_preview_root.visible = false
+
+	if is_instance_valid(_weapon_manager):
+		_weapon_manager.call("set_skill_equipped_visual", is_skill_equipped or is_wall_equipped)
+		if _weapon_manager.has_method("set_wall_preview_visual"):
+			_weapon_manager.call("set_wall_preview_visual", is_wall_equipped)
 
 	var ev := _events()
 	if ev != null:

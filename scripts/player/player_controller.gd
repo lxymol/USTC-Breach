@@ -22,7 +22,7 @@ const SkillManagerScript := preload("res://scripts/player/skill_manager.gd")
 
 const WALK_SPEED: float = 5.6
 const SPRINT_SPEED: float = 9.4
-const CROUCH_SPEED: float = 3.0
+const CROUCH_SPEED: float = 3.1
 const ADS_SPEED_MULT: float = 0.58
 const GROUND_ACCEL: float = 34.0
 const GROUND_DECEL: float = 30.0
@@ -89,6 +89,14 @@ var _jump_buffer_timer: float = 0.0
 var _spawn_invuln_timer: float = 0.0
 var _time_since_last_damage: float = 0.0
 var _is_health_regenerating: bool = false
+var _death_emitted_this_life: bool = false
+var _walk_speed: float = WALK_SPEED
+var _sprint_speed: float = SPRINT_SPEED
+var _crouch_speed: float = CROUCH_SPEED
+var _jump_velocity: float = JUMP_VELOCITY
+var _fov_sprint: float = FOV_SPRINT
+var _health_regen_delay: float = HEALTH_REGEN_DELAY
+var _health_regen_rate: float = HEALTH_REGEN_RATE
 var _fall_peak_vy: float = 0.0
 var _was_on_floor: bool = true
 var _footstep_timer: float = 0.0
@@ -186,6 +194,8 @@ func _ready() -> void:
 	_shake_noise.frequency = 0.025
 	_shake_noise.fractal_octaves = 2
 
+	_death_emitted_this_life = false
+	apply_gameplay_tuning()
 	_build_player_rig()
 	_connect_events()
 
@@ -195,6 +205,48 @@ func _ready() -> void:
 		ev.emit_signal("player_health_changed", hp, max_hp)
 		ev.emit_signal("camera_mode_changed", is_third_person)
 		ev.emit_signal("sprint_state_changed", false)
+
+
+func apply_gameplay_tuning() -> void:
+	var mv: Dictionary = _load_tuning_section("movement")
+	_walk_speed = maxf(1.0, float(mv.get("walk_speed", WALK_SPEED)))
+	_sprint_speed = maxf(_walk_speed, float(mv.get("sprint_speed", SPRINT_SPEED)))
+	_crouch_speed = maxf(1.0, float(mv.get("crouch_speed", CROUCH_SPEED)))
+	_jump_velocity = maxf(1.0, float(mv.get("jump_velocity", JUMP_VELOCITY)))
+	_fov_sprint = clampf(float(mv.get("fov_sprint", FOV_SPRINT)), FOV_NORMAL, 110.0)
+
+	var cb: Dictionary = _load_tuning_section("combat")
+	_health_regen_delay = maxf(0.5, float(cb.get("regen_delay_sec", HEALTH_REGEN_DELAY)))
+	_health_regen_rate = maxf(0.5, float(cb.get("regen_rate_hp_s", HEALTH_REGEN_RATE)))
+
+	if is_instance_valid(grapple_controller) and grapple_controller.has_method("apply_gameplay_tuning"):
+		grapple_controller.call("apply_gameplay_tuning")
+
+
+func _load_tuning_section(section_key: String) -> Dictionary:
+	const LOADER_PATH := "res://scripts/player/tuning_loader.gd"
+	if ResourceLoader.exists(LOADER_PATH):
+		var res: Variant = load(LOADER_PATH)
+		if is_instance_valid(res) and res is GDScript:
+			var sc := res as GDScript
+			if section_key == "movement" and sc.has_method("get_movement"):
+				var got_mv: Variant = sc.call("get_movement")
+				if got_mv is Dictionary:
+					return got_mv as Dictionary
+			elif section_key == "combat" and sc.has_method("get_combat"):
+				var got_cb: Variant = sc.call("get_combat")
+				if got_cb is Dictionary:
+					return got_cb as Dictionary
+			elif sc.has_method("load_tuning"):
+				var full: Variant = sc.call("load_tuning")
+				if full is Dictionary and (full as Dictionary).get(section_key) is Dictionary:
+					return (full as Dictionary)[section_key] as Dictionary
+	if FileAccess.file_exists(_GameConfig.TUNING_JSON_PATH):
+		var raw: String = FileAccess.get_file_as_string(_GameConfig.TUNING_JSON_PATH)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary and (parsed as Dictionary).get(section_key) is Dictionary:
+			return (parsed as Dictionary)[section_key] as Dictionary
+	return {}
 
 
 func _connect_events() -> void:
@@ -597,9 +649,11 @@ func _physics_process(delta: float) -> void:
 			# Jumping immediately before or on the exact same tick as E grapple MUST NOT auto-cancel the grapple!
 			# If Space was also pressed while grounded/coyote, grant crisp jump lift and clear jump buffer.
 			if (jump_pressed_now or _jump_buffer_timer > 0.0) and _coyote_timer > 0.0:
-				velocity.y = maxf(velocity.y, JUMP_VELOCITY)
+				velocity.y = maxf(velocity.y, _jump_velocity)
 			_jump_buffer_timer = 0.0
 			_coyote_timer = 0.0
+			_parapet_wall_slide_timer = 0.0
+			_parapet_mantle_dir = Vector3.ZERO
 		elif jump_pressed_now:
 			var allow_jump_buf := true
 			if is_grappling_now and grapple_controller.has_method("get_grapple_elapsed"):
@@ -650,9 +704,9 @@ func _process_health_regen(delta: float) -> void:
 		_is_health_regenerating = false
 		return
 	_time_since_last_damage += delta
-	if _time_since_last_damage >= HEALTH_REGEN_DELAY:
+	if _time_since_last_damage >= _health_regen_delay:
 		_is_health_regenerating = true
-		hp = minf(max_hp, hp + HEALTH_REGEN_RATE * delta)
+		hp = minf(max_hp, hp + _health_regen_rate * delta)
 		if hp >= max_hp:
 			hp = max_hp
 			_is_health_regenerating = false
@@ -842,11 +896,11 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 	if wish_dir.length_squared() > 0.0001:
 		wish_dir = wish_dir.normalized()
 
-	var target_speed: float = WALK_SPEED
+	var target_speed: float = _walk_speed
 	if is_crouching:
-		target_speed = CROUCH_SPEED
+		target_speed = _crouch_speed
 	elif is_sprinting:
-		target_speed = SPRINT_SPEED
+		target_speed = _sprint_speed
 	if is_ads:
 		target_speed *= ADS_SPEED_MULT
 
@@ -888,7 +942,7 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 
 	# 4. Crisp Jump (with coyote time + jump buffer)
 	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
-		velocity.y = JUMP_VELOCITY
+		velocity.y = _jump_velocity
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
 		var ev := _events()
@@ -1119,10 +1173,11 @@ func _compute_target_fov() -> float:
 		return _GameConfig.FOV_ADS
 	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
 		var p_spd: float = float(grapple_controller.call("get_pull_speed"))
-		var speed_frac: float = clampf(p_spd / 25.0, 0.35, 1.0)
+		var ref_spd: float = maxf(10.0, float(grapple_controller.call("get_pull_speed_max")) if grapple_controller.has_method("get_pull_speed_max") else 27.0)
+		var speed_frac: float = clampf(p_spd / ref_spd, 0.35, 1.0)
 		return FOV_NORMAL + 9.0 * speed_frac # Exhilarating +9° grapple high-speed FOV boost!
 	if is_sprinting:
-		return FOV_SPRINT
+		return _fov_sprint
 	return FOV_NORMAL
 
 
@@ -1356,7 +1411,13 @@ func set_destruction_damage_callback(cb: Callable) -> void:
 
 func set_team(new_team: String) -> void:
 	team = new_team
-	team_id = _GameConfig.TEAM_RAIDERS if new_team.to_lower() == "red" else _GameConfig.TEAM_DEFENDERS
+	var low := new_team.to_lower()
+	if low == "red":
+		team_id = _GameConfig.TEAM_RAIDERS
+	elif low == "ffa":
+		team_id = -1
+	else:
+		team_id = _GameConfig.TEAM_DEFENDERS
 	_apply_tps_team_tint()
 
 
@@ -1523,6 +1584,9 @@ func set_authoritative_health(new_hp: float, new_max_hp: float = -1.0) -> void:
 
 
 func _on_death(source: String, attacker_id: String, attacker_name: String, is_headshot: bool) -> void:
+	if _death_emitted_this_life:
+		return
+	_death_emitted_this_life = true
 	_set_sprinting(false)
 	_update_ads_state(false)
 	_time_since_last_damage = 0.0
@@ -1537,14 +1601,37 @@ func _on_death(source: String, attacker_id: String, attacker_name: String, is_he
 	_net_firing_timer = 0.0
 	_net_send_accum = NET_STATE_SEND_INTERVAL
 
+	var is_ffa_mode: bool = (team.to_lower() == "ffa" or team_id == -1)
+	if not is_ffa_mode:
+		var cfg_node := _config_node()
+		if cfg_node != null:
+			var ms: Variant = cfg_node.get("match_settings")
+			if ms is Dictionary and str((ms as Dictionary).get("mode", "")).to_lower() == "ffa":
+				is_ffa_mode = true
+
+	var victim_tid: int = -1 if is_ffa_mode else team_id
 	var killer_label: String = attacker_name if attacker_name != "" else (attacker_id if attacker_id != "" else "未知目标")
-	var killer_team_id: int = _GameConfig.TEAM_RAIDERS if team_id == _GameConfig.TEAM_DEFENDERS else _GameConfig.TEAM_DEFENDERS
+	var killer_team_id: int = -1
+	if not is_ffa_mode:
+		killer_team_id = _GameConfig.TEAM_RAIDERS if victim_tid == _GameConfig.TEAM_DEFENDERS else _GameConfig.TEAM_DEFENDERS
+		if attacker_id == actor_id:
+			killer_team_id = victim_tid
+		elif attacker_id != "":
+			var net := _net()
+			if is_instance_valid(net) and net.has_method("get_peer_by_actor_id"):
+				var pinfo: Variant = net.call("get_peer_by_actor_id", attacker_id)
+				if pinfo is Dictionary and not (pinfo as Dictionary).is_empty():
+					var pteam := str((pinfo as Dictionary).get("team", "")).to_lower()
+					if pteam == "blue":
+						killer_team_id = _GameConfig.TEAM_DEFENDERS
+					elif pteam == "red":
+						killer_team_id = _GameConfig.TEAM_RAIDERS
 	var is_crush: bool = (source == "debris")
 
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("player_died", killer_label, source)
-		ev.emit_signal("actor_killed", actor_name, team_id, killer_label, killer_team_id, source, is_headshot, is_crush)
+		ev.emit_signal("actor_killed", actor_name, victim_tid, killer_label, killer_team_id, source, is_headshot, is_crush)
 		ev.emit_signal("qa_event_logged", "player_died", {
 			"killer": killer_label,
 			"source": source,
@@ -1554,6 +1641,7 @@ func _on_death(source: String, attacker_id: String, attacker_name: String, is_he
 
 func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	hp = max_hp
+	_death_emitted_this_life = false
 	velocity = Vector3.ZERO
 	collision_layer = _GameConfig.LAYER_PLAYER
 	collision_mask = _GameConfig.MASK_PLAYER_COLLISION
@@ -1641,12 +1729,17 @@ func set_camera_mode(mode: String) -> void:
 
 
 func teleport_to(pos: Vector3, yaw: float = 0.0, pitch: float = 0.0) -> void:
+	if is_instance_valid(grapple_controller):
+		if bool(grapple_controller.get("is_grappling")) and grapple_controller.has_method("release_grapple"):
+			grapple_controller.call("release_grapple", false)
+		if grapple_controller.has_method("clear_post_grapple_inertia"):
+			grapple_controller.call("clear_post_grapple_inertia")
 	global_position = pos
 	velocity = Vector3.ZERO
 	_parapet_wall_slide_timer = 0.0
 	_parapet_mantle_dir = Vector3.ZERO
-	if grapple_controller != null and grapple_controller.has_method("clear_post_grapple_inertia"):
-		grapple_controller.call("clear_post_grapple_inertia")
+	_jump_buffer_timer = 0.0
+	_coyote_timer = 0.0
 	rotation = Vector3(0.0, yaw, 0.0)
 	_pitch_rad = clampf(pitch, deg_to_rad(-86.0), deg_to_rad(86.0))
 	if _head_pivot != null:
@@ -1695,7 +1788,14 @@ func qa_fire_once() -> bool:
 
 func qa_trigger_grapple() -> bool:
 	if grapple_controller != null:
-		return bool(grapple_controller.call("try_toggle_grapple", get_active_camera()))
+		var was_grappling: bool = bool(grapple_controller.get("is_grappling"))
+		var ok: bool = bool(grapple_controller.call("try_toggle_grapple", get_active_camera()))
+		if ok and not was_grappling and bool(grapple_controller.get("is_grappling")):
+			_jump_buffer_timer = 0.0
+			_coyote_timer = 0.0
+			_parapet_wall_slide_timer = 0.0
+			_parapet_mantle_dir = Vector3.ZERO
+		return ok
 	return false
 
 

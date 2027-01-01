@@ -25,6 +25,12 @@ var _cursor_2d: int = 0
 var _master_volume_linear: float = 0.85
 var _muted: bool = false
 var _last_play_msec: Dictionary = {}
+var _pending_sniper_bolt_timer: float = -1.0
+var _last_player_hp: float = -1.0
+var _regen_chime_played: bool = false
+var _regen_suppress_until_msec: int = 0
+var _last_shot_msec: int = -1000
+var _last_shot_weapon_id: String = ""
 
 # Flexible alias table so all subsystems map seamlessly to synthesized samples
 const ALIASES: Dictionary = {
@@ -38,6 +44,8 @@ const ALIASES: Dictionary = {
 	"sniper": "sniper_fire",
 	"fire_sniper": "sniper_fire",
 	"sniper_rifle": "sniper_fire",
+	"bolt_cycle": "sniper_bolt",
+	"sniper_chamber": "sniper_bolt",
 	"reload_start": "reload",
 	"reload_end": "reload_complete",
 	"reload_done": "reload_complete",
@@ -60,6 +68,7 @@ const ALIASES: Dictionary = {
 	"bomb_launch": "magic_cast",
 	"arcane_cast": "magic_cast",
 	"spell_cast": "magic_cast",
+	"magic_orb": "magic_cast",
 	"arcane_equip": "magic_equip",
 	"skill_magic_on": "magic_equip",
 	"magic_hum": "magic_channel_loop",
@@ -81,25 +90,37 @@ const ALIASES: Dictionary = {
 	"crater": "ground_crater",
 	"ground_blast": "ground_crater",
 	"earth_shatter": "ground_crater",
+	"impact_earth": "ground_crater",
 	"glass_break": "glass_shatter",
 	"impact_glass": "glass_shatter",
+	"glass_pierce": "glass_penetration",
 	"tree_fall": "wood_snap",
 	"tree_felled": "wood_snap",
 	"wood_break": "wood_snap",
 	"impact_wood": "wood_snap",
+	"impact_foliage": "wood_snap",
 	"crush": "debris_crush",
 	"crush_impact": "debris_crush",
 	"heavy_slam": "debris_crush",
+	"crush_headshot": "headshot_crush",
+	"bot_death": "actor_death",
+	"player_death": "actor_death",
+	"death": "actor_death",
+	"actor_eliminated": "actor_death",
 	"impact_concrete": "impact_brick",
 	"impact_stone": "impact_brick",
 	"impact_plaster": "impact_brick",
+	"impact_masonry": "impact_brick",
 	"ricochet": "impact_metal",
 	"metal_hit": "impact_metal",
+	"barrier_hit": "impact_metal",
+	"impact_barrier": "impact_metal",
 	"player_hit": "impact_flesh",
 	"damage_taken": "impact_flesh",
 	"step": "footstep",
 	"footstep_stone": "footstep",
 	"footstep_grass": "footstep",
+	"impact_grass": "footstep",
 	"jump": "footstep",
 	"hit": "hitmarker",
 	"hit_body": "hitmarker",
@@ -107,6 +128,9 @@ const ALIASES: Dictionary = {
 	"hitmarker_headshot": "headshot",
 	"kill": "kill_confirm",
 	"elimination": "kill_confirm",
+	"regen_tick": "armor_regen_tick",
+	"regen_start": "armor_regen_tick",
+	"health_regen": "armor_regen_tick",
 	"skill_equip": "skill_toggle",
 	"ui_click": "skill_toggle",
 }
@@ -115,6 +139,7 @@ const FORCE_2D_IDS: Dictionary = {
 	"hitmarker": true,
 	"headshot": true,
 	"kill_confirm": true,
+	"armor_regen_tick": true,
 	"skill_toggle": true,
 	"magic_equip": true,
 	"wall_equip": true,
@@ -131,6 +156,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_disconnect_events()
+	_pending_sniper_bolt_timer = -1.0
+	_last_play_msec.clear()
 	stop_grapple_winch()
 	stop_magic_channel()
 	if is_instance_valid(_grapple_winch_player):
@@ -149,6 +176,12 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if _pending_sniper_bolt_timer > 0.0:
+		_pending_sniper_bolt_timer -= delta
+		if _pending_sniper_bolt_timer <= 0.0:
+			_pending_sniper_bolt_timer = -1.0
+			play_sfx("sniper_bolt", Vector3.ZERO, -2.5, randf_range(0.97, 1.03), true)
+
 	if _grapple_winch_active and is_instance_valid(_grapple_winch_player):
 		if _muted or _master_volume_linear <= 0.001:
 			_grapple_winch_player.volume_db = -80.0
@@ -176,12 +209,15 @@ func _get_events() -> Node:
 	return get_node_or_null("/root/GameEvents")
 
 
-func _connect_events() -> void:
-	var ev := _get_events()
-	if ev == null:
-		return
-	var pairs := [
+func _event_pairs() -> Array:
+	return [
 		["sfx_requested", _on_sfx_requested],
+		["weapon_fired", _on_weapon_fired],
+		["weapon_changed", _on_weapon_changed],
+		["ammo_changed", _on_ammo_changed],
+		["player_spawned", _on_player_spawned_or_respawned],
+		["player_respawned", _on_player_spawned_or_respawned],
+		["player_health_changed", _on_player_health_changed],
 		["explosion_requested", _on_explosion_requested],
 		["bomb_detonated", _on_bomb_detonated],
 		["bomb_launched", _on_bomb_launched],
@@ -194,6 +230,7 @@ func _connect_events() -> void:
 		["debris_crush_impact", _on_debris_crush_impact],
 		["hit_marker_triggered", _on_hit_marker],
 		["skill_equip_toggled", _on_skill_toggled],
+		["barrier_equip_toggled", _on_barrier_equip_toggled],
 		["magic_channel_changed", _on_magic_channel_changed],
 		["ads_changed", _on_ads_changed],
 		["player_died", _on_player_died_stop_loops],
@@ -202,7 +239,13 @@ func _connect_events() -> void:
 		["grapple_released", _on_grapple_released],
 		["impact_vfx_requested", _on_impact_sfx],
 	]
-	for pair: Array in pairs:
+
+
+func _connect_events() -> void:
+	var ev := _get_events()
+	if ev == null:
+		return
+	for pair: Array in _event_pairs():
 		var sig_name: String = pair[0]
 		var cb: Callable = pair[1]
 		if ev.has_signal(sig_name) and not ev.is_connected(sig_name, cb):
@@ -213,29 +256,7 @@ func _disconnect_events() -> void:
 	var ev := _get_events()
 	if ev == null:
 		return
-	var pairs := [
-		["sfx_requested", _on_sfx_requested],
-		["explosion_requested", _on_explosion_requested],
-		["bomb_detonated", _on_bomb_detonated],
-		["bomb_launched", _on_bomb_launched],
-		["blocks_destroyed", _on_blocks_destroyed],
-		["structural_collapse_triggered", _on_structural_collapse],
-		["building_collapsed", _on_building_collapsed],
-		["building_collapsed_directional", _on_building_collapsed_directional],
-		["ground_crater_requested", _on_ground_crater_requested],
-		["tree_felled", _on_tree_felled],
-		["debris_crush_impact", _on_debris_crush_impact],
-		["hit_marker_triggered", _on_hit_marker],
-		["skill_equip_toggled", _on_skill_toggled],
-		["magic_channel_changed", _on_magic_channel_changed],
-		["ads_changed", _on_ads_changed],
-		["player_died", _on_player_died_stop_loops],
-		["grapple_fired", _on_grapple_fired],
-		["grapple_state_changed", _on_grapple_state_changed],
-		["grapple_released", _on_grapple_released],
-		["impact_vfx_requested", _on_impact_sfx],
-	]
-	for pair: Array in pairs:
+	for pair: Array in _event_pairs():
 		var sig_name: String = pair[0]
 		var cb: Callable = pair[1]
 		if ev.has_signal(sig_name) and ev.is_connected(sig_name, cb):
@@ -275,6 +296,11 @@ func get_available_sfx_ids() -> PackedStringArray:
 	for k in _samples.keys():
 		keys.append(str(k))
 	return keys
+
+
+func has_sfx_mapping(raw_id: String) -> bool:
+	var key := raw_id.strip_edges().to_lower()
+	return _samples.has(key) or ALIASES.has(key)
 
 
 func set_grapple_reel_speed(speed_mps: float) -> void:
@@ -339,9 +365,10 @@ func play_sfx(
 	if canonical == "magic_channel_loop":
 		start_magic_channel(pitch_scale > 1.08)
 		return
-	var stream := _samples.get(canonical) as AudioStreamWAV
-	if stream == null:
+	var raw_stream: Variant = _samples.get(canonical, null)
+	if not is_instance_valid(raw_stream) or not (raw_stream is AudioStreamWAV):
 		return
+	var stream := raw_stream as AudioStreamWAV
 
 	# Tiny dedup window prevents double-fire when both gameplay event + explicit sfx_requested fire
 	var now_ms := Time.get_ticks_msec()
@@ -373,22 +400,54 @@ func play_sfx(
 		p3d.stream = stream
 		p3d.volume_db = clampf(volume_db, -40.0, 14.0)
 		p3d.pitch_scale = jitter_pitch
-		if canonical == "building_collapse":
-			p3d.unit_size = 38.0
-			p3d.max_distance = 240.0
-		elif canonical == "explosion" or canonical == "debris_crush" or canonical == "ground_crater":
-			p3d.unit_size = 24.0
-			p3d.max_distance = 190.0
-		elif canonical == "sniper_fire":
-			p3d.unit_size = 20.0
-			p3d.max_distance = 210.0
-		elif canonical == "rifle_fire" or canonical == "shotgun_fire" or canonical == "magic_cast":
-			p3d.unit_size = 15.0
-			p3d.max_distance = 150.0
-		else:
-			p3d.unit_size = 9.0
-			p3d.max_distance = 95.0
+		_configure_3d_spatial_profile(p3d, canonical)
 		p3d.play()
+
+
+func _configure_3d_spatial_profile(p3d: AudioStreamPlayer3D, canonical: String) -> void:
+	match canonical:
+		"building_collapse":
+			p3d.unit_size = 34.0
+			p3d.max_distance = 260.0
+			p3d.attenuation_filter_cutoff_hz = 3400.0
+			p3d.attenuation_filter_db = -18.0
+			p3d.max_db = 8.0
+		"explosion", "debris_crush", "headshot_crush", "ground_crater":
+			p3d.unit_size = 22.0
+			p3d.max_distance = 195.0
+			p3d.attenuation_filter_cutoff_hz = 4200.0
+			p3d.attenuation_filter_db = -20.0
+			p3d.max_db = 6.0
+		"sniper_fire":
+			p3d.unit_size = 18.0
+			p3d.max_distance = 220.0
+			p3d.attenuation_filter_cutoff_hz = 6800.0
+			p3d.attenuation_filter_db = -16.0
+			p3d.max_db = 6.0
+		"rifle_fire", "shotgun_fire", "magic_cast", "wall_deploy", "glass_penetration":
+			p3d.unit_size = 13.0
+			p3d.max_distance = 155.0
+			p3d.attenuation_filter_cutoff_hz = 5200.0
+			p3d.attenuation_filter_db = -22.0
+			p3d.max_db = 4.5
+		"brick_crumble", "glass_shatter", "wood_snap", "actor_death":
+			p3d.unit_size = 9.5
+			p3d.max_distance = 90.0
+			p3d.attenuation_filter_cutoff_hz = 4600.0
+			p3d.attenuation_filter_db = -24.0
+			p3d.max_db = 3.0
+		"footstep", "land", "reload", "reload_complete", "sniper_bolt", "grapple_fire", "grapple_attach", "grapple_detach", "grapple_vault":
+			p3d.unit_size = 6.5
+			p3d.max_distance = 48.0
+			p3d.attenuation_filter_cutoff_hz = 6200.0
+			p3d.attenuation_filter_db = -24.0
+			p3d.max_db = 2.0
+		_:
+			p3d.unit_size = 7.5
+			p3d.max_distance = 60.0
+			p3d.attenuation_filter_cutoff_hz = 4800.0
+			p3d.attenuation_filter_db = -24.0
+			p3d.max_db = 2.5
 
 
 func _resolve_id(raw_id: String) -> String:
@@ -407,6 +466,60 @@ func _on_sfx_requested(sfx_id: String, world_pos: Vector3, volume_db: float, pit
 	play_sfx(sfx_id, world_pos, volume_db, pitch_scale)
 
 
+func _on_weapon_fired(
+	shooter: Variant,
+	weapon_id: String,
+	_muzzle_pos: Vector3,
+	hit_pos: Vector3,
+	_hit_normal: Vector3,
+	hit_surface: String
+) -> void:
+	_last_shot_msec = Time.get_ticks_msec()
+	_last_shot_weapon_id = weapon_id.to_lower()
+	var is_local_player := is_instance_valid(shooter) and shooter is Node and (shooter as Node).is_in_group("player")
+	if is_local_player and _last_shot_weapon_id == "sniper":
+		_pending_sniper_bolt_timer = 0.28
+	if hit_surface.to_lower().contains("glass") and hit_pos != Vector3.ZERO:
+		play_sfx("glass_penetration", hit_pos, -1.5, randf_range(0.95, 1.08))
+
+
+func _on_weapon_changed(_weapon_id: String, _weapon_name: String, _slot: int) -> void:
+	_pending_sniper_bolt_timer = -1.0
+
+
+func _on_ammo_changed(_mag: int, _mag_max: int, _reserve: int, is_reloading: bool) -> void:
+	if is_reloading:
+		_pending_sniper_bolt_timer = -1.0
+
+
+func _on_player_spawned_or_respawned(_player: Variant) -> void:
+	_last_player_hp = -1.0
+	_regen_chime_played = false
+	_regen_suppress_until_msec = Time.get_ticks_msec() + 300
+	_pending_sniper_bolt_timer = -1.0
+
+
+func _on_player_health_changed(current_hp: float, max_hp: float) -> void:
+	if _last_player_hp < 0.0:
+		_last_player_hp = current_hp
+		return
+	var now_ms := Time.get_ticks_msec()
+	if current_hp < _last_player_hp - 0.05:
+		_regen_chime_played = false
+	elif (
+		now_ms > _regen_suppress_until_msec
+		and current_hp > _last_player_hp + 0.001
+		and current_hp < max_hp
+		and (current_hp - _last_player_hp) < 15.0
+		and not _regen_chime_played
+	):
+		play_sfx("armor_regen_tick", Vector3.ZERO, -5.5, 1.0, true)
+		_regen_chime_played = true
+	if current_hp >= max_hp - 0.01 or current_hp <= 0.0:
+		_regen_chime_played = false
+	_last_player_hp = current_hp
+
+
 func _on_explosion_requested(pos: Vector3, _r: float, _sd: float, _imp: float, _src: Variant, _w: String) -> void:
 	play_sfx("explosion", pos, 4.0, randf_range(0.92, 1.06))
 
@@ -422,7 +535,11 @@ func _on_bomb_launched(origin: Vector3, _direction: Vector3, _shooter: Variant) 
 func _on_blocks_destroyed(_bid: String, count: int, center: Vector3, material_type: String) -> void:
 	var m := material_type.to_lower()
 	if m.contains("glass"):
-		play_sfx("glass_shatter", center, 0.5, randf_range(0.94, 1.12))
+		var recent_sniper := (_last_shot_weapon_id == "sniper") and ((Time.get_ticks_msec() - _last_shot_msec) <= 60)
+		if recent_sniper:
+			play_sfx("glass_penetration", center, 0.5, randf_range(0.96, 1.08))
+		else:
+			play_sfx("glass_shatter", center, 0.5, randf_range(0.94, 1.12))
 	elif m.contains("wood"):
 		play_sfx("wood_snap", center, 0.0, randf_range(0.95, 1.08))
 	else:
@@ -452,12 +569,17 @@ func _on_tree_felled(_tid: String, base_pos: Vector3, _dir: Vector3, _attacker: 
 	play_sfx("wood_snap", base_pos, 2.5, 0.88)
 
 
-func _on_debris_crush_impact(_v: Variant, _d: Variant, _dmg: float, impact_pos: Vector3, _att: Variant) -> void:
+func _on_debris_crush_impact(_v: Variant, _d: Variant, dmg: float, impact_pos: Vector3, _att: Variant) -> void:
 	play_sfx("debris_crush", impact_pos, 4.5, randf_range(0.92, 1.04))
+	if dmg >= 70.0:
+		play_sfx("headshot_crush", impact_pos, -2.5, randf_range(0.94, 1.04))
 
 
 func _on_hit_marker(is_headshot: bool, is_kill: bool, _damage: float) -> void:
-	if is_kill:
+	if is_kill and is_headshot:
+		play_sfx("headshot_crush", Vector3.ZERO, -1.0, 1.02, true)
+		play_sfx("kill_confirm", Vector3.ZERO, -2.0, 1.0, true)
+	elif is_kill:
 		play_sfx("kill_confirm", Vector3.ZERO, -1.0, 1.0, true)
 	elif is_headshot:
 		play_sfx("headshot", Vector3.ZERO, -0.5, 1.0, true)
@@ -467,11 +589,17 @@ func _on_hit_marker(is_headshot: bool, is_kill: bool, _damage: float) -> void:
 
 func _on_skill_toggled(is_equipped: bool) -> void:
 	if is_equipped:
+		_pending_sniper_bolt_timer = -1.0
 		play_sfx("magic_equip", Vector3.ZERO, 3.5, 1.0, true)
 		start_magic_channel(false)
 	else:
 		stop_magic_channel()
 		play_sfx("skill_toggle", Vector3.ZERO, -3.5, 0.88, true)
+
+
+func _on_barrier_equip_toggled(is_equipped: bool) -> void:
+	if is_equipped:
+		_pending_sniper_bolt_timer = -1.0
 
 
 func _on_magic_channel_changed(active: bool, aiming: bool) -> void:
@@ -487,6 +615,9 @@ func _on_ads_changed(is_ads: bool, _target_fov: float) -> void:
 
 
 func _on_player_died_stop_loops(_killer: String, _weapon: String) -> void:
+	_pending_sniper_bolt_timer = -1.0
+	_last_player_hp = -1.0
+	_regen_chime_played = false
 	stop_grapple_winch()
 	stop_magic_channel()
 
@@ -550,14 +681,18 @@ func _build_player_pools() -> void:
 	# Dedicated controllable looping player for motorized high-torque grapple winch
 	_grapple_winch_player = AudioStreamPlayer.new()
 	_grapple_winch_player.name = "GrappleWinchLoop"
-	_grapple_winch_player.stream = _samples.get("grapple_zip") as AudioStreamWAV
+	var raw_winch: Variant = _samples.get("grapple_zip", null)
+	if is_instance_valid(raw_winch) and raw_winch is AudioStreamWAV:
+		_grapple_winch_player.stream = raw_winch as AudioStreamWAV
 	_grapple_winch_player.volume_db = -6.0
 	add_child(_grapple_winch_player)
 
 	# Dedicated controllable looping player for ambient quantum-arcane channeling hum
 	_magic_channel_player = AudioStreamPlayer.new()
 	_magic_channel_player.name = "MagicChannelLoop"
-	_magic_channel_player.stream = _samples.get("magic_channel_loop") as AudioStreamWAV
+	var raw_magic: Variant = _samples.get("magic_channel_loop", null)
+	if is_instance_valid(raw_magic) and raw_magic is AudioStreamWAV:
+		_magic_channel_player.stream = raw_magic as AudioStreamWAV
 	_magic_channel_player.volume_db = -6.0
 	add_child(_magic_channel_player)
 
@@ -591,6 +726,7 @@ func _build_all_samples() -> void:
 	_samples["rifle_fire"] = _synth_rifle()
 	_samples["shotgun_fire"] = _synth_shotgun()
 	_samples["sniper_fire"] = _synth_sniper()
+	_samples["sniper_bolt"] = _synth_sniper_bolt()
 	_samples["reload"] = _synth_reload(false)
 	_samples["reload_complete"] = _synth_reload(true)
 	_samples["empty_click"] = _synth_click(0.055, 1950.0)
@@ -609,8 +745,11 @@ func _build_all_samples() -> void:
 	_samples["building_collapse"] = _synth_building_collapse()
 	_samples["ground_crater"] = _synth_ground_crater()
 	_samples["glass_shatter"] = _synth_glass_shatter()
+	_samples["glass_penetration"] = _synth_glass_penetration()
 	_samples["wood_snap"] = _synth_wood_snap()
 	_samples["debris_crush"] = _synth_debris_crush()
+	_samples["headshot_crush"] = _synth_headshot_crush()
+	_samples["actor_death"] = _synth_actor_death()
 	_samples["impact_brick"] = _synth_impact_brick()
 	_samples["impact_metal"] = _synth_impact_metal()
 	_samples["impact_flesh"] = _synth_impact_flesh()
@@ -619,10 +758,27 @@ func _build_all_samples() -> void:
 	_samples["hitmarker"] = _synth_hitmarker()
 	_samples["headshot"] = _synth_headshot()
 	_samples["kill_confirm"] = _synth_kill_confirm()
+	_samples["armor_regen_tick"] = _synth_armor_regen_tick()
 	_samples["skill_toggle"] = _synth_skill_toggle()
 
 
-func _pack_pcm16(buf: PackedFloat32Array) -> AudioStreamWAV:
+func _apply_fade_envelope(buf: PackedFloat32Array, fade_in_ms: float = 1.5, fade_out_ms: float = 10.0) -> void:
+	var n := buf.size()
+	if n <= 2:
+		return
+	var fi := mini(int(round(fade_in_ms * 0.001 * float(MIX_RATE))), n / 3)
+	var fo := mini(int(round(fade_out_ms * 0.001 * float(MIX_RATE))), n / 2)
+	for i in range(fi):
+		var w := 0.5 - 0.5 * cos(PI * float(i) / float(maxi(fi, 1)))
+		buf[i] *= w
+	for i in range(fo):
+		var w := 0.5 - 0.5 * cos(PI * float(i) / float(maxi(fo, 1)))
+		buf[n - 1 - i] *= w
+
+
+func _pack_pcm16(buf: PackedFloat32Array, is_loop: bool = false, fade_in_ms: float = 1.5, fade_out_ms: float = 10.0) -> AudioStreamWAV:
+	if not is_loop:
+		_apply_fade_envelope(buf, fade_in_ms, fade_out_ms)
 	var n := buf.size()
 	var bytes := PackedByteArray()
 	bytes.resize(n * 2)
@@ -694,9 +850,9 @@ func _synth_shotgun() -> AudioStreamWAV:
 	return _pack_pcm16(buf)
 
 
-## High-powered 7.62/.338 supersonic sniper rifle crack + deep chest punch + crisp bolt-action rack
+## High-powered 7.62/.338 supersonic sniper rifle crack + deep chest punch + plaza tail echo
 func _synth_sniper() -> AudioStreamWAV:
-	var dur := 0.62
+	var dur := 0.48
 	var n := int(dur * MIX_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
@@ -716,16 +872,29 @@ func _synth_sniper() -> AudioStreamWAV:
 		phase += TAU * freq / float(MIX_RATE)
 		var punch := sin(phase) * exp(-t * 13.5) * 1.12
 		var echo := (lp * 0.65 + lp2 * 0.72) * exp(-t * 6.8) * 0.68
-		# Crisp metallic bolt-action lift-pull-lock cycle around 0.28..0.52s
-		var bolt := 0.0
-		if t > 0.26:
-			var bt := t - 0.26
-			var c1 := (sin(TAU * 1820.0 * bt) * 0.5 + hp * 0.5) * exp(-absf(bt - 0.03) * 145.0) * 0.34
-			var c2 := (sin(TAU * 1340.0 * bt) * 0.45 + hp * 0.55) * exp(-absf(bt - 0.12) * 120.0) * 0.28
-			var c3 := (sin(TAU * 2240.0 * bt) * 0.55 + hp * 0.45) * exp(-absf(bt - 0.21) * 150.0) * 0.36
-			bolt = c1 + c2 + c3
-		buf[i] = tanh((crack + punch + echo + bolt) * 1.60) * 0.94
-	return _pack_pcm16(buf)
+		buf[i] = tanh((crack + punch + echo) * 1.60) * 0.94
+	return _pack_pcm16(buf, false, 0.6, 16.0)
+
+
+## Crisp mechanical bolt-action lift-pull-lock cycling click/latch for CS/LR4
+func _synth_sniper_bolt() -> AudioStreamWAV:
+	var dur := 0.28
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 211
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.22)
+		var hp := wn - lp
+		var lift := (sin(TAU * 1860.0 * t) * 0.52 + sin(TAU * 3120.0 * t) * 0.32 + hp * 0.48) * exp(-absf(t - 0.025) * 155.0) * 0.64
+		var slide := (sin(TAU * 1280.0 * t) * 0.40 + hp * 0.56) * exp(-absf(t - 0.115) * 110.0) * 0.48
+		var lock := (sin(TAU * 2280.0 * t) * 0.55 + sin(TAU * 3540.0 * t) * 0.30 + hp * 0.42) * exp(-absf(t - 0.210) * 165.0) * 0.70
+		buf[i] = tanh((lift + slide + lock) * 1.35) * 0.86
+	return _pack_pcm16(buf, false, 1.0, 12.0)
 
 
 func _synth_reload(is_complete: bool) -> AudioStreamWAV:
@@ -825,36 +994,40 @@ func _synth_grapple_attach() -> AudioStreamWAV:
 func _synth_grapple_winch_loop() -> AudioStreamWAV:
 	var dur := 0.80
 	var n := int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
+	var xf := mini(440, n / 8)
+	var raw := PackedFloat32Array()
+	raw.resize(n + xf)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 406
 	var lp := 0.0
 	var lp2 := 0.0
-	# Exact integer cycles across dur=0.80s so loop boundary has ZERO clicks!
+	# Exact integer cycles across dur=0.80s with zero-slope cos phase at loop seam
 	var f_motor := 240.0 # 192 cycles in 0.8s
 	var f_gear := 35.0   # 28 cycles in 0.8s
 	var f_cable := 880.0 # 704 cycles in 0.8s
-	for i in range(n):
+	for i in range(n + xf):
 		var t := float(i) / float(MIX_RATE)
 		var wn := _rng_noise(rng)
-		lp = lerpf(lp, wn, 0.18)
-		lp2 = lerpf(lp2, lp, 0.08)
-		var tooth_mod := 0.72 + 0.28 * sin(TAU * f_gear * t)
+		lp = lerpf(lp, wn, 0.08)
+		lp2 = lerpf(lp2, lp, 0.04)
+		var tooth_mod := 0.72 + 0.28 * cos(TAU * f_gear * t)
 		var motor := (
-			sin(TAU * f_motor * t) * 0.34
-			+ sin(TAU * f_motor * 2.0 * t) * 0.22
-			+ sin(TAU * f_motor * 3.0 * t) * 0.12
+			cos(TAU * f_motor * t) * 0.34
+			+ cos(TAU * f_motor * 2.0 * t) * 0.22
+			+ cos(TAU * f_motor * 3.0 * t) * 0.12
 		) * tooth_mod
-		var tension := sin(TAU * f_cable * t) * (0.12 + 0.08 * sin(TAU * 5.0 * t))
-		var wind := (lp * 0.45 + lp2 * 0.65) * (0.85 + 0.15 * sin(TAU * 2.5 * t))
-		buf[i] = tanh((motor + tension + wind) * 1.25) * 0.72
-	# Short crossfade smoothing at loop ends for guaranteed click-free noise wrap
-	var xf := mini(400, n / 8)
+		var tension := cos(TAU * f_cable * t) * (0.12 + 0.08 * cos(TAU * 5.0 * t))
+		var wind := lp2 * 0.90 * (0.85 + 0.15 * cos(TAU * 2.5 * t))
+		raw[i] = tanh((motor + tension + wind) * 1.25) * 0.72
+	# True overlap crossfade: buf[0] = raw[n] directly follows buf[n-1] = raw[n-1]
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		buf[i] = raw[i]
 	for k in range(xf):
-		var w := float(k) / float(xf)
-		buf[k] = lerpf(buf[n - xf + k], buf[k], w)
-	var wav := _pack_pcm16(buf)
+		var w := 0.5 - 0.5 * cos(PI * float(k) / float(xf))
+		buf[k] = lerpf(raw[n + k], raw[k], w)
+	var wav := _pack_pcm16(buf, true)
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0
 	wav.loop_end = n
@@ -943,37 +1116,41 @@ func _synth_magic_equip() -> AudioStreamWAV:
 func _synth_magic_channel_loop() -> AudioStreamWAV:
 	var dur := 1.20
 	var n := int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
+	var xf := mini(480, n / 8)
+	var raw := PackedFloat32Array()
+	raw.resize(n + xf)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 512
 	var lp := 0.0
 	var lp2 := 0.0
-	# Exact integer cycles across dur=1.20s for click-free loop wrap
+	# Exact integer cycles across dur=1.20s with zero-slope cos phase at loop seam
 	var f_base := 110.0  # 132 cycles
 	var f_fifth := 165.0 # 198 cycles
 	var f_shimmer := 660.0 # 792 cycles
 	var f_lfo := 2.5     # 3 cycles
-	for i in range(n):
+	for i in range(n + xf):
 		var t := float(i) / float(MIX_RATE)
 		var wn := _rng_noise(rng)
-		lp = lerpf(lp, wn, 0.16)
+		lp = lerpf(lp, wn, 0.14)
 		lp2 = lerpf(lp2, lp, 0.06)
-		var pulse := 0.76 + 0.24 * sin(TAU * f_lfo * t)
+		var pulse := 0.76 + 0.24 * cos(TAU * f_lfo * t)
 		var pad := (
-			sin(TAU * f_base * t) * 0.46
-			+ sin(TAU * f_fifth * t) * 0.32
-			+ sin(TAU * f_base * 2.0 * t) * 0.26
-			+ sin(TAU * f_base * 3.0 * t) * 0.14
+			cos(TAU * f_base * t) * 0.46
+			+ cos(TAU * f_fifth * t) * 0.32
+			+ cos(TAU * f_base * 2.0 * t) * 0.26
+			+ cos(TAU * f_base * 3.0 * t) * 0.14
 		) * pulse
-		var crystal := (sin(TAU * f_shimmer * t) * 0.18 + sin(TAU * 990.0 * t) * 0.12) * (0.62 + 0.38 * sin(TAU * 5.0 * t))
+		var crystal := (cos(TAU * f_shimmer * t) * 0.18 + cos(TAU * 990.0 * t) * 0.12) * (0.62 + 0.38 * cos(TAU * 5.0 * t))
 		var air := (lp - lp2) * 0.34 * pulse
-		buf[i] = tanh((pad + crystal + air) * 1.15) * 0.88
-	var xf := mini(480, n / 8)
+		raw[i] = tanh((pad + crystal + air) * 1.15) * 0.88
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		buf[i] = raw[i]
 	for k in range(xf):
-		var w := float(k) / float(xf)
-		buf[k] = lerpf(buf[n - xf + k], buf[k], w)
-	var wav := _pack_pcm16(buf)
+		var w := 0.5 - 0.5 * cos(PI * float(k) / float(xf))
+		buf[k] = lerpf(raw[n + k], raw[k], w)
+	var wav := _pack_pcm16(buf, true)
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0
 	wav.loop_end = n
@@ -1123,7 +1300,41 @@ func _synth_glass_shatter() -> AudioStreamWAV:
 				var dt := t - p.y
 				acc += sin(TAU * p.x * dt) * exp(-dt * p.z) * 0.16
 		buf[i] = tanh(acc * 1.3) * 0.82
-	return _pack_pcm16(buf)
+	return _pack_pcm16(buf, false, 0.8, 14.0)
+
+
+## Supersonic projectile glass-piercing whistle + crisp high-frequency pane shatter
+func _synth_glass_penetration() -> AudioStreamWAV:
+	var dur := 0.48
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 812
+	var partials: Array[Vector3] = []
+	for k in range(10):
+		partials.append(Vector3(
+			rng.randf_range(3100.0, 7800.0),
+			rng.randf_range(0.01, 0.14),
+			rng.randf_range(14.0, 30.0)
+		))
+	var whistle_phase := 0.0
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.30)
+		var f_zip := lerpf(3900.0, 1850.0, clampf(t / 0.10, 0.0, 1.0))
+		whistle_phase += TAU * f_zip / float(MIX_RATE)
+		var whistle := sin(whistle_phase) * exp(-t * 28.0) * 0.48
+		var crack := (wn - lp) * exp(-t * 44.0) * 0.62
+		var shards := 0.0
+		for p in partials:
+			if t >= p.y:
+				var dt := t - p.y
+				shards += sin(TAU * p.x * dt) * exp(-dt * p.z) * 0.15
+		buf[i] = tanh((whistle + crack + shards) * 1.38) * 0.86
+	return _pack_pcm16(buf, false, 0.8, 14.0)
 
 
 func _synth_wood_snap() -> AudioStreamWAV:
@@ -1166,7 +1377,58 @@ func _synth_debris_crush() -> AudioStreamWAV:
 		var slam := sin(phase) * exp(-t * 6.8) * 1.25
 		var crunch := (wn * 0.65 + lp * 0.95) * exp(-t * 11.5) * 0.95
 		buf[i] = tanh((slam + crunch) * 1.75) * 0.96
-	return _pack_pcm16(buf)
+	return _pack_pcm16(buf, false, 1.0, 14.0)
+
+
+## Metallic helmet crack + heavy visceral crunch for lethal headshot / crush layering
+func _synth_headshot_crush() -> AudioStreamWAV:
+	var dur := 0.24
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1014
+	var lp := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.16)
+		var crack := (sin(TAU * 2650.0 * t) * 0.46 + sin(TAU * 4120.0 * t) * 0.34) * exp(-t * 28.0)
+		var f_sub := lerpf(115.0, 28.0, clampf(t / 0.14, 0.0, 1.0))
+		phase += TAU * f_sub / float(MIX_RATE)
+		var sub := sin(phase) * exp(-t * 13.0) * 0.92
+		var crunch := (wn * 0.48 + lp * 0.72) * exp(-t * 20.0) * 0.75
+		buf[i] = tanh((crack + sub + crunch) * 1.55) * 0.92
+	return _pack_pcm16(buf, false, 0.6, 12.0)
+
+
+## Tactical gear/vest thud + plate clack + body drop for defeated bots/players
+func _synth_actor_death() -> AudioStreamWAV:
+	var dur := 0.42
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1088
+	var lp := 0.0
+	var phase_hit := 0.0
+	var phase_drop := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.18)
+		var f_hit := lerpf(145.0, 42.0, minf(t * 9.0, 1.0))
+		phase_hit += TAU * f_hit / float(MIX_RATE)
+		var vest_thud := sin(phase_hit) * exp(-t * 18.0) * 0.85
+		var gear1 := (sin(TAU * 920.0 * t) * 0.38 + sin(TAU * 1680.0 * t) * 0.26 + (wn - lp) * 0.40) * exp(-absf(t - 0.065) * 95.0) * 0.48
+		var gear2 := (sin(TAU * 740.0 * t) * 0.35 + (wn - lp) * 0.35) * exp(-absf(t - 0.135) * 80.0) * 0.38
+		var f_drop := lerpf(72.0, 28.0, clampf((t - 0.14) / 0.22, 0.0, 1.0))
+		phase_drop += TAU * f_drop / float(MIX_RATE)
+		var drop_env := clampf((t - 0.14) / 0.025, 0.0, 1.0) * exp(-maxf(t - 0.16, 0.0) * 11.0)
+		var body_drop := (sin(phase_drop) * 0.72 + lp * 0.65) * drop_env * 0.82
+		buf[i] = tanh((vest_thud + gear1 + gear2 + body_drop) * 1.42) * 0.88
+	return _pack_pcm16(buf, false, 1.0, 16.0)
 
 
 func _synth_impact_brick() -> AudioStreamWAV:
@@ -1271,7 +1533,24 @@ func _synth_kill_confirm() -> AudioStreamWAV:
 		var n2 := sin(TAU * 990.0 * t) * exp(-maxf(t - 0.045, 0.0) * 14.0) * (1.0 if t >= 0.045 else 0.0) * 0.48
 		var n3 := sin(TAU * 1320.0 * t) * exp(-maxf(t - 0.075, 0.0) * 18.0) * (1.0 if t >= 0.075 else 0.0) * 0.30
 		buf[i] = clampf((n1 + n2 + n3) * 0.85, -1.0, 1.0)
-	return _pack_pcm16(buf)
+	return _pack_pcm16(buf, false, 0.6, 8.0)
+
+
+## Subtle, clean high-tech harmonic chime when 5s out-of-combat health regen engages
+func _synth_armor_regen_tick() -> AudioStreamWAV:
+	var dur := 0.28
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var env1 := clampf(t / 0.008, 0.0, 1.0) * exp(-t * 14.0)
+		var tone1 := (sin(TAU * 880.0 * t) * 0.48 + sin(TAU * 1760.0 * t) * 0.18) * env1
+		var dt2 := maxf(t - 0.065, 0.0)
+		var env2 := (clampf(dt2 / 0.008, 0.0, 1.0) * exp(-dt2 * 12.5)) if t >= 0.065 else 0.0
+		var tone2 := (sin(TAU * 1318.5 * t) * 0.46 + sin(TAU * 2637.0 * t) * 0.16) * env2
+		buf[i] = tanh((tone1 + tone2) * 1.10) * 0.70
+	return _pack_pcm16(buf, false, 2.0, 16.0)
 
 
 func _synth_skill_toggle() -> AudioStreamWAV:

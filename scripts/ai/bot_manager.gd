@@ -38,6 +38,7 @@ var _spawn_points_all: Array[Vector3] = []
 
 var _destruction_damage_cb: Callable = Callable()
 var _launch_bomb_cb: Callable = Callable()
+var _deploy_wall_cb: Callable = Callable()
 var _host_damage_cb: Callable = Callable()
 var _current_config: Dictionary = {}
 var _combat_enabled: bool = true
@@ -48,16 +49,31 @@ func _ready() -> void:
 	if _spawn_points_all.is_empty():
 		_load_default_spawn_points()
 	var ev := _events()
-	if ev != null and not ev.actor_killed.is_connected(_on_global_actor_killed):
-		ev.actor_killed.connect(_on_global_actor_killed)
+	if ev != null:
+		if not ev.actor_killed.is_connected(_on_global_actor_killed):
+			ev.actor_killed.connect(_on_global_actor_killed)
+		if ev.has_signal("building_collapsed") and not ev.building_collapsed.is_connected(_on_building_collapsed):
+			ev.building_collapsed.connect(_on_building_collapsed)
+		if ev.has_signal("building_collapsed_directional") and not ev.building_collapsed_directional.is_connected(_on_building_collapsed_directional):
+			ev.building_collapsed_directional.connect(_on_building_collapsed_directional)
+		if ev.has_signal("match_started") and not ev.match_started.is_connected(_on_match_started):
+			ev.match_started.connect(_on_match_started)
 
 
 func _exit_tree() -> void:
 	var ev := _events()
-	if ev != null and ev.actor_killed.is_connected(_on_global_actor_killed):
-		ev.actor_killed.disconnect(_on_global_actor_killed)
+	if ev != null:
+		if ev.actor_killed.is_connected(_on_global_actor_killed):
+			ev.actor_killed.disconnect(_on_global_actor_killed)
+		if ev.has_signal("building_collapsed") and ev.building_collapsed.is_connected(_on_building_collapsed):
+			ev.building_collapsed.disconnect(_on_building_collapsed)
+		if ev.has_signal("building_collapsed_directional") and ev.building_collapsed_directional.is_connected(_on_building_collapsed_directional):
+			ev.building_collapsed_directional.disconnect(_on_building_collapsed_directional)
+		if ev.has_signal("match_started") and ev.match_started.is_connected(_on_match_started):
+			ev.match_started.disconnect(_on_match_started)
 	_destruction_damage_cb = Callable()
 	_launch_bomb_cb = Callable()
+	_deploy_wall_cb = Callable()
 	_host_damage_cb = Callable()
 	_bots_by_id.clear()
 
@@ -89,6 +105,7 @@ func setup(
 		_load_default_spawn_points()
 	_destruction_damage_cb = destruction_damage_cb
 	_launch_bomb_cb = launch_bomb_cb
+	var wall_cb := _resolve_deploy_wall_cb()
 
 	# Propagate updated callbacks/nav to any already-spawned bots
 	for raw_bot in _bots:
@@ -98,6 +115,7 @@ func setup(
 				"nav": _nav,
 				"destruction_damage_cb": _destruction_damage_cb,
 				"launch_bomb_cb": _launch_bomb_cb,
+				"deploy_wall_cb": wall_cb,
 				"host_damage_cb": _host_damage_cb,
 				"respawn_provider_cb": Callable(self, "pick_respawn_transform"),
 				"can_launch_bomb_cb": Callable(self, "_try_consume_global_bomb_slot"),
@@ -106,6 +124,10 @@ func setup(
 
 func set_nav_graph(nav_graph: Variant) -> void:
 	_nav.set_nav_graph(nav_graph)
+
+
+func get_nav() -> BotNavClass:
+	return _nav
 
 
 func set_spawn_points(spawn_points: Variant) -> void:
@@ -147,6 +169,27 @@ func set_launch_bomb_cb(cb: Callable) -> void:
 	_launch_bomb_cb = cb
 
 
+func set_deploy_wall_cb(cb: Callable) -> void:
+	_deploy_wall_cb = cb
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			(raw_bot as BotAgentClass).configure({"deploy_wall_cb": _deploy_wall_cb})
+
+
+func _resolve_deploy_wall_cb() -> Callable:
+	if _deploy_wall_cb.is_valid():
+		return _deploy_wall_cb
+	var parent_node := get_parent()
+	if is_instance_valid(parent_node):
+		var cw := parent_node.get_node_or_null("CampusWorld")
+		if is_instance_valid(cw):
+			var ds: Variant = cw.get("destruction_system")
+			if is_instance_valid(ds) and ds is Object and (ds as Object).has_method("deploy_player_wall"):
+				_deploy_wall_cb = Callable(ds as Object, "deploy_player_wall")
+				return _deploy_wall_cb
+	return Callable()
+
+
 func set_host_damage_cb(cb: Callable) -> void:
 	_host_damage_cb = cb
 	for raw_bot in _bots:
@@ -163,6 +206,7 @@ func set_combat_enabled(enabled: bool) -> void:
 
 func spawn_bots(config: Dictionary = {}) -> void:
 	clear_bots()
+	_nav.reset_disabled_nodes()
 	_current_config = config.duplicate(true)
 
 	# In Client multiplayer mode, Host owns AI simulation & streams proxy snapshots via apply_network_snapshots()!
@@ -222,6 +266,7 @@ func spawn_bots(config: Dictionary = {}) -> void:
 			"nav": _nav,
 			"destruction_damage_cb": _destruction_damage_cb,
 			"launch_bomb_cb": _launch_bomb_cb,
+			"deploy_wall_cb": _resolve_deploy_wall_cb(),
 			"host_damage_cb": _host_damage_cb,
 			"respawn_provider_cb": Callable(self, "pick_respawn_transform"),
 			"can_launch_bomb_cb": Callable(self, "_try_consume_global_bomb_slot"),
@@ -260,6 +305,30 @@ func clear_bots() -> void:
 	_bots.clear()
 	_bots_by_id.clear()
 	_global_bomb_cooldown = 2.0
+	_nav.reset_disabled_nodes()
+
+
+func _on_match_started(_settings: Dictionary) -> void:
+	_nav.reset_disabled_nodes()
+
+
+func _on_building_collapsed(_building_id: String, wing_id: String, _center: Vector3, _intensity: float) -> void:
+	_handle_wing_collapsed(wing_id)
+
+
+func _on_building_collapsed_directional(_building_id: String, wing_id: String, _center: Vector3, _collapse_dir: Vector3, _intensity: float) -> void:
+	_handle_wing_collapsed(wing_id)
+
+
+func _handle_wing_collapsed(wing_id: String) -> void:
+	if wing_id == "" or _nav == null:
+		return
+	var disabled_cnt: int = _nav.disable_wing_nodes(wing_id, 2.0)
+	var wing_box: AABB = BotNavClass.WING_COLLAPSE_AABBS.get(wing_id, AABB()) as AABB
+	if disabled_cnt > 0 or BotNavClass.WING_COLLAPSE_AABBS.has(wing_id):
+		for raw_bot in _bots:
+			if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+				(raw_bot as BotAgentClass).on_wing_collapsed(wing_id, wing_box)
 
 
 func find_bot_by_actor_id(actor_id: String) -> BotAgentClass:

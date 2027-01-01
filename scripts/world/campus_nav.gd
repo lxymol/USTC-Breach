@@ -2,12 +2,45 @@ class_name CampusNav
 extends RefCounted
 ## Multi-Story Connected Bidirectional 3D Navigation Graph for USTC East Campus
 ## Produces Array[Dictionary] directly matching BotNav contract:
-##   { id: int, pos: Vector3, floor: int, building: String, kind: String, neighbors: Array[int], grapple_point: bool }
+##   { id: int, pos: Vector3, floor: int, building: String, kind: String, neighbors: Array[int], grapple_point: bool, wing: String }
 ## Covers: Guo Moruo Plaza, Campus Roads, 一教 (1F-4F + Roof), 老图书馆 (1F-4F + 3F Wing Roofs + 4F Roof),
-##         水上报告厅 (Bridges + Colonnade + Foyer + Auditorium + Roofs), and USTC 1958 Café (+ Roof)!
+##         水上报告厅 (Bridges + Colonnade + Foyer + Auditorium + Roofs), 少年班学院 (1F-5F + Roof), and USTC 1958 Café (+ Roof)!
+
+## Exact world-space AABBs for all 12 collapsible structural wings across the campus.
+## Used by BotNav to disable elevated (pos.y > 2.0) nav nodes when a wing collapses.
+const WING_COLLAPSE_AABBS: Dictionary = {
+	"yj_west_pavilion": AABB(Vector3(-61.9, -0.5, -36.5), Vector3(21.6, 19.5, 13.4)),
+	"yj_east_pavilion": AABB(Vector3(41.8, -0.5, -35.3), Vector3(20.9, 19.5, 13.3)),
+	"yj_west_wing": AABB(Vector3(-61.9, -0.5, -59.5), Vector3(14.7, 19.5, 24.0)),
+	"yj_east_wing": AABB(Vector3(48.5, -0.5, -59.5), Vector3(14.3, 19.5, 25.2)),
+	"yj_center_portico": AABB(Vector3(-16.5, -0.5, -59.5), Vector3(33.6, 19.5, 5.6)),
+	"lib_west_wing": AABB(Vector3(-56.3, -0.5, 119.0), Vector3(41.8, 17.5, 27.0)),
+	"lib_east_wing": AABB(Vector3(18.7, -0.5, 119.0), Vector3(43.3, 17.5, 27.0)),
+	"lib_center_hall": AABB(Vector3(-15.5, -0.5, 125.5), Vector3(35.2, 18.5, 25.5)),
+	"sgy_north_wing": AABB(Vector3(88.0, -0.5, 49.4), Vector3(17.3, 22.5, 19.3)),
+	"sgy_south_wing": AABB(Vector3(88.0, -0.5, 80.7), Vector3(17.3, 22.5, 18.7)),
+	"h2o_cantilever": AABB(Vector3(87.55, -0.5, 11.5), Vector3(19.6, 14.0, 20.2)),
+	"cafe_1958": AABB(Vector3(-54.7, -0.5, -2.4), Vector3(20.5, 7.0, 11.5)),
+}
 
 var nodes: Array[Dictionary] = []
 var _id_by_tag: Dictionary = {}
+
+
+static func get_wing_collapse_aabb(wing_id: String) -> AABB:
+	if WING_COLLAPSE_AABBS.has(wing_id):
+		return WING_COLLAPSE_AABBS[wing_id] as AABB
+	return AABB()
+
+
+static func resolve_elevated_wing_id(pos: Vector3) -> String:
+	if pos.y <= 2.0:
+		return ""
+	for wid in WING_COLLAPSE_AABBS.keys():
+		var box: AABB = WING_COLLAPSE_AABBS[wid] as AABB
+		if box.has_point(pos):
+			return str(wid)
+	return ""
 
 
 func build_graph() -> Array[Dictionary]:
@@ -32,10 +65,12 @@ func _add(
 	floor_idx: int,
 	building: String,
 	kind: String,
-	grapple_point: bool = false
+	grapple_point: bool = false,
+	wing_id: String = ""
 ) -> int:
 	var id: int = nodes.size()
 	var neighbors: Array[int] = []
+	var resolved_wing: String = wing_id if wing_id != "" else resolve_elevated_wing_id(pos)
 	nodes.append({
 		"id": id,
 		"tag": tag,
@@ -45,6 +80,7 @@ func _add(
 		"kind": kind,
 		"neighbors": neighbors,
 		"grapple_point": grapple_point,
+		"wing": resolved_wing,
 	})
 	_id_by_tag[tag] = id
 	return id

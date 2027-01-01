@@ -47,19 +47,24 @@ class Poly:
 		var n := pts.size()
 		if n < 3:
 			return
+		for pt in pts:
+			if not pt.is_finite():
+				return
 		var area2 := 0.0
 		for i in range(n):
 			var a := pts[i]
 			var b := pts[(i + 1) % n]
 			area2 += a.x * b.y - b.x * a.y
-		if absf(area2) * 0.5 > 0.5:
+		if is_finite(area2) and absf(area2) * 0.5 > 0.5:
 			canvas.draw_colored_polygon(pts, col)
 
 	static func outline(canvas: CanvasItem, pts: PackedVector2Array, col: Color, width: float = 1.0) -> void:
-		if pts.size() < 3:
+		if pts.size() < 3 or not is_finite(width):
 			return
 		var loop := PackedVector2Array()
 		for pt in pts:
+			if not pt.is_finite():
+				return
 			loop.append(pt)
 		loop.append(pts[0])
 		canvas.draw_polyline(loop, col, width, true)
@@ -120,8 +125,8 @@ static func load_emblem_texture() -> Texture2D:
 	if not _emblem_checked:
 		_emblem_checked = true
 		if ResourceLoader.exists(EMBLEM_RES_PATH):
-			var res := ResourceLoader.load(EMBLEM_RES_PATH)
-			if res is Texture2D:
+			var res: Variant = ResourceLoader.load(EMBLEM_RES_PATH)
+			if is_instance_valid(res) and res is Texture2D:
 				_cached_emblem_tex = res as Texture2D
 	return _cached_emblem_tex
 
@@ -632,6 +637,8 @@ class RadarPulseDot extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
+		if size.x < 4.0 or size.y < 4.0:
+			return
 		var c := size * 0.5
 		var ring_r := lerpf(3.0, 7.5, _phase)
 		draw_arc(c, ring_r, 0.0, TAU, 16, Color(COL_CYAN.r, COL_CYAN.g, COL_CYAN.b, (1.0 - _phase) * 0.85), 1.4, true)
@@ -658,7 +665,8 @@ class SquadRosterCard extends Control:
 		if size.x < 80.0 or size.y < 24.0:
 			return
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
-		var fac_col := COL_COBALT if team == "blue" else (COL_CRIMSON if team == "red" else COL_AMBER)
+		var t_norm := team.strip_edges().to_lower()
+		var fac_col := COL_COBALT if t_norm == "blue" else (COL_CRIMSON if t_norm == "red" else COL_AMBER)
 		var rect := Rect2(Vector2.ZERO, size)
 		var bg := Color(fac_col.r * 0.14 + 0.045, fac_col.g * 0.14 + 0.055, fac_col.b * 0.16 + 0.075, 0.92 if is_local_peer else 0.82)
 		draw_rect(rect, bg, true)
@@ -679,7 +687,7 @@ class SquadRosterCard extends Control:
 				nx += 48.0
 			var disp := peer_name + (" (我)" if is_local_peer else "")
 			draw_string(f, Vector2(nx, size.y * 0.5 + 5.0), disp, HORIZONTAL_ALIGNMENT_LEFT, maxf(40.0, size.x - nx - 118.0), 13, COL_TEXT_PRIMARY)
-			var team_zh := "蓝队" if team == "blue" else ("红队" if team == "red" else "混战")
+			var team_zh := "蓝队" if t_norm == "blue" else ("红队" if t_norm == "red" else "混战")
 			draw_string(f, Vector2(size.x - 118.0, size.y * 0.5 + 4.5), team_zh, HORIZONTAL_ALIGNMENT_CENTER, 38.0, 11, fac_col.lightened(0.25))
 
 		var bars := 3 if (is_host_peer or ping_ms < 60) else (2 if ping_ms < 140 else 1)
@@ -711,7 +719,7 @@ class WingedScoreboard extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
-		if size.x < 120.0 or size.y < 22.0:
+		if size.x < 240.0 or size.y < 28.0:
 			return
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
 		var cx := size.x * 0.5

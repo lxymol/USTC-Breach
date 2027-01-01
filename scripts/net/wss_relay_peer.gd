@@ -23,6 +23,7 @@ const MSG_DATA: int = 0x10
 const MAX_PACKET_BYTES: int = 65536
 const MAX_RX_QUEUE: int = 512
 const KEEPALIVE_INTERVAL_MS: int = 15000
+const CONNECT_TIMEOUT_MS: int = 8000
 
 var _ws: WebSocketPeer = null
 var _is_server_role: bool = false
@@ -34,10 +35,22 @@ var _transfer_mode: MultiplayerPeer.TransferMode = MultiplayerPeer.TRANSFER_MODE
 var _refuse_new: bool = false
 var _hello_sent: bool = false
 var _last_ping_ms: int = 0
+var _connect_start_ms: int = 0
+var _keepalive_interval_ms: int = KEEPALIVE_INTERVAL_MS
 var _connected_peers: Dictionary = {} # peer_id (int) -> true
 var _rx_queue: Array[Dictionary] = [] # {peer: int, channel: int, mode: TransferMode, data: PackedByteArray}
 var _relay_url: String = ""
 var _room_token: String = ""
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _ws != null:
+		_close()
+
+
+func apply_wave3_config(cfg: Dictionary) -> void:
+	var ka_sec := clampf(float(cfg.get("campus_keepalive_sec", 15.0)), 5.0, 60.0)
+	_keepalive_interval_ms = int(ka_sec * 1000.0)
 
 
 func create_host(relay_base_url: String, room_token: String) -> Error:
@@ -62,6 +75,7 @@ func create_host(relay_base_url: String, room_token: String) -> Error:
 		_close()
 		return err
 	_last_ping_ms = Time.get_ticks_msec()
+	_connect_start_ms = _last_ping_ms
 	return OK
 
 
@@ -87,6 +101,7 @@ func create_client(relay_base_url: String, room_token: String) -> Error:
 		_close()
 		return err
 	_last_ping_ms = Time.get_ticks_msec()
+	_connect_start_ms = _last_ping_ms
 	return OK
 
 
@@ -244,6 +259,11 @@ func _poll() -> void:
 		_close()
 		return
 
+	if st == WebSocketPeer.STATE_CONNECTING:
+		if _connect_start_ms > 0 and Time.get_ticks_msec() - _connect_start_ms >= CONNECT_TIMEOUT_MS:
+			_close()
+		return
+
 	if st != WebSocketPeer.STATE_OPEN:
 		return
 
@@ -254,7 +274,7 @@ func _poll() -> void:
 			_connection_status = MultiplayerPeer.CONNECTION_CONNECTED
 
 	var now_ms := Time.get_ticks_msec()
-	if now_ms - _last_ping_ms >= KEEPALIVE_INTERVAL_MS:
+	if now_ms - _last_ping_ms >= _keepalive_interval_ms:
 		_last_ping_ms = now_ms
 		_ws.send(PackedByteArray([MSG_PING]), WebSocketPeer.WRITE_MODE_BINARY)
 

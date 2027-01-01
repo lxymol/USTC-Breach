@@ -8,6 +8,7 @@ extends Node3D
 ## 3D glowing grapple cable, and crisp floating CJK callsign + HP bar.
 
 const _AssetLibraryScript := preload("res://scripts/core/asset_library.gd")
+const _WeaponMeshFactory := preload("res://scripts/player/weapon_mesh_factory.gd")
 
 const BLEND_TIME: float = 0.16
 const FLINCH_BLEND_TIME: float = 0.08
@@ -25,8 +26,12 @@ static var _shared_hit_overlay_mat: StandardMaterial3D = null
 static var _shared_flash_mesh: SphereMesh = null
 static var _shared_flash_mat: StandardMaterial3D = null
 static var _shared_cable_mesh: CylinderMesh = null
-static var _shared_orb_mesh: SphereMesh = null
-static var _shared_cable_mats: Dictionary = {}
+static var _shared_cable_shader: Shader = null
+static var _shared_claw_body_mesh: CylinderMesh = null
+static var _shared_claw_spike_mesh: CylinderMesh = null
+static var _shared_claw_arm_mesh: BoxMesh = null
+static var _shared_claw_gunmetal_mat: StandardMaterial3D = null
+static var _shared_claw_titanium_mat: StandardMaterial3D = null
 static var _shared_hp_bg_mesh: QuadMesh = null
 static var _shared_hp_bg_mat: StandardMaterial3D = null
 static var _shared_hp_fill_mesh: QuadMesh = null
@@ -40,6 +45,9 @@ var _model_root: Node3D = null
 var _skeleton: Skeleton3D = null
 var _anim_player: AnimationPlayer = null
 var _weapon_mount: Node3D = null
+var _rifle_mesh_node: Node3D = null
+var _sniper_mesh_node: Node3D = null
+var _weapon_idx: int = 0
 var _muzzle_marker: Marker3D = null
 var _muzzle_flash_mesh: MeshInstance3D = null
 var _muzzle_flash_timer: float = 0.0
@@ -61,6 +69,7 @@ var _landing_timer: float = 0.0
 var _hit_flash_timer: float = 0.0
 var _hit_overlay_active: bool = false
 var _aim_weight: float = 1.0
+var _crouch_blend: float = 0.0
 
 var _is_dead: bool = false
 var _death_progress: float = 0.0
@@ -76,7 +85,8 @@ var _lod_check_timer: float = 0.0
 
 # Grapple cable visual (world-space top_level so coordinates never double-transform)
 var _grapple_cable: MeshInstance3D = null
-var _grapple_anchor_orb: MeshInstance3D = null
+var _grapple_cable_mat: ShaderMaterial = null
+var _grapple_anchor_claw: Node3D = null
 var _grapple_active: bool = false
 
 # Overhead callsign + 3D HP bar
@@ -326,19 +336,34 @@ func _build_weapon_mount() -> void:
 	_weapon_mount.position = Vector3(0.18, 1.24, -0.34)
 	_rig_pivot.add_child(_weapon_mount)
 
-	# Attach real PBR assault rifle model (classic-assault-rifle.lite.glb)
-	var rifle: Node3D = _instantiate_asset_scene("weapon_rifle")
-	if rifle != null:
-		rifle.name = "TacticalRifle"
-		# Verified via vertex geometry: barrel points +Z (0.98m long), stock at -Z -> rotate PI to aim -Z
-		rifle.rotation.y = PI
-		rifle.scale = Vector3.ONE * 0.85
-		rifle.position = Vector3(0.0, -0.14, -0.10)
-		_weapon_mount.add_child(rifle)
+	# Attach hard-surface CNC-machined QBZ-191 Tactical Rifle & CS/LR4 Precision Sniper (1:1 parity with player viewmodel)
+	_rifle_mesh_node = _WeaponMeshFactory.build_tactical_rifle(false)
+	if _rifle_mesh_node != null:
+		_rifle_mesh_node.name = "QBZ191Rifle"
+		_rifle_mesh_node.scale = Vector3.ONE * 0.92
+		_rifle_mesh_node.position = Vector3(0.0, -0.17, -0.08)
+		_weapon_mount.add_child(_rifle_mesh_node)
+	else:
+		var fallback_rifle: Node3D = _instantiate_asset_scene("weapon_rifle")
+		if fallback_rifle != null:
+			fallback_rifle.name = "TacticalRifleFallback"
+			fallback_rifle.rotation.y = PI
+			fallback_rifle.scale = Vector3.ONE * 0.85
+			fallback_rifle.position = Vector3(0.0, -0.14, -0.10)
+			_rifle_mesh_node = fallback_rifle
+			_weapon_mount.add_child(_rifle_mesh_node)
+
+	_sniper_mesh_node = _WeaponMeshFactory.build_precision_sniper(false)
+	if _sniper_mesh_node != null:
+		_sniper_mesh_node.name = "CSLR4Sniper"
+		_sniper_mesh_node.scale = Vector3.ONE * 0.92
+		_sniper_mesh_node.position = Vector3(0.0, -0.17, -0.06)
+		_sniper_mesh_node.visible = false
+		_weapon_mount.add_child(_sniper_mesh_node)
 
 	_muzzle_marker = Marker3D.new()
 	_muzzle_marker.name = "MuzzlePoint"
-	_muzzle_marker.position = Vector3(0.0, 0.07, -0.52)
+	_muzzle_marker.position = Vector3(0.0, 0.017, -0.652)
 	_weapon_mount.add_child(_muzzle_marker)
 
 	# Shared luminous muzzle flash mesh/material across all bots
@@ -365,52 +390,138 @@ func _build_weapon_mount() -> void:
 	_muzzle_flash_mesh.visible = false
 	_muzzle_flash_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_muzzle_marker.add_child(_muzzle_flash_mesh)
+	set_weapon_idx(_weapon_idx)
+
+
+func set_weapon_idx(idx: int) -> void:
+	_weapon_idx = 1 if idx == 1 else 0
+	var use_sniper := (_weapon_idx == 1 and is_instance_valid(_sniper_mesh_node))
+	if is_instance_valid(_rifle_mesh_node):
+		_rifle_mesh_node.visible = not use_sniper
+	if is_instance_valid(_sniper_mesh_node):
+		_sniper_mesh_node.visible = use_sniper
+	if is_instance_valid(_muzzle_marker):
+		_muzzle_marker.position = Vector3(0.0, 0.018, -0.764) if use_sniper else Vector3(0.0, 0.017, -0.652)
+
+
+func get_weapon_idx() -> int:
+	return _weapon_idx
 
 
 func _build_grapple_visual() -> void:
-	var is_blue := (team == "blue")
-	var team_key := "blue" if is_blue else "red"
-
 	if _shared_cable_mesh == null:
 		_shared_cable_mesh = CylinderMesh.new()
-		_shared_cable_mesh.top_radius = 0.028
-		_shared_cable_mesh.bottom_radius = 0.028
+		_shared_cable_mesh.top_radius = 0.017
+		_shared_cable_mesh.bottom_radius = 0.017
 		_shared_cable_mesh.height = 1.0
-		_shared_cable_mesh.radial_segments = 8
-	if _shared_orb_mesh == null:
-		_shared_orb_mesh = SphereMesh.new()
-		_shared_orb_mesh.radius = 0.14
-		_shared_orb_mesh.height = 0.28
+		_shared_cable_mesh.radial_segments = 10
+		_shared_cable_mesh.rings = 16
 
-	var cable_mat: StandardMaterial3D = _shared_cable_mats.get(team_key, null) as StandardMaterial3D
-	if cable_mat == null:
-		var cable_col := Color(0.10, 0.88, 1.0, 1.0) if is_blue else Color(1.0, 0.55, 0.16, 1.0)
-		cable_mat = StandardMaterial3D.new()
-		cable_mat.albedo_color = cable_col
-		cable_mat.emission_enabled = true
-		cable_mat.emission = cable_col
-		cable_mat.emission_energy_multiplier = 3.2
-		cable_mat.roughness = 0.2
-		cable_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_shared_cable_mats[team_key] = cable_mat
+	if _shared_cable_shader == null:
+		_shared_cable_shader = Shader.new()
+		_shared_cable_shader.code = """
+shader_type spatial;
+render_mode cull_disabled;
+
+uniform float cable_length = 12.0;
+uniform vec3 steel_dark : source_color = vec3(0.11, 0.13, 0.16);
+uniform vec3 steel_ridge : source_color = vec3(0.56, 0.62, 0.70);
+uniform vec3 tension_glint : source_color = vec3(0.78, 0.85, 0.94);
+
+void vertex() {
+	float t = clamp(UV.y, 0.0, 1.0);
+	float env = sin(t * 3.14159265);
+	float taut_vib = env * 0.012 * sin(t * 42.0 + TIME * 85.0);
+	VERTEX.x += taut_vib;
+}
+
+void fragment() {
+	float meters = UV.y * max(cable_length, 1.0);
+	float helix_a = sin(meters * 48.0 + UV.x * 18.8495) * 0.5 + 0.5;
+	float helix_b = sin(meters * 48.0 - UV.x * 18.8495) * 0.5 + 0.5;
+	float strand_ridge = smoothstep(0.32, 0.88, max(helix_a, helix_b * 0.85));
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.4);
+	vec3 col = mix(steel_dark, steel_ridge, strand_ridge);
+	col = mix(col, tension_glint, fresnel * 0.36);
+	ALBEDO = col;
+	METALLIC = 0.88;
+	ROUGHNESS = mix(0.42, 0.22, strand_ridge);
+	SPECULAR = 0.72;
+	EMISSION = tension_glint * (0.06 + fresnel * 0.14);
+}
+"""
+
+	_grapple_cable_mat = ShaderMaterial.new()
+	_grapple_cable_mat.shader = _shared_cable_shader
 
 	_grapple_cable = MeshInstance3D.new()
-	_grapple_cable.name = "GrappleCable"
+	_grapple_cable.name = "GrappleSteelCable"
 	_grapple_cable.mesh = _shared_cable_mesh
-	_grapple_cable.material_override = cable_mat
+	_grapple_cable.material_override = _grapple_cable_mat
 	_grapple_cable.top_level = true
 	_grapple_cable.visible = false
 	_grapple_cable.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_grapple_cable)
 
-	_grapple_anchor_orb = MeshInstance3D.new()
-	_grapple_anchor_orb.name = "GrappleAnchorOrb"
-	_grapple_anchor_orb.mesh = _shared_orb_mesh
-	_grapple_anchor_orb.material_override = cable_mat
-	_grapple_anchor_orb.top_level = true
-	_grapple_anchor_orb.visible = false
-	_grapple_anchor_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_grapple_anchor_orb)
+	# Compact 3-prong titanium piton claw head (matches player GrappleController)
+	if _shared_claw_body_mesh == null:
+		_shared_claw_body_mesh = CylinderMesh.new()
+		_shared_claw_body_mesh.top_radius = 0.036
+		_shared_claw_body_mesh.bottom_radius = 0.048
+		_shared_claw_body_mesh.height = 0.14
+		_shared_claw_body_mesh.radial_segments = 10
+	if _shared_claw_spike_mesh == null:
+		_shared_claw_spike_mesh = CylinderMesh.new()
+		_shared_claw_spike_mesh.top_radius = 0.005
+		_shared_claw_spike_mesh.bottom_radius = 0.032
+		_shared_claw_spike_mesh.height = 0.11
+		_shared_claw_spike_mesh.radial_segments = 8
+	if _shared_claw_arm_mesh == null:
+		_shared_claw_arm_mesh = BoxMesh.new()
+		_shared_claw_arm_mesh.size = Vector3(0.022, 0.024, 0.14)
+	if _shared_claw_gunmetal_mat == null:
+		_shared_claw_gunmetal_mat = StandardMaterial3D.new()
+		_shared_claw_gunmetal_mat.albedo_color = Color(0.18, 0.20, 0.24)
+		_shared_claw_gunmetal_mat.metallic = 0.88
+		_shared_claw_gunmetal_mat.roughness = 0.30
+	if _shared_claw_titanium_mat == null:
+		_shared_claw_titanium_mat = StandardMaterial3D.new()
+		_shared_claw_titanium_mat.albedo_color = Color(0.62, 0.66, 0.72)
+		_shared_claw_titanium_mat.metallic = 0.92
+		_shared_claw_titanium_mat.roughness = 0.22
+
+	_grapple_anchor_claw = Node3D.new()
+	_grapple_anchor_claw.name = "GrapplePitonClaw"
+	_grapple_anchor_claw.top_level = true
+	_grapple_anchor_claw.visible = false
+	add_child(_grapple_anchor_claw)
+
+	var c_body := MeshInstance3D.new()
+	c_body.mesh = _shared_claw_body_mesh
+	c_body.rotation.x = PI * 0.5
+	c_body.material_override = _shared_claw_gunmetal_mat
+	c_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grapple_anchor_claw.add_child(c_body)
+
+	var c_spike := MeshInstance3D.new()
+	c_spike.mesh = _shared_claw_spike_mesh
+	c_spike.rotation.x = -PI * 0.5
+	c_spike.position.z = -0.11
+	c_spike.material_override = _shared_claw_titanium_mat
+	c_spike.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grapple_anchor_claw.add_child(c_spike)
+
+	for i in range(3):
+		var mount := Node3D.new()
+		mount.rotation.z = float(i) * TAU / 3.0
+		_grapple_anchor_claw.add_child(mount)
+		var arm := MeshInstance3D.new()
+		arm.mesh = _shared_claw_arm_mesh
+		arm.position = Vector3(0.0, 0.055, -0.055)
+		arm.rotation.x = deg_to_rad(28.0)
+		arm.material_override = _shared_claw_titanium_mat
+		arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mount.add_child(arm)
 
 
 func _build_overhead_hud() -> void:
@@ -563,7 +674,8 @@ func update_animation(
 	is_aiming: bool,
 	is_grappling: bool,
 	is_dead: bool,
-	aim_pitch: float = 0.0
+	aim_pitch: float = 0.0,
+	is_crouching: bool = false
 ) -> void:
 	if is_dead:
 		_update_death_collapse(delta)
@@ -574,11 +686,16 @@ func update_animation(
 	if _landing_timer > 0.0:
 		_landing_timer = maxf(0.0, _landing_timer - delta)
 
-	# Keep rig pivot upright smoothly (also recovers procedural Soldier flinch kick)
+	_crouch_blend = lerpf(_crouch_blend, 1.0 if (is_crouching and is_on_floor and not is_grappling) else 0.0, clampf(delta * 14.0, 0.0, 1.0))
+
+	# Keep rig pivot upright smoothly (also recovers procedural Soldier flinch kick & applies crouch drop)
 	if _rig_pivot != null:
-		_rig_pivot.rotation.x = lerpf(_rig_pivot.rotation.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+		_rig_pivot.rotation.x = lerpf(_rig_pivot.rotation.x, -0.08 * _crouch_blend, clampf(delta * 12.0, 0.0, 1.0))
 		_rig_pivot.rotation.z = lerpf(_rig_pivot.rotation.z, 0.0, clampf(delta * 12.0, 0.0, 1.0))
-		_rig_pivot.position.y = lerpf(_rig_pivot.position.y, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+		_rig_pivot.position.y = lerpf(_rig_pivot.position.y, -0.32 * _crouch_blend, clampf(delta * 14.0, 0.0, 1.0))
+		_rig_pivot.scale.y = lerpf(_rig_pivot.scale.y, 1.0 - 0.14 * _crouch_blend, clampf(delta * 14.0, 0.0, 1.0))
+	if is_instance_valid(_overhead_root):
+		_overhead_root.position.y = lerpf(2.08, 1.72, _crouch_blend)
 
 	# Choose skeletal clip cleanly with 0.16s crossfade
 	if _flinch_timer <= 0.0 and _landing_timer <= 0.0:
@@ -837,12 +954,16 @@ func reset_pose() -> void:
 	_flinch_timer = 0.0
 	_landing_timer = 0.0
 	_hit_flash_timer = 0.0
+	_crouch_blend = 0.0
 	if _hit_overlay_active:
 		_set_hit_overlay(false)
 	_current_anim = ""
 	if is_instance_valid(_rig_pivot):
 		_rig_pivot.position = Vector3.ZERO
 		_rig_pivot.rotation = Vector3.ZERO
+		_rig_pivot.scale = Vector3.ONE
+	if is_instance_valid(_overhead_root):
+		_overhead_root.position = Vector3(0.0, 2.08, 0.0)
 	update_health_bar(1.0, false)
 	clear_grapple_line()
 	_play_anim(_get_idle_anim(), 0.05, 1.0)
@@ -879,7 +1000,7 @@ func get_muzzle_world_pos() -> Vector3:
 
 
 func set_grapple_line(from_world: Vector3, to_world: Vector3) -> void:
-	if _grapple_cable == null or _grapple_anchor_orb == null:
+	if _grapple_cable == null or _grapple_anchor_claw == null:
 		return
 	var diff := to_world - from_world
 	var dist := diff.length()
@@ -888,7 +1009,7 @@ func set_grapple_line(from_world: Vector3, to_world: Vector3) -> void:
 		return
 	_grapple_active = true
 	_grapple_cable.visible = true
-	_grapple_anchor_orb.visible = true
+	_grapple_anchor_claw.visible = true
 
 	var mid := (from_world + to_world) * 0.5
 	var dir := diff / dist
@@ -898,15 +1019,19 @@ func set_grapple_line(from_world: Vector3, to_world: Vector3) -> void:
 	# CylinderMesh height axis is local +Y -> map Y axis along cable direction
 	var basis := Basis(x_axis, dir, z_axis).scaled(Vector3(1.0, dist, 1.0))
 	_grapple_cable.global_transform = Transform3D(basis, mid)
-	_grapple_anchor_orb.global_position = to_world
+	if _grapple_cable_mat != null:
+		_grapple_cable_mat.set_shader_parameter("cable_length", dist)
+	# Orient titanium piton claw so spike (-Z) embeds into anchor along cable direction
+	var claw_basis := Basis(x_axis, z_axis, -dir).orthonormalized()
+	_grapple_anchor_claw.global_transform = Transform3D(claw_basis, to_world)
 
 
 func clear_grapple_line() -> void:
 	_grapple_active = false
 	if _grapple_cable != null:
 		_grapple_cable.visible = false
-	if _grapple_anchor_orb != null:
-		_grapple_anchor_orb.visible = false
+	if _grapple_anchor_claw != null:
+		_grapple_anchor_claw.visible = false
 
 
 func _get_idle_anim() -> String:

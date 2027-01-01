@@ -42,8 +42,11 @@ class GoldUnderlineWedge extends Control:
 	func _draw() -> void:
 		if size.x < 24.0:
 			return
-		draw_rect(Rect2(0.0, 0.5, 42.0, 1.8), _Kit.COL_AMBER, true)
-		draw_line(Vector2(48.0, 1.4), Vector2(size.x, 1.4), Color(1.0, 1.0, 1.0, 0.22), 1.0, true)
+		var bar_w := minf(42.0, size.x)
+		if bar_w >= 1.5:
+			draw_rect(Rect2(0.0, 0.5, bar_w, 1.8), _Kit.COL_AMBER, true)
+		if size.x > 52.0:
+			draw_line(Vector2(48.0, 1.4), Vector2(size.x, 1.4), Color(1.0, 1.0, 1.0, 0.22), 1.0, true)
 
 
 ## Clickable Interactive Loadout Showcase Card (Weapons & Skills -> live 3D Hero preview!)
@@ -177,7 +180,9 @@ class HomeSkillMedallion extends Button:
 		if size.x < 30.0 or size.y < 30.0:
 			return
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
-		var sz := 44.0
+		var sz := minf(44.0, minf(size.x - 4.0, size.y - 16.0))
+		if sz < 16.0:
+			return
 		var bx := (size.x - sz) * 0.5
 		var by := 2.0 - 2.0 * _hover_t
 		var rect := Rect2(bx, by, sz, sz)
@@ -226,27 +231,34 @@ class PvZHealthGauge extends Control:
 	var trail_hp: float = 100.0
 	var max_hp: float = 100.0
 	var heal_pulse: float = 0.0
+	var is_regenerating: bool = false
 
 	func _ready() -> void:
 		custom_minimum_size = Vector2(228.0, 44.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	func set_values(cur: float, trail: float, mx: float, heal_p: float = -1.0) -> void:
+	func set_values(cur: float, trail: float, mx: float, heal_p: float = -1.0, regen: bool = false) -> void:
 		current_hp = clampf(cur, 0.0, maxf(1.0, mx))
 		trail_hp = clampf(trail, 0.0, maxf(1.0, mx))
 		max_hp = maxf(1.0, mx)
 		if heal_p >= 0.0:
 			heal_pulse = clampf(heal_p, 0.0, 1.0)
+		is_regenerating = regen
 		queue_redraw()
 
 	func _draw() -> void:
+		if size.x < 40.0 or size.y < 20.0:
+			return
 		var ratio := current_hp / max_hp
 		var trail_ratio := trail_hp / max_hp
+		var regen_active := is_regenerating or (heal_pulse > 0.05 and current_hp > 0.0 and current_hp < max_hp)
+		var pulse_wave := 0.62 + 0.38 * sin(Time.get_ticks_msec() * 0.011)
+		var regen_alpha := clampf(maxf(heal_pulse, pulse_wave) if is_regenerating else heal_pulse, 0.0, 0.94)
 
 		# Minimalist Crisp Typography + Ultra-Slim 6px Precision Health Bar (no bulky icon boxes!)
 		var bx := 2.0
 		var by := 31.0
-		var bw := 204.0
+		var bw := maxf(40.0, minf(204.0, size.x - 8.0))
 		var bh := 6.0
 		var bg_rect := Rect2(bx, by, bw, bh)
 		draw_rect(Rect2(bx, by + 1.0, bw, bh), Color(0.0, 0.0, 0.0, 0.35), true)
@@ -266,21 +278,21 @@ class PvZHealthGauge extends Control:
 		var fw := bw * ratio
 		if fw >= 1.5:
 			draw_rect(Rect2(bx, by, fw, bh), fill_col, true)
-			if heal_pulse > 0.01:
-				draw_rect(Rect2(bx, by, fw, bh), Color(0.26, 0.88, 0.58, 0.36 * heal_pulse), true)
+			if regen_active:
+				draw_rect(Rect2(bx, by, fw, bh), Color(0.26, 0.88, 0.58, 0.34 * regen_alpha), true)
 
 		for q in range(1, 4):
 			var nx := bx + bw * (float(q) * 0.25)
 			draw_line(Vector2(nx, by), Vector2(nx, by + bh), Color(0.02, 0.03, 0.05, 0.52), 1.0, true)
 
-		var bar_rim := Color(1.0, 1.0, 1.0, 0.16).lerp(Color(0.28, 0.90, 0.62, 0.68), heal_pulse * 0.7)
+		var bar_rim := Color(1.0, 1.0, 1.0, 0.16).lerp(Color(0.28, 0.90, 0.62, 0.68), regen_alpha * 0.7 if regen_active else 0.0)
 		draw_rect(bg_rect, bar_rim, false, 1.0)
 
 		if cjk_font != null:
 			var hp_str := "%d" % int(ceil(current_hp))
 			var num_col := _Kit.COL_TEXT_PRIMARY if ratio > 0.28 else _Kit.COL_CRIMSON
-			if heal_pulse > 0.02:
-				num_col = num_col.lerp(Color(0.45, 0.96, 0.70, 1.0), heal_pulse * 0.55)
+			if regen_active:
+				num_col = num_col.lerp(Color(0.45, 0.96, 0.70, 1.0), regen_alpha * 0.50)
 			draw_string(cjk_font, Vector2(2.0, 24.5), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 92.0, 27, Color(0.0, 0.0, 0.0, 0.65))
 			draw_string(cjk_font, Vector2(2.0, 23.0), hp_str, HORIZONTAL_ALIGNMENT_LEFT, 92.0, 27, num_col)
 			var num_w := cjk_font.get_string_size(hp_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 27).x
@@ -288,8 +300,11 @@ class PvZHealthGauge extends Control:
 			var mx_str := "/ %d" % int(round(max_hp))
 			draw_string(cjk_font, Vector2(mx_x, 23.5), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 56.0, 12, Color(0.0, 0.0, 0.0, 0.55))
 			draw_string(cjk_font, Vector2(mx_x, 22.5), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 56.0, 12, Color(0.84, 0.87, 0.92, 0.62))
-			if heal_pulse > 0.05:
-				draw_string(cjk_font, Vector2(mx_x + 42.0, 22.5), "+ 恢复", HORIZONTAL_ALIGNMENT_LEFT, 52.0, 10, Color(0.32, 0.92, 0.64, clampf(heal_pulse, 0.0, 0.90)))
+			if regen_active:
+				var mx_w := cjk_font.get_string_size(mx_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+				var hp_tag_x := mx_x + maxf(28.0, mx_w) + 8.0
+				draw_string(cjk_font, Vector2(hp_tag_x, 23.5), "+HP", HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, Color(0.0, 0.0, 0.0, 0.68 * regen_alpha))
+				draw_string(cjk_font, Vector2(hp_tag_x, 22.5), "+HP", HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, Color(0.32, 0.94, 0.66, regen_alpha))
 
 
 ## Low-Profile Minimalist Smoked-Glass Tactical Skill Module
@@ -316,6 +331,8 @@ class PvZAbilitySlotWidget extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
+		if size.x < 24.0 or size.y < 24.0:
+			return
 		var badge_sz := 48.0
 		var cx := size.x * 0.5
 		var top_y := 18.0
@@ -545,6 +562,7 @@ class TacticalReticleLayer extends Control:
 
 	var key_grapple: String = "E"
 	var key_jump: String = "Space"
+	var key_aim: String = "右键"
 
 	var hitmarker_timer: float = 0.0
 	var hitmarker_color: Color = Color.WHITE
@@ -583,6 +601,8 @@ class TacticalReticleLayer extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
+		if size.x < 4.0 or size.y < 4.0:
+			return
 		var c := size * 0.5
 		if speedline_intensity > 0.02:
 			_draw_grapple_speedlines(c)
@@ -740,7 +760,7 @@ class TacticalReticleLayer extends Control:
 				draw_polyline(pts, col, 1.4, true)
 		draw_circle(c, 1.6, Color(1.0, 1.0, 1.0, 0.96))
 		if cjk_font != null:
-			var info_txt := "%s · 右键切换" % wall_mode_label
+			var info_txt := "%s · %s切换" % [wall_mode_label, key_aim]
 			var tp := c + Vector2(-80.0, h + 18.0)
 			draw_string(cjk_font, tp + Vector2(0.0, 1.0), info_txt, HORIZONTAL_ALIGNMENT_CENTER, 160.0, 11, Color(0.0, 0.0, 0.0, 0.78))
 			draw_string(cjk_font, tp, info_txt, HORIZONTAL_ALIGNMENT_CENTER, 160.0, 11, col)
@@ -834,7 +854,7 @@ var _singleplayer_view: VBoxContainer = null
 var _loadout_view: VBoxContainer = null
 var _loadout_weapon_cards: Dictionary = {}
 var _loadout_skill_box: VBoxContainer = null
-var _loadout_preview_hint: Label = null
+var _loadout_grapple_card: ShowcaseGearCard = null
 var _active_menu_tab: String = "home" # "home" | "single" | "host" | "join" | "loadout"
 var _active_preview_mode: String = "rifle"
 
@@ -931,6 +951,8 @@ var _current_hp: float = 100.0
 var _max_hp: float = 100.0
 var _hp_trail: float = 100.0
 var _heal_pulse: float = 0.0
+var _is_regenerating: bool = false
+var _regen_hold_timer: float = 0.0
 var _vignette_alpha: float = 0.0
 var _debris_banner_timer: float = 0.0
 var _is_player_dead: bool = false
@@ -947,7 +969,7 @@ var _is_reloading: bool = false
 var _reload_elapsed: float = 0.0
 var _reload_duration: float = 1.85
 var _active_weapon_id: String = "rifle"
-var _active_weapon_name: String = "QBZ-191 突击步枪"
+var _active_weapon_name: String = "QBZ-191 战术步枪"
 var _mag_ammo: int = 30
 var _mag_max: int = 30
 var _reserve_ammo: int = 150
@@ -1036,11 +1058,17 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	var prev_trail := _hp_trail
 	var prev_heal := _heal_pulse
+	var was_regen := _is_regenerating or _regen_hold_timer > 0.0
 	_hp_trail = lerpf(_hp_trail, _current_hp, clampf(delta * 4.5, 0.0, 1.0))
 	if _heal_pulse > 0.0:
-		_heal_pulse = maxf(_heal_pulse - delta * 2.5, 0.0)
-	if _hp_gauge != null and (absf(_hp_trail - prev_trail) > 0.04 or absf(_heal_pulse - prev_heal) > 0.002 or _current_hp <= 28.0):
-		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, _heal_pulse)
+		_heal_pulse = maxf(_heal_pulse - delta * 2.2, 0.0)
+	if _regen_hold_timer > 0.0:
+		_regen_hold_timer = maxf(_regen_hold_timer - delta, 0.0)
+		if _regen_hold_timer <= 0.0 and _current_hp >= _max_hp - 0.01:
+			_is_regenerating = false
+	var regen_now := _is_regenerating or _regen_hold_timer > 0.0
+	if _hp_gauge != null and (absf(_hp_trail - prev_trail) > 0.04 or absf(_heal_pulse - prev_heal) > 0.002 or _current_hp <= 28.0 or regen_now or was_regen != regen_now):
+		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, _heal_pulse, regen_now)
 
 	if _is_skill_equipped and _skill_tile != null and _skill_tile.is_visible_in_tree():
 		_skill_tile.queue_redraw()
@@ -1237,16 +1265,6 @@ func set_hero_preview_mode(mode: String) -> void:
 				var sc := child as ShowcaseGearCard
 				var sc_mode := str(sc.get_meta("preview_mode", ""))
 				sc.set_selected(sc_mode != "" and sc_mode == normalized)
-	if _loadout_preview_hint != null:
-		match normalized:
-			"rifle":
-				_loadout_preview_hint.text = "装备详情: QBZ-191 战术步枪 · 无限备弹 · 消音器+全息镜"
-			"sniper":
-				_loadout_preview_hint.text = "装备详情: CS/LR4 战术狙击枪 · 无限备弹 · 4× 密位高倍狙击镜"
-			"magic":
-				_loadout_preview_hint.text = "装备详情: 量子奥术爆破 · 双手聚能 · 施放后自动切枪"
-			"grapple":
-				_loadout_preview_hint.text = "装备详情: 立体钢索抓钩 · 46m高速飞楼机动"
 	menu_hero_preview_changed.emit(normalized)
 
 
@@ -1418,7 +1436,7 @@ func show_match_result(winner_team: int, summary: Dictionary) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 	var player_won := bool(summary.get("player_won", winner_team == _GameConfig.TEAM_DEFENDERS))
-	var mode_zh := "红蓝对抗" if str(summary.get("mode", _selected_mode)) == "tdm" else "单人混战"
+	var mode_zh := "红蓝对抗" if str(summary.get("mode", _selected_mode)) == "tdm" else "混战模式"
 	if _result_title_label != null:
 		_result_title_label.text = "胜利" if player_won else "败北"
 		_result_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if player_won else _Kit.COL_CRIMSON)
@@ -1466,6 +1484,8 @@ func update_hud_telemetry(data: Dictionary) -> void:
 		elif data.has("grapple_pull_speed"):
 			_reticle.move_speed = float(data["grapple_pull_speed"])
 
+	if data.has("is_regenerating"):
+		_is_regenerating = bool(data["is_regenerating"])
 	if data.has("grapple_cooldown_ratio"):
 		var cd_rem := clampf(float(data["grapple_cooldown_ratio"]), 0.0, 1.0)
 		var g_locked := bool(data.get("grapple_locked", _last_grapple_locked))
@@ -1613,7 +1633,7 @@ func get_hud_state() -> Dictionary:
 	}
 
 
-func push_killfeed(killer_name: String, victim_name: String, weapon_label: String, is_headshot: bool = false, is_crush: bool = false) -> void:
+func push_killfeed(killer_name: String, victim_name: String, weapon_label: String, is_headshot: bool = false, is_crush: bool = false, killer_team: int = -99, victim_team: int = -99) -> void:
 	if _killfeed_box == null:
 		return
 	var panel := PanelContainer.new()
@@ -1636,7 +1656,14 @@ func push_killfeed(killer_name: String, victim_name: String, weapon_label: Strin
 	k_lbl.text = killer_name
 	k_lbl.add_theme_font_size_override("font_size", 12)
 	var is_local_k := (killer_name == _resolve_local_nickname()) or killer_name.contains("科大")
-	k_lbl.add_theme_color_override("font_color", _Kit.COL_AZURE if is_local_k else _Kit.COL_IVORY)
+	var k_col := _Kit.COL_AZURE if is_local_k else _Kit.COL_IVORY
+	if killer_team == _GameConfig.TEAM_DEFENDERS:
+		k_col = _Kit.COL_AZURE
+	elif killer_team == _GameConfig.TEAM_RAIDERS:
+		k_col = _Kit.COL_CRIMSON
+	elif killer_team == -1:
+		k_col = _Kit.COL_AZURE if is_local_k else _Kit.COL_GOLD_BRIGHT
+	k_lbl.add_theme_color_override("font_color", k_col)
 	hbox.add_child(k_lbl)
 
 	var w_lbl := Label.new()
@@ -1651,7 +1678,13 @@ func push_killfeed(killer_name: String, victim_name: String, weapon_label: Strin
 	var v_lbl := Label.new()
 	v_lbl.text = victim_name
 	v_lbl.add_theme_font_size_override("font_size", 12)
-	v_lbl.add_theme_color_override("font_color", _Kit.COL_CRIMSON)
+	var is_local_v := (victim_name == _resolve_local_nickname())
+	var v_col := _Kit.COL_CRIMSON
+	if victim_team == _GameConfig.TEAM_DEFENDERS:
+		v_col = _Kit.COL_AZURE
+	elif victim_team == -1:
+		v_col = _Kit.COL_CRIMSON if is_local_v else _Kit.COL_IVORY
+	v_lbl.add_theme_color_override("font_color", v_col)
 	hbox.add_child(v_lbl)
 
 	_killfeed_box.add_child(panel)
@@ -1805,19 +1838,32 @@ func _on_player_health_changed(current_hp: float, max_hp: float) -> void:
 	if current_hp < prev_hp - 0.5:
 		_vignette_alpha = minf(_vignette_alpha + clampf((prev_hp - current_hp) / 60.0, 0.14, 0.42), 0.46)
 		_heal_pulse = 0.0
-	elif current_hp > prev_hp + 0.05 and prev_hp > 0.0:
+		_is_regenerating = false
+		_regen_hold_timer = 0.0
+	elif current_hp > prev_hp + 0.005 and prev_hp > 0.0:
 		_hp_trail = maxf(_hp_trail, current_hp)
 		_heal_pulse = 1.0
+		if current_hp < max_hp - 0.01:
+			_is_regenerating = true
+			_regen_hold_timer = 0.35
+		else:
+			_is_regenerating = false
+			_regen_hold_timer = 0.0
 	_current_hp = clampf(current_hp, 0.0, maxf(1.0, max_hp))
 	_max_hp = maxf(1.0, max_hp)
+	if _current_hp >= _max_hp - 0.01 or _current_hp <= 0.0:
+		_is_regenerating = false
+		_regen_hold_timer = 0.0
 	if _hp_gauge != null:
-		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, _heal_pulse)
+		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, _heal_pulse, _is_regenerating or _regen_hold_timer > 0.0)
 
 
 func _on_player_died(killer_name: String, weapon_id: String) -> void:
 	_is_player_dead = true
 	_death_elapsed = 0.0
 	_heal_pulse = 0.0
+	_is_regenerating = false
+	_regen_hold_timer = 0.0
 	_respawn_timer = _GameConfig.RESPAWN_DELAY
 	_last_killer_name = killer_name
 	_last_kill_source = weapon_id
@@ -1833,11 +1879,13 @@ func _on_player_respawned(_player: Variant) -> void:
 	_respawn_timer = 0.0
 	_death_elapsed = 0.0
 	_heal_pulse = 0.0
+	_is_regenerating = false
+	_regen_hold_timer = 0.0
 	if _death_overlay != null:
 		_death_overlay.visible = false
 	_hp_trail = _max_hp
 	if _hp_gauge != null:
-		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, 0.0)
+		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, 0.0, false)
 
 
 func _on_keybindings_changed() -> void:
@@ -1877,7 +1925,7 @@ func _on_camera_mode_changed(is_third_person: bool) -> void:
 	_is_third_person = is_third_person
 	if _camera_badge_label != null:
 		var k_cam := _key_label("camera_toggle", "V")
-		_camera_badge_label.text = ("[%s] 第三人称" if is_third_person else "[%s] 第一人称") % k_cam
+		_camera_badge_label.text = ("[%s] 3P" if is_third_person else "[%s] 1P") % k_cam
 
 
 func _on_sprint_state_changed(is_sprinting: bool) -> void:
@@ -2022,7 +2070,7 @@ func _on_killfeed_entry(killer_name: String, victim_name: String, weapon_label: 
 	push_killfeed(killer_name, victim_name, weapon_label, is_headshot, is_crush)
 
 
-func _on_actor_killed(victim_name: String, _vt: int, killer_name: String, _kt: int, weapon_id: String, is_headshot: bool, is_debris_crush: bool) -> void:
+func _on_actor_killed(victim_name: String, vt: int, killer_name: String, kt: int, weapon_id: String, is_headshot: bool, is_debris_crush: bool) -> void:
 	var local_nick := _resolve_local_nickname()
 	var is_player_kill := (killer_name == local_nick) or killer_name.to_lower() == "player" or (local_nick == _PlayerProfileScript.DEFAULT_NICKNAME and killer_name.contains("科大"))
 	if is_player_kill:
@@ -2039,7 +2087,7 @@ func _on_actor_killed(victim_name: String, _vt: int, killer_name: String, _kt: i
 		else:
 			show_vanquish_callout("击败 %s" % victim_name, "+100", _Kit.COL_AZURE)
 	if _killfeed_items.is_empty():
-		push_killfeed(killer_name, victim_name, weapon_id, is_headshot, is_debris_crush)
+		push_killfeed(killer_name, victim_name, weapon_id, is_headshot, is_debris_crush, kt, vt)
 
 
 func _on_debris_crush_impact(victim: Variant, _debris: Variant, damage: float, impact_pos: Vector3, attacker: Variant) -> void:
@@ -2659,16 +2707,16 @@ func _build_main_menu() -> void:
 	univ_hdr.cjk_font = _cjk_font
 	_loadout_view.add_child(univ_hdr)
 
-	var grapple_card := ShowcaseGearCard.new()
-	grapple_card.title_text = "[%s] 战术抓钩" % _key_label("grapple", "E")
-	grapple_card.subtitle_text = "钢索抓钩"
-	grapple_card.tag_text = "通用"
-	grapple_card.icon_kind = "grapple"
-	grapple_card.accent_color = _Kit.COL_CYAN
-	grapple_card.cjk_font = _cjk_font
-	grapple_card.custom_minimum_size.y = 48.0
-	grapple_card.pressed.connect(func() -> void: set_hero_preview_mode("grapple"))
-	_loadout_view.add_child(grapple_card)
+	_loadout_grapple_card = ShowcaseGearCard.new()
+	_loadout_grapple_card.title_text = "[%s] 战术抓钩" % _key_label("grapple", "E")
+	_loadout_grapple_card.subtitle_text = "钢索抓钩"
+	_loadout_grapple_card.tag_text = "通用"
+	_loadout_grapple_card.icon_kind = "grapple"
+	_loadout_grapple_card.accent_color = _Kit.COL_CYAN
+	_loadout_grapple_card.cjk_font = _cjk_font
+	_loadout_grapple_card.custom_minimum_size.y = 48.0
+	_loadout_grapple_card.pressed.connect(func() -> void: set_hero_preview_mode("grapple"))
+	_loadout_view.add_child(_loadout_grapple_card)
 
 	var lo_spacer := Control.new()
 	lo_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2758,16 +2806,6 @@ func _rebuild_loadout_skill_cards() -> void:
 		card.set_selected(pm != "" and pm == _active_preview_mode)
 		if pm != "":
 			card.pressed.connect(func() -> void: set_hero_preview_mode(pm))
-		elif sid == "barrier_wall":
-			card.pressed.connect(func() -> void:
-				if _loadout_preview_hint != null:
-					_loadout_preview_hint.text = "装备详情: 构筑墙体 · 按 F 预览方向(竖直墙/地板/天花板)，左键释放"
-			)
-		else:
-			card.pressed.connect(func() -> void:
-				if _loadout_preview_hint != null:
-					_loadout_preview_hint.text = "战术技能位 · 已就绪"
-			)
 		_loadout_skill_box.add_child(card)
 
 
@@ -2824,8 +2862,8 @@ func _build_combat_hud() -> void:
 	_minimap.anchor_top = 0.0
 	_minimap.offset_left = 18.0
 	_minimap.offset_top = 16.0
-	_minimap.offset_right = 176.0
-	_minimap.offset_bottom = 194.0
+	_minimap.offset_right = 192.0
+	_minimap.offset_bottom = 210.0
 	_combat_root.add_child(_minimap)
 
 	# Top-Center Custom Winged Chamfered Match Scoreboard + Alerts
@@ -3645,14 +3683,27 @@ func _key_label(action: String, fallback: String) -> String:
 func _refresh_dynamic_key_labels() -> void:
 	var k_jump := _key_label("jump", "Space")
 	var k_grapple := _key_label("grapple", "E")
-	var k_skill := _key_label("skill_toggle", "Q")
-	var k_fire := _key_label("fire", "左键")
 	var k_aim := _key_label("aim", "右键")
 	var k_cam := _key_label("camera_toggle", "V")
 	var k_tab := _key_label("scoreboard", "Tab")
+	var k_w1 := _key_label("weapon_1", "1")
+	var k_w2 := _key_label("weapon_2", "2")
 
 	_rebuild_home_medallions()
 	_rebuild_loadout_skill_cards()
+	if is_instance_valid(_loadout_grapple_card):
+		_loadout_grapple_card.title_text = "[%s] 战术抓钩" % k_grapple
+		_loadout_grapple_card.queue_redraw()
+	var rifle_card_v: Variant = _loadout_weapon_cards.get("rifle")
+	if is_instance_valid(rifle_card_v) and rifle_card_v is ShowcaseGearCard:
+		var rc := rifle_card_v as ShowcaseGearCard
+		rc.subtitle_text = "[%s] 消音全息 · 无限弹药" % k_w1
+		rc.queue_redraw()
+	var sniper_card_v: Variant = _loadout_weapon_cards.get("sniper")
+	if is_instance_valid(sniper_card_v) and sniper_card_v is ShowcaseGearCard:
+		var sc := sniper_card_v as ShowcaseGearCard
+		sc.subtitle_text = "[%s] 4× 密位镜 · 无限弹药" % k_w2
+		sc.queue_redraw()
 
 	if _camera_badge_label != null:
 		_camera_badge_label.text = ("[%s] 3P" if _is_third_person else "[%s] 1P") % k_cam
@@ -3662,16 +3713,19 @@ func _refresh_dynamic_key_labels() -> void:
 	if _reticle != null:
 		_reticle.key_grapple = k_grapple
 		_reticle.key_jump = k_jump
+		_reticle.key_aim = k_aim
 	for def in _ability_slot_defs:
 		var sid := str(def.get("id", ""))
-		var w := _ability_widgets.get(sid) as PvZAbilitySlotWidget
-		if w != null:
+		var w_raw: Variant = _ability_widgets.get(sid)
+		if is_instance_valid(w_raw) and w_raw is PvZAbilitySlotWidget:
+			var w := w_raw as PvZAbilitySlotWidget
 			var ka := str(def.get("key_action", ""))
 			var kd := str(def.get("default_key", "3"))
 			w.key_text = _key_label(ka, kd) if ka != "" else kd
 			w.queue_redraw()
 	_refresh_weapon_display()
 	_refresh_skill_tile()
+	_refresh_barrier_tile()
 	_update_grapple_tile(_last_grapple_state, _last_grapple_dist, _last_grapple_locked, _last_grapple_cd)
 	if _is_player_dead:
 		_refresh_death_overlay()
@@ -4053,9 +4107,9 @@ func _add_chip_row(parent: VBoxContainer, label_text: String, options: Array, di
 
 func _refresh_chips(group: Dictionary, selected_key: String) -> void:
 	for k in group.keys():
-		var chip := group[k] as _Kit.SkewChipButton
-		if chip != null:
-			chip.set_selected(str(k) == selected_key)
+		var raw_chip: Variant = group[k]
+		if is_instance_valid(raw_chip) and raw_chip is _Kit.SkewChipButton:
+			(raw_chip as _Kit.SkewChipButton).set_selected(str(k) == selected_key)
 
 
 func _set_graphics_selection(preset: String) -> void:
@@ -4094,9 +4148,26 @@ func _populate_board_container(container: VBoxContainer, rows: Array) -> void:
 			continue
 		var rd := r as Dictionary
 		var is_player := bool(rd.get("is_player", false)) or str(rd.get("id", "")) == "player"
-		var team_val: Variant = rd.get("team", "red")
-		var is_blue := str(team_val) == "blue" or (team_val is int and int(team_val) == 0)
-		var team_txt := "科大蓝队" if is_blue else ("混战" if str(team_val) == "ffa" else "突袭红队")
+		var team_val: Variant = rd.get("team", rd.get("team_id", "ffa"))
+		var is_ffa := false
+		var is_blue := false
+		if team_val is int:
+			var tv_i := int(team_val)
+			if tv_i == -1:
+				is_ffa = true
+			elif tv_i == _GameConfig.TEAM_DEFENDERS:
+				is_blue = true
+		else:
+			var tv_s := str(team_val).strip_edges().to_lower()
+			if tv_s == "ffa" or tv_s == "-1" or tv_s == "":
+				is_ffa = true
+			elif tv_s == "blue" or tv_s == "0" or tv_s == "defenders" or tv_s == "defender":
+				is_blue = true
+		var tid_raw: Variant = rd.get("team_id", null)
+		if tid_raw is int and int(tid_raw) == -1:
+			is_ffa = true
+			is_blue = false
+		var team_txt := "混战" if is_ffa else ("科大蓝队" if is_blue else "突袭红队")
 
 		var row_panel := PanelContainer.new()
 		var rsb := StyleBoxFlat.new()
@@ -4134,7 +4205,7 @@ func _populate_board_container(container: VBoxContainer, rows: Array) -> void:
 			l.add_theme_font_size_override("font_size", 13)
 			var c_override := row_col
 			if v_idx == 2:
-				c_override = _Kit.COL_AZURE if is_blue else (_Kit.COL_IVORY_MUTED if str(team_val) == "ffa" else _Kit.COL_CRIMSON)
+				c_override = _Kit.COL_AMBER if is_ffa else (_Kit.COL_AZURE if is_blue else _Kit.COL_CRIMSON)
 			l.add_theme_color_override("font_color", c_override)
 			hbox.add_child(l)
 		container.add_child(row_panel)

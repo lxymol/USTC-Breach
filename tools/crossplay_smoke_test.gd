@@ -7,6 +7,11 @@ extends Node
 ##   3. Dual-stack ENet LAN Host bind + USTC-... Room Code roundtrip.
 ##   4. Deterministic RPC protocol fingerprint matching across Windows and macOS.
 
+const EXPECTED_RPC_SHA256 := "57c9b652128158d90a2d0d8476648a62231ede181f85f3729f74efb3feefbd05"
+const UpdaterManagerScript := preload("res://scripts/core/updater_manager.gd")
+const RemotePlayerScript := preload("res://scripts/player/remote_player.gd")
+const EosTransportScript := preload("res://scripts/net/eos_transport.gd")
+
 var _main: Node = null
 var _checks: Array[Dictionary] = []
 
@@ -51,11 +56,12 @@ func run_qa(main_node: Node) -> void:
 	var cur_ver: String = str(updater.call("get_current_version")) if is_instance_valid(updater) else ""
 	var rpc_fp: String = _compute_rpc_fingerprint(nm)
 	_check("version_and_rpc_fingerprint",
-		is_instance_valid(nm) and cur_ver != "" and rpc_fp.length() == 64,
+		is_instance_valid(nm) and cur_ver != "" and rpc_fp == EXPECTED_RPC_SHA256,
 		{
 			"os": OS.get_name(),
 			"version": cur_ver,
 			"rpc_sha256": rpc_fp,
+			"expected_rpc_sha256": EXPECTED_RPC_SHA256,
 		}
 	)
 
@@ -156,7 +162,18 @@ func run_qa(main_node: Node) -> void:
 		}
 	)
 
+	# 5. Wave 3 EOS Resilience & Dynamic version.json Check
+	_run_wave3_eos_resilience_check(nm)
+
+	# 6. Wave 3 RemotePlayer 12Hz Jitter Interpolation & Teleport Snap Check
+	await _run_wave3_remote_interpolation_check()
+
+	# 7. Wave 3 UpdaterManager macOS vs Windows Routing & min_base_version Check
+	_run_wave3_updater_routing_check()
+
 	await _wait_frames(6)
+	var final_orphans: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_check("zero_orphan_nodes", final_orphans == 0, {"orphans": final_orphans})
 	var passed: int = 0
 	var failed_names: Array[String] = []
 	for c in _checks:
@@ -170,6 +187,256 @@ func run_qa(main_node: Node) -> void:
 	])
 	await _wait_frames(3)
 	get_tree().quit(0 if ok_all else 1)
+
+
+func _run_wave3_eos_resilience_check(nm: Node) -> void:
+	var main_sc: Script = _main.get_script() as Script if is_instance_valid(_main) else null
+	var cmap: Dictionary = main_sc.get_script_constant_map() if main_sc != null else {}
+	var cfg: Dictionary = {}
+	if is_instance_valid(_main) and _main.has_method("get_eos_resilience_config"):
+		var raw_cfg: Variant = _main.call("get_eos_resilience_config")
+		if raw_cfg is Dictionary:
+			cfg = raw_cfg as Dictionary
+
+	var stage1_sec: float = float(cfg.get("stage1_sec", cmap.get("EOS_STAGE1_TIMEOUT_SEC", cmap.get("EOS_RETRY_STALL_SEC", 0.0))))
+	var stage2_sec: float = float(cfg.get("stage2_sec", cmap.get("EOS_STAGE2_TIMEOUT_SEC", stage1_sec)))
+	var stage3_sec: float = float(cfg.get("stage3_sec", cmap.get("EOS_STAGE3_TIMEOUT_SEC", 0.0)))
+	var settle_sec: float = float(cfg.get("settle_sec", cmap.get("EOS_RETRY_COOLDOWN_SEC", 0.0)))
+	var max_retries: int = int(cfg.get("max_retries", cmap.get("EOS_MAX_AUTO_RETRIES", 0)))
+	var hysteresis_sec: float = float(cfg.get("host_allow_hold_sec", cmap.get("EOS_HOST_ALLOW_HOLD_SEC", 0.0)))
+	if hysteresis_sec <= 0.0:
+		for k in cmap.keys():
+			var ks := str(k).to_lower()
+			if (ks.contains("allow_relay") or ks.contains("allow_hold") or ks.contains("hysteresis") or ks.contains("relay_hold")) and (cmap[k] is float or cmap[k] is int):
+				hysteresis_sec = maxf(hysteresis_sec, float(cmap[k]))
+
+	# Check dynamic version.json product version lookup in EosTransport & Main
+	var ver_json_raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://version.json")) if FileAccess.file_exists("res://version.json") else {}
+	var expected_ver: String = str((ver_json_raw as Dictionary).get("version", "")) if ver_json_raw is Dictionary else ""
+	var main_ver: String = str(cfg.get("product_version", ""))
+	var et_raw: Variant = nm.get("_eos_transport") if is_instance_valid(nm) else null
+	var et_obj: Object = (et_raw as Object) if (is_instance_valid(et_raw) and et_raw is Object) else null
+	var et_ver: String = ""
+	if et_obj != null:
+		if et_obj.has_method("get_product_version"):
+			et_ver = str(et_obj.call("get_product_version"))
+		else:
+			var creds_v: Variant = et_obj.get("_cached_creds")
+			if creds_v is Dictionary:
+				et_ver = str((creds_v as Dictionary).get("product_version", ""))
+
+	var et_sc: Script = EosTransportScript
+	var et_cmap: Dictionary = et_sc.get_script_constant_map()
+	var resolved_ver: String = str(EosTransportScript.resolve_product_version())
+	var uses_version_json: bool = (
+		str(et_cmap.get("VERSION_JSON_PATH", "")) == "res://version.json"
+		and resolved_ver != ""
+		and resolved_ver == expected_ver
+	)
+
+	var ok := (
+		stage1_sec >= 7.5 and stage1_sec <= 9.0
+		and stage2_sec >= 7.5 and stage2_sec <= 9.0
+		and stage3_sec >= 20.0
+		and settle_sec >= 0.5 and settle_sec <= 1.0
+		and max_retries >= 2
+		and hysteresis_sec >= 10.0
+		and expected_ver != ""
+		and main_ver == expected_ver
+		and et_ver == expected_ver
+		and uses_version_json
+	)
+	_check("wave3_eos_resilience_config", ok, {
+		"stage1_sec": stage1_sec,
+		"stage2_sec": stage2_sec,
+		"stage3_sec": stage3_sec,
+		"settle_sec": settle_sec,
+		"max_retries": max_retries,
+		"hysteresis_sec": hysteresis_sec,
+		"expected_ver": expected_ver,
+		"main_product_ver": main_ver,
+		"eos_product_ver": et_ver,
+		"resolved_product_ver": resolved_ver,
+		"uses_version_json": uses_version_json,
+	})
+
+
+func _run_wave3_remote_interpolation_check() -> void:
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var rp: CharacterBody3D = RemotePlayerScript.new() as CharacterBody3D
+	if not is_instance_valid(rp):
+		_check("wave3_remote_interpolation_jitter", false, {"error": "failed_to_instantiate"})
+		return
+	rp.call("setup", 99, "SmokeRemote", "red", Vector3.ZERO, 0.0)
+	_main.add_child(rp)
+	await _wait_frames(2)
+
+	# Simulate 12Hz jittered stream moving along +X at 4.0 m/s
+	var base_msec: int = Time.get_ticks_msec()
+	var jitter_intervals_ms: Array[int] = [65, 105, 72, 96, 80, 92, 68, 104, 84, 78]
+	var t_accum_ms: int = 0
+	var max_jump_step: float = 0.0
+	var prev_pos: Vector3 = rp.global_position
+
+	for idx in range(jitter_intervals_ms.size()):
+		t_accum_ms += jitter_intervals_ms[idx]
+		var target_x: float = float(t_accum_ms) * 0.001 * 4.0
+		var st := {
+			"peer_id": 99,
+			"pos": Vector3(target_x, 0.0, 0.0),
+			"yaw": 0.0,
+			"pitch": 0.0,
+			"vel": Vector3(4.0, 0.0, 0.0),
+			"flags": RemotePlayerScript.FLAG_GROUNDED | RemotePlayerScript.FLAG_ALIVE,
+			"weapon_idx": 0,
+			"grapple_active": false,
+			"grapple_target": Vector3.ZERO,
+			"recv_msec": base_msec + t_accum_ms,
+		}
+		rp.call("apply_network_state", st)
+		for _f in range(5):
+			await get_tree().physics_frame
+			var cur_p: Vector3 = rp.global_position
+			max_jump_step = maxf(max_jump_step, cur_p.distance_to(prev_pos))
+			prev_pos = cur_p
+
+	var final_target_x: float = float(t_accum_ms) * 0.001 * 4.0
+	var pos_after_stream: Vector3 = rp.global_position
+	var err_after_stream: float = pos_after_stream.distance_to(Vector3(final_target_x, 0.0, 0.0))
+	var render_delay_ms: float = float(rp.call("get_render_delay_ms")) if rp.has_method("get_render_delay_ms") else 0.0
+	var observed_ms: float = float(rp.call("get_observed_interval_ms")) if rp.has_method("get_observed_interval_ms") else 0.0
+	var buf_sz_stream: int = int(rp.call("get_snapshot_buffer_size")) if rp.has_method("get_snapshot_buffer_size") else 0
+
+	# Verify teleport snap when dist_sq > 64.0
+	var snap_target := Vector3(50.0, 0.0, 50.0)
+	rp.call("apply_network_state", {
+		"peer_id": 99,
+		"pos": snap_target,
+		"yaw": PI * 0.5,
+		"pitch": 0.0,
+		"vel": Vector3.ZERO,
+		"flags": RemotePlayerScript.FLAG_GROUNDED | RemotePlayerScript.FLAG_ALIVE,
+		"weapon_idx": 0,
+		"grapple_active": false,
+		"grapple_target": Vector3.ZERO,
+		"recv_msec": base_msec + t_accum_ms + 83,
+	})
+	await _wait_frames(3)
+	await get_tree().physics_frame
+	var snap_err: float = rp.global_position.distance_to(snap_target)
+	var buf_sz_after_snap: int = int(rp.call("get_snapshot_buffer_size")) if rp.has_method("get_snapshot_buffer_size") else 0
+
+	_main.remove_child(rp)
+	rp.free()
+	await _wait_frames(2)
+	var orphans_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	var ok := (
+		is_finite(pos_after_stream.x)
+		and pos_after_stream.x > 1.0
+		and err_after_stream <= 1.25
+		and max_jump_step < 1.5
+		and render_delay_ms > 50.0
+		and observed_ms >= 60.0
+		and buf_sz_stream >= 2
+		and snap_err <= 1.0
+		and buf_sz_after_snap == 1
+		and orphans_after <= orphans_before
+	)
+	_check("wave3_remote_interpolation_jitter", ok, {
+		"final_x": snappedf(pos_after_stream.x, 0.01),
+		"target_x": snappedf(final_target_x, 0.01),
+		"conv_err_m": snappedf(err_after_stream, 0.01),
+		"max_step_m": snappedf(max_jump_step, 0.01),
+		"render_delay_ms": snappedf(render_delay_ms, 0.1),
+		"observed_ms": snappedf(observed_ms, 0.1),
+		"buf_stream": buf_sz_stream,
+		"buf_snap": buf_sz_after_snap,
+		"snap_err_m": snappedf(snap_err, 0.01),
+		"orphans_delta": orphans_after - orphans_before,
+	})
+
+
+func _run_wave3_updater_routing_check() -> void:
+	var orphans_before: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var um: Node = UpdaterManagerScript.new() as Node
+	if not is_instance_valid(um):
+		_check("wave3_updater_routing_check", false, {"error": "failed_to_instantiate"})
+		return
+
+	var manifest_url := "https://github.com/lxymol/USTC-Breach/releases/latest/download/update_manifest.json"
+	var sample_manifest := {
+		"version": "4.6.0",
+		"version_code": 40600,
+		"min_base_version": "4.4.2",
+		"requires_full_exe": false,
+		"autoload_changed": false,
+		"patch_pck": {
+			"filename": "patch_4.6.0.pck",
+			"url": "https://github.com/lxymol/USTC-Breach/releases/download/v4.6.0/patch_4.6.0.pck",
+			"sha256": "0".repeat(64),
+			"size": 740000,
+		},
+		"full_exe": {
+			"filename": "CampusFight_Win64.zip",
+			"url": "https://github.com/lxymol/USTC-Breach/releases/download/v4.6.0/CampusFight_Win64.zip",
+		},
+		"full_macos": {
+			"filename": "CampusFight_macOS.zip",
+			"url": "https://github.com/lxymol/USTC-Breach/releases/download/v4.6.0/CampusFight_macOS.zip",
+		},
+	}
+
+	var win_eval: Dictionary = um.call("evaluate_manifest", sample_manifest, manifest_url, "Windows", "4.5.3", 40503) as Dictionary
+	var mac_eval: Dictionary = um.call("evaluate_manifest", sample_manifest, manifest_url, "macOS", "4.5.3", 40503) as Dictionary
+	var old_base_eval: Dictionary = um.call("evaluate_manifest", sample_manifest, manifest_url, "Windows", "4.4.1", 40401) as Dictionary
+	var min_base_eval: Dictionary = um.call("evaluate_manifest", sample_manifest, manifest_url, "macOS", "4.4.2", 40402) as Dictionary
+	var mirrors: Array[String] = um.call("_build_github_mirror_candidates", manifest_url)
+
+	# Verify SHA-256 staging helper & .tmp cleanup
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://updates"))
+	var probe_tmp := "user://updates/smoke_probe.pck.tmp"
+	var pf := FileAccess.open(probe_tmp, FileAccess.WRITE)
+	if pf != null:
+		pf.store_string("campus_fight_sha_probe")
+		pf.close()
+	var probe_sha: String = str(um.call("_compute_file_sha256", probe_tmp))
+	um.set("_staged_tmp_path", probe_tmp)
+	um.call("cancel_download")
+	var tmp_cleaned: bool = not FileAccess.file_exists(probe_tmp)
+
+	um.free()
+	var orphans_after: int = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+
+	var win_url := str((win_eval.get("full_exe", {}) as Dictionary).get("url", ""))
+	var mac_url := str((mac_eval.get("full_exe", {}) as Dictionary).get("url", ""))
+	var ok := (
+		bool(win_eval.get("has_update", false))
+		and not bool(win_eval.get("requires_full_exe", true))
+		and str(win_eval.get("selected_full_key", "")) == "full_exe"
+		and win_url.ends_with("CampusFight_Win64.zip")
+		and str(mac_eval.get("selected_full_key", "")) == "full_macos"
+		and mac_url.ends_with("CampusFight_macOS.zip")
+		and bool(old_base_eval.get("requires_full_exe", false))
+		and not bool(min_base_eval.get("requires_full_exe", true))
+		and mirrors.size() >= 3
+		and mirrors[0].begins_with("https://gh-proxy.com/")
+		and mirrors[1] == manifest_url
+		and mirrors[2].begins_with("https://ghfast.top/")
+		and probe_sha.length() == 64
+		and tmp_cleaned
+		and orphans_after <= orphans_before
+	)
+	_check("wave3_updater_routing_check", ok, {
+		"win_key": str(win_eval.get("selected_full_key", "")),
+		"mac_key": str(mac_eval.get("selected_full_key", "")),
+		"old_base_full": bool(old_base_eval.get("requires_full_exe", false)),
+		"min_base_full": bool(min_base_eval.get("requires_full_exe", true)),
+		"mirror0": mirrors[0].left(22) if mirrors.size() > 0 else "",
+		"sha_len": probe_sha.length(),
+		"tmp_cleaned": tmp_cleaned,
+		"orphans_delta": orphans_after - orphans_before,
+	})
 
 
 func _compute_rpc_fingerprint(nm: Node) -> String:

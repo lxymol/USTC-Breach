@@ -63,6 +63,8 @@ var _dirty_collider_panels: Dictionary = {} # int(panel_idx) -> true (debounced 
 var _collider_flush_queued: bool = false
 var _victim_crush_times: Dictionary = {}  # int(victim_instance_id) -> float(time_sec)
 var _max_active_debris: int = MAX_ACTIVE_DEBRIS_HIGH
+var _frame_debris_spawned: int = 0
+const MAX_DEBRIS_RETIRE_PER_FRAME: int = 4
 
 var _panels_root: Node3D
 var _debris_root: Node3D
@@ -117,8 +119,8 @@ func _exit_tree() -> void:
 
 
 func _on_graphics_preset_changed(preset_name: String) -> void:
-	var p := preset_name.to_lower()
-	_max_active_debris = MAX_ACTIVE_DEBRIS_PERF if (p == "performance" or p == "low" or p == "medium") else MAX_ACTIVE_DEBRIS_HIGH
+	var p := preset_name.strip_edges().to_lower()
+	_max_active_debris = MAX_ACTIVE_DEBRIS_PERF if (p == "performance" or p == "low" or p == "fast" or p == "medium" or p == "流畅") else MAX_ACTIVE_DEBRIS_HIGH
 	while _active_debris.size() > _max_active_debris:
 		_retire_oldest_debris()
 
@@ -222,6 +224,7 @@ func _dispose_debris_entry(entry: Dictionary) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_frame_debris_spawned = 0
 	if not _pending_wing_cascades.is_empty():
 		_process_pending_wing_cascades(delta)
 	if not _pending_collapses.is_empty():
@@ -441,6 +444,8 @@ func _get_material_surface_tag(material_key: String) -> String:
 			return "glass"
 		"wood", "h2o_slats":
 			return "wood"
+		"grass_clod", "grass", "lawn":
+			return "grass"
 		"concrete", "concrete_dark", "granite_plaza", "granite_maroon", "terrazzo":
 			return "concrete"
 		"plaster_cream", "plaster_sage":
@@ -620,6 +625,12 @@ func register_wall_panel(
 	if not use_dual_slab_mat:
 		mmi.material_override = _get_instanced_material(material_key)
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_glass else GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	var panel_aabb := AABB(Vector3(-0.25, -0.25, -thickness * 0.5 - 0.25), Vector3(width + 0.5, height + 0.5, thickness + 0.5))
+	mm.custom_aabb = panel_aabb
+	mmi.custom_aabb = panel_aabb
+	mmi.extra_cull_margin = 2.0
+	mmi.visibility_range_end = 0.0
+	mmi.ignore_occlusion_culling = true
 	panel_node.add_child(mmi)
 
 	# Jolt Physics StaticBody3D using lazy intact-box / greedy 2D merged strip colliders (40x+ fewer shapes!)
@@ -809,6 +820,12 @@ func register_window_glass_batch(
 	mmi.multimesh = mm
 	mmi.material_override = _get_instanced_material(material_key)
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glass_aabb := AABB(Vector3(-0.25, -0.25, -thickness * 0.5 - 0.25), Vector3(width + 0.5, height + 0.5, thickness + 0.5))
+	mm.custom_aabb = glass_aabb
+	mmi.custom_aabb = glass_aabb
+	mmi.extra_cull_margin = 2.0
+	mmi.visibility_range_end = 0.0
+	mmi.ignore_occlusion_culling = true
 	panel_node.add_child(mmi)
 
 	var body := StaticBody3D.new()
@@ -1737,7 +1754,10 @@ func register_batched_launchable_group(
 		var raw_mm: Variant = multimeshes[m_idx]
 		var mm: MultiMesh = null
 		if is_instance_valid(raw_mm) and raw_mm is MultiMeshInstance3D:
-			mm = (raw_mm as MultiMeshInstance3D).multimesh
+			var mmi_b := raw_mm as MultiMeshInstance3D
+			mmi_b.visibility_range_end = 0.0
+			mmi_b.ignore_occlusion_culling = true
+			mm = mmi_b.multimesh
 		elif is_instance_valid(raw_mm) and raw_mm is MultiMesh:
 			mm = raw_mm as MultiMesh
 		var xf_arr: Array[Transform3D] = []
@@ -1818,6 +1838,8 @@ func register_batched_foliage_group(
 	if item_count <= 0 or not is_instance_valid(mmi) or mmi.multimesh == null:
 		return -1
 
+	mmi.visibility_range_end = 0.0
+	mmi.ignore_occlusion_culling = true
 	var mm: MultiMesh = mmi.multimesh
 	var orig_xforms: Array[Transform3D] = []
 	orig_xforms.resize(mm.instance_count)
@@ -2610,7 +2632,9 @@ func _execute_wing_floor_collapse(
 	var tip_speed: float = lerpf(4.2, 8.6, floor_ratio)
 
 	# 1. Shatter all remaining fine blocks in panels on this floor, sweeping bricks toward collapse_dir!
-	var fine_budget: int = 0 if silent_replay else 4
+	var frame_remaining: int = maxi(0, MAX_DEBRIS_PER_EXPLOSION - _frame_debris_spawned)
+	var slab_chunks_wanted: int = 0 if silent_replay else mini(4 if floor_idx >= 2 else 3, frame_remaining)
+	var fine_budget: int = 0 if silent_replay else mini(4, maxi(0, frame_remaining - slab_chunks_wanted))
 	for pinfo in (wing["panels"] as Array):
 		if int(pinfo["floor"]) != floor_idx:
 			continue
@@ -2636,7 +2660,7 @@ func _execute_wing_floor_collapse(
 				)
 				_destroy_panel_cell(panel, ci, v, attacker_id, attacker_name, att_node, do_chunk, rng.randf_range(0.85, 1.45), false)
 				seen += 1
-		_check_attached_props_support(panel, attacker_id, attacker_name, att_node, silent_replay)
+		_check_attached_props_support(panel, attacker_id, attacker_name, att_node, true)
 
 	# 2. Shatter props belonging to this floor (window frames, AC units, pilasters!)
 	for pr_info in (wing["props"] as Array):
@@ -2673,8 +2697,8 @@ func _execute_wing_floor_collapse(
 							_destroy_batched_foliage_item(fgrp, fi, (fgrp["origins"] as Array[Vector3])[fi], collapse_dir, true)
 
 	# 4. Launch 3-4 MASSIVE directional toppling concrete/brick upper-story slab assemblies (skipped on silent_replay!)
-	if not silent_replay:
-		var slab_chunks: int = 4 if floor_idx >= 2 else 3
+	if not silent_replay and slab_chunks_wanted > 0:
+		var slab_chunks: int = slab_chunks_wanted
 		for k in range(slab_chunks):
 			var ox: float = rng.randf_range(-fp.x * 0.34, fp.x * 0.34)
 			var oz: float = rng.randf_range(-fp.z * 0.34, fp.z * 0.34)
@@ -2786,6 +2810,12 @@ func _build_wing_rubble_mound(wing: Dictionary) -> Node3D:
 	mmi.multimesh = mm
 	mmi.material_override = _get_fracture_material("red_brick")
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var rubble_aabb := AABB(Vector3(-w * 0.65, -0.25, -d * 0.65), Vector3(w * 1.3, peak_h + 2.0, d * 1.3))
+	mm.custom_aabb = rubble_aabb
+	mmi.custom_aabb = rubble_aabb
+	mmi.extra_cull_margin = 2.0
+	mmi.visibility_range_end = 0.0
+	mmi.ignore_occlusion_culling = true
 	mound.add_child(mmi)
 
 	return mound
@@ -4373,6 +4403,7 @@ func _spawn_launchable_prop_body(
 	var cb := _on_debris_body_entered.bind(entry)
 	entry["body_entered_cb"] = cb
 	_active_debris.append(entry)
+	_frame_debris_spawned += 1
 	rb.body_entered.connect(cb)
 	return rb
 
@@ -4454,6 +4485,7 @@ func _spawn_batched_proxy_body(
 	var cb := _on_debris_body_entered.bind(entry)
 	entry["body_entered_cb"] = cb
 	_active_debris.append(entry)
+	_frame_debris_spawned += 1
 	rb.body_entered.connect(cb)
 	return rb
 
@@ -4538,6 +4570,7 @@ func spawn_debris_chunk(
 	var cb := _on_debris_body_entered.bind(entry)
 	entry["body_entered_cb"] = cb
 	_active_debris.append(entry)
+	_frame_debris_spawned += 1
 
 	rb.body_entered.connect(cb)
 	return rb
@@ -4557,8 +4590,12 @@ func _on_debris_body_entered(other: Variant, entry: Dictionary) -> void:
 	# Resolve combatant victim FIRST (head hitboxes are StaticBody3D with bot_owner meta!)
 	var victim: Node3D = _resolve_crush_victim(other)
 	if victim == null:
-		# Track ground/world bounces -> permanently disarm once chunk has landed/bounced twice!
-		if other is StaticBody3D:
+		# Track ground/world impacts -> permanently disarm immediately upon hitting destructible_ground,
+		# or after 2 static structural bounces!
+		if other is Node and (other as Node).has_meta("destructible_ground"):
+			entry["ground_hits"] = maxi(2, int(entry.get("ground_hits", 0)) + 1)
+			entry["can_damage"] = false
+		elif other is StaticBody3D:
 			var gh: int = int(entry.get("ground_hits", 0)) + 1
 			entry["ground_hits"] = gh
 			if gh >= 2:
@@ -4670,6 +4707,7 @@ func _resolve_crush_victim(raw_node: Variant) -> Node3D:
 
 
 func _process_active_debris(delta: float) -> void:
+	var retired_this_frame: int = 0
 	var i: int = _active_debris.size() - 1
 	while i >= 0:
 		var entry: Dictionary = _active_debris[i]
@@ -4684,15 +4722,21 @@ func _process_active_debris(delta: float) -> void:
 		var life: float = float(entry["lifetime"])
 
 		# Auto-sleep & freeze settled rubble chunks (speed < 0.25 m/s for 1.5s) to zero out Jolt solver cost!
-		# Also permanently disarm landed/slow rolling chunks (after 0.18s, speed < 3.0 and not falling fast)!
+		# Permanently disarm landed/settled rubble (never falsely disarming slow-tipping upper-story slabs in freefall!).
 		if not bool(entry["settled"]):
 			var lv: Vector3 = rb.linear_velocity
 			entry["prev_velocity"] = lv
-			if bool(entry.get("can_damage", false)) and age >= 0.18 and lv.length() < 3.0 and lv.y > -2.5:
-				entry["can_damage"] = false
+			var spd: float = lv.length()
+			if bool(entry.get("can_damage", false)):
+				if int(entry.get("ground_hits", 0)) >= 1 and spd < CRUSH_MIN_OWN_SPEED:
+					entry["can_damage"] = false
+				elif age >= 0.35 and spd < 2.4 and absf(lv.y) < 1.2:
+					entry["can_damage"] = false
 			if lv.length_squared() < DEBRIS_SETTLE_SPEED_SQ and rb.angular_velocity.length_squared() < 0.25:
 				var st: float = float(entry["settle_time"]) + delta
 				entry["settle_time"] = st
+				if st >= 0.25:
+					entry["can_damage"] = false
 				if st >= DEBRIS_SETTLE_TIME:
 					entry["settled"] = true
 					entry["can_damage"] = false
@@ -4700,6 +4744,7 @@ func _process_active_debris(delta: float) -> void:
 					rb.max_contacts_reported = 0
 					rb.linear_velocity = Vector3.ZERO
 					rb.angular_velocity = Vector3.ZERO
+					rb.sleeping = true
 					rb.freeze = true
 			else:
 				entry["settle_time"] = 0.0
@@ -4711,9 +4756,10 @@ func _process_active_debris(delta: float) -> void:
 			if vis_node != null:
 				vis_node.scale = (entry["base_scale"] as Vector3) * t
 
-		if age >= life or rb.global_position.y < -25.0:
+		if rb.global_position.y < -25.0 or (age >= life and retired_this_frame < MAX_DEBRIS_RETIRE_PER_FRAME):
 			_dispose_debris_entry(entry)
 			_active_debris.remove_at(i)
+			retired_this_frame += 1
 		i -= 1
 
 
@@ -4763,6 +4809,10 @@ func get_static_shape_count() -> int:
 	for panel in _panels:
 		count += (panel["merged_owner_ids"] as PackedInt32Array).size()
 	return count
+
+
+func reset_all() -> void:
+	reset()
 
 
 func reset() -> void:

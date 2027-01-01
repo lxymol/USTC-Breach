@@ -19,6 +19,7 @@ static var _mat_steel: StandardMaterial3D = null
 static var _mat_rail_dark: StandardMaterial3D = null
 static var _mat_lens: StandardMaterial3D = null
 static var _mat_laser_led: StandardMaterial3D = null
+static var _mat_scope_reticle: StandardMaterial3D = null
 
 
 static func _ensure_mats() -> void:
@@ -73,6 +74,25 @@ static func _ensure_mats() -> void:
 		_mat_laser_led.emission_enabled = true
 		_mat_laser_led.emission = Color(0.18, 1.0, 0.48)
 		_mat_laser_led.emission_energy_multiplier = 3.2
+	if _mat_scope_reticle == null:
+		_mat_scope_reticle = StandardMaterial3D.new()
+		_mat_scope_reticle.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_mat_scope_reticle.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_scope_reticle.albedo_color = Color(0.24, 1.0, 0.68, 0.90)
+		_mat_scope_reticle.emission_enabled = true
+		_mat_scope_reticle.emission = Color(0.20, 1.0, 0.62)
+		_mat_scope_reticle.emission_energy_multiplier = 3.6
+
+
+static func _make_barrel_heat_mat() -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.12, 0.125, 0.145, 1.0)
+	mat.metallic = 0.74
+	mat.roughness = 0.34
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.36, 0.08)
+	mat.emission_energy_multiplier = 0.0
+	return mat
 
 
 static func _box(parent: Node3D, sz: Vector3, pos: Vector3, rot_deg: Vector3, mat: Material, shadows: bool = false) -> MeshInstance3D:
@@ -148,8 +168,12 @@ static func build_tactical_rifle(cast_shadows: bool = false) -> Node3D:
 	# 5. Free-Float Match Barrel + Low-Profile Gas Block + Matte QD Tactical Suppressor (y=0.203, z=-0.40..-0.62)
 	_cyl(root, 0.010, 0.011, 0.110, Vector3(0.0, 0.203, -0.440), Vector3(90.0, 0.0, 0.0), _mat_gunmetal, 14, cast_shadows)
 	_box(root, Vector3(0.022, 0.028, 0.028), Vector3(0.0, 0.206, -0.415), Vector3.ZERO, _mat_steel, cast_shadows)
-	# QD Suppressor with stepped chrome locking collar & matte muzzle endcap
+	# QD Suppressor with stepped chrome locking collar, subtle thermal barrel heat sleeve & matte muzzle endcap
 	_cyl(root, 0.0185, 0.0185, 0.020, Vector3(0.0, 0.203, -0.494), Vector3(90.0, 0.0, 0.0), _mat_steel, 16, cast_shadows)
+	var heat_mat := _make_barrel_heat_mat()
+	var heat_sleeve := _cyl(root, 0.0170, 0.0170, 0.046, Vector3(0.0, 0.203, -0.526), Vector3(90.0, 0.0, 0.0), heat_mat, 16, false)
+	heat_sleeve.name = "BarrelHeatGlow"
+	root.set_meta("barrel_heat_mat", heat_mat)
 	_cyl(root, 0.0165, 0.0165, 0.125, Vector3(0.0, 0.203, -0.562), Vector3(90.0, 0.0, 0.0), _mat_receiver_dark, 18, cast_shadows)
 	_cyl(root, 0.0175, 0.0175, 0.010, Vector3(0.0, 0.203, -0.622), Vector3(90.0, 0.0, 0.0), _mat_polymer, 16, cast_shadows)
 
@@ -202,9 +226,14 @@ static func build_precision_sniper(cast_shadows: bool = false) -> Node3D:
 	_cyl(root, 0.021, 0.021, 0.245, Vector3(0.0, 0.204, 0.032), Vector3(90.0, 0.0, 0.0), _mat_receiver_dark, 18, cast_shadows)
 	_box(root, Vector3(0.044, 0.032, 0.250), Vector3(0.0, 0.184, 0.032), Vector3.ZERO, _mat_gunmetal, cast_shadows)
 	# Exposed Stainless Fluted Bolt Body + Oversized Angled Tactical Bolt Handle & Knurled Knob (+X)
-	_cyl(root, 0.0115, 0.0115, 0.120, Vector3(0.010, 0.206, 0.045), Vector3(90.0, 0.0, 0.0), _mat_steel, 12, cast_shadows)
-	_box(root, Vector3(0.042, 0.009, 0.010), Vector3(0.034, 0.194, 0.118), Vector3(0.0, -14.0, -24.0), _mat_steel, cast_shadows)
-	_cyl(root, 0.011, 0.0085, 0.028, Vector3(0.056, 0.180, 0.124), Vector3(0.0, 0.0, 68.0), _mat_polymer, 12, cast_shadows)
+	var bolt_group := Node3D.new()
+	bolt_group.name = "SniperBoltGroup"
+	bolt_group.position = Vector3(0.010, 0.206, 0.045)
+	root.add_child(bolt_group)
+	root.set_meta("bolt_group", bolt_group)
+	_cyl(bolt_group, 0.0115, 0.0115, 0.120, Vector3.ZERO, Vector3(90.0, 0.0, 0.0), _mat_steel, 12, cast_shadows)
+	_box(bolt_group, Vector3(0.042, 0.009, 0.010), Vector3(0.024, -0.012, 0.073), Vector3(0.0, -14.0, -24.0), _mat_steel, cast_shadows)
+	_cyl(bolt_group, 0.011, 0.0085, 0.028, Vector3(0.046, -0.026, 0.079), Vector3(0.0, 0.0, 68.0), _mat_polymer, 12, cast_shadows)
 
 	# 2. Matte Military OD-Green Precision Sniper Chassis Forend & Bedding Block (z=-0.42..+0.17)
 	_box(root, Vector3(0.046, 0.046, 0.560), Vector3(0.0, 0.158, -0.125), Vector3.ZERO, _mat_od_chassis, cast_shadows)
@@ -221,6 +250,10 @@ static func build_precision_sniper(cast_shadows: bool = false) -> Node3D:
 
 	# 3. Heavy Free-Float Fluted Match Barrel (z=-0.09..-0.69) + Twin-Chamber Machined Muzzle Brake!
 	_cyl(root, 0.0125, 0.0155, 0.600, Vector3(0.0, 0.204, -0.390), Vector3(90.0, 0.0, 0.0), _mat_gunmetal, 18, cast_shadows)
+	var sniper_heat_mat := _make_barrel_heat_mat()
+	var sniper_heat := _cyl(root, 0.0132, 0.0135, 0.055, Vector3(0.0, 0.204, -0.662), Vector3(90.0, 0.0, 0.0), sniper_heat_mat, 16, false)
+	sniper_heat.name = "BarrelHeatGlow"
+	root.set_meta("barrel_heat_mat", sniper_heat_mat)
 	# Twin-baffle heavy sniper muzzle brake (z=-0.69..-0.765)
 	_box(root, Vector3(0.038, 0.026, 0.078), Vector3(0.0, 0.204, -0.725), Vector3.ZERO, _mat_receiver_dark, cast_shadows)
 	_box(root, Vector3(0.041, 0.008, 0.015), Vector3(0.0, 0.204, -0.708), Vector3.ZERO, _mat_steel, cast_shadows)
@@ -262,6 +295,9 @@ static func build_precision_sniper(cast_shadows: bool = false) -> Node3D:
 	_cyl(root, 0.019, 0.024, 0.068, Vector3(0.0, 0.288, 0.112), Vector3(90.0, 0.0, 0.0), _mat_receiver_dark, 20, cast_shadows)
 	_cyl(root, 0.025, 0.025, 0.004, Vector3(0.0, 0.288, -0.264), Vector3(90.0, 0.0, 0.0), _mat_lens, 18, false)
 	_cyl(root, 0.0205, 0.0205, 0.004, Vector3(0.0, 0.288, 0.145), Vector3(90.0, 0.0, 0.0), _mat_lens, 18, false)
+	# Emissive illuminated scope reticle micro-crosshair inside rear ocular bell
+	_box(root, Vector3(0.018, 0.0008, 0.001), Vector3(0.0, 0.288, 0.1475), Vector3.ZERO, _mat_scope_reticle, false)
+	_box(root, Vector3(0.0008, 0.018, 0.001), Vector3(0.0, 0.288, 0.1475), Vector3.ZERO, _mat_scope_reticle, false)
 	# Knurled Metallic Elevation, Windage & Side-Parallax Turrets
 	_cyl(root, 0.0125, 0.0125, 0.026, Vector3(0.0, 0.314, -0.026), Vector3.ZERO, _mat_steel, 14, cast_shadows)
 	_cyl(root, 0.0110, 0.0110, 0.024, Vector3(0.027, 0.288, -0.026), Vector3(0.0, 0.0, 90.0), _mat_steel, 14, cast_shadows)
