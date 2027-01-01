@@ -262,7 +262,7 @@ jobs:
           retention-days: 1
 
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -313,8 +313,15 @@ jobs:
 
           if [ ! -x "$GODOT_CACHE/Godot.app/Contents/MacOS/Godot" ]; then
             mkdir -p "$GODOT_CACHE"
+            ARCH=$(uname -m)
+            if [ "$ARCH" = "arm64" ]; then
+              GODOT_MAC_ZIP="Godot_v4.8-stable_macos.arm64.zip"
+            else
+              GODOT_MAC_ZIP="Godot_v4.8-stable_macos.x86_64.zip"
+            fi
+            echo "Detected macOS runner arch=$ARCH -> downloading $GODOT_MAC_ZIP"
             curl -fSL -o "${{ runner.temp }}/godot_macos.zip" \
-              "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip"
+              "https://github.com/godotengine/godot/releases/download/4.8-stable/${GODOT_MAC_ZIP}"
             unzip -q -o "${{ runner.temp }}/godot_macos.zip" -d "$GODOT_CACHE"
             rm -f "${{ runner.temp }}/godot_macos.zip"
           fi
