@@ -10,9 +10,52 @@ on:
       room_code:
         description: "Live Windows Host USTCE-... room code for cross-ocean EOS Relay E2E playtest"
         required: true
+      target_os:
+        description: "Runner OS to test: macos, windows, or both"
+        required: false
+        default: "macos"
 
 jobs:
+  windows-live-e2e:
+    if: ${{ inputs.target_os == 'windows' || inputs.target_os == 'both' }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout QA test script
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download PUBLISHED CampusFight_Win64.zip & run LIVE cross-ocean EOS E2E client
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          LIVE_ROOM_CODE: ${{ inputs.room_code }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path qa_dl, qa_unpack | Out-Null
+          gh release download $env:TAG -p "CampusFight_Win64.zip" -p "update_manifest.json" -D qa_dl
+          Expand-Archive -Path qa_dl/CampusFight_Win64.zip -DestinationPath qa_unpack -Force
+          $exe = (Resolve-Path "qa_unpack/CampusFight/CampusFight.exe").Path
+          $wd = Split-Path $exe -Parent
+          $script = (Resolve-Path "tools/e2e_crossplay_client.gd").Path.Replace('\', '/')
+          $code = $env:LIVE_ROOM_CODE.Trim()
+          $out = "win_e2e_out.txt"
+          $err = "win_e2e_err.txt"
+          $p = Start-Process -FilePath $exe `
+            -ArgumentList @("--headless", "--mute", "--", "--qa-script", $script, "--room-code", $code, "--nick", "WinClient_US", "--test-reverse-host") `
+            -WorkingDirectory $wd -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          $p.WaitForExit(130000) | Out-Null
+          if (-not $p.HasExited) { $p.Kill(); throw "Windows E2E client timed out!" }
+          Get-Content $out
+          if ((Test-Path $err) -and ((Get-Item $err).Length -gt 0)) {
+            Write-Host "=== WIN E2E STDERR ==="
+            Get-Content $err
+          }
+          exit $p.ExitCode
+
   macos-live-e2e:
+    if: ${{ inputs.target_os == 'macos' || inputs.target_os == 'both' }}
     runs-on: macos-latest
     steps:
       - name: Checkout QA test script
