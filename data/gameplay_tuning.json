@@ -75,7 +75,15 @@
 		"fov_sprint": 81.0,
 		"grapple_max_range": 46.0,
 		"grapple_pull_speed": 27.0,
-		"grapple_cooldown": 1.6
+		"grapple_cooldown": 1.6,
+		"slide_duration": 0.65,
+		"slide_initial_speed": 12.2,
+		"slide_end_speed": 3.1,
+		"slide_min_sprint_speed": 7.2,
+		"slide_cooldown": 1.1,
+		"slide_camera_roll_deg": 7.0,
+		"slide_capsule_height": 1.02,
+		"slide_eye_height": 0.80
 	},
 	"combat": {
 		"regen_delay_sec": 5.0,

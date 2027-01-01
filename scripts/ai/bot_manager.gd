@@ -44,6 +44,11 @@ var _current_config: Dictionary = {}
 var _combat_enabled: bool = true
 var _global_bomb_cooldown: float = 2.0
 
+var _ctx_mode: String = "ffa"
+var _ctx_dom_points: Array = []
+var _ctx_active_drop: Dictionary = {}
+var _ctx_updraft_positions: Array[Vector3] = []
+
 
 func _ready() -> void:
 	if _spawn_points_all.is_empty():
@@ -204,6 +209,36 @@ func set_combat_enabled(enabled: bool) -> void:
 			(raw_bot as BotAgentClass).combat_enabled = enabled
 
 
+func set_match_context(
+	mode: String,
+	dom_points_state: Array,
+	active_drop_info: Dictionary,
+	updraft_positions: Array = []
+) -> void:
+	_ctx_mode = mode.to_lower()
+	_ctx_dom_points = dom_points_state
+	_ctx_active_drop = active_drop_info
+	if updraft_positions.is_empty():
+		if not _ctx_updraft_positions.is_empty():
+			_ctx_updraft_positions.clear()
+	elif updraft_positions.size() != _ctx_updraft_positions.size():
+		_ctx_updraft_positions.clear()
+		for up_v in updraft_positions:
+			if up_v is Vector3:
+				_ctx_updraft_positions.append(up_v as Vector3)
+
+	if _bots.is_empty():
+		return
+	for raw_bot in _bots:
+		if is_instance_valid(raw_bot) and raw_bot is BotAgentClass:
+			(raw_bot as BotAgentClass).set_match_context(
+				_ctx_mode,
+				_ctx_dom_points,
+				_ctx_active_drop,
+				_ctx_updraft_positions
+			)
+
+
 func spawn_bots(config: Dictionary = {}) -> void:
 	clear_bots()
 	_nav.reset_disabled_nodes()
@@ -216,17 +251,22 @@ func spawn_bots(config: Dictionary = {}) -> void:
 
 	var cfg_settings: Dictionary = _get_match_settings()
 	var mode := str(config.get("mode", cfg_settings.get("mode", "tdm"))).to_lower()
+	_ctx_mode = mode
 	var bot_count := clampi(int(config.get("bot_count", cfg_settings.get("bot_count", 5))), 0, 16)
 	var difficulty := str(config.get("difficulty", cfg_settings.get("difficulty", "normal"))).to_lower()
+
+	if bot_count <= 0:
+		return
 
 	if _spawn_points_all.is_empty():
 		_load_default_spawn_points()
 
 	# Team balance:
-	# - Offline TDM: player is on "blue", so assign floor(bot_count / 2) blue allies & ceil(bot_count / 2) red enemies.
-	# - Host Multiplayer TDM: balance blue vs red bots accounting for connected human peers in NetworkManager.peers!
+	# - Offline TDM/Domination: player is on "blue", so assign floor(bot_count / 2) blue allies & ceil(bot_count / 2) red enemies.
+	# - Host Multiplayer TDM/Domination: balance blue vs red bots accounting for connected human peers in NetworkManager.peers!
 	var blue_ally_count: int = 0
-	if mode != "ffa":
+	var is_team_mode: bool = (mode == "tdm" or mode == "domination")
+	if is_team_mode:
 		if net != null and net.is_host() and net.peers.size() > 1:
 			var human_blue := 0
 			var human_red := 0
@@ -244,7 +284,7 @@ func spawn_bots(config: Dictionary = {}) -> void:
 	var used_spawns: Array[Vector3] = []
 	for i in range(bot_count):
 		var bot_team := "ffa"
-		if mode != "ffa":
+		if is_team_mode:
 			bot_team = "blue" if i < blue_ally_count else "red"
 
 		var callsign := USTC_CALLSIGNS[i % USTC_CALLSIGNS.size()]
@@ -282,6 +322,7 @@ func spawn_bots(config: Dictionary = {}) -> void:
 		add_child(bot)
 		if is_inside_tree():
 			bot.global_position = spawn_pos
+		bot.set_match_context(_ctx_mode, _ctx_dom_points, _ctx_active_drop, _ctx_updraft_positions)
 		_bots.append(bot)
 		_bots_by_id[bot.actor_id] = bot
 

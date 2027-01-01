@@ -20,6 +20,8 @@ const H2OAuditoriumScript = preload("res://scripts/world/ustc_h2o_auditorium.gd"
 const SGYBuildingScript = preload("res://scripts/world/ustc_sgy_building.gd")
 const PlazaAndCampusScript = preload("res://scripts/world/ustc_plaza_and_campus.gd")
 const CampusNavScript = preload("res://scripts/world/campus_nav.gd")
+const InteractivePropsManagerScript = preload("res://scripts/world/interactive_props_manager.gd")
+const CampusAmbienceScript = preload("res://scripts/effects/campus_ambience.gd")
 
 var destruction_system: DestructionSystemScript
 var destructible_ground: DestructibleGroundScript
@@ -30,6 +32,8 @@ var h2o_auditorium: H2OAuditoriumScript
 var sgy_building: SGYBuildingScript
 var plaza_and_campus: PlazaAndCampusScript
 var campus_nav: CampusNavScript
+var interactive_props_manager: InteractivePropsManagerScript = null
+var campus_ambience: CampusAmbienceScript = null
 var nav_graph: Array[Dictionary] = []
 
 var _is_built: bool = false
@@ -47,6 +51,20 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_disconnect_network_signals()
+	if is_instance_valid(interactive_props_manager):
+		interactive_props_manager.cleanup()
+		if interactive_props_manager.get_parent() == self:
+			remove_child(interactive_props_manager)
+		if not interactive_props_manager.is_queued_for_deletion():
+			interactive_props_manager.free()
+	interactive_props_manager = null
+	if is_instance_valid(campus_ambience):
+		campus_ambience.cleanup()
+		if campus_ambience.get_parent() == self:
+			remove_child(campus_ambience)
+		if not campus_ambience.is_queued_for_deletion():
+			campus_ambience.free()
+	campus_ambience = null
 
 
 func _net() -> Node:
@@ -151,6 +169,15 @@ func build_world() -> void:
 	# 7. Multi-Story Connected 3D Campus NavGraph
 	campus_nav = CampusNavScript.new()
 	nav_graph = campus_nav.build_graph()
+
+	# 8. Interactive Campus Props (Energy Canisters + Updraft Vents) & Living Summer Ambience
+	interactive_props_manager = InteractivePropsManagerScript.new()
+	add_child(interactive_props_manager)
+	interactive_props_manager.setup(self, destruction_system)
+
+	campus_ambience = CampusAmbienceScript.new()
+	add_child(campus_ambience)
+	campus_ambience.setup(self)
 
 
 func _calibrate_architectural_lighting_materials() -> void:
@@ -536,6 +563,60 @@ func _on_net_destruction_replay_received(events: Array) -> void:
 	apply_network_replay_events(events)
 
 
+func get_interactive_props_manager() -> InteractivePropsManagerScript:
+	return interactive_props_manager
+
+
+func get_campus_ambience() -> CampusAmbienceScript:
+	return campus_ambience
+
+
+func is_point_indoors(pos: Vector3) -> bool:
+	if pos.y < 0.1:
+		return false
+	# 1. 第一教学楼 201# (Main Spine, Central Portico, West Wing/Pavilion, East Wing/Pavilion; Roof at Y=16.45m)
+	if pos.y < 16.1:
+		if pos.x >= -61.2 and pos.x <= 62.1 and pos.z >= -77.6 and pos.z <= -59.2:
+			return true
+		if pos.x >= -15.8 and pos.x <= 16.4 and pos.z >= -59.2 and pos.z <= -54.6:
+			return true
+		if pos.x >= -61.2 and pos.x <= -47.9 and pos.z >= -59.2 and pos.z <= -36.0:
+			return true
+		if pos.x >= -61.2 and pos.x <= -41.0 and pos.z >= -36.0 and pos.z <= -23.8:
+			return true
+		if pos.x >= 49.2 and pos.x <= 62.1 and pos.z >= -59.2 and pos.z <= -34.8:
+			return true
+		if pos.x >= 42.5 and pos.x <= 62.1 and pos.z >= -34.8 and pos.z <= -22.7:
+			return true
+	# 2. 少年班学院 204# (5F Main Volume + Projecting West Glass Atrium; Roof at Y=19.70m)
+	if pos.y < 19.35:
+		if pos.x >= 88.6 and pos.x <= 104.7 and pos.z >= 50.0 and pos.z <= 98.8:
+			return true
+		if pos.x >= 86.7 and pos.x <= 88.6 and pos.z >= 68.3 and pos.z <= 77.7:
+			return true
+	# 3. 东区老图书馆 (4F Central Hall + 4F Clerestory Gallery + 3F West/East Wings)
+	if pos.y < 15.5:
+		if pos.x >= -14.8 and pos.x <= 19.0 and pos.z >= 126.2 and pos.z <= 150.4:
+			return true
+		if pos.y < 11.7:
+			if pos.x >= -55.6 and pos.x <= -14.8 and pos.z >= 119.7 and pos.z <= 145.4:
+				return true
+			if pos.x >= 19.0 and pos.x <= 61.3 and pos.z >= 119.7 and pos.z <= 145.4:
+				return true
+		elif pos.z >= 127.8 and pos.z <= 145.4:
+			if (pos.x >= -28.0 and pos.x <= -14.8) or (pos.x >= 19.0 and pos.x <= 32.2):
+				return true
+	# 4. 水上报告厅 (West Auditorium Hall Y[1.0..11.15) + East Lobby Y[0.8..9.2))
+	if pos.x >= 88.4 and pos.x <= 106.4 and pos.z >= 12.4 and pos.z <= 30.8 and pos.y >= 1.0 and pos.y < 11.15:
+		return true
+	if pos.x >= 106.4 and pos.x <= 120.6 and pos.z >= 7.5 and pos.z <= 36.1 and pos.y >= 0.8 and pos.y < 9.2:
+		return true
+	# 5. USTC 1958 咖啡馆 (Interior X[-54.0..-34.9], Z[-1.7..+8.4], Roof at Y=4.65m)
+	if pos.x >= -54.0 and pos.x <= -34.9 and pos.z >= -1.7 and pos.z <= 8.4 and pos.y < 4.35:
+		return true
+	return false
+
+
 func apply_network_explosion(
 	center: Vector3,
 	radius: float,
@@ -547,6 +628,8 @@ func apply_network_explosion(
 ) -> Dictionary:
 	if not is_instance_valid(destruction_system):
 		return {}
+	if not silent_replay and is_instance_valid(interactive_props_manager):
+		interactive_props_manager.on_explosion_at(center, radius, attacker_id, attacker_name)
 	return destruction_system.apply_network_explosion(center, radius, structural_dmg, attacker_id, attacker_name, rng_seed, silent_replay)
 
 
@@ -638,3 +721,5 @@ func reset_world() -> void:
 		destructible_ground.reset()
 	if tree_manager != null:
 		tree_manager.reset()
+	if is_instance_valid(interactive_props_manager):
+		interactive_props_manager.reset_all()

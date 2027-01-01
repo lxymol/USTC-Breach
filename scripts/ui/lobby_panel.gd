@@ -292,6 +292,18 @@ func sync_view_from_network() -> void:
 		lobby_active_state_changed.emit(active_now)
 
 
+func _get_mode_zh(mode: String) -> String:
+	match mode.strip_edges().to_lower():
+		"tdm":
+			return "红蓝对抗"
+		"domination":
+			return "据点争夺"
+		"sandbox":
+			return "自由沙盒"
+		_:
+			return "混战模式"
+
+
 func get_host_form_settings() -> Dictionary:
 	var fallback_nick := _resolve_default_nick()
 	var raw_nick := _host_nick_edit.text if _host_nick_edit != null else fallback_nick
@@ -301,6 +313,10 @@ func get_host_form_settings() -> Dictionary:
 	var rname := _host_room_edit.text.strip_edges() if _host_room_edit != null else "Campus Fight"
 	if rname == "":
 		rname = "%s的房间" % nick
+	var eff_target := _host_target_score
+	if _host_mode == "domination" and eff_target < 100:
+		eff_target = 500
+	var eff_duration := 1800.0 if _host_mode == "sandbox" else (720.0 if _host_mode == "domination" else 600.0)
 	return {
 		"host_name": nick,
 		"room_name": rname,
@@ -308,7 +324,8 @@ func get_host_form_settings() -> Dictionary:
 		"mode": _host_mode,
 		"max_players": _host_max_players,
 		"bot_count": _host_bot_count,
-		"target_score": _host_target_score,
+		"target_score": eff_target,
+		"match_duration": eff_duration,
 		"difficulty": "normal",
 		"use_eos": _host_transport_mode == "eos",
 		"use_relay": false,
@@ -522,9 +539,17 @@ func _build_host_setup_view() -> void:
 	_add_chip_row(_host_setup_view, "模式", [
 		{"key": "ffa", "label": "混战模式"},
 		{"key": "tdm", "label": "红蓝对抗"},
+		{"key": "domination", "label": "据点争夺"},
+		{"key": "sandbox", "label": "自由沙盒"},
 	], _host_mode_btns, func(k: String) -> void:
 		_host_mode = k
 		_refresh_chips(_host_mode_btns, k)
+		if k == "domination":
+			_host_target_score = 500
+			_refresh_chips(_host_target_btns, "500")
+		elif k in ["ffa", "tdm"] and _host_target_score == 500:
+			_host_target_score = 25
+			_refresh_chips(_host_target_btns, "25")
 	)
 
 	_add_chip_row(_host_setup_view, "人数", [
@@ -542,6 +567,8 @@ func _build_host_setup_view() -> void:
 		{"key": "2", "label": "2"},
 		{"key": "4", "label": "4"},
 		{"key": "6", "label": "6"},
+		{"key": "8", "label": "8"},
+		{"key": "12", "label": "12"},
 	], _host_bots_btns, func(k: String) -> void:
 		_host_bot_count = int(k)
 		_refresh_chips(_host_bots_btns, k)
@@ -550,6 +577,7 @@ func _build_host_setup_view() -> void:
 	_add_chip_row(_host_setup_view, "目标", [
 		{"key": "15", "label": "15"},
 		{"key": "25", "label": "25"},
+		{"key": "500", "label": "500"},
 	], _host_target_btns, func(k: String) -> void:
 		_host_target_score = int(k)
 		_refresh_chips(_host_target_btns, k)
@@ -826,7 +854,7 @@ func _populate_lan_rooms(rooms: Array) -> void:
 		var r_port := int(r.get("port", 7777))
 		var r_name := str(r.get("room_name", "校园房间"))
 		var r_host := str(r.get("host_name", "房主"))
-		var r_mode := "红蓝对抗" if str(r.get("mode", "tdm")) == "tdm" else "混战模式"
+		var r_mode := _get_mode_zh(str(r.get("mode", "ffa")))
 		var r_cnt := int(r.get("player_count", 1))
 		var r_max := int(r.get("max_players", 8))
 		var in_match := bool(r.get("in_match", false))
@@ -884,7 +912,7 @@ func _populate_active_lobby(peers_dict: Dictionary, settings_dict: Dictionary, i
 		return
 	var r_name := str(settings_dict.get("room_name", "Campus Fight"))
 	var mode_str := str(settings_dict.get("mode", "ffa")).to_lower()
-	var mode_zh := "红蓝对抗" if mode_str == "tdm" else "混战模式"
+	var mode_zh := _get_mode_zh(mode_str)
 	var max_p := int(settings_dict.get("max_players", 8))
 	var bots := int(settings_dict.get("bot_count", 0))
 	var target := int(settings_dict.get("target_score", 25))
@@ -893,9 +921,12 @@ func _populate_active_lobby(peers_dict: Dictionary, settings_dict: Dictionary, i
 	if _lobby_header_label != null:
 		_lobby_header_label.text = "%s  (%s)" % [r_name, "房主" if is_host else "成员"]
 	if _lobby_sub_label != null:
-		_lobby_sub_label.text = "%s · %d/%d人 · AI %d · 目标 %d" % [
-			mode_zh, peers_dict.size(), max_p, bots, target
-		]
+		if mode_str == "sandbox":
+			_lobby_sub_label.text = "%s · %d/%d人 · AI %d" % [mode_zh, peers_dict.size(), max_p, bots]
+		else:
+			_lobby_sub_label.text = "%s · %d/%d人 · AI %d · 目标 %d" % [
+				mode_zh, peers_dict.size(), max_p, bots, target
+			]
 	if _lobby_addr_strip != null:
 		_lobby_addr_strip.visible = is_host
 	if is_host:
@@ -905,7 +936,7 @@ func _populate_active_lobby(peers_dict: Dictionary, settings_dict: Dictionary, i
 	if _lobby_wait_label != null:
 		_lobby_wait_label.visible = not is_host
 	if _lobby_switch_team_btn != null:
-		_lobby_switch_team_btn.visible = (mode_str == "tdm")
+		_lobby_switch_team_btn.visible = (mode_str in ["tdm", "domination"])
 		_lobby_switch_team_btn.set_label("切换阵营" if is_host else "切换红/蓝队")
 	if _lobby_leave_btn != null:
 		_lobby_leave_btn.set_label("解散房间" if is_host else "离开房间")

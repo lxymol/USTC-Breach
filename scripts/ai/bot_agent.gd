@@ -145,6 +145,33 @@ var _aim_pitch: float = 0.0
 var _ground_probe_timer: float = 0.0
 var _ground_ahead_ok: bool = true
 
+# Match Objective Context & Supply Overdrive Buffs (zero per-frame allocs)
+var _match_mode: String = "ffa"
+var _dom_points_state: Array = []
+var _drop_state: String = "idle"
+var _drop_pos: Vector3 = Vector3.ZERO
+var _drop_seq: int = 0
+var _updraft_positions: Array[Vector3] = []
+var _dom_goal_id: String = ""
+var _dom_goal_pos: Vector3 = Vector3.ZERO
+var _dom_goal_radius: float = 8.0
+var _dom_goal_owner: int = -1
+var _dom_goal_contested: bool = false
+var _has_dom_goal: bool = false
+var _dom_eval_timer: float = 0.0
+var _contesting_drop: bool = false
+var _cover_seek_timer: float = 0.0
+var _cover_seek_pos: Vector3 = Vector3.ZERO
+
+var _active_buff_id: String = ""
+var _active_buff_timer: float = 0.0
+var _buff_speed_mult: float = 1.0
+var _buff_q_rate_mult: float = 1.0
+var _buff_grapple_cd_scale: float = 1.0
+var _buff_reload_scale: float = 1.0
+var _supply_shield: float = 0.0
+var _last_hit_pierced_glass: bool = false
+
 # Grappling & Fall State
 var _grapple_anchor: Vector3 = Vector3.ZERO
 var _grapple_elapsed: float = 0.0
@@ -340,7 +367,13 @@ func _physics_process(delta: float) -> void:
 
 	_state_timer += delta
 	_time_since_saw_target += delta
-	_bomb_cooldown = maxf(0.0, _bomb_cooldown - delta)
+	_dom_eval_timer = maxf(0.0, _dom_eval_timer - delta)
+	_cover_seek_timer = maxf(0.0, _cover_seek_timer - delta)
+	if _active_buff_timer > 0.0:
+		_active_buff_timer = maxf(0.0, _active_buff_timer - delta)
+		if _active_buff_timer <= 0.0:
+			clear_supply_buff()
+	_bomb_cooldown = maxf(0.0, _bomb_cooldown - delta * _buff_q_rate_mult)
 	_grapple_cooldown = maxf(0.0, _grapple_cooldown - delta)
 	_wall_cooldown = maxf(0.0, _wall_cooldown - delta)
 	_recent_damage_timer = maxf(0.0, _recent_damage_timer - delta)
@@ -356,7 +389,7 @@ func _physics_process(delta: float) -> void:
 		if _crouch_timer <= 0.0:
 			_is_crouching = false
 	if _is_reloading:
-		_reload_timer -= delta
+		_reload_timer -= delta * _buff_reload_scale
 		if _reload_timer <= 0.0:
 			_is_reloading = false
 			if _weapon_idx == 1:
@@ -433,6 +466,49 @@ func _tick_patrol(delta: float) -> Vector3:
 		_enter_state(AIState.ENGAGE)
 		return Vector3.ZERO
 
+	# 1. Supply Drop Contest (strictly guarded by horizontal_dist <= 28.0 AND vertical delta <= 4.5, or Updraft Vent)
+	var drop_goal: Vector3 = _find_supply_drop_goal()
+	if drop_goal != Vector3.INF:
+		if not _contesting_drop:
+			_contesting_drop = true
+			_clear_path()
+		if (not _has_active_path() and not _has_direct_goal) or _repath_timer <= 0.0:
+			_repath_timer = 1.4
+			_set_destination(drop_goal)
+		var drop_vel := _follow_path(delta, _eff_move_speed() * 1.04)
+		if drop_vel.length_squared() > 0.01:
+			return drop_vel
+	elif _contesting_drop:
+		_contesting_drop = false
+		_clear_path()
+
+	# 2. Domination Objective Priority (prioritize unowned/enemy/contested zones, hold perimeter <= 0.7 * radius)
+	if _match_mode == "domination" and not _dom_points_state.is_empty():
+		if _dom_eval_timer <= 0.0 or not _has_dom_goal:
+			_dom_eval_timer = 0.85
+			_update_domination_objective()
+		if _has_dom_goal:
+			var h_dist: float = Vector2(_dom_goal_pos.x - global_position.x, _dom_goal_pos.z - global_position.z).length()
+			var v_dist: float = absf(_dom_goal_pos.y - global_position.y)
+			var hold_r: float = _dom_goal_radius * 0.7
+			if h_dist > hold_r or v_dist > 4.5:
+				if (not _has_active_path() and not _has_direct_goal) or _repath_timer <= 0.0:
+					_repath_timer = 1.5
+					var ang: float = float(abs(actor_id.hash()) % 360) * (PI / 180.0)
+					var ring_r: float = _dom_goal_radius * 0.48
+					var zone_pt := _dom_goal_pos + Vector3(cos(ang) * ring_r, 0.0, sin(ang) * ring_r)
+					_set_destination(zone_pt)
+				var dom_vel := _follow_path(delta, _eff_move_speed() * 1.02)
+				if dom_vel.length_squared() > 0.01:
+					return dom_vel
+			else:
+				# Inside 0.7 * radius perimeter: hold zone, deploy Barrier Wall if contested/unowned
+				if (_dom_goal_contested or _dom_goal_owner != team_id) and _wall_cooldown <= 0.0 and is_on_floor():
+					var threat_dir := _last_attacker_pos if _last_attacker_pos != Vector3.ZERO else (global_position + (-global_transform.basis.z) * 6.0)
+					_try_deploy_tactical_barrier(threat_dir, true)
+				_turn_toward(_dom_goal_pos + Vector3(sin(_state_timer * 0.7) * 6.0, 0.0, cos(_state_timer * 0.7) * 6.0), delta, 4.0)
+				return Vector3.ZERO
+
 	# Periodically consider grappling onto a nearby roof or climbing high ground
 	if _state_timer > 4.5 and _grapple_cooldown <= 0.0 and randf() < delta * 0.22:
 		if _try_start_grapple_roof():
@@ -444,7 +520,7 @@ func _tick_patrol(delta: float) -> Vector3:
 			return Vector3.ZERO
 		_pick_patrol_destination()
 
-	var vel := _follow_path(delta, _move_speed * 0.86)
+	var vel := _follow_path(delta, _eff_move_speed() * 0.86)
 	if not _has_active_path() and not _has_direct_goal:
 		_pick_patrol_destination()
 	return vel
@@ -491,20 +567,49 @@ func _tick_engage(delta: float) -> Vector3:
 			_enter_state(AIState.ADVANCE)
 			return Vector3.ZERO
 
-	# Defensive vertical F Barrier Wall when taking fire below HP threshold in open/exposed zone
-	if _recent_damage_timer > 0.0 and hp <= _barrier_cover_hp_threshold and _wall_cooldown <= 0.0:
+	# Reactive cover & tactical crouch when taking heavy damage (hp < 45%)
+	var heavy_dmg_react: bool = (hp < max_hp * 0.45 and _recent_damage_timer > 0.0)
+	if heavy_dmg_react:
+		if not _is_crouching and _crouch_cooldown <= 0.0 and is_on_floor():
+			_is_crouching = true
+			_crouch_timer = randf_range(0.75, 1.25)
+			_crouch_cooldown = 2.0
+		if _cover_seek_timer <= 0.0 and _nav != null:
+			var cov_node := _nav.find_retreat_node(global_position, tgt.global_position)
+			if not cov_node.is_empty():
+				_cover_seek_pos = cov_node["pos"] as Vector3
+				_cover_seek_timer = 1.25
+
+	var in_contested_zone: bool = false
+	if _match_mode == "domination" and not _dom_points_state.is_empty():
+		if _dom_eval_timer <= 0.0 or not _has_dom_goal:
+			_dom_eval_timer = 0.85
+			_update_domination_objective()
+		if _has_dom_goal and (_dom_goal_contested or Vector2(_dom_goal_pos.x - global_position.x, _dom_goal_pos.z - global_position.z).length() <= _dom_goal_radius):
+			in_contested_zone = true
+
+	# Defensive vertical F Barrier Wall when taking heavy fire OR defending/attacking a contested Domination zone
+	if ((_recent_damage_timer > 0.0 and hp <= _barrier_cover_hp_threshold) or in_contested_zone) and _wall_cooldown <= 0.0:
 		var threat_pt := _last_attacker_pos if _last_attacker_pos != Vector3.ZERO else tgt.global_position
-		_try_deploy_tactical_barrier(threat_pt)
+		_try_deploy_tactical_barrier(threat_pt, in_contested_zone)
 
-	# Dynamic QBZ-191 <-> CS/LR4 tactical weapon switch based on range & vantage
-	_update_tactical_weapon(dist, has_los and not _target_behind_cover)
+	# Dynamic QBZ-191 <-> CS/LR4 tactical weapon switch (prefer rifle breach burst when LOS blocked by destructible < 30m)
+	if _target_behind_cover and dist < 30.0:
+		if _weapon_idx != 0 and not _is_reloading:
+			_set_active_weapon_idx(0)
+	else:
+		_update_tactical_weapon(dist, has_los and not _target_behind_cover)
 
-	# Straight-line Demolition Bomb skill (every 12-17s at 10-35m range)
-	if _bomb_cooldown <= 0.0 and dist >= BOMB_MIN_RANGE and dist <= BOMB_MAX_RANGE and _target_seen_duration >= _reaction_time:
-		if _try_fire_demolition_bomb(tgt.global_position + Vector3(0.0, 0.75, 0.0)):
+	# Straight-line Demolition Bomb skill (breach LAYER_DESTRUCTIBLE cover, contested Domination zones, or mid-range foes)
+	var min_bomb_r: float = 7.5 if (_target_behind_cover or in_contested_zone) else BOMB_MIN_RANGE
+	if _bomb_cooldown <= 0.0 and dist >= min_bomb_r and dist <= BOMB_MAX_RANGE and _target_seen_duration >= _reaction_time:
+		var bomb_aim: Vector3 = tgt.global_position + Vector3(0.0, 0.75, 0.0)
+		if in_contested_zone and _has_dom_goal and tgt.global_position.distance_to(_dom_goal_pos) <= _dom_goal_radius * 1.2:
+			bomb_aim = tgt.global_position.lerp(_dom_goal_pos, 0.35) + Vector3(0.0, 0.75, 0.0)
+		if _try_fire_demolition_bomb(bomb_aim):
 			return Vector3.ZERO
 
-	# Fire active weapon (QBZ-191 bursts or CS/LR4 precision bolt shots) with magazine reload cycles
+	# Fire active weapon (QBZ-191 breach bursts or CS/LR4 precision bolt shots) with magazine reload cycles
 	if has_los and _target_seen_duration >= _reaction_time:
 		_tick_weapon_fire(target_eye)
 	elif _time_since_saw_target < 1.4 and _target_seen_duration >= _reaction_time and (_target_behind_cover or randf() < delta * 1.6):
@@ -518,7 +623,7 @@ func _tick_engage(delta: float) -> Vector3:
 			_crouch_timer = randf_range(0.68, 1.15)
 			_crouch_cooldown = randf_range(2.2, 3.8)
 
-	# Tactical combat strafing + optimal engagement distance
+	# Tactical combat strafing + optimal engagement distance (biased toward cover when hp < 45%)
 	_strafe_swap_timer -= delta
 	if _strafe_swap_timer <= 0.0:
 		_strafe_dir = -_strafe_dir
@@ -526,14 +631,26 @@ func _tick_engage(delta: float) -> Vector3:
 
 	var right_vec := Vector3(-horiz_dir.z, 0.0, horiz_dir.x)
 	var move_dir := right_vec * _strafe_dir
-	var min_range_pref := 18.0 if _weapon_idx == 1 else 8.5
-	var max_range_pref := 54.0 if _weapon_idx == 1 else 32.0
-	if dist < min_range_pref:
-		move_dir -= horiz_dir * 0.75
-	elif dist > max_range_pref:
-		move_dir += horiz_dir * 0.72
-	elif dist > 20.0 and _weapon_idx == 0:
-		move_dir += horiz_dir * 0.25
+	if heavy_dmg_react and _cover_seek_timer > 0.0 and _cover_seek_pos != Vector3.ZERO:
+		var to_cov := _cover_seek_pos - global_position
+		to_cov.y = 0.0
+		if to_cov.length_squared() > 0.25:
+			move_dir = (to_cov.normalized() * 0.78 + move_dir * 0.35).normalized()
+	else:
+		var min_range_pref := 18.0 if _weapon_idx == 1 else 8.5
+		var max_range_pref := 54.0 if _weapon_idx == 1 else 32.0
+		if dist < min_range_pref:
+			move_dir -= horiz_dir * 0.75
+		elif dist > max_range_pref:
+			move_dir += horiz_dir * 0.72
+		elif dist > 20.0 and _weapon_idx == 0:
+			move_dir += horiz_dir * 0.25
+
+		if in_contested_zone and _has_dom_goal:
+			var to_zone := _dom_goal_pos - global_position
+			to_zone.y = 0.0
+			if to_zone.length() > _dom_goal_radius * 0.68:
+				move_dir = (move_dir * 0.45 + to_zone.normalized() * 0.75).normalized()
 
 	if move_dir.length_squared() > 0.001:
 		move_dir = move_dir.normalized()
@@ -549,7 +666,7 @@ func _tick_engage(delta: float) -> Vector3:
 		move_dir = -move_dir * 0.5
 
 	var strafe_mult := 0.56 if _is_crouching else 0.76
-	return move_dir * (_move_speed * strafe_mult)
+	return move_dir * (_eff_move_speed() * strafe_mult)
 
 
 func _tick_advance(delta: float) -> Vector3:
@@ -579,7 +696,7 @@ func _tick_advance(delta: float) -> Vector3:
 				dest = flank["pos"]
 		_set_destination(dest)
 
-	var vel := _follow_path(delta, _move_speed * 1.05)
+	var vel := _follow_path(delta, _eff_move_speed() * 1.05)
 	if global_position.distance_to(_last_known_target_pos) < 3.2:
 		_has_last_known_target = false
 		_enter_state(AIState.PATROL)
@@ -608,7 +725,7 @@ func _tick_climb_high_ground(delta: float) -> Vector3:
 			_enter_state(AIState.PATROL)
 			return Vector3.ZERO
 
-	var vel := _follow_path(delta, _move_speed * 0.98)
+	var vel := _follow_path(delta, _eff_move_speed() * 0.98)
 	if not _has_active_path() and not _has_direct_goal:
 		_enter_state(AIState.PATROL)
 	elif _state_timer > 14.0:
@@ -692,7 +809,7 @@ func _tick_retreat(delta: float) -> Vector3:
 			_direct_goal = _clamp_to_playable(global_position + away * 16.0)
 			_has_direct_goal = true
 
-	var vel := _follow_path(delta, _move_speed * 1.12)
+	var vel := _follow_path(delta, _eff_move_speed() * 1.12)
 	if (not _has_active_path() and not _has_direct_goal) or _state_timer > 5.5:
 		_retreat_hold_timer = randf_range(2.2, 3.6)
 	return vel
@@ -955,8 +1072,10 @@ func _detect_destructible_surface(col_obj: CollisionObject3D) -> String:
 	return "brick"
 
 
-func _try_deploy_tactical_barrier(threat_pos: Vector3) -> bool:
-	if _wall_cooldown > 0.0 or not is_on_floor() or hp > _barrier_cover_hp_threshold:
+func _try_deploy_tactical_barrier(threat_pos: Vector3, allow_objective_override: bool = false) -> bool:
+	if _wall_cooldown > 0.0 or not is_on_floor():
+		return false
+	if not allow_objective_override and hp > _barrier_cover_hp_threshold:
 		return false
 	var space := get_world_3d().direct_space_state
 	if space == null:
@@ -1025,7 +1144,8 @@ func _try_fire_demolition_bomb(aim_target_pos: Vector3) -> bool:
 	var origin := get_eye_position() + (-global_transform.basis.z.normalized()) * 0.72
 	var to_target := aim_target_pos - origin
 	var dist := to_target.length()
-	if dist < BOMB_MIN_RANGE or dist > BOMB_MAX_RANGE:
+	var min_r: float = 7.5 if _target_behind_cover else BOMB_MIN_RANGE
+	if dist < min_r or dist > BOMB_MAX_RANGE:
 		return false
 
 	# Safety check: verify at least 4.0m clearance in front of muzzle so bot never blows itself up
@@ -1089,7 +1209,7 @@ func _try_start_grapple_roof() -> bool:
 
 	_grapple_anchor = candidates[randi() % candidates.size()]
 	_grapple_elapsed = 0.0
-	_grapple_cooldown = randf_range(14.5, 22.0)
+	_grapple_cooldown = maxf(0.75, randf_range(14.5, 22.0) * _buff_grapple_cd_scale)
 	_enter_state(AIState.GRAPPLE_ROOF)
 	var ev := _events()
 	if ev != null:
@@ -1178,7 +1298,7 @@ func _scan_for_targets() -> void:
 			if (col_obj.collision_layer & _GameConfig.LAYER_DESTRUCTIBLE) != 0:
 				var hit_p: Vector3 = hit["position"]
 				var ray_dir := (enemy_eye - my_eye).normalized()
-				var cont_from := hit_p + ray_dir * 0.24
+				var cont_from := hit_p + ray_dir * 0.52
 				if cont_from.distance_to(enemy_eye) > 0.3:
 					var q2 := PhysicsRayQueryParameters3D.create(
 						cont_from,
@@ -1572,6 +1692,16 @@ func take_damage(
 	if weapon_id == "fall":
 		return false
 
+	var raw_weapon_id: String = weapon_id
+	var pierced_glass: bool = false
+	if weapon_id.ends_with("+glass"):
+		pierced_glass = true
+		weapon_id = weapon_id.substr(0, weapon_id.length() - 6)
+	elif weapon_id.contains("+glass"):
+		pierced_glass = true
+		weapon_id = weapon_id.replace("+glass", "")
+	_last_hit_pierced_glass = pierced_glass
+
 	# Client proxy bots NEVER mutate HP unilaterally — forward combat requests to Host authority!
 	if is_network_proxy:
 		var net_proxy := _net()
@@ -1584,7 +1714,7 @@ func take_damage(
 			if proxy_debris:
 				net_proxy.request_debris_crush(actor_id, amount, atk_id_str, atk_name_str, proxy_hit_pos, impulse)
 			else:
-				net_proxy.request_damage(actor_id, amount, weapon_id, proxy_hit_pos, impulse, is_headshot)
+				net_proxy.request_damage(actor_id, amount, raw_weapon_id, proxy_hit_pos, impulse, is_headshot)
 		return false
 
 	# Resolve peer metadata on Host if source_node wasn't passed or disconnected mid-flight
@@ -1609,7 +1739,14 @@ func take_damage(
 				return false
 
 	var actual_hit_pos := hit_pos if hit_pos != Vector3.ZERO else (get_head_world_pos() if is_headshot else global_position + Vector3(0.0, 1.1, 0.0))
-	hp = maxf(0.0, hp - amount)
+	var effective_dmg: float = amount
+	var net_shield_chk := get_node_or_null("/root/NetworkManager") if is_inside_tree() else _net()
+	var is_mp_shield: bool = is_instance_valid(net_shield_chk) and net_shield_chk.has_method("is_multiplayer") and bool(net_shield_chk.call("is_multiplayer"))
+	if not is_mp_shield and _supply_shield > 0.0 and effective_dmg > 0.0:
+		var absorbed: float = minf(_supply_shield, effective_dmg)
+		_supply_shield = maxf(0.0, _supply_shield - absorbed)
+		effective_dmg = maxf(0.0, effective_dmg - absorbed)
+	hp = maxf(0.0, hp - effective_dmg)
 	_recent_damage_timer = 2.8
 	if is_instance_valid(source_node):
 		_last_attacker_pos = source_node.global_position
@@ -1660,6 +1797,7 @@ func _die(
 ) -> void:
 	_alive = false
 	deaths += 1
+	clear_supply_buff()
 	_respawn_timer = RESPAWN_CORPSE_DURATION
 	_target_actor = null
 	_has_last_known_target = false
@@ -1711,6 +1849,10 @@ func _perform_respawn() -> void:
 func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_alive = true
 	hp = max_hp
+	clear_supply_buff()
+	_last_hit_pierced_glass = false
+	_contesting_drop = false
+	_cover_seek_timer = 0.0
 	global_position = spawn_pos
 	rotation = Vector3(0.0, spawn_yaw, 0.0)
 	velocity = Vector3.ZERO
@@ -2089,14 +2231,232 @@ static func team_to_int(val: Variant) -> int:
 static func _weapon_id_to_label(weapon_id: String, is_debris_crush: bool) -> String:
 	if is_debris_crush:
 		return "建筑碎块砸杀"
-	match weapon_id:
+	var clean_id := weapon_id.replace("+glass", "") if weapon_id.contains("+glass") else weapon_id
+	match clean_id:
 		"rifle":
 			return "步枪"
 		"sniper":
 			return "狙击"
 		"bomb", "demolition_bomb", "rocket":
 			return "奥术爆破"
+		"energy_canister":
+			return "能量罐爆破"
 		"fall":
 			return "高空坠落"
 		_:
-			return weapon_id
+			return clean_id
+
+
+# ---------------------------------------------------------------------------
+# Match Objective Context, Supply Drop Contest, Updraft Launch & Overdrive Buffs
+# ---------------------------------------------------------------------------
+func set_match_context(
+	mode: String,
+	dom_points_state: Array,
+	active_drop_info: Dictionary,
+	updraft_positions: Array = []
+) -> void:
+	_match_mode = mode.to_lower()
+	_dom_points_state = dom_points_state
+	_drop_state = str(active_drop_info.get("state", "idle"))
+	_drop_seq = int(active_drop_info.get("seq", 0))
+	var raw_drop_pos: Variant = active_drop_info.get("pos", Vector3.ZERO)
+	if raw_drop_pos is Vector3:
+		_drop_pos = raw_drop_pos as Vector3
+	elif raw_drop_pos is Array and (raw_drop_pos as Array).size() >= 3:
+		var pa := raw_drop_pos as Array
+		_drop_pos = Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+	else:
+		_drop_pos = Vector3.ZERO
+
+	if updraft_positions.is_empty():
+		if not _updraft_positions.is_empty():
+			_updraft_positions.clear()
+	elif updraft_positions.size() != _updraft_positions.size():
+		_updraft_positions.clear()
+		for up_v in updraft_positions:
+			if up_v is Vector3:
+				_updraft_positions.append(up_v as Vector3)
+
+	if _drop_state != "landed" and _contesting_drop:
+		_contesting_drop = false
+		_clear_path()
+
+
+func apply_updraft_launch(vertical_speed: float = 13.5) -> void:
+	if not _alive or is_network_proxy:
+		return
+	if _state == AIState.GRAPPLE_ROOF:
+		if is_instance_valid(_rig):
+			_rig.clear_grapple_line()
+		_enter_state(AIState.PATROL)
+	_is_crouching = false
+	_crouch_timer = 0.0
+	_clear_path()
+	_grapple_fall_protection = maxf(_grapple_fall_protection, 2.2)
+	_was_on_floor = false
+	velocity.y = maxf(velocity.y, vertical_speed)
+	var hvel_sq: float = velocity.x * velocity.x + velocity.z * velocity.z
+	if hvel_sq < 4.0:
+		var fwd := -global_transform.basis.z
+		fwd.y = 0.0
+		if fwd.length_squared() > 0.001:
+			fwd = fwd.normalized()
+			velocity.x = fwd.x * 3.6
+			velocity.z = fwd.z * 3.6
+
+
+func apply_supply_buff(buff_id: String, duration: float = 20.0) -> void:
+	clear_supply_buff()
+	_active_buff_id = buff_id.to_lower()
+	_active_buff_timer = maxf(0.1, duration)
+	match _active_buff_id:
+		"overclock":
+			_buff_q_rate_mult = 2.5
+			_bomb_cooldown = maxf(0.0, _bomb_cooldown - 6.0)
+			_supply_shield = 0.0
+		"shield":
+			_buff_speed_mult = 1.15
+			_supply_shield = 50.0
+		"grapple":
+			_buff_grapple_cd_scale = 0.5
+			_grapple_cooldown = minf(_grapple_cooldown, 0.75)
+			_buff_reload_scale = 1.35
+			_supply_shield = 0.0
+
+
+func clear_supply_buff() -> void:
+	_active_buff_id = ""
+	_active_buff_timer = 0.0
+	_buff_speed_mult = 1.0
+	_buff_q_rate_mult = 1.0
+	_buff_grapple_cd_scale = 1.0
+	_buff_reload_scale = 1.0
+	_supply_shield = 0.0
+
+
+func get_supply_shield() -> float:
+	return _supply_shield
+
+
+func set_supply_shield(val: float) -> void:
+	_supply_shield = maxf(0.0, val)
+
+
+func get_active_buff_id() -> String:
+	return _active_buff_id
+
+
+func get_active_buff_remaining() -> float:
+	return _active_buff_timer
+
+
+func did_last_hit_pierce_glass() -> bool:
+	return _last_hit_pierced_glass
+
+
+func _eff_move_speed() -> float:
+	return _move_speed * _buff_speed_mult
+
+
+func _find_supply_drop_goal() -> Vector3:
+	if _drop_state != "landed" or _drop_pos == Vector3.ZERO:
+		return Vector3.INF
+	var h_dist: float = Vector2(_drop_pos.x - global_position.x, _drop_pos.z - global_position.z).length()
+	var v_delta: float = absf(_drop_pos.y - global_position.y)
+	if h_dist <= 28.0 and v_delta <= 4.5:
+		return _drop_pos
+	# Elevated drop (e.g. yj_rooftop at Y=16.45m): only route via a reachable Updraft Vent
+	if _drop_pos.y > global_position.y + 4.5 and not _updraft_positions.is_empty():
+		var best_vent: Vector3 = Vector3.INF
+		var best_d: float = INF
+		for vpos in _updraft_positions:
+			if absf(vpos.y - global_position.y) > 3.8:
+				continue
+			var b_to_v: float = Vector2(vpos.x - global_position.x, vpos.z - global_position.z).length()
+			var v_to_d: float = Vector2(vpos.x - _drop_pos.x, vpos.z - _drop_pos.z).length()
+			if b_to_v <= 26.0 and v_to_d <= 32.0 and b_to_v < best_d:
+				best_d = b_to_v
+				best_vent = vpos
+		return best_vent
+	return Vector3.INF
+
+
+func _update_domination_objective() -> void:
+	_has_dom_goal = false
+	if _dom_points_state.is_empty():
+		return
+
+	var my_zones: int = 0
+	var enemy_zones: int = 0
+	for raw_pt in _dom_points_state:
+		if not (raw_pt is Dictionary):
+			continue
+		var pt := raw_pt as Dictionary
+		var own: int = int(pt.get("owner", -1))
+		if own == team_id:
+			my_zones += 1
+		elif own != -1:
+			enemy_zones += 1
+	var team_deficit: int = maxi(0, enemy_zones - my_zones)
+
+	var best_score: float = -INF
+	var bot_tie: float = float(abs(actor_id.hash()) % 7) * 1.4
+	for raw_pt in _dom_points_state:
+		if not (raw_pt is Dictionary):
+			continue
+		var pt := raw_pt as Dictionary
+		var pid: String = str(pt.get("id", ""))
+		if pid == "":
+			continue
+		var pt_pos: Vector3 = Vector3.ZERO
+		var pt_rad: float = 8.0
+		var found_cfg: bool = false
+		if pt.has("pos") and pt["pos"] is Vector3:
+			pt_pos = pt["pos"] as Vector3
+			pt_rad = float(pt.get("radius", 8.0))
+			found_cfg = true
+		else:
+			for cfg_pt in _GameConfig.DOMINATION_POINTS:
+				if str(cfg_pt.get("id", "")) == pid:
+					pt_pos = cfg_pt["pos"] as Vector3
+					pt_rad = float(cfg_pt.get("radius", 8.0))
+					found_cfg = true
+					break
+		if not found_cfg:
+			continue
+
+		var own: int = int(pt.get("owner", -1))
+		var contested: bool = bool(pt.get("contested", false))
+		var prog: float = float(pt.get("progress", 0.0))
+		var dist: float = global_position.distance_to(pt_pos)
+
+		var score: float = 0.0
+		if own != -1 and own != team_id:
+			score = 100.0 + float(team_deficit) * 22.0
+		elif contested:
+			score = 94.0 + (18.0 if own == team_id else 10.0)
+		elif own == -1:
+			score = 86.0 + float(team_deficit) * 12.0
+			if (team_id == 0 and prog > 0.05) or (team_id == 1 and prog < -0.05):
+				score += absf(prog) * 15.0
+		else:
+			score = 14.0
+
+		score -= dist * 0.55
+		# Slight deterministic dispersion across A/B/C per bot
+		if pid == "A":
+			score += bot_tie * 0.6
+		elif pid == "B":
+			score += (6.0 - bot_tie) * 0.6
+		else:
+			score += absf(3.0 - bot_tie) * 0.8
+
+		if score > best_score:
+			best_score = score
+			_dom_goal_id = pid
+			_dom_goal_pos = pt_pos
+			_dom_goal_radius = pt_rad
+			_dom_goal_owner = own
+			_dom_goal_contested = contested
+			_has_dom_goal = true

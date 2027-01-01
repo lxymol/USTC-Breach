@@ -32,6 +32,7 @@ var _is_tps_hidden: bool = false
 var _ammo_state: Dictionary = {}
 var is_reloading: bool = false
 var _reload_timer: float = 0.0
+var _reload_speed_scale: float = 1.0
 var _fire_cooldown: float = 0.0
 var _equip_anim: float = 0.0
 var _muzzle_flash_timer: float = 0.0
@@ -44,6 +45,8 @@ var _weapon_configs_cache: Dictionary = {}
 var _glass_penetration_mult: float = 0.88
 var _sniper_sway_amp: float = 0.0012
 var _rifle_recoil_recovery_rate: float = 8.5
+var _last_glass_hit_victim_id: String = ""
+var _last_glass_hit_time_msec: int = 0
 var _finger_curls_r: Dictionary = {"thumb": 1.0, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
 var _finger_curls_l: Dictionary = {"thumb": 1.0, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
 
@@ -208,6 +211,9 @@ func reset_weapons() -> void:
 	_init_ammo()
 	is_reloading = false
 	_reload_timer = 0.0
+	_reload_speed_scale = 1.0
+	_last_glass_hit_victim_id = ""
+	_last_glass_hit_time_msec = 0
 	_fire_cooldown = 0.0
 	_bolt_cycle_timer = 0.0
 	_cast_thrust_anim = 0.0
@@ -1326,14 +1332,19 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 					var dmg: float = base_dmg * dmg_mult * (hs_mult if is_hs else 1.0)
 					var impulse_vec: Vector3 = ray_dir * (3.6 if is_sniper else 1.4) * dmg_mult
 					var was_alive: bool = not victim.has_method("is_alive") or bool(victim.call("is_alive"))
+					var victim_actor_id: String = str(victim.get("actor_id"))
+					if glass_penetrations > 0 and victim_actor_id != "":
+						_last_glass_hit_victim_id = victim_actor_id
+						_last_glass_hit_time_msec = Time.get_ticks_msec()
+					var hit_weapon_id: String = ("%s+glass" % current_weapon_id) if glass_penetrations > 0 else current_weapon_id
 					if is_mp:
 						# Multiplayer: Host is authoritative for HP/kills; route via NetworkManager.request_damage!
-						net.call("request_damage", str(victim.get("actor_id")), dmg, current_weapon_id, hit_pos, impulse_vec, is_hs)
+						net.call("request_damage", victim_actor_id, dmg, hit_weapon_id, hit_pos, impulse_vec, is_hs)
 					elif victim.has_method("take_damage"):
 						victim.call(
 							"take_damage",
 							dmg,
-							current_weapon_id,
+							hit_weapon_id,
 							shooter_id,
 							str(_player.get("actor_name")),
 							hit_pos,
@@ -1348,7 +1359,8 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 						ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, "flesh", 0.9 if is_hs else 0.7)
 				break
 			elif is_instance_valid(collider):
-				var world_res: Dictionary = _apply_world_hit(collider, shape_idx, wall_dmg_per_pellet * dmg_mult, hit_pos, ray_dir, hit_normal, surface)
+				var prop_dmg: float = (base_dmg * dmg_mult) / float(maxi(1, pellets))
+				var world_res: Dictionary = _apply_world_hit(collider, shape_idx, wall_dmg_per_pellet * dmg_mult, hit_pos, ray_dir, hit_normal, surface, prop_dmg)
 				var eff_surface: String = str(world_res.get("surface", surface))
 				if eff_surface == "glass" and int(world_res.get("destroyed", 0)) > 0 and glass_penetrations < 2:
 					# Never add GlassBatchCollider to exclude_rids: advance past shattered pane & continue!
@@ -1433,7 +1445,7 @@ func update_viewmodel(
 		_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
 
 	if is_reloading:
-		_reload_timer -= delta
+		_reload_timer -= delta * _reload_speed_scale
 		if _reload_timer <= 0.0:
 			_finish_reload()
 
@@ -1840,6 +1852,19 @@ func _is_friendly(victim: Variant) -> bool:
 	return my_team == their_team
 
 
+func set_reload_speed_scale(scale: float) -> void:
+	_reload_speed_scale = maxf(0.1, scale)
+
+
+func did_recently_pierce_glass_on(victim_id: String, window_sec: float = 2.0) -> bool:
+	if victim_id == "" or _last_glass_hit_victim_id == "" or _last_glass_hit_time_msec <= 0:
+		return false
+	if _last_glass_hit_victim_id != victim_id:
+		return false
+	var elapsed_msec: int = Time.get_ticks_msec() - _last_glass_hit_time_msec
+	return elapsed_msec >= 0 and elapsed_msec <= int(round(maxf(0.0, window_sec) * 1000.0))
+
+
 func _apply_world_hit(
 	collider: Variant,
 	shape_idx: int,
@@ -1847,7 +1872,8 @@ func _apply_world_hit(
 	hit_pos: Vector3,
 	ray_dir: Vector3,
 	hit_normal: Vector3,
-	surface: String
+	surface: String,
+	prop_dmg: float = -1.0
 ) -> Dictionary:
 	var result: Dictionary = {"hit": false, "destroyed": 0, "surface": surface}
 	if not is_instance_valid(collider):
@@ -1855,6 +1881,32 @@ func _apply_world_hit(
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, surface, 1.25 if current_weapon_id == "sniper" else 1.0)
+
+	if collider is StaticBody3D:
+		var sb := collider as StaticBody3D
+		var aid_prop: String = str(_player.get("actor_id")) if is_instance_valid(_player) else "player"
+		var aname_prop: String = str(_player.get("actor_name")) if is_instance_valid(_player) else "科大战士"
+		var eff_prop_dmg: float = prop_dmg if prop_dmg >= 0.0 else wall_dmg
+		if sb.has_meta("energy_canister_id"):
+			if sb.has_method("apply_damage"):
+				sb.call("apply_damage", eff_prop_dmg, aid_prop, aname_prop)
+			result["hit"] = true
+			result["surface"] = "metal"
+			return result
+		if sb.has_meta("supply_drop_pod"):
+			var net_pod := _net()
+			if is_instance_valid(net_pod) and bool(net_pod.call("is_client")):
+				net_pod.call("request_damage", "__supply_drop__", eff_prop_dmg, current_weapon_id, hit_pos, Vector3.ZERO, false)
+				if ev != null:
+					if surface != "metal":
+						ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, "metal", 0.9)
+					ev.emit_signal("sfx_requested", "impact_metal", hit_pos, -2.5, randf_range(0.95, 1.12))
+			elif sb.has_method("apply_damage"):
+				var tid_prop: int = int(_player.get("team_id")) if is_instance_valid(_player) else -1
+				sb.call("apply_damage", eff_prop_dmg, aid_prop, tid_prop)
+			result["hit"] = true
+			result["surface"] = "metal"
+			return result
 
 	if collider is RigidBody3D:
 		var rb := collider as RigidBody3D

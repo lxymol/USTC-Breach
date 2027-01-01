@@ -36,6 +36,10 @@ var barrier_recharge_timer: float = 0.0
 
 var _player: CharacterBody3D = null
 var _weapon_manager: Node3D = null
+var _base_bomb_cooldown: float = float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0))
+var _base_barrier_cooldown: float = float(_GameConfig.BARRIER_SKILL.get("cooldown", 9.0))
+var _sandbox_mode: bool = false
+var _bomb_recharge_rate_scale: float = 1.0
 var _fire_cooldown: float = 0.0
 var _auto_unequip_timer: float = -1.0
 var _wall_auto_unequip_timer: float = -1.0
@@ -78,10 +82,12 @@ func setup(player: CharacterBody3D, weapon_manager: Node3D) -> void:
 	_weapon_manager = weapon_manager
 	max_charges = int(_GameConfig.BOMB_SKILL.get("max_charges", 2))
 	charges = clampi(charges, 0, max_charges)
-	cooldown_duration = float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0))
+	_base_bomb_cooldown = float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0))
+	cooldown_duration = 2.5 if _sandbox_mode else _base_bomb_cooldown
 	barrier_max_charges = int(_GameConfig.BARRIER_SKILL.get("max_charges", 2))
 	barrier_charges = clampi(barrier_charges, 0, barrier_max_charges)
-	barrier_cooldown_duration = float(_GameConfig.BARRIER_SKILL.get("cooldown", 9.0))
+	_base_barrier_cooldown = float(_GameConfig.BARRIER_SKILL.get("cooldown", 9.0))
+	barrier_cooldown_duration = 2.5 if _sandbox_mode else _base_barrier_cooldown
 	_build_arcane_targeting_rig()
 	_build_wall_preview_rig()
 	_emit_charges_update(true)
@@ -251,6 +257,31 @@ func get_barrier_cooldown_remaining() -> float:
 	return maxf(0.0, barrier_cooldown_duration - barrier_recharge_timer)
 
 
+func set_sandbox_mode(enabled: bool) -> void:
+	_sandbox_mode = enabled
+	cooldown_duration = 2.5 if enabled else _base_bomb_cooldown
+	barrier_cooldown_duration = 2.5 if enabled else _base_barrier_cooldown
+	if charges < max_charges and recharge_timer >= cooldown_duration:
+		charges = mini(charges + 1, max_charges)
+		recharge_timer = 0.0 if charges >= max_charges else clampf(recharge_timer - cooldown_duration, 0.0, maxf(0.0, cooldown_duration - 0.01))
+	if barrier_charges < barrier_max_charges and barrier_recharge_timer >= barrier_cooldown_duration:
+		barrier_charges = mini(barrier_charges + 1, barrier_max_charges)
+		barrier_recharge_timer = 0.0 if barrier_charges >= barrier_max_charges else clampf(barrier_recharge_timer - barrier_cooldown_duration, 0.0, maxf(0.0, barrier_cooldown_duration - 0.01))
+	_emit_charges_update(true)
+	_emit_barrier_charges_update(true)
+
+
+func apply_overclock_buff(active: bool) -> void:
+	if active:
+		charges = mini(max_charges, charges + 1)
+		if charges >= max_charges:
+			recharge_timer = 0.0
+		_bomb_recharge_rate_scale = 2.5
+	else:
+		_bomb_recharge_rate_scale = 1.0
+	_emit_charges_update(true)
+
+
 func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> void:
 	if _fire_cooldown > 0.0:
 		_fire_cooldown = maxf(0.0, _fire_cooldown - delta)
@@ -259,7 +290,7 @@ func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> 
 
 	# Recharge Arcane Blast charges continuously up to max_charges
 	if charges < max_charges:
-		recharge_timer += delta
+		recharge_timer += delta * _bomb_recharge_rate_scale
 		if recharge_timer >= cooldown_duration:
 			recharge_timer -= cooldown_duration
 			charges = mini(charges + 1, max_charges)
@@ -548,6 +579,7 @@ func spawn_straight_bomb(
 func reset_charges() -> void:
 	charges = max_charges
 	recharge_timer = 0.0
+	_bomb_recharge_rate_scale = 1.0
 	_fire_cooldown = 0.0
 	_auto_unequip_timer = -1.0
 	_wall_auto_unequip_timer = -1.0

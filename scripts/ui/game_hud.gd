@@ -29,6 +29,8 @@ signal multiplayer_leave_requested()
 signal window_mode_toggled(is_windowed: bool)
 signal menu_view_changed(view_name: String)
 signal menu_hero_preview_changed(preview_mode: String)
+signal sandbox_restore_requested()
+signal sandbox_collapse_requested()
 
 const MAX_DAMAGE_NUMBERS: int = 16
 
@@ -232,9 +234,11 @@ class PvZHealthGauge extends Control:
 	var max_hp: float = 100.0
 	var heal_pulse: float = 0.0
 	var is_regenerating: bool = false
+	var overshield_hp: float = 0.0
+	var max_overshield_hp: float = 50.0
 
 	func _ready() -> void:
-		custom_minimum_size = Vector2(228.0, 44.0)
+		custom_minimum_size = Vector2(228.0, 48.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func set_values(cur: float, trail: float, mx: float, heal_p: float = -1.0, regen: bool = false) -> void:
@@ -244,6 +248,11 @@ class PvZHealthGauge extends Control:
 		if heal_p >= 0.0:
 			heal_pulse = clampf(heal_p, 0.0, 1.0)
 		is_regenerating = regen
+		queue_redraw()
+
+	func update_overshield(shield_val: float, max_shield_val: float = 50.0) -> void:
+		overshield_hp = maxf(0.0, shield_val)
+		max_overshield_hp = maxf(1.0, max_shield_val)
 		queue_redraw()
 
 	func _draw() -> void:
@@ -288,6 +297,18 @@ class PvZHealthGauge extends Control:
 		var bar_rim := Color(1.0, 1.0, 1.0, 0.16).lerp(Color(0.28, 0.90, 0.62, 0.68), regen_alpha * 0.7 if regen_active else 0.0)
 		draw_rect(bg_rect, bar_rim, false, 1.0)
 
+		# Kinetic Cyan Over-Shield Bar (when overshield > 0)
+		if overshield_hp > 0.05:
+			var os_y := by + bh + 3.0
+			var os_h := 4.0
+			var os_bg := Rect2(bx, os_y, bw, os_h)
+			draw_rect(os_bg, Color(0.03, 0.06, 0.09, 0.54), true)
+			var os_ratio := clampf(overshield_hp / max_overshield_hp, 0.0, 1.0)
+			var os_w := bw * os_ratio
+			if os_w >= 1.5:
+				draw_rect(Rect2(bx, os_y, os_w, os_h), Color(0.24, 0.88, 1.0, 0.95), true)
+			draw_rect(os_bg, Color(0.32, 0.92, 1.0, 0.42), false, 1.0)
+
 		if cjk_font != null:
 			var hp_str := "%d" % int(ceil(current_hp))
 			var num_col := _Kit.COL_TEXT_PRIMARY if ratio > 0.28 else _Kit.COL_CRIMSON
@@ -300,11 +321,140 @@ class PvZHealthGauge extends Control:
 			var mx_str := "/ %d" % int(round(max_hp))
 			draw_string(cjk_font, Vector2(mx_x, 23.5), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 56.0, 12, Color(0.0, 0.0, 0.0, 0.55))
 			draw_string(cjk_font, Vector2(mx_x, 22.5), mx_str, HORIZONTAL_ALIGNMENT_LEFT, 56.0, 12, Color(0.84, 0.87, 0.92, 0.62))
+			var mx_w := cjk_font.get_string_size(mx_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+			var tag_x := mx_x + maxf(28.0, mx_w) + 8.0
+			if overshield_hp > 0.05:
+				var os_txt := "+%d" % int(ceil(overshield_hp))
+				draw_string(cjk_font, Vector2(tag_x, 23.5), os_txt, HORIZONTAL_ALIGNMENT_LEFT, 48.0, 13, Color(0.0, 0.0, 0.0, 0.72))
+				draw_string(cjk_font, Vector2(tag_x, 22.5), os_txt, HORIZONTAL_ALIGNMENT_LEFT, 48.0, 13, Color(0.28, 0.92, 1.0, 0.98))
+				tag_x += 36.0
 			if regen_active:
-				var mx_w := cjk_font.get_string_size(mx_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-				var hp_tag_x := mx_x + maxf(28.0, mx_w) + 8.0
-				draw_string(cjk_font, Vector2(hp_tag_x, 23.5), "+HP", HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, Color(0.0, 0.0, 0.0, 0.68 * regen_alpha))
-				draw_string(cjk_font, Vector2(hp_tag_x, 22.5), "+HP", HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, Color(0.32, 0.94, 0.66, regen_alpha))
+				draw_string(cjk_font, Vector2(tag_x, 23.5), "+HP", HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, Color(0.0, 0.0, 0.0, 0.68 * regen_alpha))
+				draw_string(cjk_font, Vector2(tag_x, 22.5), "+HP", HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, Color(0.32, 0.94, 0.66, regen_alpha))
+
+
+## Sleek Top-Center [A] [B] [C] Domination Status Strip + Capture Bar
+class DominationStripWidget extends Control:
+	var cjk_font: Font = null
+	var points_state: Array[Dictionary] = []
+	var player_zone_status: Dictionary = {}
+	var _anim_t: float = 0.0
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(224.0, 26.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_state(pts: Array, zone_status: Dictionary) -> void:
+		points_state.clear()
+		for p in pts:
+			if p is Dictionary:
+				points_state.append((p as Dictionary).duplicate())
+		if points_state.is_empty():
+			for cfg in _GameConfig.DOMINATION_POINTS:
+				points_state.append({
+					"id": str(cfg.get("id", "A")),
+					"name": str(cfg.get("name", "")).replace(" / ", "/"),
+					"owner": -1,
+					"capturing": -1,
+					"progress": 0.0,
+					"contested": false,
+				})
+		player_zone_status = zone_status.duplicate() if zone_status is Dictionary else {}
+		var in_zone := bool(player_zone_status.get("in_zone", false))
+		var target_h := 64.0 if in_zone else 26.0
+		if absf(custom_minimum_size.y - target_h) > 0.5:
+			custom_minimum_size.y = target_h
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if not is_visible_in_tree():
+			return
+		var any_contested := bool(player_zone_status.get("contested", false))
+		for p in points_state:
+			if bool(p.get("contested", false)):
+				any_contested = true
+				break
+		if any_contested:
+			_anim_t += delta
+			queue_redraw()
+
+	func _color_for_point(owner_team: int, cap_team: int, progress: float, contested: bool) -> Color:
+		var neutral_col := Color(0.902, 0.827, 0.588, 1.0)
+		var blue_col := Color(0.231, 0.510, 0.965, 1.0)
+		var red_col := Color(0.937, 0.267, 0.267, 1.0)
+		var amber_col := Color(0.961, 0.620, 0.043, 1.0)
+		if contested:
+			var pulse := 0.5 + 0.5 * sin(_anim_t * 8.0)
+			return amber_col.lerp(Color(1.0, 0.86, 0.42, 1.0), pulse * 0.45)
+		if owner_team == 0:
+			return blue_col
+		if owner_team == 1:
+			return red_col
+		if cap_team == 0 or progress > 0.02:
+			return neutral_col.lerp(blue_col, clampf(absf(progress), 0.20, 0.95))
+		if cap_team == 1 or progress < -0.02:
+			return neutral_col.lerp(red_col, clampf(absf(progress), 0.20, 0.95))
+		return neutral_col
+
+	func _draw() -> void:
+		if size.x < 120.0 or size.y < 22.0:
+			return
+		var f := cjk_font if cjk_font != null else get_theme_default_font()
+		var cnt := mini(3, points_state.size())
+		if cnt <= 0:
+			return
+		var bw := 42.0
+		var bh := 22.0
+		var gap := 8.0
+		var total_w := float(cnt) * bw + float(cnt - 1) * gap
+		var sx := (size.x - total_w) * 0.5
+		for i in range(cnt):
+			var pt := points_state[i]
+			var pid := str(pt.get("id", "A"))
+			var own := int(pt.get("owner", -1))
+			var cap := int(pt.get("capturing", -1))
+			var prog := float(pt.get("visual_progress", pt.get("progress", 0.0)))
+			var contested := bool(pt.get("contested", false))
+			var col := _color_for_point(own, cap, prog, contested)
+
+			var bx := sx + float(i) * (bw + gap)
+			var rect := Rect2(bx, 1.0, bw, bh)
+			draw_rect(rect, Color(0.036, 0.044, 0.058, 0.72), true)
+			draw_rect(rect, Color(col.r, col.g, col.b, 0.68), false, 1.2)
+			draw_rect(Rect2(bx, 1.0, bw, 2.2), col, true)
+			var prog_w := bw * clampf(absf(prog), 0.0, 1.0)
+			if prog_w >= 1.5 and own == -1:
+				draw_rect(Rect2(bx, 1.0 + bh - 2.0, prog_w, 2.0), col, true)
+			if f != null:
+				draw_string(f, Vector2(bx, 16.5), pid, HORIZONTAL_ALIGNMENT_CENTER, bw, 12, _Kit.COL_TEXT_PRIMARY)
+
+		# Compact centered capture progress bar when local player is inside a zone
+		if bool(player_zone_status.get("in_zone", false)) and size.y >= 54.0:
+			var zid := str(player_zone_status.get("id", ""))
+			var zname := str(player_zone_status.get("name", "")).replace(" / ", "/")
+			var z_own := int(player_zone_status.get("owner", -1))
+			var z_cap := int(player_zone_status.get("capturing", -1))
+			var z_prog := float(player_zone_status.get("progress", 0.0))
+			var z_cont := bool(player_zone_status.get("contested", false))
+			var z_col := _color_for_point(z_own, z_cap, z_prog, z_cont)
+
+			var bar_w := minf(212.0, size.x - 8.0)
+			var bar_x := (size.x - bar_w) * 0.5
+			var panel_r := Rect2(bar_x, 28.0, bar_w, 32.0)
+			draw_rect(panel_r, Color(0.036, 0.044, 0.058, 0.74), true)
+			draw_rect(panel_r, Color(z_col.r, z_col.g, z_col.b, 0.52), false, 1.0)
+			if f != null:
+				var lbl_txt := "争夺中 · %s" % zname if z_cont else ("%s · %s" % [zid, zname] if zid != "" else zname)
+				draw_string(f, Vector2(bar_x + 6.0, 44.0), lbl_txt, HORIZONTAL_ALIGNMENT_CENTER, bar_w - 12.0, 11, _Kit.COL_TEXT_PRIMARY)
+
+			var track_x := bar_x + 12.0
+			var track_w := maxf(24.0, bar_w - 24.0)
+			var track_y := 50.0
+			var track_h := 4.5
+			draw_rect(Rect2(track_x, track_y, track_w, track_h), Color(1.0, 1.0, 1.0, 0.14), true)
+			var fill_w := track_w * clampf(absf(z_prog), 0.0, 1.0)
+			if fill_w >= 1.5:
+				draw_rect(Rect2(track_x, track_y, fill_w, track_h), z_col, true)
 
 
 ## Low-Profile Minimalist Smoked-Glass Tactical Skill Module
@@ -863,6 +1013,8 @@ var _quick_window_btn: _Kit.OctIconButton = null
 var _quick_mute_btn: _Kit.OctIconButton = null
 var _pause_window_btn: _Kit.KineticButton = null
 var _pause_menu_btn: _Kit.KineticButton = null
+var _sandbox_pause_row: HBoxContainer = null
+var _sandbox_controls_visible: bool = false
 var _is_windowed_mode: bool = true
 var _is_muted_state: bool = false
 
@@ -875,6 +1027,17 @@ var _debris_banner_label: Label = null
 var _skill_banner: PanelContainer = null
 var _skill_banner_label: Label = null
 var _winged_scoreboard: _Kit.WingedScoreboard = null
+var _dom_strip_widget: DominationStripWidget = null
+var _supply_callout_banner: PanelContainer = null
+var _supply_callout_label: Label = null
+var _supply_callout_timer: float = 0.0
+var _buff_pill_panel: PanelContainer = null
+var _buff_pill_label: Label = null
+var _accolade_banner: PanelContainer = null
+var _accolade_title_label: Label = null
+var _accolade_detail_label: Label = null
+var _accolade_timer: float = 0.0
+var _accolade_duration: float = 2.1
 
 var _vanquish_banner: PanelContainer = null
 var _vanquish_title_label: Label = null
@@ -941,7 +1104,11 @@ var _mute_check: CheckButton = null
 
 var _result_title_label: Label = null
 var _result_sub_label: Label = null
+var _result_mvp_panel: PanelContainer = null
+var _result_mvp_label: Label = null
+var _result_mvp_detail_label: Label = null
 var _result_stats_label: Label = null
+var _result_badges_row: HBoxContainer = null
 var _result_board_box: VBoxContainer = null
 
 # Runtime HUD state
@@ -1099,6 +1266,30 @@ func _process(delta: float) -> void:
 			_debris_banner.visible = _debris_banner_timer > 0.0
 			_debris_banner.modulate.a = clampf(_debris_banner_timer * 2.2, 0.0, 1.0)
 
+	if _supply_callout_timer > 0.0 and _supply_callout_banner != null:
+		_supply_callout_timer = maxf(_supply_callout_timer - delta, 0.0)
+		_supply_callout_banner.visible = _supply_callout_timer > 0.0
+		_supply_callout_banner.modulate.a = clampf(_supply_callout_timer * 2.0, 0.0, 1.0)
+
+	if _accolade_timer > 0.0 and _accolade_banner != null:
+		_accolade_timer = maxf(_accolade_timer - delta, 0.0)
+		var acc_elapsed := _accolade_duration - _accolade_timer
+		_accolade_banner.visible = _accolade_timer > 0.0
+		_accolade_banner.pivot_offset = _accolade_banner.size * 0.5
+		if acc_elapsed < 0.14:
+			var t_a := clampf(acc_elapsed / 0.14, 0.0, 1.0)
+			var s_a := lerpf(0.76, 1.06, t_a)
+			_accolade_banner.scale = Vector2(s_a, s_a)
+			_accolade_banner.modulate.a = t_a
+		elif acc_elapsed < 0.24:
+			var t_s := clampf((acc_elapsed - 0.14) / 0.10, 0.0, 1.0)
+			var s_s := lerpf(1.06, 1.0, t_s)
+			_accolade_banner.scale = Vector2(s_s, s_s)
+			_accolade_banner.modulate.a = 1.0
+		else:
+			_accolade_banner.scale = Vector2.ONE
+			_accolade_banner.modulate.a = clampf(_accolade_timer / 0.42, 0.0, 1.0)
+
 	if _vanquish_timer > 0.0 and _vanquish_banner != null:
 		_vanquish_timer = maxf(_vanquish_timer - delta, 0.0)
 		var elapsed := _vanquish_duration - _vanquish_timer
@@ -1189,6 +1380,21 @@ func show_main_menu() -> void:
 		_keybind_panel.close_panel()
 	if _death_overlay != null:
 		_death_overlay.visible = false
+	if _dom_strip_widget != null:
+		_dom_strip_widget.visible = false
+	if _supply_callout_banner != null:
+		_supply_callout_banner.visible = false
+		_supply_callout_timer = 0.0
+	if _accolade_banner != null:
+		_accolade_banner.visible = false
+		_accolade_timer = 0.0
+	if _buff_pill_panel != null:
+		_buff_pill_panel.visible = false
+	if _hp_gauge != null:
+		_hp_gauge.update_overshield(0.0, 50.0)
+	if _minimap != null:
+		_minimap.set_supply_drop_marker(false, Vector3.ZERO, "")
+		_minimap.set_game_mode("ffa")
 	_hide_all_damage_numbers()
 	var nm := _get_net()
 	if nm != null and bool(nm.call("is_multiplayer")):
@@ -1307,6 +1513,23 @@ func show_combat_hud() -> void:
 	if _vanquish_banner != null:
 		_vanquish_banner.visible = false
 		_vanquish_timer = 0.0
+	if _accolade_banner != null:
+		_accolade_banner.visible = false
+		_accolade_timer = 0.0
+	if _supply_callout_banner != null:
+		_supply_callout_banner.visible = false
+		_supply_callout_timer = 0.0
+	if _buff_pill_panel != null:
+		_buff_pill_panel.visible = false
+	if _hp_gauge != null:
+		_hp_gauge.update_overshield(0.0, 50.0)
+	if _dom_strip_widget != null:
+		_dom_strip_widget.visible = (_selected_mode == "domination")
+		if _selected_mode == "domination":
+			_dom_strip_widget.set_state([], {})
+	if _minimap != null:
+		_minimap.set_game_mode(_selected_mode)
+		_minimap.set_supply_drop_marker(false, Vector3.ZERO, "")
 	_hide_all_damage_numbers()
 	_destroyed_blocks_total = 0
 	_refresh_dynamic_key_labels()
@@ -1425,6 +1648,13 @@ func show_vanquish_callout(headline: String, points_text: String = "+100", accen
 
 
 func show_match_result(winner_team: int, summary: Dictionary) -> void:
+	var sum := summary.duplicate()
+	if not sum.has("winner_team"):
+		sum["winner_team"] = winner_team
+	show_result_screen(sum)
+
+
+func show_result_screen(summary: Dictionary) -> void:
 	_in_match = false
 	_is_paused = false
 	_menu_root.visible = false
@@ -1435,25 +1665,184 @@ func show_match_result(winner_team: int, summary: Dictionary) -> void:
 	_hide_all_damage_numbers()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+	var winner_team := int(summary.get("winner_team", _GameConfig.TEAM_DEFENDERS))
 	var player_won := bool(summary.get("player_won", winner_team == _GameConfig.TEAM_DEFENDERS))
-	var mode_zh := "红蓝对抗" if str(summary.get("mode", _selected_mode)) == "tdm" else "混战模式"
+	var mode_key := str(summary.get("mode", _selected_mode)).to_lower()
+	var mode_zh := _get_mode_zh(mode_key)
 	if _result_title_label != null:
-		_result_title_label.text = "胜利" if player_won else "败北"
-		_result_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if player_won else _Kit.COL_CRIMSON)
+		if mode_key == "sandbox":
+			_result_title_label.text = "演练结束"
+			_result_title_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
+		else:
+			_result_title_label.text = "胜利" if player_won else "败北"
+			_result_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT if player_won else _Kit.COL_CRIMSON)
 
 	var score_txt := str(summary.get("score_text", ""))
 	if _result_sub_label != null:
 		_result_sub_label.text = "中科大东区 · %s   %s" % [mode_zh, score_txt]
 
-	var pk := int(summary.get("player_kills", 0))
-	var pd := int(summary.get("player_deaths", 0))
-	var pc := int(summary.get("player_crush_kills", 0))
-	var blocks := int(summary.get("blocks_destroyed", _destroyed_blocks_total))
+	# Match MVP Card
+	var mvp_raw: Variant = summary.get("mvp", {})
+	var mvp: Dictionary = mvp_raw as Dictionary if mvp_raw is Dictionary else {}
+	if _result_mvp_panel != null:
+		var has_mvp := not mvp.is_empty() and str(mvp.get("name", "")) != ""
+		_result_mvp_panel.visible = has_mvp
+		if has_mvp:
+			var mvp_name := str(mvp.get("name", "干员"))
+			var mvp_team := int(mvp.get("team", -1))
+			var mvp_team_zh := "科大蓝队" if mvp_team == 0 else ("突袭红队" if mvp_team == 1 else "混战")
+			var mvp_kills := int(mvp.get("kills", 0))
+			var mvp_deaths := int(mvp.get("deaths", 0))
+			var mvp_score := int(mvp.get("score", 0))
+			var mvp_caps := int(mvp.get("captures", 0))
+			var mvp_long := float(mvp.get("longest_kill_m", 0.0))
+			if _result_mvp_label != null:
+				_result_mvp_label.text = "MVP · %s (%s)   %d 分" % [mvp_name, mvp_team_zh, mvp_score]
+			if _result_mvp_detail_label != null:
+				var parts: Array[String] = [
+					"击败 %d" % mvp_kills,
+					"阵亡 %d" % mvp_deaths,
+				]
+				if mvp_caps > 0:
+					parts.append("占点 %d" % mvp_caps)
+				if mvp_long >= 1.0:
+					parts.append("最远击败 %.1fm" % mvp_long)
+				var mvp_badges: Variant = mvp.get("badges", [])
+				if mvp_badges is Array and not (mvp_badges as Array).is_empty():
+					var bstrs: Array[String] = []
+					for bv in (mvp_badges as Array):
+						bstrs.append(str(bv))
+					parts.append("称号: " + " · ".join(bstrs))
+				_result_mvp_detail_label.text = "   ·   ".join(parts)
+
+	# Personal Stats from summary["actor_stats"]
+	var actor_stats_raw: Variant = summary.get("actor_stats", {})
+	var actor_stats_map: Dictionary = actor_stats_raw as Dictionary if actor_stats_raw is Dictionary else {}
+	var personal: Dictionary = _resolve_personal_actor_stats(actor_stats_map)
+	var pk := int(personal.get("kills", summary.get("player_kills", 0)))
+	var pd := int(personal.get("deaths", summary.get("player_deaths", 0)))
+	var phs := int(personal.get("headshots", 0))
+	var plong := float(personal.get("longest_kill_m", 0.0))
+	var pstreak := int(personal.get("max_streak", 0))
+	var pblocks := int(personal.get("blocks", summary.get("blocks_destroyed", _destroyed_blocks_total)))
+	var pwings := int(personal.get("wings", summary.get("wings_collapsed", 0)))
 	if _result_stats_label != null:
-		_result_stats_label.text = "击杀 %d   ·   阵亡 %d   ·   碎块砸杀 %d   ·   破坏砖块 %d" % [pk, pd, pc, blocks]
+		_result_stats_label.text = "击杀/阵亡 %d/%d   ·   爆头 %d   ·   最远击败 %.1fm   ·   最高连杀 %d   ·   破坏砖块 %d   ·   坍塌楼翼 %d" % [
+			pk, pd, phs, plong, pstreak, pblocks, pwings
+		]
+
+	# Earned Gold Title Badges
+	if _result_badges_row != null:
+		for ch in _result_badges_row.get_children():
+			ch.queue_free()
+		var badges_raw: Variant = personal.get("badges", summary.get("badges", []))
+		var badges_arr: Array = badges_raw as Array if badges_raw is Array else []
+		_result_badges_row.visible = not badges_arr.is_empty()
+		for bv in badges_arr:
+			var b_txt := str(bv).strip_edges()
+			if b_txt == "":
+				continue
+			var pill := PanelContainer.new()
+			var psb := StyleBoxFlat.new()
+			psb.bg_color = Color(0.14, 0.11, 0.05, 0.92)
+			psb.border_color = _Kit.COL_GOLD_BRIGHT
+			psb.set_border_width_all(1)
+			psb.set_corner_radius_all(2)
+			psb.content_margin_left = 10.0
+			psb.content_margin_right = 10.0
+			psb.content_margin_top = 3.0
+			psb.content_margin_bottom = 3.0
+			pill.add_theme_stylebox_override("panel", psb)
+			var bl := Label.new()
+			bl.text = "★ " + b_txt
+			bl.add_theme_font_size_override("font_size", 12)
+			bl.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+			pill.add_child(bl)
+			_result_badges_row.add_child(pill)
 
 	var rows: Array = summary.get("leaderboard", _last_leaderboard)
 	_populate_board_container(_result_board_box, rows)
+
+
+func update_domination_status(points_state: Array, player_zone_status: Dictionary) -> void:
+	if _dom_strip_widget != null:
+		_dom_strip_widget.visible = (_selected_mode == "domination" and _in_match)
+		if _dom_strip_widget.visible:
+			_dom_strip_widget.set_state(points_state, player_zone_status)
+	if _minimap != null:
+		if _selected_mode == "domination":
+			_minimap.set_game_mode("domination")
+			_minimap.set_domination_points(points_state)
+
+
+func set_sandbox_controls_visible(vis: bool) -> void:
+	_sandbox_controls_visible = vis
+	if _sandbox_pause_row != null:
+		_sandbox_pause_row.visible = vis
+
+
+func show_supply_drop_callout(loc_name: String, state: String) -> void:
+	if _supply_callout_banner == null or _supply_callout_label == null:
+		return
+	var st := state.strip_edges().to_lower()
+	var prefix := "量子补给投放"
+	var accent := _Kit.COL_GOLD_BRIGHT
+	if st == "landed":
+		prefix = "量子补给已着陆"
+		accent = _Kit.COL_CYAN
+	elif st == "opened":
+		prefix = "量子补给已开启"
+		accent = _Kit.COL_EMERALD
+	_supply_callout_label.text = "%s · %s" % [prefix, loc_name] if loc_name != "" else prefix
+	_supply_callout_label.add_theme_color_override("font_color", accent)
+	var sb := _supply_callout_banner.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		sb.border_color = accent
+	_supply_callout_timer = 3.4
+	_supply_callout_banner.modulate.a = 1.0
+	_supply_callout_banner.visible = true
+
+
+func update_supply_buff(buff_id: String, remaining: float, overshield: float, max_overshield: float = 50.0) -> void:
+	if _hp_gauge != null:
+		_hp_gauge.update_overshield(overshield, max_overshield)
+	if _buff_pill_panel == null or _buff_pill_label == null:
+		return
+	var bid := buff_id.strip_edges().to_lower()
+	if bid == "" or remaining <= 0.05:
+		_buff_pill_panel.visible = false
+		return
+	var bname := ""
+	var accent := _Kit.COL_GOLD_BRIGHT
+	match bid:
+		"overclock":
+			bname = "超频奥术"
+			accent = _Kit.COL_AMBER
+		"shield":
+			bname = "动能护盾"
+			accent = _Kit.COL_CYAN
+		"grapple":
+			bname = "极速飞索"
+			accent = _Kit.COL_EMERALD
+		_:
+			bname = bid
+	_buff_pill_label.text = "%s  %.1fs" % [bname, remaining]
+	_buff_pill_label.add_theme_color_override("font_color", accent)
+	var sb := _buff_pill_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		sb.border_color = accent
+	_buff_pill_panel.visible = true
+
+
+func show_accolade_banner(title: String, detail: String = "") -> void:
+	if _accolade_banner == null or _accolade_title_label == null or _accolade_detail_label == null:
+		return
+	_accolade_title_label.text = title
+	_accolade_detail_label.text = detail
+	_accolade_detail_label.visible = detail.strip_edges() != ""
+	_accolade_duration = 2.15
+	_accolade_timer = _accolade_duration
+	_accolade_banner.visible = true
 
 
 func update_hud_telemetry(data: Dictionary) -> void:
@@ -1585,12 +1974,18 @@ func get_selected_settings() -> Dictionary:
 	if cfg != null:
 		var ms: Dictionary = cfg.get("match_settings")
 		sens = float(ms.get("mouse_sensitivity", _GameConfig.MOUSE_SENSITIVITY_DEFAULT))
+	var clamped_bots := _clamp_bots_for_mode(_selected_mode, _selected_bots)
+	var eff_target := _selected_target_kills
+	if _selected_mode == "domination" and eff_target < 100:
+		eff_target = 500
+	var eff_duration := 1800.0 if _selected_mode == "sandbox" else (720.0 if _selected_mode == "domination" else 600.0)
 	return {
 		"mode": _selected_mode,
-		"bot_count": _selected_bots,
+		"bot_count": clamped_bots,
 		"difficulty": _selected_difficulty,
-		"target_score": _selected_target_kills,
-		"target_kills": _selected_target_kills,
+		"target_score": eff_target,
+		"target_kills": eff_target,
+		"match_duration": eff_duration,
 		"graphics_preset": _selected_graphics,
 		"mouse_sensitivity": sens,
 	}
@@ -1798,8 +2193,12 @@ func _disconnect_events() -> void:
 
 
 func _on_match_started(settings: Dictionary) -> void:
-	_selected_mode = str(settings.get("mode", _selected_mode))
+	_selected_mode = str(settings.get("mode", _selected_mode)).strip_edges().to_lower()
 	_selected_target_kills = int(settings.get("target_score", settings.get("target_kills", _selected_target_kills)))
+	var nm := _get_net()
+	var is_mp := nm != null and bool(nm.call("is_multiplayer"))
+	var is_host := nm != null and bool(nm.call("is_host"))
+	set_sandbox_controls_visible(_selected_mode == "sandbox" and (not is_mp or is_host))
 	_update_score_display(0, 0)
 	show_combat_hud()
 
@@ -1813,14 +2212,43 @@ func _on_match_ended(winner_team: int, summary: Dictionary) -> void:
 
 
 func _on_score_updated(team_scores: Dictionary, leaderboard: Array) -> void:
-	if _selected_mode == "tdm":
-		var b := int(team_scores.get(_GameConfig.TEAM_DEFENDERS, team_scores.get("blue", 0)))
-		var r := int(team_scores.get(_GameConfig.TEAM_RAIDERS, team_scores.get("red", 0)))
+	var mode_now := str(team_scores.get("_mode", _selected_mode)).strip_edges().to_lower()
+	if mode_now != "" and mode_now != _selected_mode:
+		_selected_mode = mode_now
+		if _minimap != null:
+			_minimap.set_game_mode(_selected_mode)
+		if _dom_strip_widget != null:
+			_dom_strip_widget.visible = (_selected_mode == "domination" and _in_match)
+	if team_scores.has("_target"):
+		_selected_target_kills = int(team_scores.get("_target", _selected_target_kills))
+
+	# Read explicit team/player score keys ONLY — ignore all _-prefixed metadata (_dom, _drop, _buffs, _mode, _target)
+	if _selected_mode in ["tdm", "domination"]:
+		var b := _read_int_score(team_scores, _GameConfig.TEAM_DEFENDERS, "blue")
+		var r := _read_int_score(team_scores, _GameConfig.TEAM_RAIDERS, "red")
 		_update_score_display(b, r)
+	elif _selected_mode == "sandbox":
+		_update_score_display(0, 0)
 	else:
-		var p_kills := int(team_scores.get("player", team_scores.get(_GameConfig.TEAM_DEFENDERS, 0)))
+		var p_kills := 0
+		if team_scores.has("player") and not (team_scores["player"] is Dictionary) and not (team_scores["player"] is Array):
+			p_kills = int(team_scores["player"])
+		else:
+			p_kills = _read_int_score(team_scores, _GameConfig.TEAM_DEFENDERS, "blue")
 		_update_score_display(p_kills, _selected_target_kills)
 	update_scoreboard(leaderboard)
+
+
+func _read_int_score(team_scores: Dictionary, int_key: int, str_key: String) -> int:
+	if team_scores.has(int_key):
+		var v: Variant = team_scores[int_key]
+		if v is int or v is float:
+			return int(v)
+	if team_scores.has(str_key):
+		var v2: Variant = team_scores[str_key]
+		if v2 is int or v2 is float:
+			return int(v2)
+	return 0
 
 
 func _update_score_display(left_v: int, right_v: int) -> void:
@@ -1870,6 +2298,10 @@ func _on_player_died(killer_name: String, weapon_id: String) -> void:
 	_vanquish_timer = 0.0
 	if _vanquish_banner != null:
 		_vanquish_banner.visible = false
+	if _buff_pill_panel != null:
+		_buff_pill_panel.visible = false
+	if _hp_gauge != null:
+		_hp_gauge.update_overshield(0.0, 50.0)
 	_hide_all_damage_numbers()
 	_refresh_death_overlay()
 
@@ -1883,8 +2315,11 @@ func _on_player_respawned(_player: Variant) -> void:
 	_regen_hold_timer = 0.0
 	if _death_overlay != null:
 		_death_overlay.visible = false
+	if _buff_pill_panel != null:
+		_buff_pill_panel.visible = false
 	_hp_trail = _max_hp
 	if _hp_gauge != null:
+		_hp_gauge.update_overshield(0.0, 50.0)
 		_hp_gauge.set_values(_current_hp, _hp_trail, _max_hp, 0.0, false)
 
 
@@ -2610,17 +3045,30 @@ func _build_main_menu() -> void:
 	_add_chip_row(_singleplayer_view, "模式", [
 		{"key": "ffa", "label": "混战模式"},
 		{"key": "tdm", "label": "红蓝对抗"},
+		{"key": "domination", "label": "据点争夺"},
+		{"key": "sandbox", "label": "自由沙盒"},
 	], _mode_buttons, func(k: String) -> void:
 		_selected_mode = k
 		_refresh_chips(_mode_buttons, k)
+		_selected_bots = _clamp_bots_for_mode(k, _selected_bots)
+		_refresh_bot_chip_availability()
+		_refresh_chips(_bot_buttons, str(_selected_bots))
+		if k == "domination":
+			_selected_target_kills = 500
+			_refresh_chips(_kills_buttons, "500")
+		elif k in ["ffa", "tdm"] and _selected_target_kills == 500:
+			_selected_target_kills = 25
+			_refresh_chips(_kills_buttons, "25")
 	)
 	_add_chip_row(_singleplayer_view, "AI", [
-		{"key": "3", "label": "3"},
+		{"key": "0", "label": "0"},
+		{"key": "2", "label": "2"},
 		{"key": "5", "label": "5"},
-		{"key": "7", "label": "7"},
+		{"key": "8", "label": "8"},
+		{"key": "12", "label": "12"},
 	], _bot_buttons, func(k: String) -> void:
-		_selected_bots = int(k)
-		_refresh_chips(_bot_buttons, k)
+		_selected_bots = _clamp_bots_for_mode(_selected_mode, int(k))
+		_refresh_chips(_bot_buttons, str(_selected_bots))
 	)
 	_add_chip_row(_singleplayer_view, "难度", [
 		{"key": "easy", "label": "普通"},
@@ -2633,10 +3081,12 @@ func _build_main_menu() -> void:
 	_add_chip_row(_singleplayer_view, "目标", [
 		{"key": "15", "label": "15"},
 		{"key": "25", "label": "25"},
+		{"key": "500", "label": "500"},
 	], _kills_buttons, func(k: String) -> void:
 		_selected_target_kills = int(k)
 		_refresh_chips(_kills_buttons, k)
 	)
+	_refresh_bot_chip_availability()
 	_add_chip_row(_singleplayer_view, "画质", [
 		{"key": "ultra", "label": "极致"},
 		{"key": "high", "label": "高"},
@@ -2881,6 +3331,34 @@ func _build_combat_hud() -> void:
 	_winged_scoreboard.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top_center.add_child(_winged_scoreboard)
 
+	_dom_strip_widget = DominationStripWidget.new()
+	_dom_strip_widget.cjk_font = _cjk_font
+	_dom_strip_widget.visible = false
+	_dom_strip_widget.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	top_center.add_child(_dom_strip_widget)
+
+	_supply_callout_banner = PanelContainer.new()
+	_supply_callout_banner.visible = false
+	_supply_callout_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var sc_sb := StyleBoxFlat.new()
+	sc_sb.bg_color = Color(0.042, 0.052, 0.072, 0.86)
+	sc_sb.border_color = _Kit.COL_GOLD_BRIGHT
+	sc_sb.border_width_left = 3
+	sc_sb.border_width_right = 3
+	sc_sb.set_corner_radius_all(2)
+	sc_sb.content_margin_left = 14.0
+	sc_sb.content_margin_right = 14.0
+	sc_sb.content_margin_top = 3.0
+	sc_sb.content_margin_bottom = 3.0
+	_supply_callout_banner.add_theme_stylebox_override("panel", sc_sb)
+	top_center.add_child(_supply_callout_banner)
+
+	_supply_callout_label = Label.new()
+	_supply_callout_label.text = "量子补给投放"
+	_supply_callout_label.add_theme_font_size_override("font_size", 12)
+	_supply_callout_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+	_supply_callout_banner.add_child(_supply_callout_label)
+
 	_debris_banner = PanelContainer.new()
 	_debris_banner.visible = false
 	_debris_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -2970,6 +3448,51 @@ func _build_combat_hud() -> void:
 	_killfeed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr_box.add_child(_killfeed_box)
 
+	# Upper-Center Kinetic Accolade Medal Banner (clear of scoreboard, domination strip & killfeed)
+	var acc_anchor := CenterContainer.new()
+	acc_anchor.anchor_left = 0.28
+	acc_anchor.anchor_right = 0.72
+	acc_anchor.anchor_top = 0.15
+	acc_anchor.anchor_bottom = 0.22
+	acc_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combat_root.add_child(acc_anchor)
+
+	_accolade_banner = PanelContainer.new()
+	_accolade_banner.visible = false
+	_accolade_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ac_sb := StyleBoxFlat.new()
+	ac_sb.bg_color = Color(0.050, 0.058, 0.084, 0.92)
+	ac_sb.border_color = _Kit.COL_GOLD_BRIGHT
+	ac_sb.border_width_left = 4
+	ac_sb.border_width_right = 4
+	ac_sb.border_width_top = 1
+	ac_sb.border_width_bottom = 2
+	ac_sb.set_corner_radius_all(2)
+	ac_sb.content_margin_left = 18.0
+	ac_sb.content_margin_right = 18.0
+	ac_sb.content_margin_top = 5.0
+	ac_sb.content_margin_bottom = 5.0
+	_accolade_banner.add_theme_stylebox_override("panel", ac_sb)
+	acc_anchor.add_child(_accolade_banner)
+
+	var ac_row := HBoxContainer.new()
+	ac_row.add_theme_constant_override("separation", 10)
+	ac_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_accolade_banner.add_child(ac_row)
+
+	_accolade_title_label = Label.new()
+	_accolade_title_label.text = "双杀"
+	_accolade_title_label.add_theme_font_size_override("font_size", 18)
+	_accolade_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+	ac_row.add_child(_accolade_title_label)
+
+	_accolade_detail_label = Label.new()
+	_accolade_detail_label.text = ""
+	_accolade_detail_label.visible = false
+	_accolade_detail_label.add_theme_font_size_override("font_size", 13)
+	_accolade_detail_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
+	ac_row.add_child(_accolade_detail_label)
+
 	# Lower-Center Vanquish Callout Banner
 	var vanq_anchor := CenterContainer.new()
 	vanq_anchor.anchor_left = 0.25
@@ -3021,12 +3544,34 @@ func _build_combat_hud() -> void:
 	bl_box.anchor_bottom = 1.0
 	bl_box.offset_left = 26.0
 	bl_box.offset_right = 340.0
-	bl_box.offset_top = -84.0
+	bl_box.offset_top = -114.0
 	bl_box.offset_bottom = -18.0
 	bl_box.alignment = BoxContainer.ALIGNMENT_END
-	bl_box.add_theme_constant_override("separation", 2)
+	bl_box.add_theme_constant_override("separation", 3)
 	bl_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.add_child(bl_box)
+
+	_buff_pill_panel = PanelContainer.new()
+	_buff_pill_panel.visible = false
+	_buff_pill_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_buff_pill_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bp_sb := StyleBoxFlat.new()
+	bp_sb.bg_color = Color(0.036, 0.048, 0.068, 0.76)
+	bp_sb.border_color = _Kit.COL_CYAN
+	bp_sb.border_width_left = 3
+	bp_sb.set_corner_radius_all(2)
+	bp_sb.content_margin_left = 10.0
+	bp_sb.content_margin_right = 10.0
+	bp_sb.content_margin_top = 2.0
+	bp_sb.content_margin_bottom = 2.0
+	_buff_pill_panel.add_theme_stylebox_override("panel", bp_sb)
+	bl_box.add_child(_buff_pill_panel)
+
+	_buff_pill_label = Label.new()
+	_buff_pill_label.text = "超频奥术 20.0s"
+	_buff_pill_label.add_theme_font_size_override("font_size", 11)
+	_buff_pill_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
+	_buff_pill_panel.add_child(_buff_pill_label)
 
 	var meta_row := HBoxContainer.new()
 	meta_row.add_theme_constant_override("separation", 10)
@@ -3392,11 +3937,11 @@ func _build_pause_overlay() -> void:
 	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
 	panel.cut_tr = 4.0
 	panel.cut_bl = 4.0
-	panel.configure_margins(30.0, 24.0, 30.0, 24.0)
+	panel.configure_margins(30.0, 22.0, 30.0, 22.0)
 	panel.anchor_left = 0.29
 	panel.anchor_right = 0.71
-	panel.anchor_top = 0.13
-	panel.anchor_bottom = 0.87
+	panel.anchor_top = 0.08
+	panel.anchor_bottom = 0.92
 	_pause_root.add_child(panel)
 
 	var v := VBoxContainer.new()
@@ -3508,6 +4053,30 @@ func _build_pause_overlay() -> void:
 	var sp := Control.new()
 	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(sp)
+
+	_sandbox_pause_row = HBoxContainer.new()
+	_sandbox_pause_row.visible = _sandbox_controls_visible
+	_sandbox_pause_row.add_theme_constant_override("separation", 10)
+	v.add_child(_sandbox_pause_row)
+
+	var sb_restore_btn := _Kit.KineticButton.new()
+	sb_restore_btn.variant = "secondary"
+	sb_restore_btn.label_text = "一键复原校园"
+	sb_restore_btn.cjk_font = _cjk_font
+	sb_restore_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sb_restore_btn.custom_minimum_size.y = 36.0
+	sb_restore_btn.pressed.connect(func() -> void: sandbox_restore_requested.emit())
+	_sandbox_pause_row.add_child(sb_restore_btn)
+
+	var sb_collapse_btn := _Kit.KineticButton.new()
+	sb_collapse_btn.variant = "secondary"
+	sb_collapse_btn.label_text = "模拟楼翼爆破"
+	sb_collapse_btn.cjk_font = _cjk_font
+	sb_collapse_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sb_collapse_btn.custom_minimum_size.y = 36.0
+	sb_collapse_btn.pressed.connect(func() -> void: sandbox_collapse_requested.emit())
+	_sandbox_pause_row.add_child(sb_collapse_btn)
+
 	v.add_child(_make_hairline())
 
 	var resume_btn := _Kit.KineticButton.new()
@@ -3584,15 +4153,15 @@ func _build_result_overlay() -> void:
 	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
 	panel.cut_tr = 4.0
 	panel.cut_bl = 4.0
-	panel.configure_margins(32.0, 24.0, 32.0, 24.0)
-	panel.anchor_left = 0.17
-	panel.anchor_right = 0.83
-	panel.anchor_top = 0.10
-	panel.anchor_bottom = 0.90
+	panel.configure_margins(30.0, 20.0, 30.0, 20.0)
+	panel.anchor_left = 0.14
+	panel.anchor_right = 0.86
+	panel.anchor_top = 0.06
+	panel.anchor_bottom = 0.94
 	_result_root.add_child(panel)
 
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 8)
 	panel.add_child(v)
 
 	var title_box := HBoxContainer.new()
@@ -3600,28 +4169,69 @@ func _build_result_overlay() -> void:
 	title_box.add_theme_constant_override("separation", 14)
 	v.add_child(title_box)
 
-	var crest := _Kit.make_emblem_rect(44.0)
+	var crest := _Kit.make_emblem_rect(40.0)
 	if crest.texture != null:
 		title_box.add_child(crest)
 
 	_result_title_label = Label.new()
 	_result_title_label.text = "胜利"
 	_result_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_result_title_label.add_theme_font_size_override("font_size", 36)
+	_result_title_label.add_theme_font_size_override("font_size", 32)
 	_result_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	title_box.add_child(_result_title_label)
 
 	_result_sub_label = Label.new()
 	_result_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_result_sub_label.add_theme_font_size_override("font_size", 14)
+	_result_sub_label.add_theme_font_size_override("font_size", 13)
 	_result_sub_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
 	v.add_child(_result_sub_label)
 
+	_result_mvp_panel = PanelContainer.new()
+	_result_mvp_panel.visible = false
+	var mvp_sb := StyleBoxFlat.new()
+	mvp_sb.bg_color = Color(0.10, 0.09, 0.06, 0.88)
+	mvp_sb.border_color = _Kit.COL_GOLD_BRIGHT
+	mvp_sb.border_width_left = 3
+	mvp_sb.border_width_right = 3
+	mvp_sb.border_width_top = 1
+	mvp_sb.border_width_bottom = 1
+	mvp_sb.set_corner_radius_all(2)
+	mvp_sb.content_margin_left = 14.0
+	mvp_sb.content_margin_right = 14.0
+	mvp_sb.content_margin_top = 6.0
+	mvp_sb.content_margin_bottom = 6.0
+	_result_mvp_panel.add_theme_stylebox_override("panel", mvp_sb)
+	v.add_child(_result_mvp_panel)
+
+	var mvp_v := VBoxContainer.new()
+	mvp_v.add_theme_constant_override("separation", 2)
+	_result_mvp_panel.add_child(mvp_v)
+
+	_result_mvp_label = Label.new()
+	_result_mvp_label.text = "MVP"
+	_result_mvp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_mvp_label.add_theme_font_size_override("font_size", 15)
+	_result_mvp_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+	mvp_v.add_child(_result_mvp_label)
+
+	_result_mvp_detail_label = Label.new()
+	_result_mvp_detail_label.text = ""
+	_result_mvp_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_mvp_detail_label.add_theme_font_size_override("font_size", 12)
+	_result_mvp_detail_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	mvp_v.add_child(_result_mvp_detail_label)
+
 	_result_stats_label = Label.new()
 	_result_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_result_stats_label.add_theme_font_size_override("font_size", 14)
+	_result_stats_label.add_theme_font_size_override("font_size", 13)
 	_result_stats_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
 	v.add_child(_result_stats_label)
+
+	_result_badges_row = HBoxContainer.new()
+	_result_badges_row.visible = false
+	_result_badges_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_result_badges_row.add_theme_constant_override("separation", 8)
+	v.add_child(_result_badges_row)
 
 	v.add_child(_make_hairline())
 	v.add_child(_make_scoreboard_header_row())
@@ -4333,3 +4943,48 @@ func _refresh_ping_badge() -> void:
 		_ping_label.text = "● %d ms" % ping_ms
 		var p_col := _Kit.COL_EMERALD if ping_ms < 60 else (_Kit.COL_GOLD_BRIGHT if ping_ms < 140 else _Kit.COL_CRIMSON)
 		_ping_label.add_theme_color_override("font_color", p_col)
+
+
+func _get_mode_zh(mode: String) -> String:
+	match mode.strip_edges().to_lower():
+		"tdm":
+			return "红蓝对抗"
+		"domination":
+			return "据点争夺"
+		"sandbox":
+			return "自由沙盒"
+		_:
+			return "混战模式"
+
+
+func _clamp_bots_for_mode(mode: String, count: int) -> int:
+	var m := mode.strip_edges().to_lower()
+	if m == "sandbox":
+		return clampi(count, 0, 12)
+	if m == "domination":
+		return clampi(count, 2, 12)
+	return clampi(count, 1, 12)
+
+
+func _refresh_bot_chip_availability() -> void:
+	var zero_chip: Variant = _bot_buttons.get("0")
+	if is_instance_valid(zero_chip) and zero_chip is _Kit.SkewChipButton:
+		var zbtn := zero_chip as _Kit.SkewChipButton
+		var allow_zero := (_selected_mode == "sandbox")
+		zbtn.disabled = not allow_zero
+		zbtn.modulate.a = 1.0 if allow_zero else 0.38
+
+
+func _resolve_personal_actor_stats(actor_stats_map: Dictionary) -> Dictionary:
+	if actor_stats_map.is_empty():
+		return {}
+	var nm := _get_net()
+	if nm != null and bool(nm.call("is_multiplayer")) and nm.has_method("get_local_actor_id"):
+		var lid := str(nm.call("get_local_actor_id"))
+		if lid != "" and actor_stats_map.has(lid) and actor_stats_map[lid] is Dictionary:
+			return actor_stats_map[lid] as Dictionary
+	if actor_stats_map.has("player") and actor_stats_map["player"] is Dictionary:
+		return actor_stats_map["player"] as Dictionary
+	if actor_stats_map.has("peer_1") and actor_stats_map["peer_1"] is Dictionary:
+		return actor_stats_map["peer_1"] as Dictionary
+	return {}

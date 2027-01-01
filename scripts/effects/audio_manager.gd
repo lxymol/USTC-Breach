@@ -8,6 +8,8 @@ extends Node
 const MIX_RATE: int = 22050
 const POOL_3D_SIZE: int = 24
 const POOL_2D_SIZE: int = 10
+const GLASSES_LAKE_POS: Vector3 = Vector3(-55.0, 0.0, 50.0)
+const H2O_POND_POS: Vector3 = Vector3(75.3, 0.0, 22.0)
 
 var _samples: Dictionary = {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
@@ -19,6 +21,16 @@ var _grapple_winch_elapsed: float = 0.0
 var _magic_channel_player: AudioStreamPlayer = null
 var _magic_channel_active: bool = false
 var _magic_channel_aiming: bool = false
+var _ambient_breeze_player: AudioStreamPlayer = null
+var _ambient_cicada_player: AudioStreamPlayer = null
+var _ambient_water_player: AudioStreamPlayer = null
+var _ambient_breeze_stream: AudioStreamWAV = null
+var _ambient_cicada_stream: AudioStreamWAV = null
+var _ambient_water_stream: AudioStreamWAV = null
+var _ambience_indoors: float = 0.0
+var _ambience_water_prox: float = 0.0
+var _ambience_active: bool = false
+var _match_paused: bool = false
 var _cursor_3d: int = 0
 var _cursor_2d: int = 0
 
@@ -133,6 +145,24 @@ const ALIASES: Dictionary = {
 	"health_regen": "armor_regen_tick",
 	"skill_equip": "skill_toggle",
 	"ui_click": "skill_toggle",
+	"slide": "slide_scrape",
+	"crouch_slide": "slide_scrape",
+	"tactical_slide": "slide_scrape",
+	"updraft": "updraft_whoosh",
+	"vent_launch": "updraft_whoosh",
+	"supply_drop_inbound": "supply_inbound",
+	"supply_alert": "supply_inbound",
+	"supply_drop_land": "supply_landed",
+	"supply_land": "supply_landed",
+	"supply_drop_open": "supply_pickup",
+	"supply_open": "supply_pickup",
+	"overdrive_buff": "supply_pickup",
+	"canister_hiss": "canister_fuse",
+	"fuse_hiss": "canister_fuse",
+	"capture_confirm": "point_capture",
+	"zone_captured": "point_capture",
+	"accolade": "medal",
+	"style_medal": "medal",
 }
 
 const FORCE_2D_IDS: Dictionary = {
@@ -144,6 +174,11 @@ const FORCE_2D_IDS: Dictionary = {
 	"magic_equip": true,
 	"wall_equip": true,
 	"empty_click": true,
+	"supply_inbound": true,
+	"point_capture": true,
+	"multi_kill": true,
+	"killstreak": true,
+	"medal": true,
 }
 
 
@@ -160,6 +195,7 @@ func _exit_tree() -> void:
 	_last_play_msec.clear()
 	stop_grapple_winch()
 	stop_magic_channel()
+	_cleanup_ambience_players()
 	if is_instance_valid(_grapple_winch_player):
 		_grapple_winch_player.stream = null
 	if is_instance_valid(_magic_channel_player):
@@ -238,6 +274,7 @@ func _event_pairs() -> Array:
 		["grapple_state_changed", _on_grapple_state_changed],
 		["grapple_released", _on_grapple_released],
 		["impact_vfx_requested", _on_impact_sfx],
+		["match_paused", _on_match_paused],
 	]
 
 
@@ -274,6 +311,7 @@ func set_master_volume(linear: float) -> void:
 			AudioServer.set_bus_volume_db(bus_idx, -80.0)
 		else:
 			AudioServer.set_bus_volume_db(bus_idx, linear_to_db(_master_volume_linear))
+	_sync_ambience_player_levels()
 
 
 func get_master_volume() -> float:
@@ -285,6 +323,7 @@ func set_muted(muted: bool) -> void:
 	var bus_idx := AudioServer.get_bus_index("Master")
 	if bus_idx >= 0:
 		AudioServer.set_bus_mute(bus_idx, _muted)
+	_sync_ambience_player_levels()
 
 
 func is_muted() -> bool:
@@ -347,6 +386,148 @@ func stop_magic_channel() -> void:
 	_magic_channel_aiming = false
 	if is_instance_valid(_magic_channel_player) and _magic_channel_player.playing:
 		_magic_channel_player.stop()
+
+
+func play_slide_scrape(world_pos: Vector3 = Vector3.ZERO) -> void:
+	play_sfx("slide_scrape", world_pos, -1.5, randf_range(0.95, 1.06), world_pos == Vector3.ZERO)
+
+
+func play_updraft_whoosh(world_pos: Vector3 = Vector3.ZERO) -> void:
+	play_sfx("updraft_whoosh", world_pos, 0.0, randf_range(0.96, 1.06), world_pos == Vector3.ZERO)
+
+
+func play_supply_inbound(world_pos: Vector3 = Vector3.ZERO) -> void:
+	play_sfx("supply_inbound", world_pos, -1.5, 1.0, true)
+
+
+func play_supply_landed(world_pos: Vector3 = Vector3.ZERO) -> void:
+	play_sfx("supply_landed", world_pos, 1.0, 1.0, world_pos == Vector3.ZERO)
+
+
+func play_supply_pickup(world_pos: Vector3 = Vector3.ZERO) -> void:
+	play_sfx("supply_pickup", world_pos, 0.5, 1.0, world_pos == Vector3.ZERO)
+
+
+func play_canister_fuse(world_pos: Vector3 = Vector3.ZERO) -> void:
+	play_sfx("canister_fuse", world_pos, 0.0, randf_range(0.96, 1.06), world_pos == Vector3.ZERO)
+
+
+func play_point_capture(world_pos: Vector3 = Vector3.ZERO) -> void:
+	play_sfx("point_capture", world_pos, 0.0, 1.0, true)
+
+
+func play_accolade_sting(kind: String = "medal") -> void:
+	var k := kind.strip_edges().to_lower()
+	if k == "multi_kill" or k == "killstreak" or k == "medal":
+		play_sfx(k, Vector3.ZERO, -0.5, 1.0, true)
+	else:
+		play_sfx("medal", Vector3.ZERO, -0.5, 1.0, true)
+
+
+func update_ambience(player_pos: Vector3, indoors_factor: float, delta: float) -> void:
+	_ambience_active = true
+	var step := clampf(delta, 0.0, 0.25)
+	var target_in := clampf(indoors_factor, 0.0, 1.0)
+	if step > 0.0:
+		_ambience_indoors = lerpf(_ambience_indoors, target_in, clampf(step * 4.5, 0.0, 1.0))
+	else:
+		_ambience_indoors = target_in
+
+	var d_lake := Vector2(player_pos.x - GLASSES_LAKE_POS.x, player_pos.z - GLASSES_LAKE_POS.z).length()
+	var d_pond := Vector2(player_pos.x - H2O_POND_POS.x, player_pos.z - H2O_POND_POS.z).length()
+	var d_water := minf(d_lake, d_pond)
+	var target_water := clampf(1.0 - (d_water - 12.0) / 36.0, 0.0, 1.0)
+	if step > 0.0:
+		_ambience_water_prox = lerpf(_ambience_water_prox, target_water, clampf(step * 3.5, 0.0, 1.0))
+	else:
+		_ambience_water_prox = target_water
+
+	_sync_ambience_player_levels()
+
+
+func stop_ambience() -> void:
+	_ambience_active = false
+	for p in [_ambient_breeze_player, _ambient_cicada_player, _ambient_water_player]:
+		if is_instance_valid(p):
+			p.volume_db = -80.0
+			if p.playing:
+				p.stop()
+
+
+func get_ambience_state() -> Dictionary:
+	var paused := _is_ambience_paused_or_muted()
+	return {
+		"active": _ambience_active,
+		"paused_or_muted": paused,
+		"indoors_factor": _ambience_indoors,
+		"water_proximity": _ambience_water_prox,
+		"breeze_db": _ambient_breeze_player.volume_db if is_instance_valid(_ambient_breeze_player) else -80.0,
+		"cicada_db": _ambient_cicada_player.volume_db if is_instance_valid(_ambient_cicada_player) else -80.0,
+		"water_db": _ambient_water_player.volume_db if is_instance_valid(_ambient_water_player) else -80.0,
+	}
+
+
+func _is_ambience_paused_or_muted() -> bool:
+	if _muted or _master_volume_linear <= 0.001 or _match_paused:
+		return true
+	if is_inside_tree() and get_tree() != null and get_tree().paused:
+		return true
+	return false
+
+
+func _sync_ambience_player_levels() -> void:
+	var silent := _is_ambience_paused_or_muted() or (not _ambience_active)
+	if silent:
+		for p in [_ambient_breeze_player, _ambient_cicada_player, _ambient_water_player]:
+			if is_instance_valid(p):
+				p.volume_db = -80.0
+				if _is_ambience_paused_or_muted() and p.playing:
+					p.stream_paused = true
+		return
+
+	var outdoor_gain := lerpf(1.0, 0.28, _ambience_indoors)
+	var cicada_gain := lerpf(1.0, 0.28, _ambience_indoors)
+	var breeze_db := linear_to_db(maxf(0.0001, 0.135 * outdoor_gain))
+	var cicada_db := linear_to_db(maxf(0.0001, 0.072 * cicada_gain))
+	var water_linear := 0.155 * _ambience_water_prox * outdoor_gain
+	var water_db := -80.0 if water_linear <= 0.001 else linear_to_db(water_linear)
+
+	if is_instance_valid(_ambient_breeze_player):
+		_ambient_breeze_player.stream_paused = false
+		_ambient_breeze_player.volume_db = clampf(breeze_db, -80.0, 0.0)
+		_ambient_breeze_player.pitch_scale = lerpf(1.0, 0.84, _ambience_indoors)
+		if not _ambient_breeze_player.playing:
+			_ambient_breeze_player.play()
+
+	if is_instance_valid(_ambient_cicada_player):
+		_ambient_cicada_player.stream_paused = false
+		_ambient_cicada_player.volume_db = clampf(cicada_db, -80.0, 0.0)
+		_ambient_cicada_player.pitch_scale = lerpf(1.0, 0.94, _ambience_indoors)
+		if not _ambient_cicada_player.playing:
+			_ambient_cicada_player.play()
+
+	if is_instance_valid(_ambient_water_player):
+		_ambient_water_player.stream_paused = false
+		_ambient_water_player.volume_db = clampf(water_db, -80.0, 0.0)
+		_ambient_water_player.pitch_scale = lerpf(1.0, 0.88, _ambience_indoors)
+		if not _ambient_water_player.playing:
+			_ambient_water_player.play()
+
+
+func _cleanup_ambience_players() -> void:
+	_ambience_active = false
+	var list := [_ambient_breeze_player, _ambient_cicada_player, _ambient_water_player]
+	_ambient_breeze_player = null
+	_ambient_cicada_player = null
+	_ambient_water_player = null
+	for p in list:
+		if is_instance_valid(p):
+			p.stop()
+			p.stream = null
+			p.queue_free()
+	_ambient_breeze_stream = null
+	_ambient_cicada_stream = null
+	_ambient_water_stream = null
 
 
 func play_sfx(
@@ -412,11 +593,11 @@ func _configure_3d_spatial_profile(p3d: AudioStreamPlayer3D, canonical: String) 
 			p3d.attenuation_filter_cutoff_hz = 3400.0
 			p3d.attenuation_filter_db = -18.0
 			p3d.max_db = 8.0
-		"explosion", "debris_crush", "headshot_crush", "ground_crater":
+		"explosion", "debris_crush", "headshot_crush", "ground_crater", "supply_landed":
 			p3d.unit_size = 22.0
-			p3d.max_distance = 195.0
-			p3d.attenuation_filter_cutoff_hz = 4200.0
-			p3d.attenuation_filter_db = -20.0
+			p3d.max_distance = 210.0
+			p3d.attenuation_filter_cutoff_hz = 4600.0
+			p3d.attenuation_filter_db = -18.0
 			p3d.max_db = 6.0
 		"sniper_fire":
 			p3d.unit_size = 18.0
@@ -424,19 +605,19 @@ func _configure_3d_spatial_profile(p3d: AudioStreamPlayer3D, canonical: String) 
 			p3d.attenuation_filter_cutoff_hz = 6800.0
 			p3d.attenuation_filter_db = -16.0
 			p3d.max_db = 6.0
-		"rifle_fire", "shotgun_fire", "magic_cast", "wall_deploy", "glass_penetration":
+		"rifle_fire", "shotgun_fire", "magic_cast", "wall_deploy", "glass_penetration", "supply_pickup", "updraft_whoosh":
 			p3d.unit_size = 13.0
 			p3d.max_distance = 155.0
-			p3d.attenuation_filter_cutoff_hz = 5200.0
-			p3d.attenuation_filter_db = -22.0
+			p3d.attenuation_filter_cutoff_hz = 5400.0
+			p3d.attenuation_filter_db = -20.0
 			p3d.max_db = 4.5
-		"brick_crumble", "glass_shatter", "wood_snap", "actor_death":
+		"brick_crumble", "glass_shatter", "wood_snap", "actor_death", "canister_fuse":
 			p3d.unit_size = 9.5
 			p3d.max_distance = 90.0
-			p3d.attenuation_filter_cutoff_hz = 4600.0
-			p3d.attenuation_filter_db = -24.0
+			p3d.attenuation_filter_cutoff_hz = 4800.0
+			p3d.attenuation_filter_db = -22.0
 			p3d.max_db = 3.0
-		"footstep", "land", "reload", "reload_complete", "sniper_bolt", "grapple_fire", "grapple_attach", "grapple_detach", "grapple_vault":
+		"footstep", "land", "slide_scrape", "reload", "reload_complete", "sniper_bolt", "grapple_fire", "grapple_attach", "grapple_detach", "grapple_vault":
 			p3d.unit_size = 6.5
 			p3d.max_distance = 48.0
 			p3d.attenuation_filter_cutoff_hz = 6200.0
@@ -643,6 +824,11 @@ func _on_grapple_released() -> void:
 	play_sfx("grapple_detach", Vector3.ZERO, -1.5, 1.0, true)
 
 
+func _on_match_paused(is_paused: bool) -> void:
+	_match_paused = is_paused
+	_sync_ambience_player_levels()
+
+
 func _on_impact_sfx(pos: Vector3, _normal: Vector3, surface_type: String, _scale: float) -> void:
 	var s := surface_type.to_lower()
 	if s.contains("glass"):
@@ -695,6 +881,25 @@ func _build_player_pools() -> void:
 		_magic_channel_player.stream = raw_magic as AudioStreamWAV
 	_magic_channel_player.volume_db = -6.0
 	add_child(_magic_channel_player)
+
+	# Pre-allocated stereo summer ambient soundscape loop players
+	_ambient_breeze_player = AudioStreamPlayer.new()
+	_ambient_breeze_player.name = "AmbientSummerBreeze"
+	_ambient_breeze_player.stream = _ambient_breeze_stream
+	_ambient_breeze_player.volume_db = -80.0
+	add_child(_ambient_breeze_player)
+
+	_ambient_cicada_player = AudioStreamPlayer.new()
+	_ambient_cicada_player.name = "AmbientSummerCicadas"
+	_ambient_cicada_player.stream = _ambient_cicada_stream
+	_ambient_cicada_player.volume_db = -80.0
+	add_child(_ambient_cicada_player)
+
+	_ambient_water_player = AudioStreamPlayer.new()
+	_ambient_water_player.name = "AmbientWaterShimmer"
+	_ambient_water_player.stream = _ambient_water_stream
+	_ambient_water_player.volume_db = -80.0
+	add_child(_ambient_water_player)
 
 
 func _acquire_3d_player() -> AudioStreamPlayer3D:
@@ -760,6 +965,20 @@ func _build_all_samples() -> void:
 	_samples["kill_confirm"] = _synth_kill_confirm()
 	_samples["armor_regen_tick"] = _synth_armor_regen_tick()
 	_samples["skill_toggle"] = _synth_skill_toggle()
+	_samples["slide_scrape"] = _synth_slide_scrape()
+	_samples["updraft_whoosh"] = _synth_updraft_whoosh()
+	_samples["supply_inbound"] = _synth_supply_inbound()
+	_samples["supply_landed"] = _synth_supply_landed()
+	_samples["supply_pickup"] = _synth_supply_pickup()
+	_samples["canister_fuse"] = _synth_canister_fuse()
+	_samples["point_capture"] = _synth_point_capture()
+	_samples["multi_kill"] = _synth_accolade_sting("multi_kill")
+	_samples["killstreak"] = _synth_accolade_sting("killstreak")
+	_samples["medal"] = _synth_accolade_sting("medal")
+
+	_ambient_breeze_stream = _synth_ambient_breeze_stereo()
+	_ambient_cicada_stream = _synth_ambient_cicada_stereo()
+	_ambient_water_stream = _synth_ambient_water_stereo()
 
 
 func _apply_fade_envelope(buf: PackedFloat32Array, fade_in_ms: float = 1.5, fade_out_ms: float = 10.0) -> void:
@@ -791,6 +1010,30 @@ func _pack_pcm16(buf: PackedFloat32Array, is_loop: bool = false, fade_in_ms: flo
 	wav.mix_rate = MIX_RATE
 	wav.stereo = false
 	wav.data = bytes
+	return wav
+
+
+func _pack_pcm16_stereo(left: PackedFloat32Array, right: PackedFloat32Array, loop_seamless: bool = true) -> AudioStreamWAV:
+	var n := mini(left.size(), right.size())
+	var bytes := PackedByteArray()
+	bytes.resize(n * 4)
+	for i in range(n):
+		var sl := clampi(int(round(clampf(left[i], -1.0, 1.0) * 32767.0)), -32768, 32767)
+		var sr := clampi(int(round(clampf(right[i], -1.0, 1.0) * 32767.0)), -32768, 32767)
+		var off := i * 4
+		bytes[off] = sl & 0xFF
+		bytes[off + 1] = (sl >> 8) & 0xFF
+		bytes[off + 2] = sr & 0xFF
+		bytes[off + 3] = (sr >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = MIX_RATE
+	wav.stereo = true
+	wav.data = bytes
+	if loop_seamless:
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_begin = 0
+		wav.loop_end = n
 	return wav
 
 
@@ -1628,3 +1871,331 @@ func _synth_ground_crater() -> AudioStreamWAV:
 		var ejecta := (lp2 * 0.85 + lp * clod * 0.65) * exp(-t * 3.2)
 		buf[i] = tanh((thump + crack + ejecta) * 1.55) * 0.92
 	return _pack_pcm16(buf)
+
+
+## Tactical crouch-slide friction burst: cloth swoosh + granular granite/gravel scrape
+func _synth_slide_scrape() -> AudioStreamWAV:
+	var dur := 0.36
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2101
+	var lp := 0.0
+	var lp2 := 0.0
+	var grit := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.24)
+		lp2 = lerpf(lp2, lp, 0.08)
+		var bp := lp - lp2
+		if rng.randf() > 0.986:
+			grit = rng.randf_range(0.55, 1.0)
+		grit *= 0.984
+		var env := clampf(t / 0.018, 0.0, 1.0) * exp(-t * 6.8)
+		phase += TAU * lerpf(118.0, 48.0, minf(t * 7.5, 1.0)) / float(MIX_RATE)
+		var knee_thump := sin(phase) * exp(-t * 24.0) * 0.65
+		var cloth := bp * env * 1.05
+		var gravel := (wn - lp) * grit * env * 0.68
+		buf[i] = tanh((knee_thump + cloth + gravel) * 1.48) * 0.88
+	return _pack_pcm16(buf, false, 2.0, 18.0)
+
+
+## Rising filtered air-lift whoosh for Tactical Rooftop Updraft Vents
+func _synth_updraft_whoosh() -> AudioStreamWAV:
+	var dur := 0.48
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2102
+	var lp := 0.0
+	var lp2 := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var u := clampf(t / dur, 0.0, 1.0)
+		var wn := _rng_noise(rng)
+		var alpha := lerpf(0.08, 0.36, u)
+		lp = lerpf(lp, wn, alpha)
+		lp2 = lerpf(lp2, lp, alpha * 0.45)
+		var air_band := (lp - lp2) * 1.45
+		var f_lift := lerpf(140.0, 560.0, pow(u, 0.85))
+		phase += TAU * f_lift / float(MIX_RATE)
+		var lift_tone := (sin(phase) * 0.38 + sin(phase * 2.0) * 0.16) * exp(-t * 4.4)
+		var env := clampf(t / 0.025, 0.0, 1.0) * exp(-maxf(t - 0.08, 0.0) * 4.6)
+		buf[i] = tanh((air_band + lift_tone) * env * 1.55) * 0.88
+	return _pack_pcm16(buf, false, 4.0, 26.0)
+
+
+## Crisp orbital beacon alert chime for inbound Quantum Supply Drop
+func _synth_supply_inbound() -> AudioStreamWAV:
+	var dur := 0.52
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var e1 := clampf(t / 0.008, 0.0, 1.0) * exp(-t * 11.0)
+		var n1 := (sin(TAU * 987.77 * t) * 0.48 + sin(TAU * 1975.53 * t) * 0.20) * e1
+		var dt2 := maxf(t - 0.105, 0.0)
+		var e2 := (clampf(dt2 / 0.008, 0.0, 1.0) * exp(-dt2 * 10.5)) if t >= 0.105 else 0.0
+		var n2 := (sin(TAU * 1479.98 * t) * 0.50 + sin(TAU * 2959.96 * t) * 0.18) * e2
+		var dt3 := maxf(t - 0.215, 0.0)
+		var e3 := (clampf(dt3 / 0.010, 0.0, 1.0) * exp(-dt3 * 8.2)) if t >= 0.215 else 0.0
+		var n3 := (sin(TAU * 1975.53 * t) * 0.45 + sin(TAU * 987.77 * t) * 0.22) * e3
+		buf[i] = tanh((n1 + n2 + n3) * 1.28) * 0.82
+	return _pack_pcm16(buf, false, 2.0, 18.0)
+
+
+## Heavy metallic Quantum Pod touchdown thud + warm harmonic lock chime
+func _synth_supply_landed() -> AudioStreamWAV:
+	var dur := 0.64
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2104
+	var lp := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.16)
+		phase += TAU * lerpf(130.0, 28.0, minf(t * 7.0, 1.0)) / float(MIX_RATE)
+		var thud := sin(phase) * exp(-t * 7.2) * 1.15
+		var metal_clank := (sin(TAU * 485.0 * t) * 0.42 + sin(TAU * 824.0 * t) * 0.30 + sin(TAU * 1345.0 * t) * 0.20) * exp(-t * 14.0)
+		var gravel := (lp * 0.8 + wn * 0.4) * exp(-t * 12.5) * 0.68
+		var dt_c := maxf(t - 0.13, 0.0)
+		var e_c := (clampf(dt_c / 0.012, 0.0, 1.0) * exp(-dt_c * 5.8)) if t >= 0.13 else 0.0
+		var chime := (sin(TAU * 523.25 * t) * 0.36 + sin(TAU * 783.99 * t) * 0.28 + sin(TAU * 1046.5 * t) * 0.20) * e_c
+		buf[i] = tanh((thud + metal_clank + gravel + chime) * 1.42) * 0.92
+	return _pack_pcm16(buf, false, 1.0, 18.0)
+
+
+## Radiant Overdrive buff activation chime (ascending crystalline arpeggio + sub-swell)
+func _synth_supply_pickup() -> AudioStreamWAV:
+	var dur := 0.54
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var notes := [523.25, 659.25, 783.99, 987.77, 1174.66]
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var swell := sin(TAU * 261.63 * t) * clampf(t / 0.03, 0.0, 1.0) * exp(-t * 4.8) * 0.42
+		var arp := 0.0
+		for k in range(notes.size()):
+			var onset := float(k) * 0.052
+			if t >= onset:
+				var dt := t - onset
+				var freq: float = float(notes[k])
+				var env := clampf(dt / 0.008, 0.0, 1.0) * exp(-dt * 8.2)
+				arp += (sin(TAU * freq * t) * 0.40 + sin(TAU * freq * 2.0 * t) * 0.14) * env
+		buf[i] = tanh((swell + arp) * 1.25) * 0.86
+	return _pack_pcm16(buf, false, 2.0, 20.0)
+
+
+## Sharp 0.35s pressurized gas hiss + spark fuse for USTC Energy Canisters
+func _synth_canister_fuse() -> AudioStreamWAV:
+	var dur := 0.35
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2106
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.30)
+		var hiss_hp := (wn - lp) * (0.72 + 0.28 * sin(TAU * 24.0 * t)) * clampf(t / 0.014, 0.0, 1.0)
+		var sparks := 0.0
+		for st: float in [0.035, 0.145, 0.255]:
+			var dt := absf(t - st)
+			sparks += (sin(TAU * 2950.0 * t) * 0.42 + (wn - lp) * 0.65) * exp(-dt * 145.0)
+		var pressure := sin(TAU * lerpf(620.0, 980.0, t / dur) * t) * 0.16 * clampf(t / 0.02, 0.0, 1.0)
+		buf[i] = tanh((hiss_hp * 0.82 + sparks + pressure) * 1.38) * 0.86
+	return _pack_pcm16(buf, false, 1.5, 12.0)
+
+
+## Resonant USTC Domination zone capture confirmation chord
+func _synth_point_capture() -> AudioStreamWAV:
+	var dur := 0.68
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var e1 := clampf(t / 0.010, 0.0, 1.0) * exp(-t * 4.5)
+		var t1 := (sin(TAU * 392.0 * t) * 0.44 + sin(TAU * 783.99 * t) * 0.24) * e1
+		var dt2 := maxf(t - 0.075, 0.0)
+		var e2 := (clampf(dt2 / 0.010, 0.0, 1.0) * exp(-dt2 * 4.2)) if t >= 0.075 else 0.0
+		var t2 := (sin(TAU * 587.33 * t) * 0.42 + sin(TAU * 1174.66 * t) * 0.20) * e2
+		var dt3 := maxf(t - 0.155, 0.0)
+		var e3 := (clampf(dt3 / 0.012, 0.0, 1.0) * exp(-dt3 * 3.8)) if t >= 0.155 else 0.0
+		var t3 := (sin(TAU * 783.99 * t) * 0.40 + sin(TAU * 987.77 * t) * 0.26 + sin(TAU * 1567.98 * t) * 0.16) * e3
+		buf[i] = tanh((t1 + t2 + t3) * 1.24) * 0.88
+	return _pack_pcm16(buf, false, 2.0, 24.0)
+
+
+## Ascending obsidian-gold accolade stings ("multi_kill", "killstreak", "medal")
+func _synth_accolade_sting(kind: String) -> AudioStreamWAV:
+	var dur := 0.42 if kind == "multi_kill" else (0.56 if kind == "killstreak" else 0.48)
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var notes: Array[float] = [783.99, 1174.66]
+	var step_sec := 0.075
+	if kind == "killstreak":
+		notes = [659.25, 987.77, 1318.51]
+		step_sec = 0.085
+	elif kind == "medal":
+		notes = [880.0, 1108.73, 1318.51, 1760.0]
+		step_sec = 0.058
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var acc := 0.0
+		for k in range(notes.size()):
+			var onset := float(k) * step_sec
+			if t >= onset:
+				var dt := t - onset
+				var freq: float = notes[k]
+				var env := clampf(dt / 0.006, 0.0, 1.0) * exp(-dt * 8.5)
+				var shimmer := sin(TAU * freq * 2.0 * t) * 0.18 + sin(TAU * freq * 3.0 * t) * 0.07
+				acc += (sin(TAU * freq * t) * 0.46 + shimmer) * env
+		buf[i] = tanh(acc * 1.32) * 0.86
+	return _pack_pcm16(buf, false, 1.5, 18.0)
+
+
+## Seamless click-free stereo summer breeze through campus tree canopies (4.0s loop)
+func _synth_ambient_breeze_stereo() -> AudioStreamWAV:
+	var dur := 4.0
+	var n := int(dur * MIX_RATE)
+	var xf := mini(4410, n / 6)
+	var raw_l := PackedFloat32Array()
+	var raw_r := PackedFloat32Array()
+	raw_l.resize(n + xf)
+	raw_r.resize(n + xf)
+	var rng_l := RandomNumberGenerator.new()
+	rng_l.seed = 3101
+	var rng_r := RandomNumberGenerator.new()
+	rng_r.seed = 3102
+	var lp_l := 0.0
+	var lp2_l := 0.0
+	var lp_r := 0.0
+	var lp2_r := 0.0
+	for i in range(n + xf):
+		var t := float(i) / float(MIX_RATE)
+		var w_l := _rng_noise(rng_l)
+		var w_r := _rng_noise(rng_r)
+		lp_l = lerpf(lp_l, w_l, 0.045)
+		lp2_l = lerpf(lp2_l, lp_l, 0.015)
+		lp_r = lerpf(lp_r, w_r, 0.045)
+		lp2_r = lerpf(lp2_r, lp_r, 0.015)
+		var swell_l := 0.68 + 0.22 * cos(TAU * 0.25 * t) + 0.10 * cos(TAU * 0.50 * t + 0.7)
+		var swell_r := 0.68 + 0.22 * cos(TAU * 0.25 * t + 1.1) + 0.10 * cos(TAU * 0.50 * t + 2.0)
+		var air_l := (lp_l * 0.55 + (lp_l - lp2_l) * 0.85) * swell_l
+		var air_r := (lp_r * 0.55 + (lp_r - lp2_r) * 0.85) * swell_r
+		raw_l[i] = tanh(air_l * 0.95) * 0.55
+		raw_r[i] = tanh(air_r * 0.95) * 0.55
+	var buf_l := PackedFloat32Array()
+	var buf_r := PackedFloat32Array()
+	buf_l.resize(n)
+	buf_r.resize(n)
+	for i in range(n):
+		buf_l[i] = raw_l[i]
+		buf_r[i] = raw_r[i]
+	for k in range(xf):
+		var w := 0.5 - 0.5 * cos(PI * float(k) / float(xf))
+		buf_l[k] = lerpf(raw_l[n + k], raw_l[k], w)
+		buf_r[k] = lerpf(raw_r[n + k], raw_r[k], w)
+	return _pack_pcm16_stereo(buf_l, buf_r, true)
+
+
+## Seamless click-free stereo subtle distant July/August Hefei cicada chorus (3.2s loop)
+func _synth_ambient_cicada_stereo() -> AudioStreamWAV:
+	var dur := 3.2
+	var n := int(dur * MIX_RATE)
+	var xf := mini(3528, n / 6)
+	var raw_l := PackedFloat32Array()
+	var raw_r := PackedFloat32Array()
+	raw_l.resize(n + xf)
+	raw_r.resize(n + xf)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3201
+	var lp := 0.0
+	var lp2 := 0.0
+	for i in range(n + xf):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.36)
+		lp2 = lerpf(lp2, lp, 0.16)
+		var hf_tex := (lp - lp2) * 0.28
+		# Integer cycles across 3.2s so phase is continuous across seam
+		var pulse_a := 0.55 + 0.45 * cos(TAU * 12.5 * t)
+		var pulse_b := 0.55 + 0.45 * cos(TAU * 15.0 * t + 0.9)
+		var swell_l := 0.55 + 0.45 * cos(TAU * 0.625 * t)
+		var swell_r := 0.55 + 0.45 * cos(TAU * 0.625 * t + 1.8)
+		var c1 := (cos(TAU * 4250.0 * t) * 0.26 + cos(TAU * 4680.0 * t) * 0.22 + hf_tex) * pulse_a
+		var c2 := (cos(TAU * 4410.0 * t) * 0.24 + cos(TAU * 5120.0 * t) * 0.18 + hf_tex) * pulse_b
+		raw_l[i] = tanh((c1 * 0.68 + c2 * 0.32) * swell_l * 0.95) * 0.42
+		raw_r[i] = tanh((c2 * 0.68 + c1 * 0.32) * swell_r * 0.95) * 0.42
+	var buf_l := PackedFloat32Array()
+	var buf_r := PackedFloat32Array()
+	buf_l.resize(n)
+	buf_r.resize(n)
+	for i in range(n):
+		buf_l[i] = raw_l[i]
+		buf_r[i] = raw_r[i]
+	for k in range(xf):
+		var w := 0.5 - 0.5 * cos(PI * float(k) / float(xf))
+		buf_l[k] = lerpf(raw_l[n + k], raw_l[k], w)
+		buf_r[k] = lerpf(raw_r[n + k], raw_r[k], w)
+	return _pack_pcm16_stereo(buf_l, buf_r, true)
+
+
+## Seamless click-free stereo Glasses Lake & H2O Pond water shimmer proximity loop (3.2s loop)
+func _synth_ambient_water_stereo() -> AudioStreamWAV:
+	var dur := 3.2
+	var n := int(dur * MIX_RATE)
+	var xf := mini(3528, n / 6)
+	var raw_l := PackedFloat32Array()
+	var raw_r := PackedFloat32Array()
+	raw_l.resize(n + xf)
+	raw_r.resize(n + xf)
+	var rng_l := RandomNumberGenerator.new()
+	rng_l.seed = 3301
+	var rng_r := RandomNumberGenerator.new()
+	rng_r.seed = 3302
+	var lp_l := 0.0
+	var lp2_l := 0.0
+	var lp_r := 0.0
+	var lp2_r := 0.0
+	for i in range(n + xf):
+		var t := float(i) / float(MIX_RATE)
+		var w_l := _rng_noise(rng_l)
+		var w_r := _rng_noise(rng_r)
+		lp_l = lerpf(lp_l, w_l, 0.14)
+		lp2_l = lerpf(lp2_l, lp_l, 0.03)
+		lp_r = lerpf(lp_r, w_r, 0.14)
+		lp2_r = lerpf(lp2_r, lp_r, 0.03)
+		var lap_l := 0.65 + 0.35 * cos(TAU * 0.9375 * t)
+		var lap_r := 0.65 + 0.35 * cos(TAU * 0.9375 * t + 1.4)
+		var shimmer_l := cos(TAU * 720.0 * t) * 0.05 * (0.5 + 0.5 * cos(TAU * 3.125 * t))
+		var shimmer_r := cos(TAU * 810.0 * t) * 0.05 * (0.5 + 0.5 * cos(TAU * 3.4375 * t))
+		raw_l[i] = tanh(((lp_l - lp2_l) * 1.15 * lap_l + lp2_l * 0.45 + shimmer_l) * 1.1) * 0.56
+		raw_r[i] = tanh(((lp_r - lp2_r) * 1.15 * lap_r + lp2_r * 0.45 + shimmer_r) * 1.1) * 0.56
+	var buf_l := PackedFloat32Array()
+	var buf_r := PackedFloat32Array()
+	buf_l.resize(n)
+	buf_r.resize(n)
+	for i in range(n):
+		buf_l[i] = raw_l[i]
+		buf_r[i] = raw_r[i]
+	for k in range(xf):
+		var w := 0.5 - 0.5 * cos(PI * float(k) / float(xf))
+		buf_l[k] = lerpf(raw_l[n + k], raw_l[k], w)
+		buf_r[k] = lerpf(raw_r[n + k], raw_r[k], w)
+	return _pack_pcm16_stereo(buf_l, buf_r, true)

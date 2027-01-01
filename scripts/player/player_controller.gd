@@ -110,6 +110,28 @@ var _pitch_rad: float = 0.0
 var _parapet_wall_slide_timer: float = 0.0
 var _parapet_mantle_dir: Vector3 = Vector3.ZERO
 
+# Tactical Crouch-Slide, Supply Buff & Grapple-Kill Window State
+var _slide_duration: float = 0.65
+var _slide_initial_speed: float = 12.2
+var _slide_end_speed: float = 3.1
+var _slide_min_sprint_speed: float = 7.2
+var _slide_cooldown: float = 1.1
+var _slide_camera_roll_deg: float = 7.0
+var _slide_capsule_height: float = 1.02
+var _slide_eye_height: float = 0.80
+var _is_sliding: bool = false
+var _slide_timer: float = 0.0
+var _slide_cooldown_timer: float = 0.0
+var _slide_dir: Vector3 = Vector3.FORWARD
+var _slide_roll_sign: float = 1.0
+var _slide_dust_timer: float = 0.0
+var _buff_sprint_scale: float = 1.0
+var _supply_shield: float = 0.0
+var _active_supply_buff: String = ""
+var _supply_buff_timer: float = 0.0
+var _was_grappling_prev: bool = false
+var _post_grapple_air_timer: float = 0.0
+
 # Camera Recoil & Trauma Shake (adapted from Jeheno & Godot TPS Demo)
 var _recoil_target: Vector3 = Vector3.ZERO
 var _recoil_current: Vector3 = Vector3.ZERO
@@ -219,6 +241,17 @@ func apply_gameplay_tuning() -> void:
 	_health_regen_delay = maxf(0.5, float(cb.get("regen_delay_sec", HEALTH_REGEN_DELAY)))
 	_health_regen_rate = maxf(0.5, float(cb.get("regen_rate_hp_s", HEALTH_REGEN_RATE)))
 
+	var sl: Dictionary = _load_tuning_section("slide")
+	if not sl.is_empty():
+		_slide_duration = maxf(0.15, float(sl.get("slide_duration", 0.65)))
+		_slide_initial_speed = maxf(4.0, float(sl.get("slide_initial_speed", 12.2)))
+		_slide_end_speed = maxf(1.5, float(sl.get("slide_end_speed", 3.1)))
+		_slide_min_sprint_speed = maxf(2.0, float(sl.get("slide_min_sprint_speed", 7.2)))
+		_slide_cooldown = maxf(0.1, float(sl.get("slide_cooldown", 1.1)))
+		_slide_camera_roll_deg = clampf(float(sl.get("slide_camera_roll_deg", 7.0)), 0.0, 20.0)
+		_slide_capsule_height = clampf(float(sl.get("slide_capsule_height", 1.02)), 0.6, STAND_HEIGHT)
+		_slide_eye_height = clampf(float(sl.get("slide_eye_height", 0.80)), 0.4, STAND_EYE)
+
 	if is_instance_valid(grapple_controller) and grapple_controller.has_method("apply_gameplay_tuning"):
 		grapple_controller.call("apply_gameplay_tuning")
 
@@ -233,6 +266,10 @@ func _load_tuning_section(section_key: String) -> Dictionary:
 				var got_mv: Variant = sc.call("get_movement")
 				if got_mv is Dictionary:
 					return got_mv as Dictionary
+			elif section_key == "slide" and sc.has_method("get_slide_tuning"):
+				var got_sl: Variant = sc.call("get_slide_tuning")
+				if got_sl is Dictionary:
+					return got_sl as Dictionary
 			elif section_key == "combat" and sc.has_method("get_combat"):
 				var got_cb: Variant = sc.call("get_combat")
 				if got_cb is Dictionary:
@@ -244,8 +281,12 @@ func _load_tuning_section(section_key: String) -> Dictionary:
 	if FileAccess.file_exists(_GameConfig.TUNING_JSON_PATH):
 		var raw: String = FileAccess.get_file_as_string(_GameConfig.TUNING_JSON_PATH)
 		var parsed: Variant = JSON.parse_string(raw)
-		if parsed is Dictionary and (parsed as Dictionary).get(section_key) is Dictionary:
-			return (parsed as Dictionary)[section_key] as Dictionary
+		if parsed is Dictionary:
+			var pd := parsed as Dictionary
+			if section_key == "slide" and pd.get("movement") is Dictionary:
+				return pd["movement"] as Dictionary
+			if pd.get(section_key) is Dictionary:
+				return pd[section_key] as Dictionary
 	return {}
 
 
@@ -623,6 +664,12 @@ func _physics_process(delta: float) -> void:
 		_spawn_invuln_timer = maxf(0.0, _spawn_invuln_timer - delta)
 	if _net_firing_timer > 0.0:
 		_net_firing_timer = maxf(0.0, _net_firing_timer - delta)
+	if _slide_cooldown_timer > 0.0:
+		_slide_cooldown_timer = maxf(0.0, _slide_cooldown_timer - delta)
+	if _supply_buff_timer > 0.0:
+		_supply_buff_timer -= delta
+		if _supply_buff_timer <= 0.0:
+			clear_supply_buff()
 
 	var active_cam: Camera3D = get_active_camera()
 
@@ -646,6 +693,13 @@ func _physics_process(delta: float) -> void:
 		move_input = _read_move_input()
 		var jump_pressed_now: bool = Input.is_action_just_pressed("jump")
 		if grapple_just_launched:
+			if _is_sliding:
+				_is_sliding = false
+				_slide_timer = 0.0
+				_slide_dust_timer = 0.0
+				_slide_cooldown_timer = _slide_cooldown
+				if _has_standing_headroom():
+					is_crouching = false
 			# Jumping immediately before or on the exact same tick as E grapple MUST NOT auto-cancel the grapple!
 			# If Space was also pressed while grounded/coyote, grant crisp jump lift and clear jump buffer.
 			if (jump_pressed_now or _jump_buffer_timer > 0.0) and _coyote_timer > 0.0:
@@ -664,6 +718,19 @@ func _physics_process(delta: float) -> void:
 	else:
 		_update_ads_state(_qa_ads_override)
 
+	# Trigger Tactical Crouch-Slide if sprinting/fast on ground and crouch just pressed
+	if (
+		input_enabled
+		and not grapple_just_launched
+		and is_on_floor()
+		and Vector2(velocity.x, velocity.z).length() >= _slide_min_sprint_speed
+		and not _is_sliding
+		and not (grapple_controller != null and bool(grapple_controller.get("is_grappling")))
+		and _slide_cooldown_timer <= 0.0
+		and Input.is_action_just_pressed("crouch")
+	):
+		_start_slide(move_input)
+
 	# Update locomotion state & velocity
 	_process_crouch(delta)
 	_process_movement(delta, move_input, active_cam)
@@ -672,6 +739,19 @@ func _physics_process(delta: float) -> void:
 		grapple_controller.call("update_visual_retract", _get_grapple_source_pos(), delta)
 	_move_with_stair_step(delta)
 	_process_landing_and_footsteps(delta)
+
+	var is_grapple_after: bool = grapple_controller != null and bool(grapple_controller.get("is_grappling"))
+	if is_grapple_after:
+		_was_grappling_prev = true
+		_post_grapple_air_timer = 1.8
+	elif _was_grappling_prev:
+		_was_grappling_prev = false
+		_post_grapple_air_timer = 1.8
+	elif _post_grapple_air_timer > 0.0:
+		if is_on_floor():
+			_post_grapple_air_timer = 0.0
+		else:
+			_post_grapple_air_timer = maxf(0.0, _post_grapple_air_timer - delta)
 
 	if skill_manager != null:
 		skill_manager.call("update_skill", delta, active_cam, is_ads, is_alive())
@@ -823,7 +903,58 @@ func _update_ads_state(wants_ads: bool) -> void:
 			ev.emit_signal("ads_changed", is_ads, target_fov)
 
 
+func _start_slide(move_input: Vector2) -> void:
+	_is_sliding = true
+	_slide_timer = _slide_duration
+	_slide_dust_timer = 0.16
+	is_crouching = true
+	_set_sprinting(false)
+	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
+	if horiz_vel.length_squared() > 0.001:
+		_slide_dir = horiz_vel.normalized()
+	else:
+		var fwd := Vector3(-global_basis.z.x, 0.0, -global_basis.z.z)
+		_slide_dir = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	_slide_roll_sign = -1.0 if move_input.x > 0.15 else 1.0
+	_emit_slide_dust_vfx()
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("sfx_requested", "slide_scrape", global_position, -1.0, randf_range(0.96, 1.06))
+
+
+func _find_vfx_manager() -> Node:
+	var p: Node = get_parent()
+	if is_instance_valid(p):
+		var vm: Variant = p.get("vfx_manager")
+		if is_instance_valid(vm) and vm is Node:
+			return vm as Node
+	if is_inside_tree() and get_tree() != null and is_instance_valid(get_tree().current_scene):
+		var cvm: Variant = get_tree().current_scene.get("vfx_manager")
+		if is_instance_valid(cvm) and cvm is Node:
+			return cvm as Node
+	return null
+
+
+func _emit_slide_dust_vfx() -> void:
+	var vm := _find_vfx_manager()
+	if is_instance_valid(vm) and vm.has_method("spawn_slide_dust"):
+		vm.call("spawn_slide_dust", global_position, _slide_dir)
+		return
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("impact_vfx_requested", global_position + Vector3(0.0, 0.08, 0.0), Vector3.UP, "concrete", 0.55)
+
+
 func _process_crouch(delta: float) -> void:
+	if _is_sliding:
+		is_crouching = true
+		_current_height = lerpf(_current_height, _slide_capsule_height, clampf(18.0 * delta, 0.0, 1.0))
+		_current_eye_y = lerpf(_current_eye_y, _slide_eye_height, clampf(18.0 * delta, 0.0, 1.0))
+		if _capsule_shape != null and _collision_shape != null:
+			_capsule_shape.height = _current_height
+			_collision_shape.position.y = _current_height * 0.5
+		return
+
 	var wants_crouch: bool = input_enabled and Input.is_action_pressed("crouch")
 	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
 		wants_crouch = false
@@ -867,6 +998,12 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 
 	# 1. Active Grappling Hook Mode (E)
 	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
+		if _is_sliding:
+			_is_sliding = false
+			_slide_timer = 0.0
+			_slide_dust_timer = 0.0
+			_slide_cooldown_timer = _slide_cooldown
+			is_crouching = false
 		movement_state = "GRAPPLE"
 		_parapet_wall_slide_timer = 0.0
 		_parapet_mantle_dir = Vector3.ZERO
@@ -882,6 +1019,64 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 		var hand_pos: Vector3 = _get_grapple_source_pos()
 		var cam_basis: Basis = active_cam.global_basis if active_cam != null else global_basis
 		grapple_controller.call("apply_grapple_physics", move_input, cam_basis, hand_pos, delta)
+		return
+
+	# 1b. Active Tactical Crouch-Slide
+	if _is_sliding:
+		_set_sprinting(false)
+		if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
+			_is_sliding = false
+			_slide_timer = 0.0
+			_slide_dust_timer = 0.0
+			_slide_cooldown_timer = _slide_cooldown
+			velocity.x *= 0.92
+			velocity.z *= 0.92
+			velocity.y = _jump_velocity
+			_jump_buffer_timer = 0.0
+			_coyote_timer = 0.0
+			if not (input_enabled and Input.is_action_pressed("crouch")) and _has_standing_headroom():
+				is_crouching = false
+			movement_state = "AIR"
+			var ev_hop := _events()
+			if ev_hop != null:
+				ev_hop.emit_signal("sfx_requested", "footstep", global_position, -3.5, randf_range(1.14, 1.26))
+			return
+
+		_slide_timer -= delta
+		_slide_dust_timer -= delta
+		if _slide_dust_timer <= 0.0:
+			_slide_dust_timer = 0.16
+			_emit_slide_dust_vfx()
+
+		var wish_slide: Vector3 = (global_basis.x * move_input.x - global_basis.z * move_input.y)
+		wish_slide.y = 0.0
+		if wish_slide.length_squared() > 0.001:
+			wish_slide = wish_slide.normalized()
+			var side_steer := wish_slide - _slide_dir * wish_slide.dot(_slide_dir)
+			_slide_dir = (_slide_dir + side_steer * (0.22 * 4.0 * delta)).normalized()
+
+		var t_frac: float = clampf(1.0 - (_slide_timer / maxf(0.01, _slide_duration)), 0.0, 1.0)
+		var ease_out: float = 1.0 - pow(1.0 - t_frac, 2.0)
+		var slide_spd: float = lerpf(_slide_initial_speed, _slide_end_speed, ease_out)
+		if is_on_floor():
+			var fn: Vector3 = get_floor_normal()
+			var slope_h := Vector3(fn.x, 0.0, fn.z)
+			var slope_dot: float = slope_h.dot(_slide_dir)
+			if slope_dot > 0.08:
+				slide_spd += clampf((slope_dot - 0.08) / 0.35, 0.0, 1.0) * 1.8
+		else:
+			velocity.y -= _GameConfig.GRAVITY * delta
+
+		velocity.x = _slide_dir.x * slide_spd
+		velocity.z = _slide_dir.z * slide_spd
+		movement_state = "SLIDE"
+
+		if _slide_timer <= 0.0:
+			_is_sliding = false
+			_slide_timer = 0.0
+			_slide_dust_timer = 0.0
+			_slide_cooldown_timer = _slide_cooldown
+			is_crouching = (input_enabled and Input.is_action_pressed("crouch")) or (not _has_standing_headroom())
 		return
 
 	# 2. Sprint State (InputMap "sprint" — default Shift, dynamically rebindable!)
@@ -900,7 +1095,7 @@ func _process_movement(delta: float, move_input: Vector2, active_cam: Camera3D) 
 	if is_crouching:
 		target_speed = _crouch_speed
 	elif is_sprinting:
-		target_speed = _sprint_speed
+		target_speed = _sprint_speed * _buff_sprint_scale
 	if is_ads:
 		target_speed *= ADS_SPEED_MULT
 
@@ -1196,7 +1391,9 @@ func _update_camera_effects(delta: float, move_input: Vector2, horiz_speed: floa
 		_head_pivot.position.y = _current_eye_y + _step_cam_offset + _headbob_y
 
 	var target_roll: float = -move_input.x * (0.45 if is_ads else (2.0 if is_sprinting else 1.4))
-	_strafe_roll_deg = lerpf(_strafe_roll_deg, target_roll, clampf(10.0 * delta, 0.0, 1.0))
+	if _is_sliding:
+		target_roll = _slide_roll_sign * _slide_camera_roll_deg * (0.15 if is_ads else 1.0)
+	_strafe_roll_deg = lerpf(_strafe_roll_deg, target_roll, clampf(12.0 * delta if _is_sliding else 10.0 * delta, 0.0, 1.0))
 
 	_recoil_target = _recoil_target.lerp(Vector3.ZERO, clampf(9.0 * delta, 0.0, 1.0))
 	_recoil_current = _recoil_current.lerp(_recoil_target, clampf(22.0 * delta, 0.0, 1.0))
@@ -1295,7 +1492,7 @@ func _update_tps_character(delta: float, horiz_speed: float) -> void:
 	if _tps_flinch_timer > 0.0:
 		_tps_flinch_timer = maxf(0.0, _tps_flinch_timer - delta)
 	if _tps_rig_root != null:
-		var target_scale_y: float = 0.78 if is_crouching else 1.0
+		var target_scale_y: float = 0.72 if _is_sliding else (0.78 if is_crouching else 1.0)
 		_tps_rig_root.scale.y = lerpf(_tps_rig_root.scale.y, target_scale_y, clampf(12.0 * delta, 0.0, 1.0))
 		var flinch_pitch: float = sin((_tps_flinch_timer / 0.25) * PI) * 0.16 if _tps_flinch_timer > 0.0 else 0.0
 		_tps_rig_root.rotation.x = lerpf(_tps_rig_root.rotation.x, flinch_pitch, clampf(16.0 * delta, 0.0, 1.0))
@@ -1440,7 +1637,7 @@ func build_network_flags() -> int:
 		flags |= NET_FLAG_GROUNDED
 	if is_sprinting:
 		flags |= NET_FLAG_SPRINTING
-	if is_crouching:
+	if is_crouching or _is_sliding:
 		flags |= NET_FLAG_CROUCHING
 	if is_ads:
 		flags |= NET_FLAG_ADS
@@ -1499,6 +1696,12 @@ func take_damage(
 	if _spawn_invuln_timer > 0.0:
 		return
 
+	var orig_amount: float = amount
+	if _supply_shield > 0.0:
+		var absorbed: float = minf(_supply_shield, amount)
+		_supply_shield = maxf(0.0, _supply_shield - absorbed)
+		amount = maxf(0.0, amount - absorbed)
+
 	hp = maxf(0.0, hp - amount)
 	_time_since_last_damage = 0.0
 	_is_health_regenerating = false
@@ -1513,9 +1716,9 @@ func take_damage(
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal("player_health_changed", hp, max_hp)
-		ev.emit_signal("damage_indicator_triggered", dmg_origin, amount)
-		ev.emit_signal("actor_damaged", self, amount, dmg_origin, null, source, is_headshot)
-		ev.emit_signal("camera_shake_requested", clampf(amount * 0.016, 0.14, 0.65), 0.22, Vector3.ZERO)
+		ev.emit_signal("damage_indicator_triggered", dmg_origin, orig_amount)
+		ev.emit_signal("actor_damaged", self, orig_amount, dmg_origin, null, source, is_headshot)
+		ev.emit_signal("camera_shake_requested", clampf(orig_amount * 0.016, 0.14, 0.65), 0.22, Vector3.ZERO)
 		ev.emit_signal("sfx_requested", "debris_crush" if source == "debris" else "impact_flesh", Vector3.ZERO, -2.0, 0.92)
 
 	if hp <= 0.0:
@@ -1583,6 +1786,96 @@ func set_authoritative_health(new_hp: float, new_max_hp: float = -1.0) -> void:
 		_on_death("bullet", "", "", false)
 
 
+func apply_updraft_launch(vertical_speed: float = 13.5) -> void:
+	if _is_sliding:
+		_is_sliding = false
+		_slide_timer = 0.0
+		_slide_dust_timer = 0.0
+		if _has_standing_headroom():
+			is_crouching = false
+	if grapple_controller != null and grapple_controller.has_method("cancel_grapple"):
+		grapple_controller.call("cancel_grapple")
+	velocity.y = maxf(velocity.y, vertical_speed)
+	var vm := _find_vfx_manager()
+	if is_instance_valid(vm) and vm.has_method("spawn_updraft_trail"):
+		vm.call("spawn_updraft_trail", global_position)
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal("sfx_requested", "updraft_whoosh", global_position, 0.0, randf_range(0.96, 1.06))
+		if not (is_instance_valid(vm) and vm.has_method("spawn_updraft_trail")):
+			ev.emit_signal("impact_vfx_requested", global_position + Vector3(0.0, 0.35, 0.0), Vector3.UP, "water", 1.1)
+
+
+func set_sandbox_mode(enabled: bool) -> void:
+	if skill_manager != null and skill_manager.has_method("set_sandbox_mode"):
+		skill_manager.call("set_sandbox_mode", enabled)
+
+
+func get_supply_shield() -> float:
+	return _supply_shield
+
+
+func set_supply_shield(val: float) -> void:
+	_supply_shield = maxf(0.0, val)
+
+
+func apply_supply_buff(buff_id: String, duration: float = 20.0) -> void:
+	clear_supply_buff()
+	_active_supply_buff = buff_id
+	_supply_buff_timer = maxf(0.0, duration)
+	match buff_id:
+		"overclock":
+			if skill_manager != null and skill_manager.has_method("apply_overclock_buff"):
+				skill_manager.call("apply_overclock_buff", true)
+		"shield":
+			_buff_sprint_scale = 1.15
+			_supply_shield = 50.0
+		"grapple":
+			if grapple_controller != null and grapple_controller.has_method("set_overdrive_cooldown"):
+				grapple_controller.call("set_overdrive_cooldown", 0.75)
+			if weapon_manager != null and weapon_manager.has_method("set_reload_speed_scale"):
+				weapon_manager.call("set_reload_speed_scale", 1.35)
+
+
+func clear_supply_buff() -> void:
+	_active_supply_buff = ""
+	_supply_buff_timer = 0.0
+	_buff_sprint_scale = 1.0
+	_supply_shield = 0.0
+	if skill_manager != null and skill_manager.has_method("apply_overclock_buff"):
+		skill_manager.call("apply_overclock_buff", false)
+	if grapple_controller != null and grapple_controller.has_method("set_overdrive_cooldown"):
+		grapple_controller.call("set_overdrive_cooldown", -1.0)
+	if weapon_manager != null and weapon_manager.has_method("set_reload_speed_scale"):
+		weapon_manager.call("set_reload_speed_scale", 1.0)
+
+
+func is_grapple_airborne_kill_eligible() -> bool:
+	if grapple_controller != null and bool(grapple_controller.get("is_grappling")):
+		return true
+	return (not is_on_floor()) and _post_grapple_air_timer > 0.0
+
+
+func _reset_slide_and_height_state() -> void:
+	_is_sliding = false
+	_slide_timer = 0.0
+	_slide_cooldown_timer = 0.0
+	_slide_dust_timer = 0.0
+	_was_grappling_prev = false
+	_post_grapple_air_timer = 0.0
+	_strafe_roll_deg = 0.0
+	is_crouching = false
+	_current_height = STAND_HEIGHT
+	_current_eye_y = STAND_EYE
+	if _capsule_shape != null and _collision_shape != null:
+		_capsule_shape.height = STAND_HEIGHT
+		_collision_shape.position.y = STAND_HEIGHT * 0.5
+	if _head_pivot != null:
+		_head_pivot.position.y = STAND_EYE
+	if _recoil_shake_pivot != null:
+		_recoil_shake_pivot.rotation = Vector3.ZERO
+
+
 func _on_death(source: String, attacker_id: String, attacker_name: String, is_headshot: bool) -> void:
 	if _death_emitted_this_life:
 		return
@@ -1592,6 +1885,8 @@ func _on_death(source: String, attacker_id: String, attacker_name: String, is_he
 	_time_since_last_damage = 0.0
 	_is_health_regenerating = false
 	velocity = Vector3.ZERO
+	_reset_slide_and_height_state()
+	clear_supply_buff()
 	# Stop incoming bullets/debris from colliding with corpse until instant/auto respawn restores layer
 	collision_layer = 0
 	if grapple_controller != null:
@@ -1666,12 +1961,8 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_net_send_accum = NET_STATE_SEND_INTERVAL
 	movement_state = "IDLE"
 
-	is_crouching = false
-	_current_height = STAND_HEIGHT
-	_current_eye_y = STAND_EYE
-	if _capsule_shape != null and _collision_shape != null:
-		_capsule_shape.height = STAND_HEIGHT
-		_collision_shape.position.y = STAND_HEIGHT * 0.5
+	_reset_slide_and_height_state()
+	clear_supply_buff()
 
 	_qa_sprint_override = false
 	_qa_ads_override = false
@@ -1740,6 +2031,8 @@ func teleport_to(pos: Vector3, yaw: float = 0.0, pitch: float = 0.0) -> void:
 	_parapet_mantle_dir = Vector3.ZERO
 	_jump_buffer_timer = 0.0
 	_coyote_timer = 0.0
+	_reset_slide_and_height_state()
+	clear_supply_buff()
 	rotation = Vector3(0.0, yaw, 0.0)
 	_pitch_rad = clampf(pitch, deg_to_rad(-86.0), deg_to_rad(86.0))
 	if _head_pivot != null:
@@ -1805,6 +2098,20 @@ func qa_toggle_wall_orientation() -> bool:
 	return false
 
 
+func qa_trigger_slide() -> bool:
+	if (
+		not is_alive()
+		or not is_on_floor()
+		or _is_sliding
+		or _slide_cooldown_timer > 0.0
+		or (grapple_controller != null and bool(grapple_controller.get("is_grappling")))
+		or Vector2(velocity.x, velocity.z).length() < _slide_min_sprint_speed
+	):
+		return false
+	_start_slide(Vector2(0.0, 1.0))
+	return true
+
+
 func qa_trigger_barrier_wall() -> Dictionary:
 	if skill_manager != null and skill_manager.has_method("try_deploy_wall"):
 		var res: Variant = skill_manager.call("try_deploy_wall", get_active_camera(), false)
@@ -1834,6 +2141,11 @@ func get_qa_state() -> Dictionary:
 		"camera_mode": "tps" if is_third_person else "fps",
 		"is_sprinting": is_sprinting,
 		"is_crouching": is_crouching,
+		"is_sliding": _is_sliding,
+		"slide_cooldown": _slide_cooldown_timer,
+		"buff_id": _active_supply_buff,
+		"buff_sprint_scale": _buff_sprint_scale,
+		"supply_shield": _supply_shield,
 		"is_ads": is_ads,
 		"fov": cam.fov if cam != null else FOV_NORMAL,
 		"weapon_id": str(weapon_manager.get("current_weapon_id")) if weapon_manager != null else "rifle",

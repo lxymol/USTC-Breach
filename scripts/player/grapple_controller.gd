@@ -67,6 +67,8 @@ var _anchor_collider_ref: WeakRef = null
 var _grapple_elapsed: float = 0.0
 var _max_range: float = MAX_RANGE
 var _pull_speed: float = PULL_SPEED
+var _base_cooldown_time: float = COOLDOWN_TIME
+var _overdrive_cooldown: float = -1.0
 var _cooldown_time: float = COOLDOWN_TIME
 var _rest_length: float = 2.0
 var _phase: int = PHASE_IDLE
@@ -110,7 +112,26 @@ func apply_gameplay_tuning() -> void:
 	var mv: Dictionary = _load_movement_tuning()
 	_max_range = maxf(5.0, float(mv.get("grapple_max_range", MAX_RANGE)))
 	_pull_speed = maxf(5.0, float(mv.get("grapple_pull_speed", PULL_SPEED)))
-	_cooldown_time = maxf(0.1, float(mv.get("grapple_cooldown", COOLDOWN_TIME)))
+	_base_cooldown_time = maxf(0.1, float(mv.get("grapple_cooldown", COOLDOWN_TIME)))
+	_cooldown_time = _overdrive_cooldown if _overdrive_cooldown > 0.0 else _base_cooldown_time
+
+
+func set_overdrive_cooldown(cd: float) -> void:
+	if cd > 0.0:
+		_overdrive_cooldown = cd
+		_cooldown_time = cd
+		if _cooldown_remaining > _cooldown_time:
+			_cooldown_remaining = _cooldown_time
+	else:
+		_overdrive_cooldown = -1.0
+		_cooldown_time = _base_cooldown_time
+	_emit_state_if_needed(true)
+
+
+func cancel_grapple() -> void:
+	if is_grappling:
+		release_grapple(false)
+	clear_post_grapple_inertia()
 
 
 func _load_movement_tuning() -> Dictionary:

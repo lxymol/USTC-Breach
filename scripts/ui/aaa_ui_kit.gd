@@ -726,7 +726,7 @@ class WingedScoreboard extends Control:
 		var h := 28.0
 		var y0 := 2.0
 
-		if mode_str == "tdm":
+		if mode_str in ["tdm", "domination"]:
 			var outer := Rect2(cx - 118.0, y0, 236.0, h)
 			draw_rect(outer, Color(0.038, 0.046, 0.060, 0.56), true)
 			draw_rect(outer, Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
@@ -744,6 +744,15 @@ class WingedScoreboard extends Control:
 				draw_string(f, Vector2(cx + 94.0, y0 + 18.0), "红", HORIZONTAL_ALIGNMENT_RIGHT, 18.0, 10, Color(0.95, 0.52, 0.52, 0.85))
 				draw_string(f, Vector2(cx - 40.0, y0 + 16.5), timer_text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, COL_TEXT_PRIMARY)
 				draw_string(f, Vector2(cx - 40.0, y0 + 26.0), "%d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 8, Color(0.70, 0.75, 0.82, 0.72))
+		elif mode_str == "sandbox":
+			var s_rect := Rect2(cx - 98.0, y0, 196.0, h)
+			draw_rect(s_rect, Color(0.038, 0.046, 0.060, 0.56), true)
+			draw_rect(s_rect, Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
+			draw_rect(Rect2(s_rect.position.x, y0 + h - 2.0, s_rect.size.x, 2.0), COL_CYAN, true)
+			draw_line(Vector2(cx + 10.0, y0 + 6.0), Vector2(cx + 10.0, y0 + h - 6.0), Color(1.0, 1.0, 1.0, 0.12), 1.0, true)
+			if f != null:
+				draw_string(f, Vector2(cx - 88.0, y0 + 18.5), "自由沙盒", HORIZONTAL_ALIGNMENT_LEFT, 92.0, 12, COL_CYAN)
+				draw_string(f, Vector2(cx + 14.0, y0 + 18.5), timer_text, HORIZONTAL_ALIGNMENT_RIGHT, 74.0, 13, COL_TEXT_PRIMARY)
 		else:
 			var f_rect := Rect2(cx - 98.0, y0, 196.0, h)
 			draw_rect(f_rect, Color(0.038, 0.046, 0.060, 0.56), true)

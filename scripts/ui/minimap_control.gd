@@ -37,7 +37,14 @@ var custom_landmarks: Array = []
 var _grapple_active: bool = false
 var _grapple_pos: Vector3 = Vector3.ZERO
 var _explosion_pings: Array[Dictionary] = []
+var _game_mode: String = "ffa"
 var _domination_owners: Dictionary = {}
+var _domination_points_state: Array[Dictionary] = []
+var _supply_drop_active: bool = false
+var _supply_drop_pos: Vector3 = Vector3.ZERO
+var _supply_drop_state: String = ""
+var _updraft_vents: Array[Vector3] = []
+var _marker_anim_time: float = 0.0
 var _cjk_font: Font = null
 
 
@@ -106,6 +113,9 @@ func _process(delta: float) -> void:
 		if float(_explosion_pings[i]["age"]) >= float(_explosion_pings[i]["duration"]):
 			_explosion_pings.remove_at(i)
 		i -= 1
+	if _supply_drop_active or _game_mode == "domination":
+		_marker_anim_time += delta
+		dirty = true
 	if dirty:
 		queue_redraw()
 
@@ -152,6 +162,59 @@ func set_grapple_anchor(active: bool, world_pos: Vector3 = Vector3.ZERO) -> void
 func clear_pings() -> void:
 	_explosion_pings.clear()
 	_grapple_active = false
+	_supply_drop_active = false
+	_supply_drop_state = ""
+	queue_redraw()
+
+
+func set_game_mode(mode: String) -> void:
+	var norm := mode.strip_edges().to_lower()
+	if norm == "":
+		norm = "ffa"
+	if _game_mode != norm:
+		_game_mode = norm
+		if _game_mode != "domination":
+			_domination_owners.clear()
+			_domination_points_state.clear()
+		queue_redraw()
+
+
+func set_domination_points(points_state: Array) -> void:
+	_domination_points_state.clear()
+	for raw_p in points_state:
+		if raw_p is Dictionary:
+			var pd := (raw_p as Dictionary).duplicate()
+			_domination_points_state.append(pd)
+			var pid := str(pd.get("id", "")).strip_edges()
+			if pid != "":
+				_domination_owners[pid] = int(pd.get("owner", -1))
+	queue_redraw()
+
+
+func set_supply_drop_marker(active: bool, pos: Vector3, state: String = "") -> void:
+	if not active or not pos.is_finite():
+		if _supply_drop_active:
+			_supply_drop_active = false
+			_supply_drop_state = ""
+			queue_redraw()
+		return
+	_supply_drop_active = true
+	_supply_drop_pos = pos
+	_supply_drop_state = state.strip_edges().to_lower()
+	queue_redraw()
+
+
+func set_updraft_vents(positions: Array) -> void:
+	_updraft_vents.clear()
+	for raw_p in positions:
+		if raw_p is Vector3:
+			var v := raw_p as Vector3
+			if v.is_finite():
+				_updraft_vents.append(v)
+		elif raw_p is Dictionary:
+			var pv: Variant = (raw_p as Dictionary).get("pos", null)
+			if pv is Vector3 and (pv as Vector3).is_finite():
+				_updraft_vents.append(pv as Vector3)
 	queue_redraw()
 
 
@@ -175,8 +238,14 @@ func _on_grapple_state_changed(state: String, anchor_pos: Vector3, _cd: float) -
 		_grapple_active = false
 
 
-func _on_domination_updated(point_id: String, owner_team: int, _progress: float) -> void:
+func _on_domination_updated(point_id: String, owner_team: int, progress: float) -> void:
 	_domination_owners[point_id] = owner_team
+	for pt in _domination_points_state:
+		if str(pt.get("id", "")) == point_id:
+			pt["owner"] = owner_team
+			pt["progress"] = progress
+	if _game_mode == "domination":
+		queue_redraw()
 
 
 # ---------------------------------------------------------------------------
@@ -215,6 +284,11 @@ func _draw() -> void:
 	# 2. Campus Roads & Authentic Architectural Footprints
 	_draw_campus_roads(center, inner_r)
 	_draw_campus_landmarks(center, inner_r)
+	_draw_updraft_vents(center, inner_r)
+	if _game_mode == "domination":
+		_draw_domination_zones(center, inner_r, px_per_m)
+	if _supply_drop_active:
+		_draw_supply_drop_beacon(center, inner_r)
 
 	# 3. Active Explosion Rings (Amber -> Crimson pulse)
 	for ping in _explosion_pings:
@@ -721,3 +795,102 @@ func _is_entity_ally(ent: Dictionary) -> bool:
 		return int(team_val) == _GameConfig.TEAM_DEFENDERS
 	var t_str := str(team_val).to_lower()
 	return t_str == "blue" or t_str == "defender" or t_str == "ally"
+
+
+func _draw_domination_zones(center: Vector2, inner_r: float, px_per_m: float) -> void:
+	var state_by_id: Dictionary = {}
+	for pt in _domination_points_state:
+		var pid := str(pt.get("id", "")).strip_edges()
+		if pid != "":
+			state_by_id[pid] = pt
+
+	for cfg in _GameConfig.DOMINATION_POINTS:
+		var pid := str(cfg.get("id", "A")).strip_edges()
+		var p_world: Vector3 = cfg.get("pos", Vector3.ZERO) as Vector3
+		var z_radius_m := maxf(2.0, float(cfg.get("radius", 8.0)))
+		var st: Dictionary = state_by_id.get(pid, {}) as Dictionary
+		var own := int(st.get("owner", _domination_owners.get(pid, -1)))
+		var contested := bool(st.get("contested", false))
+
+		var z_col := Color(0.902, 0.827, 0.588, 1.0) # Neutral Ivory-Gold
+		if contested:
+			var pulse := 0.5 + 0.5 * sin(_marker_anim_time * 7.5)
+			z_col = Color(0.961, 0.620, 0.043, 1.0).lerp(Color(1.0, 0.86, 0.40, 1.0), pulse * 0.45)
+		elif own == 0:
+			z_col = Color(0.231, 0.510, 0.965, 1.0)
+		elif own == 1:
+			z_col = Color(0.937, 0.267, 0.267, 1.0)
+
+		var sp := _world_to_radar(Vector2(p_world.x, p_world.z), center, inner_r)
+		if not sp.is_finite():
+			continue
+		var rel := sp - center
+		var dist := rel.length()
+		var edge_r := maxf(4.0, inner_r - 7.5)
+		if dist <= inner_r - 3.0:
+			var draw_r := clampf(z_radius_m * px_per_m, 5.0, inner_r * 0.26)
+			draw_circle(sp, draw_r, Color(z_col.r, z_col.g, z_col.b, 0.22))
+			draw_arc(sp, draw_r, 0.0, TAU, 28, Color(z_col.r, z_col.g, z_col.b, 0.92), 1.4, true)
+			if _cjk_font != null:
+				draw_string(_cjk_font, sp + Vector2(-4.0, 4.0), pid, HORIZONTAL_ALIGNMENT_CENTER, 8.0, 9, Color(0.0, 0.0, 0.0, 0.88))
+				draw_string(_cjk_font, sp + Vector2(-4.0, 3.2), pid, HORIZONTAL_ALIGNMENT_CENTER, 8.0, 9, COL_WHITE)
+		elif dist > 0.001:
+			var clamped_p := center + (rel / dist) * edge_r
+			draw_circle(clamped_p, 6.0, Color(0.03, 0.04, 0.06, 0.86))
+			draw_arc(clamped_p, 6.0, 0.0, TAU, 18, Color(z_col.r, z_col.g, z_col.b, 0.95), 1.4, true)
+			if _cjk_font != null:
+				draw_string(_cjk_font, clamped_p + Vector2(-4.0, 3.2), pid, HORIZONTAL_ALIGNMENT_CENTER, 8.0, 8, z_col)
+
+
+func _draw_supply_drop_beacon(center: Vector2, inner_r: float) -> void:
+	if not _supply_drop_pos.is_finite():
+		return
+	var sp := _world_to_radar(Vector2(_supply_drop_pos.x, _supply_drop_pos.z), center, inner_r)
+	if not sp.is_finite():
+		return
+	var rel := sp - center
+	var dist := rel.length()
+	var max_r := maxf(2.0, inner_r - 6.0)
+	if dist > max_r and dist > 0.001:
+		sp = center + (rel / dist) * max_r
+
+	var pulse := 0.5 + 0.5 * sin(_marker_anim_time * 5.2)
+	var ring_r := lerpf(5.8, 9.2, pulse)
+	var ring_alpha := lerpf(0.85, 0.25, pulse)
+	draw_arc(sp, ring_r, 0.0, TAU, 20, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, ring_alpha), 1.3, true)
+
+	var dr := 4.8
+	var outer_d := PackedVector2Array([
+		sp + Vector2(0.0, -dr - 1.2), sp + Vector2(dr + 1.2, 0.0),
+		sp + Vector2(0.0, dr + 1.2), sp + Vector2(-dr - 1.2, 0.0),
+	])
+	var inner_d := PackedVector2Array([
+		sp + Vector2(0.0, -dr), sp + Vector2(dr, 0.0),
+		sp + Vector2(0.0, dr), sp + Vector2(-dr, 0.0),
+	])
+	_Kit.Poly.safe_fill(self, outer_d, Color(0.02, 0.03, 0.05, 0.92))
+	_Kit.Poly.safe_fill(self, inner_d, COL_GOLD)
+	draw_circle(sp, 1.5, COL_WHITE)
+
+
+func _draw_updraft_vents(center: Vector2, inner_r: float) -> void:
+	if _updraft_vents.is_empty():
+		return
+	var cyan_col := Color(0.24, 0.90, 1.0, 0.80)
+	var shadow_col := Color(0.02, 0.04, 0.06, 0.72)
+	for vpos in _updraft_vents:
+		if not vpos.is_finite():
+			continue
+		var sp := _world_to_radar(Vector2(vpos.x, vpos.z), center, inner_r)
+		if not sp.is_finite() or sp.distance_to(center) > inner_r - 5.0:
+			continue
+		var top_chev := PackedVector2Array([
+			sp + Vector2(-3.2, 0.2), sp + Vector2(0.0, -3.0), sp + Vector2(3.2, 0.2)
+		])
+		var bot_chev := PackedVector2Array([
+			sp + Vector2(-3.2, 3.0), sp + Vector2(0.0, -0.2), sp + Vector2(3.2, 3.0)
+		])
+		draw_polyline(top_chev, shadow_col, 2.2, true)
+		draw_polyline(top_chev, cyan_col, 1.25, true)
+		draw_polyline(bot_chev, shadow_col, 2.2, true)
+		draw_polyline(bot_chev, Color(cyan_col.r, cyan_col.g, cyan_col.b, 0.58), 1.15, true)

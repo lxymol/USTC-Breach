@@ -19,6 +19,10 @@ const MAX_WALL_DEPLOY_SLOTS: int = 2
 const MAX_TREE_SLOTS: int = 3
 const MAX_TRACER_SLOTS: int = 16
 const MAX_MUZZLE_SLOTS: int = 6
+const MAX_SLIDE_DUST_SLOTS: int = 4
+const MAX_UPDRAFT_BURST_SLOTS: int = 4
+const MAX_SUPPLY_IMPACT_SLOTS: int = 2
+const MAX_CANISTER_SPARK_SLOTS: int = 6
 const MAX_OMNI_LIGHTS: int = 4
 const MAX_SCORCH_DECALS: int = 48
 const MAX_BULLET_DECALS: int = 48
@@ -151,6 +155,7 @@ var _rune_quad_mesh: QuadMesh = null
 var _wall_flash_box_mesh: BoxMesh = null
 var _tracer_mesh: CylinderMesh = null
 var _muzzle_quad_mesh: QuadMesh = null
+var _supply_beam_mesh: CylinderMesh = null
 
 var _soft_smoke_tex: ImageTexture = null
 var _soft_fire_tex: ImageTexture = null
@@ -189,6 +194,7 @@ var _mat_wall_shards: StandardMaterial3D = null
 var _mat_water: StandardMaterial3D = null
 var _mat_sakura_petal: StandardMaterial3D = null
 var _mat_green_leaf: StandardMaterial3D = null
+var _mat_updraft_mist: StandardMaterial3D = null
 
 var _pm_fireball: ParticleProcessMaterial = null
 var _pm_explosion_smoke: ParticleProcessMaterial = null
@@ -216,6 +222,12 @@ var _pm_grapple_anchor_dust: ParticleProcessMaterial = null
 var _pm_wall_deploy_shards: ParticleProcessMaterial = null
 var _pm_tree_petals: ParticleProcessMaterial = null
 var _pm_tree_splinters: ParticleProcessMaterial = null
+var _pm_slide_dust: ParticleProcessMaterial = null
+var _pm_updraft_burst: ParticleProcessMaterial = null
+var _pm_updraft_motes: ParticleProcessMaterial = null
+var _pm_supply_impact_sparks: ParticleProcessMaterial = null
+var _pm_canister_sparks: ParticleProcessMaterial = null
+var _pm_canister_hiss: ParticleProcessMaterial = null
 
 # Fixed-size reusable pools (all pre-warmed children of VFXManager)
 var _explosion_pool: Array[Dictionary] = []
@@ -259,6 +271,18 @@ var _tracer_cursor: int = 0
 var _muzzle_pool: Array[Dictionary] = []
 var _muzzle_cursor: int = 0
 
+var _slide_dust_pool: Array[GPUParticles3D] = []
+var _slide_dust_cursor: int = 0
+
+var _updraft_pool: Array[Dictionary] = []
+var _updraft_cursor: int = 0
+
+var _supply_impact_pool: Array[Dictionary] = []
+var _supply_impact_cursor: int = 0
+
+var _canister_spark_pool: Array[Dictionary] = []
+var _canister_spark_cursor: int = 0
+
 var _light_pool: Array[Dictionary] = []
 var _light_cursor: int = 0
 
@@ -287,6 +311,12 @@ func _exit_tree() -> void:
 	_disconnect_events()
 	camera_shake.reset()
 	_stop_all_pooled_effects()
+	_recent_explosions.clear()
+	_recent_collapses.clear()
+	_recent_impacts.clear()
+	_recent_wall_deploys.clear()
+	_impact_timestamps.clear()
+	_breach_timestamps.clear()
 
 
 func _process(delta: float) -> void:
@@ -334,6 +364,7 @@ func _connect_events() -> void:
 		["barrier_wall_deployed", _on_barrier_wall_deployed],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["camera_shake_requested", _on_camera_shake_requested],
+		["vfx_requested", _on_vfx_requested],
 	]
 	for pair: Array in pairs:
 		var sig_name: String = pair[0]
@@ -364,12 +395,25 @@ func _disconnect_events() -> void:
 		["barrier_wall_deployed", _on_barrier_wall_deployed],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["camera_shake_requested", _on_camera_shake_requested],
+		["vfx_requested", _on_vfx_requested],
 	]
 	for pair: Array in pairs:
 		var sig_name: String = pair[0]
 		var cb: Callable = pair[1]
 		if ev.has_signal(sig_name) and ev.is_connected(sig_name, cb):
 			ev.disconnect(sig_name, cb)
+
+
+func _on_vfx_requested(vfx_id: String, pos: Vector3, dir_or_normal: Vector3 = Vector3.UP, _scale_val: float = 1.0) -> void:
+	match vfx_id.strip_edges().to_lower():
+		"slide_dust":
+			spawn_slide_dust(pos, dir_or_normal)
+		"updraft_burst":
+			spawn_updraft_burst(pos)
+		"supply_beam_impact":
+			spawn_supply_beam_impact(pos)
+		"canister_spark":
+			spawn_canister_spark(pos)
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +491,17 @@ func _apply_quality_to_pools() -> void:
 	for slot in _tree_pool:
 		(slot["splinters"] as GPUParticles3D).amount_ratio = ratio
 		(slot["petals"] as GPUParticles3D).amount_ratio = ratio
+	for sdp in _slide_dust_pool:
+		sdp.amount_ratio = sec_ratio
+	for slot in _updraft_pool:
+		(slot["burst"] as GPUParticles3D).amount_ratio = ratio
+		(slot["motes"] as GPUParticles3D).amount_ratio = sec_ratio
+	for slot in _supply_impact_pool:
+		(slot["sparks"] as GPUParticles3D).amount_ratio = ratio
+		(slot["dust"] as GPUParticles3D).amount_ratio = ratio
+	for slot in _canister_spark_pool:
+		(slot["sparks"] as GPUParticles3D).amount_ratio = ratio
+		(slot["hiss"] as GPUParticles3D).amount_ratio = sec_ratio
 	_enforce_decal_and_light_budgets()
 
 
@@ -507,6 +562,10 @@ func get_pool_stats() -> Dictionary:
 		"crater_slots": _crater_pool.size(),
 		"tracer_slots": _tracer_pool.size(),
 		"muzzle_slots": _muzzle_pool.size(),
+		"slide_dust_slots": _slide_dust_pool.size(),
+		"updraft_slots": _updraft_pool.size(),
+		"supply_impact_slots": _supply_impact_pool.size(),
+		"canister_spark_slots": _canister_spark_pool.size(),
 		"omni_lights": _light_pool.size(),
 		"scorch_decals": _scorch_pool.size(),
 		"bullet_decals": _bullet_pool.size(),
@@ -571,6 +630,12 @@ func _init_shared_meshes_and_textures() -> void:
 
 	_muzzle_quad_mesh = QuadMesh.new()
 	_muzzle_quad_mesh.size = Vector2(0.46, 0.46)
+
+	_supply_beam_mesh = CylinderMesh.new()
+	_supply_beam_mesh.top_radius = 0.42
+	_supply_beam_mesh.bottom_radius = 0.68
+	_supply_beam_mesh.height = 14.0
+	_supply_beam_mesh.radial_segments = 16
 
 	_soft_smoke_tex = _build_soft_cloud_texture(96, false)
 	_soft_fire_tex = _build_soft_cloud_texture(96, true)
@@ -744,6 +809,9 @@ func _init_shared_materials() -> void:
 	_mat_green_leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_green_leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mat_green_leaf.roughness = 0.60
+
+	_mat_updraft_mist = _make_soft_billboard_material(_soft_smoke_tex, true, true)
+	_mat_updraft_mist.albedo_color = Color(0.56, 0.94, 1.0, 0.85)
 
 
 func _init_shared_process_materials() -> void:
@@ -1301,6 +1369,134 @@ func _init_shared_process_materials() -> void:
 		[1.0, Color(0.16, 0.40, 0.95, 0.0)],
 	])
 
+	# 17. Tactical Crouch-Slide Ground Dust Trail (local +Y aligned opposite slide velocity)
+	_pm_slide_dust = ParticleProcessMaterial.new()
+	_pm_slide_dust.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	_pm_slide_dust.emission_ring_radius = 0.36
+	_pm_slide_dust.emission_ring_inner_radius = 0.08
+	_pm_slide_dust.emission_ring_height = 0.14
+	_pm_slide_dust.emission_ring_axis = Vector3.UP
+	_pm_slide_dust.direction = Vector3.UP
+	_pm_slide_dust.spread = 46.0
+	_pm_slide_dust.initial_velocity_min = 2.0
+	_pm_slide_dust.initial_velocity_max = 5.4
+	_pm_slide_dust.gravity = Vector3(0.0, 0.8, 0.0)
+	_pm_slide_dust.damping_min = 3.2
+	_pm_slide_dust.damping_max = 5.2
+	_pm_slide_dust.angle_min = -180.0
+	_pm_slide_dust.angle_max = 180.0
+	_pm_slide_dust.angular_velocity_min = -35.0
+	_pm_slide_dust.angular_velocity_max = 35.0
+	_pm_slide_dust.scale_min = 0.45
+	_pm_slide_dust.scale_max = 1.05
+	_pm_slide_dust.scale_curve = _make_curve([Vector2(0.0, 0.38), Vector2(0.35, 1.1), Vector2(1.0, 1.65)])
+	_pm_slide_dust.color_ramp = _make_gradient([
+		[0.0, Color(0.84, 0.81, 0.76, 0.56)],
+		[0.55, Color(0.76, 0.74, 0.70, 0.28)],
+		[1.0, Color(0.72, 0.70, 0.68, 0.0)],
+	])
+
+	# 18. Rooftop Updraft Vent Rising Air Burst & Cyan Energy Motes
+	_pm_updraft_burst = ParticleProcessMaterial.new()
+	_pm_updraft_burst.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	_pm_updraft_burst.emission_ring_radius = 1.05
+	_pm_updraft_burst.emission_ring_inner_radius = 0.35
+	_pm_updraft_burst.emission_ring_height = 0.35
+	_pm_updraft_burst.emission_ring_axis = Vector3.UP
+	_pm_updraft_burst.direction = Vector3.UP
+	_pm_updraft_burst.spread = 18.0
+	_pm_updraft_burst.initial_velocity_min = 7.8
+	_pm_updraft_burst.initial_velocity_max = 15.2
+	_pm_updraft_burst.gravity = Vector3(0.0, 2.2, 0.0)
+	_pm_updraft_burst.damping_min = 2.0
+	_pm_updraft_burst.damping_max = 3.6
+	_pm_updraft_burst.angle_min = -180.0
+	_pm_updraft_burst.angle_max = 180.0
+	_pm_updraft_burst.scale_min = 0.48
+	_pm_updraft_burst.scale_max = 1.15
+	_pm_updraft_burst.scale_curve = _make_curve([Vector2(0.0, 0.45), Vector2(0.35, 1.15), Vector2(1.0, 1.55)])
+	_pm_updraft_burst.color_ramp = _make_gradient([
+		[0.0, Color(0.55, 0.96, 1.0, 0.72)],
+		[0.55, Color(0.42, 0.88, 1.0, 0.38)],
+		[1.0, Color(0.32, 0.80, 1.0, 0.0)],
+	])
+
+	_pm_updraft_motes = ParticleProcessMaterial.new()
+	_pm_updraft_motes.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	_pm_updraft_motes.emission_ring_radius = 0.95
+	_pm_updraft_motes.emission_ring_inner_radius = 0.20
+	_pm_updraft_motes.emission_ring_height = 0.40
+	_pm_updraft_motes.emission_ring_axis = Vector3.UP
+	_pm_updraft_motes.direction = Vector3.UP
+	_pm_updraft_motes.spread = 22.0
+	_pm_updraft_motes.initial_velocity_min = 9.5
+	_pm_updraft_motes.initial_velocity_max = 18.0
+	_pm_updraft_motes.gravity = Vector3(0.0, 1.2, 0.0)
+	_pm_updraft_motes.damping_min = 1.5
+	_pm_updraft_motes.damping_max = 2.8
+	_pm_updraft_motes.scale_min = 0.14
+	_pm_updraft_motes.scale_max = 0.32
+	_pm_updraft_motes.scale_curve = _make_curve([Vector2(0.0, 0.4), Vector2(0.3, 1.1), Vector2(1.0, 0.0)])
+	_pm_updraft_motes.color_ramp = _make_gradient([
+		[0.0, Color(0.75, 0.98, 1.0, 0.95)],
+		[0.6, Color(0.38, 0.92, 1.0, 0.72)],
+		[1.0, Color(0.24, 0.78, 1.0, 0.0)],
+	])
+
+	# 19. Quantum Supply Pod Touchdown Golden-Cyan Sparks
+	_pm_supply_impact_sparks = ParticleProcessMaterial.new()
+	_pm_supply_impact_sparks.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	_pm_supply_impact_sparks.emission_ring_radius = 0.85
+	_pm_supply_impact_sparks.emission_ring_inner_radius = 0.25
+	_pm_supply_impact_sparks.emission_ring_height = 0.25
+	_pm_supply_impact_sparks.emission_ring_axis = Vector3.UP
+	_pm_supply_impact_sparks.direction = Vector3.UP
+	_pm_supply_impact_sparks.spread = 76.0
+	_pm_supply_impact_sparks.initial_velocity_min = 6.2
+	_pm_supply_impact_sparks.initial_velocity_max = 14.8
+	_pm_supply_impact_sparks.gravity = Vector3(0.0, -13.0, 0.0)
+	_pm_supply_impact_sparks.particle_flag_align_y = true
+	_pm_supply_impact_sparks.scale_min = 0.028
+	_pm_supply_impact_sparks.scale_max = 0.062
+	_pm_supply_impact_sparks.color_ramp = _make_gradient([
+		[0.0, Color(1.0, 0.96, 0.72, 1.0)],
+		[0.45, Color(0.42, 0.96, 1.0, 0.95)],
+		[1.0, Color(1.0, 0.76, 0.22, 0.0)],
+	])
+
+	# 20. Pressurized Energy Canister Fuse Sparks & Hiss Jet
+	_pm_canister_sparks = ParticleProcessMaterial.new()
+	_pm_canister_sparks.direction = Vector3.UP
+	_pm_canister_sparks.spread = 52.0
+	_pm_canister_sparks.initial_velocity_min = 5.0
+	_pm_canister_sparks.initial_velocity_max = 12.2
+	_pm_canister_sparks.gravity = Vector3(0.0, -14.0, 0.0)
+	_pm_canister_sparks.particle_flag_align_y = true
+	_pm_canister_sparks.scale_min = 0.024
+	_pm_canister_sparks.scale_max = 0.052
+	_pm_canister_sparks.color_ramp = _make_gradient([
+		[0.0, Color(1.0, 0.96, 0.76, 1.0)],
+		[0.5, Color(1.0, 0.56, 0.14, 0.96)],
+		[1.0, Color(0.95, 0.22, 0.04, 0.0)],
+	])
+
+	_pm_canister_hiss = ParticleProcessMaterial.new()
+	_pm_canister_hiss.direction = Vector3.UP
+	_pm_canister_hiss.spread = 28.0
+	_pm_canister_hiss.initial_velocity_min = 4.2
+	_pm_canister_hiss.initial_velocity_max = 8.4
+	_pm_canister_hiss.gravity = Vector3(0.0, 2.4, 0.0)
+	_pm_canister_hiss.damping_min = 4.0
+	_pm_canister_hiss.damping_max = 6.5
+	_pm_canister_hiss.scale_min = 0.22
+	_pm_canister_hiss.scale_max = 0.54
+	_pm_canister_hiss.scale_curve = _make_curve([Vector2(0.0, 0.35), Vector2(0.35, 1.05), Vector2(1.0, 1.55)])
+	_pm_canister_hiss.color_ramp = _make_gradient([
+		[0.0, Color(1.0, 0.88, 0.72, 0.65)],
+		[0.6, Color(0.96, 0.66, 0.42, 0.32)],
+		[1.0, Color(0.90, 0.50, 0.30, 0.0)],
+	])
+
 
 # ---------------------------------------------------------------------------
 # Pre-Allocated Fixed Pools Initialization (ZERO Runtime Allocations!)
@@ -1591,6 +1787,102 @@ void fragment() {
 			"end_scale": 0.9,
 		})
 
+	# 6b. Tactical Crouch-Slide Dust Trail Pool (max 4)
+	for i in range(MAX_SLIDE_DUST_SLOTS):
+		_slide_dust_pool.append(_create_pooled_particles("PoolSlideDust_%d" % i, 16, 0.68, 0.90, _pm_slide_dust, _smoke_quad_mesh, _mat_dust_concrete))
+
+	# 6c. Rooftop Updraft Vent Rising Air Burst Pool (max 4)
+	for i in range(MAX_UPDRAFT_BURST_SLOTS):
+		var u_ring := MeshInstance3D.new()
+		u_ring.name = "PoolUpdraftRing_%d" % i
+		u_ring.mesh = _ring_torus_mesh
+		var u_mat := StandardMaterial3D.new()
+		u_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		u_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		u_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		u_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		u_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		u_mat.albedo_color = Color(0.45, 0.95, 1.0, 0.64)
+		u_mat.emission_enabled = true
+		u_mat.emission = Color(0.38, 0.92, 1.0)
+		u_mat.emission_energy_multiplier = 3.2
+		u_ring.material_override = u_mat
+		u_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		u_ring.visible = false
+		add_child(u_ring)
+
+		var u_burst := _create_pooled_particles("PoolUpdraftBurst_%d" % i, 22, 0.72, 0.92, _pm_updraft_burst, _smoke_quad_mesh, _mat_updraft_mist)
+		var u_motes := _create_pooled_particles("PoolUpdraftMotes_%d" % i, 20, 0.78, 0.88, _pm_updraft_motes, _fire_quad_mesh, _mat_arcane_motes)
+		_updraft_pool.append({
+			"ring": u_ring,
+			"ring_mat": u_mat,
+			"burst": u_burst,
+			"motes": u_motes,
+			"active": false,
+			"elapsed": 0.0,
+			"duration": 0.45,
+			"base_pos": Vector3.ZERO,
+		})
+
+	# 6d. Quantum Supply Pod Beam Impact Pool (max 2)
+	for i in range(MAX_SUPPLY_IMPACT_SLOTS):
+		var s_ring := MeshInstance3D.new()
+		s_ring.name = "PoolSupplyImpactRing_%d" % i
+		s_ring.mesh = _ring_torus_mesh
+		var s_ring_mat := StandardMaterial3D.new()
+		s_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		s_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		s_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		s_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		s_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		s_ring_mat.albedo_color = Color(1.0, 0.84, 0.36, 0.65)
+		s_ring_mat.emission_enabled = true
+		s_ring_mat.emission = Color(1.0, 0.82, 0.32)
+		s_ring_mat.emission_energy_multiplier = 3.6
+		s_ring.material_override = s_ring_mat
+		s_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		s_ring.visible = false
+		add_child(s_ring)
+
+		var s_col := MeshInstance3D.new()
+		s_col.name = "PoolSupplyImpactBeam_%d" % i
+		s_col.mesh = _supply_beam_mesh
+		var s_col_mat := StandardMaterial3D.new()
+		s_col_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		s_col_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		s_col_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		s_col_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		s_col_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		s_col_mat.albedo_color = Color(0.45, 0.94, 1.0, 0.42)
+		s_col_mat.emission_enabled = true
+		s_col_mat.emission = Color(0.48, 0.92, 1.0)
+		s_col_mat.emission_energy_multiplier = 2.8
+		s_col.material_override = s_col_mat
+		s_col.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		s_col.visible = false
+		add_child(s_col)
+
+		var s_sparks := _create_pooled_particles("PoolSupplySparks_%d" % i, 34, 0.95, 0.95, _pm_supply_impact_sparks, _spark_particle_mesh, _mat_metal_sparks)
+		var s_dust := _create_pooled_particles("PoolSupplyDust_%d" % i, 24, 1.45, 0.92, _pm_radial_dust, _smoke_quad_mesh, _mat_dust_concrete)
+		_supply_impact_pool.append({
+			"ring": s_ring,
+			"ring_mat": s_ring_mat,
+			"column": s_col,
+			"col_mat": s_col_mat,
+			"sparks": s_sparks,
+			"dust": s_dust,
+			"active": false,
+			"elapsed": 0.0,
+			"duration": 0.48,
+		})
+
+	# 6e. Energy Canister Fuse Spark Pool (max 6)
+	for i in range(MAX_CANISTER_SPARK_SLOTS):
+		_canister_spark_pool.append({
+			"sparks": _create_pooled_particles("PoolCanisterSparks_%d" % i, 20, 0.45, 0.94, _pm_canister_sparks, _spark_particle_mesh, _mat_sparks),
+			"hiss": _create_pooled_particles("PoolCanisterHiss_%d" % i, 12, 0.40, 0.88, _pm_canister_hiss, _smoke_quad_mesh, _mat_co2_puff),
+		})
+
 	# 7. Dynamic OmniLight3D Pool (max 4 TOTAL across entire scene!)
 	for i in range(MAX_OMNI_LIGHTS):
 		var l := OmniLight3D.new()
@@ -1720,6 +2012,22 @@ func _stop_all_pooled_effects() -> void:
 	for slot in _muzzle_pool:
 		slot["active"] = false
 		(slot["node"] as Node3D).visible = false
+	for sdp in _slide_dust_pool:
+		sdp.emitting = false
+	for slot in _updraft_pool:
+		slot["active"] = false
+		(slot["ring"] as Node3D).visible = false
+		(slot["burst"] as GPUParticles3D).emitting = false
+		(slot["motes"] as GPUParticles3D).emitting = false
+	for slot in _supply_impact_pool:
+		slot["active"] = false
+		(slot["ring"] as Node3D).visible = false
+		(slot["column"] as Node3D).visible = false
+		(slot["sparks"] as GPUParticles3D).emitting = false
+		(slot["dust"] as GPUParticles3D).emitting = false
+	for slot in _canister_spark_pool:
+		(slot["sparks"] as GPUParticles3D).emitting = false
+		(slot["hiss"] as GPUParticles3D).emitting = false
 	for slot in _light_pool:
 		slot["active"] = false
 		var l := slot["node"] as OmniLight3D
@@ -2337,6 +2645,114 @@ func spawn_bullet_tracer(start_pos: Vector3, end_pos: Vector3, is_heavy: bool = 
 
 
 # ---------------------------------------------------------------------------
+# 6. Plan 2 Tactical Slide, Updraft Vent, Supply Pod & Canister Pooled VFX
+# ---------------------------------------------------------------------------
+func spawn_slide_dust(pos: Vector3, dir: Vector3) -> void:
+	if _slide_dust_pool.is_empty():
+		return
+	var flat := Vector3(dir.x, 0.0, dir.z)
+	var back_dir := (-flat.normalized() + Vector3(0.0, 0.45, 0.0)).normalized() if flat.length_squared() > 0.001 else Vector3.UP
+	var sdp := _slide_dust_pool[_slide_dust_cursor]
+	_slide_dust_cursor = (_slide_dust_cursor + 1) % _slide_dust_pool.size()
+	_fire_gpu_particles(sdp, pos + Vector3(0.0, 0.12, 0.0), _basis_y_aligned(back_dir), Vector3.ONE)
+
+
+func spawn_updraft_burst(pos: Vector3) -> void:
+	if _updraft_pool.is_empty():
+		return
+	var slot: Dictionary = _updraft_pool[_updraft_cursor]
+	_updraft_cursor = (_updraft_cursor + 1) % _updraft_pool.size()
+
+	var u_ring := slot["ring"] as MeshInstance3D
+	var u_mat := slot["ring_mat"] as StandardMaterial3D
+	u_ring.global_position = pos + Vector3(0.0, 0.25, 0.0)
+	u_ring.basis = Basis.IDENTITY
+	u_ring.scale = Vector3(0.55, 0.22, 0.55)
+	u_mat.albedo_color = Color(0.45, 0.95, 1.0, 0.64)
+	u_mat.emission_energy_multiplier = 3.2
+	u_ring.visible = true
+
+	slot["active"] = true
+	slot["elapsed"] = 0.0
+	slot["duration"] = 0.45
+	slot["base_pos"] = pos
+
+	_fire_gpu_particles(slot["burst"] as GPUParticles3D, pos + Vector3(0.0, 0.20, 0.0), Basis.IDENTITY, Vector3.ONE)
+	_fire_gpu_particles(slot["motes"] as GPUParticles3D, pos + Vector3(0.0, 0.30, 0.0), Basis.IDENTITY, Vector3.ONE)
+	_trigger_pooled_light(
+		pos + Vector3(0.0, 1.2, 0.0),
+		7.5,
+		9.5,
+		0.32,
+		Color(0.42, 0.95, 1.0),
+		Color(0.18, 0.62, 1.0),
+		1
+	)
+
+
+func spawn_supply_beam_impact(pos: Vector3) -> void:
+	if _supply_impact_pool.is_empty():
+		return
+	var slot: Dictionary = _supply_impact_pool[_supply_impact_cursor]
+	_supply_impact_cursor = (_supply_impact_cursor + 1) % _supply_impact_pool.size()
+
+	var s_ring := slot["ring"] as MeshInstance3D
+	var s_ring_mat := slot["ring_mat"] as StandardMaterial3D
+	s_ring.global_position = pos + Vector3(0.0, 0.16, 0.0)
+	s_ring.basis = Basis.IDENTITY
+	s_ring.scale = Vector3(0.45, 0.22, 0.45)
+	s_ring_mat.albedo_color = Color(1.0, 0.84, 0.36, 0.65)
+	s_ring_mat.emission_energy_multiplier = 3.6
+	s_ring.visible = true
+
+	var s_col := slot["column"] as MeshInstance3D
+	var s_col_mat := slot["col_mat"] as StandardMaterial3D
+	s_col.global_position = pos + Vector3(0.0, 7.0, 0.0)
+	s_col.basis = Basis.IDENTITY
+	s_col.scale = Vector3(1.15, 1.0, 1.15)
+	s_col_mat.albedo_color = Color(0.45, 0.94, 1.0, 0.44)
+	s_col_mat.emission_energy_multiplier = 2.8
+	s_col.visible = true
+
+	slot["active"] = true
+	slot["elapsed"] = 0.0
+	slot["duration"] = 0.48
+
+	_fire_gpu_particles(slot["sparks"] as GPUParticles3D, pos + Vector3(0.0, 0.32, 0.0), Basis.IDENTITY, Vector3.ONE)
+	_fire_gpu_particles(slot["dust"] as GPUParticles3D, pos + Vector3(0.0, 0.16, 0.0), Basis.IDENTITY, Vector3.ONE)
+	_trigger_pooled_light(
+		pos + Vector3(0.0, 1.4, 0.0),
+		14.0,
+		15.0,
+		0.40,
+		Color(1.0, 0.86, 0.42),
+		Color(0.38, 0.90, 1.0),
+		2
+	)
+	_trigger_distance_shake(pos, 0.22, 0.28, 36.0)
+
+
+func spawn_canister_spark(pos: Vector3) -> void:
+	if _canister_spark_pool.is_empty():
+		return
+	var slot: Dictionary = _canister_spark_pool[_canister_spark_cursor]
+	_canister_spark_cursor = (_canister_spark_cursor + 1) % _canister_spark_pool.size()
+	var jet_dir := Vector3(randf_range(-0.28, 0.28), 1.0, randf_range(-0.28, 0.28)).normalized()
+	var y_basis := _basis_y_aligned(jet_dir)
+	_fire_gpu_particles(slot["sparks"] as GPUParticles3D, pos, y_basis, Vector3.ONE)
+	_fire_gpu_particles(slot["hiss"] as GPUParticles3D, pos, y_basis, Vector3.ONE)
+	_trigger_pooled_light(
+		pos + Vector3(0.0, 0.25, 0.0),
+		4.2,
+		5.5,
+		0.18,
+		Color(1.0, 0.72, 0.26),
+		Color(1.0, 0.28, 0.06),
+		1
+	)
+
+
+# ---------------------------------------------------------------------------
 # Pooled OmniLight3D, Decals & Per-Frame Pool Animation Updater
 # ---------------------------------------------------------------------------
 func _trigger_pooled_light(
@@ -2537,6 +2953,51 @@ func _update_pooled_animations(delta: float) -> void:
 		else:
 			tr.global_position = (slot["start_pos"] as Vector3).lerp(slot["end_pos"] as Vector3, t)
 			tr_mat.albedo_color.a = clampf(1.0 - pow(t, 2.0), 0.0, 1.0)
+
+	# 5. Updraft burst rising cyan air rings
+	for slot in _updraft_pool:
+		if not bool(slot["active"]):
+			continue
+		slot["elapsed"] = float(slot["elapsed"]) + delta
+		var t := clampf(float(slot["elapsed"]) / float(slot["duration"]), 0.0, 1.0)
+		var u_ring := slot["ring"] as Node3D
+		var u_mat := slot["ring_mat"] as StandardMaterial3D
+		if t >= 1.0:
+			slot["active"] = false
+			u_ring.visible = false
+		else:
+			var ease_u := 1.0 - pow(1.0 - t, 2.2)
+			var base_p: Vector3 = slot["base_pos"] as Vector3
+			u_ring.global_position = base_p + Vector3(0.0, lerpf(0.25, 4.4, ease_u), 0.0)
+			var sc := lerpf(0.55, 2.15, ease_u)
+			u_ring.scale = Vector3(sc, 0.22 * (1.0 - t * 0.5), sc)
+			u_mat.albedo_color.a = clampf(pow(1.0 - t, 1.35) * 0.64, 0.0, 0.68)
+			u_mat.emission_energy_multiplier = 3.2 * pow(1.0 - t, 1.45)
+
+	# 6. Supply beam impact shock ring & orbital column flash
+	for slot in _supply_impact_pool:
+		if not bool(slot["active"]):
+			continue
+		slot["elapsed"] = float(slot["elapsed"]) + delta
+		var t := clampf(float(slot["elapsed"]) / float(slot["duration"]), 0.0, 1.0)
+		var s_ring := slot["ring"] as Node3D
+		var s_ring_mat := slot["ring_mat"] as StandardMaterial3D
+		var s_col := slot["column"] as Node3D
+		var s_col_mat := slot["col_mat"] as StandardMaterial3D
+		if t >= 1.0:
+			slot["active"] = false
+			s_ring.visible = false
+			s_col.visible = false
+		else:
+			var ease_s := 1.0 - pow(1.0 - t, 2.4)
+			var r_sc := lerpf(0.45, 4.6, ease_s)
+			s_ring.scale = Vector3(r_sc, 0.22 * (1.0 - t * 0.55), r_sc)
+			s_ring_mat.albedo_color.a = clampf(pow(1.0 - t, 1.45) * 0.65, 0.0, 0.68)
+			s_ring_mat.emission_energy_multiplier = 3.6 * pow(1.0 - t, 1.55)
+			var col_w := lerpf(1.15, 0.12, ease_s)
+			s_col.scale = Vector3(col_w, 1.0, col_w)
+			s_col_mat.albedo_color.a = clampf(pow(1.0 - t, 1.65) * 0.44, 0.0, 0.48)
+			s_col_mat.emission_energy_multiplier = 2.8 * pow(1.0 - t, 1.75)
 
 
 # ---------------------------------------------------------------------------

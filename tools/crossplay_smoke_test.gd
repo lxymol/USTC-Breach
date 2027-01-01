@@ -10,7 +10,6 @@ extends Node
 const EXPECTED_RPC_SHA256 := "57c9b652128158d90a2d0d8476648a62231ede181f85f3729f74efb3feefbd05"
 const UpdaterManagerScript := preload("res://scripts/core/updater_manager.gd")
 const RemotePlayerScript := preload("res://scripts/player/remote_player.gd")
-const EosTransportScript := preload("res://scripts/net/eos_transport.gd")
 
 var _main: Node = null
 var _checks: Array[Dictionary] = []
@@ -225,11 +224,19 @@ func _run_wave3_eos_resilience_check(nm: Node) -> void:
 			if creds_v is Dictionary:
 				et_ver = str((creds_v as Dictionary).get("product_version", ""))
 
-	var et_sc: Script = EosTransportScript
-	var et_cmap: Dictionary = et_sc.get_script_constant_map()
-	var resolved_ver: String = str(EosTransportScript.resolve_product_version())
+	var eos_script: Script = ResourceLoader.load("res://scripts/net/eos_transport.gd", "", ResourceLoader.CACHE_MODE_IGNORE) as Script
+	var et_cmap: Dictionary = eos_script.get_script_constant_map() if eos_script != null else {}
+	var resolved_ver: String = ""
+	if eos_script != null:
+		var temp_et_var: Variant = eos_script.new()
+		if is_instance_valid(temp_et_var) and temp_et_var is Node:
+			var temp_et: Node = temp_et_var as Node
+			if temp_et.has_method("resolve_product_version"):
+				resolved_ver = str(temp_et.call("resolve_product_version"))
+			temp_et.free()
 	var uses_version_json: bool = (
-		str(et_cmap.get("VERSION_JSON_PATH", "")) == "res://version.json"
+		eos_script != null
+		and str(et_cmap.get("VERSION_JSON_PATH", "")) == "res://version.json"
 		and resolved_ver != ""
 		and resolved_ver == expected_ver
 	)
