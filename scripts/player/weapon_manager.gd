@@ -99,8 +99,8 @@ const WEAPON_POSES: Dictionary = {
 		"sprint_rot": Vector3(-0.28, 0.50, -0.22),
 		"scale": 0.92,
 		"muzzle": Vector3(0.0, 0.203, -0.63),
-		"grip_r": Vector3(0.005, 0.100, 0.130), # Exact palm grasp center wrapped tightly around raked pistol grip!
-		"grip_l": Vector3(-0.002, 0.112, -0.228), # Exact palm grasp center cupping angled foregrip cleanly below rail!
+		"grip_r": Vector3(0.019, 0.082, 0.142), # Seated flush on right outside face of pistol grip (zero receiver/trigger-guard clip!)
+		"grip_l": Vector3(-0.018, 0.158, -0.222), # Cradles left-bottom edge of handguard & angled foregrip cleanly outside rail!
 		"optic_base_y": 0.240,
 		"optic_dot_y": 0.285,
 		"optic_z": 0.02,
@@ -114,8 +114,8 @@ const WEAPON_POSES: Dictionary = {
 		"sprint_rot": Vector3(-0.25, 0.48, -0.20),
 		"scale": 0.92,
 		"muzzle": Vector3(0.0, 0.204, -0.77),
-		"grip_r": Vector3(0.005, 0.102, 0.136), # Exact palm grasp center wrapped tightly around precision sniper pistol grip!
-		"grip_l": Vector3(-0.002, 0.124, -0.236), # Exact palm grasp center cradling OD sniper chassis forend cleanly!
+		"grip_r": Vector3(0.019, 0.084, 0.148), # Seated flush on right outside face of sniper pistol grip (zero receiver clip!)
+		"grip_l": Vector3(-0.019, 0.142, -0.220), # Cradles left-bottom edge of OD sniper chassis forend cleanly!
 	},
 	# Q Magic / F Barrier State: AAA lower-framing (Q orb floats centered BETWEEN both cupped hands; center 70%+ wide open!)
 	"magic": {
@@ -809,13 +809,29 @@ func _cache_finger_bones() -> void:
 				kind = "ring"
 			elif "pinky" in bname:
 				kind = "pinky"
-			var max_curl: float = deg_to_rad(34.0) if kind == "thumb" else (deg_to_rad(48.0) if "1." in bname else deg_to_rad(64.0))
 			var is_right: bool = bname.ends_with(".r")
-			var sign_dir: float = -1.0 if is_right else 1.0
+			var is_thumb: bool = (kind == "thumb")
+			var is_prox: bool = ("1." in bname)
+			# Verified arms.glb local rotation axes:
+			#   - Fingers (index/middle/ring/pinky): local -Z (+ang on .l, -ang on .r) curls smoothly around grip;
+			#     rest pose is already ~35° curved, so +24°/+34°/+28° wraps naturally around a 3.5-4.2cm grip without fist-clipping!
+			#   - Thumbs (BOTH .l and .r!): local -X (Vector3.LEFT, +ang!) folds thumb INWARD from z=+0.55 to z=+0.05 flush against the gun!
+			var max_curl: float
+			var curl_axis: Vector3
+			var sign_dir: float
+			if is_thumb:
+				max_curl = deg_to_rad(50.0) if is_prox else deg_to_rad(24.0)
+				curl_axis = Vector3.LEFT
+				sign_dir = 1.0
+			else:
+				max_curl = deg_to_rad(26.0) if is_prox else (deg_to_rad(34.0) if "2." in bname else deg_to_rad(28.0))
+				curl_axis = Vector3.FORWARD
+				sign_dir = -1.0 if is_right else 1.0
 			_finger_bones.append({
 				"idx": i,
 				"rest": rest_rot,
 				"max_curl": max_curl,
+				"axis": curl_axis,
 				"sign": sign_dir,
 				"kind": kind,
 				"side": "r" if is_right else "l",
@@ -830,9 +846,10 @@ func _apply_per_finger_pose() -> void:
 		var rest_rot: Quaternion = fb["rest"]
 		var kind: String = str(fb["kind"])
 		var is_right: bool = str(fb["side"]) == "r"
-		var c: float = clampf(float((_finger_curls_r if is_right else _finger_curls_l).get(kind, 1.0)), 0.0, 1.0)
+		var c: float = clampf(float((_finger_curls_r if is_right else _finger_curls_l).get(kind, 1.0)), -0.6, 1.15)
 		var ang: float = float(fb["max_curl"]) * c * float(fb["sign"])
-		_arms_skel.set_bone_pose_rotation(idx, rest_rot * Quaternion(Vector3.FORWARD, ang))
+		var axis: Vector3 = fb.get("axis", Vector3.FORWARD) as Vector3
+		_arms_skel.set_bone_pose_rotation(idx, rest_rot * Quaternion(axis, ang))
 
 
 func _solve_arms_ik() -> void:
@@ -873,19 +890,21 @@ func _solve_arms_ik() -> void:
 			var weap_g: Basis = (raw_wn as Node3D).global_basis.orthonormalized()
 			w_to_skel = (skel_g.inverse() * weap_g).orthonormalized()
 
-		# Right hand: palm (-X) clamps inward-left around raked pistol grip, index extends toward trigger!
-		var r_dir_skel: Vector3 = (w_to_skel * Vector3(-0.14, -0.22, -0.96).normalized()).normalized()
-		var r_hint_skel: Vector3 = (w_to_skel * Vector3(0.06, 0.94, -0.34).normalized()).normalized()
+		# Right hand: palm (-X) seats flush against RIGHT outside face of pistol grip (ZERO receiver/grip penetration!),
+		# middle/ring/pinky wrap cleanly around front of grip, index rests cleanly ON trigger, thumb folds neatly below tang!
+		var r_dir_skel: Vector3 = (w_to_skel * Vector3(-0.16, -0.02, -0.98).normalized()).normalized()
+		var r_hint_skel: Vector3 = (w_to_skel * Vector3(0.02, 0.96, -0.26).normalized()).normalized()
 		var r_wrist_basis: Basis = _basis_with_y_and_hint(r_dir_skel, r_hint_skel)
-		var r_wrist_target: Vector3 = target_r - r_wrist_basis * Vector3(-0.26, 0.66, 0.04)
+		var r_wrist_target: Vector3 = target_r - r_wrist_basis * Vector3(-0.34, 0.66, 0.02)
 
-		# Left hand: palm (+X) faces UP cradling cleanly underneath foregrip/handguard, thumb flush along left rail (zero ADS rail poke!)
-		var l_dir_skel: Vector3 = (w_to_skel * Vector3(0.74, 0.06, -0.67).normalized()).normalized()
-		var l_hint_skel: Vector3 = (w_to_skel * Vector3(-0.18, 0.12, -0.97).normalized()).normalized()
+		# Left hand: palm (+X) faces 45° INWARD-RIGHT & UP hugging left-bottom edge of handguard/foregrip!
+		# 4 fingers wrap snugly around bottom & right rail; thumb (folded inward along local -X!) lies flush along left side panel!
+		var l_dir_skel: Vector3 = (w_to_skel * Vector3(0.42, 0.08, -0.90).normalized()).normalized()
+		var l_hint_skel: Vector3 = (w_to_skel * Vector3(-0.64, 0.68, -0.36).normalized()).normalized()
 		var l_wrist_basis: Basis = _basis_with_y_and_hint(l_dir_skel, l_hint_skel)
-		var l_wrist_target: Vector3 = target_l - l_wrist_basis * Vector3(0.28, 0.68, 0.00)
+		var l_wrist_target: Vector3 = target_l - l_wrist_basis * Vector3(0.32, 0.68, 0.00)
 
-		var l_forearm_hint: Vector3 = l_hint_skel.lerp(Vector3(-0.45, 0.85, -0.20), 0.35).normalized()
+		var l_forearm_hint: Vector3 = l_hint_skel.lerp(Vector3(-0.52, 0.84, -0.10), 0.35).normalized()
 		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", r_wrist_target, Vector3(3.8, -3.5, 1.4), r_hint_skel, r_wrist_basis)
 		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", l_wrist_target, Vector3(-3.8, -3.6, 0.4), l_forearm_hint, l_wrist_basis)
 
@@ -1363,24 +1382,27 @@ func update_viewmodel(
 	_wall_horiz_blend = lerpf(_wall_horiz_blend, h_tgt, clampf(15.0 * delta, 0.0, 1.0))
 
 	# Distinct per-finger gesture pose targets for Firearm Grip / Q Arcane Blast / F Barrier Wall!
+	# Note: arms.glb rest pose (0.0) is already gently curved; negative values flatten fingers straight open!
 	var tgt_r: Dictionary
 	var tgt_l: Dictionary
 	if not _is_skill_equipped:
-		# Tight anatomical firearm wrap: middle/ring/pinky clamped firmly around grip, index on trigger, left thumb tucked!
-		tgt_r = {"thumb": 0.92, "index": 0.56, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
-		tgt_l = {"thumb": 0.90, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
+		# Natural 1:1 anatomical firearm hold:
+		#   - Right hand: thumb folded snugly below grip tang (0.50), index curved cleanly onto trigger (0.58), 3 fingers wrap front of grip!
+		#   - Left hand: thumb folded FLUSH forward along left handguard panel (0.95!), 4 fingers hug bottom & right rail (0.76..0.90)!
+		tgt_r = {"thumb": 0.50, "index": 0.58, "middle": 0.86, "ring": 0.92, "pinky": 0.96}
+		tgt_l = {"thumb": 0.95, "index": 0.76, "middle": 0.82, "ring": 0.86, "pinky": 0.90}
 	elif _is_wall_preview:
-		# Barrier Wall: Flat straight architectural blade hands (both palms crisp & rigid!)
-		tgt_r = {"thumb": 0.16, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.03}
-		tgt_l = {"thumb": 0.16, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.03}
+		# Barrier Wall: Flat straight architectural blade hands (both palms crisp & rigid, natural straight thumbs!)
+		tgt_r = {"thumb": 0.12, "index": -0.35, "middle": -0.35, "ring": -0.35, "pinky": -0.30}
+		tgt_l = {"thumb": 0.12, "index": -0.35, "middle": -0.35, "ring": -0.35, "pinky": -0.30}
 	elif _cast_thrust_anim > 0.18:
 		# Arcane Cast LMB Thrust: BOTH palms snap wide open in twin-hand energy release!
-		tgt_r = {"thumb": 0.02, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.02}
-		tgt_l = {"thumb": 0.02, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.02}
+		tgt_r = {"thumb": 0.0, "index": -0.45, "middle": -0.45, "ring": -0.45, "pinky": -0.40}
+		tgt_l = {"thumb": 0.0, "index": -0.45, "middle": -0.45, "ring": -0.45, "pinky": -0.40}
 	else:
 		# Q Arcane Blast Channeling: BOTH hands symmetrically cupped cradling the larger floating plasma orb!
-		tgt_r = {"thumb": 0.20, "index": 0.24, "middle": 0.28, "ring": 0.32, "pinky": 0.36}
-		tgt_l = {"thumb": 0.20, "index": 0.24, "middle": 0.28, "ring": 0.32, "pinky": 0.36}
+		tgt_r = {"thumb": 0.08, "index": 0.06, "middle": 0.12, "ring": 0.18, "pinky": 0.24}
+		tgt_l = {"thumb": 0.08, "index": 0.06, "middle": 0.12, "ring": 0.18, "pinky": 0.24}
 
 	var f_lerp: float = clampf(16.0 * delta, 0.0, 1.0)
 	var finger_dirty: bool = false
@@ -1450,12 +1472,12 @@ func update_viewmodel(
 	_weapon_holder.position = _weapon_holder.position.lerp(final_pos, t)
 	_weapon_holder.rotation = _weapon_holder.rotation.lerp(final_rot, t)
 
-	# Position shoulder/arm pivot so BOTH arms comfortably reach foregrip & pistol grip with natural elbow bend!
+	# Keep realistic 1:1 human gloved hand proportions (scale 0.120) while positioning shoulders cleanly for effortless reach!
 	if _arms_root != null:
-		var gun_arm_pos: Vector3 = Vector3(0.01, -0.305, -0.04) if _is_ads else Vector3(0.04, -0.375, -0.08)
-		var gun_arm_sc: float = 0.136 if _is_ads else 0.144
+		var gun_arm_pos: Vector3 = Vector3(0.01, -0.295, -0.07) if _is_ads else Vector3(0.05, -0.355, -0.13)
+		var gun_arm_sc: float = 0.118 if _is_ads else 0.120
 		var arm_tgt_pos: Vector3 = Vector3(0.0, -0.390, 0.17) if _is_skill_equipped else gun_arm_pos
-		var arm_tgt_sc: Vector3 = Vector3.ONE * (0.120 if _is_skill_equipped else gun_arm_sc)
+		var arm_tgt_sc: Vector3 = Vector3.ONE * (0.118 if _is_skill_equipped else gun_arm_sc)
 		var arm_t: float = clampf(14.0 * delta, 0.0, 1.0)
 		_arms_root.position = _arms_root.position.lerp(arm_tgt_pos, arm_t)
 		_arms_root.scale = _arms_root.scale.lerp(arm_tgt_sc, arm_t)

@@ -581,8 +581,8 @@ func compute_wall_spawn_transform(cam: Camera3D = null, _far_mode: bool = false)
 	var wall_pitch: float = -PI * 0.5 if wall_is_horizontal else 0.0
 	var mode_label: String = "水平" if wall_is_horizontal else "竖直"
 
-	var base_dist: float = float(_GameConfig.BARRIER_SKILL.get("forward_dist", 2.05))
-	var min_clearance: float = float(_GameConfig.BARRIER_SKILL.get("min_clearance", 1.05))
+	var base_dist: float = float(_GameConfig.BARRIER_SKILL.get("forward_dist", 2.55))
+	var min_clearance: float = float(_GameConfig.BARRIER_SKILL.get("min_clearance", 1.20))
 	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
 	var wall_thick: float = float(_GameConfig.BARRIER_SKILL.get("thickness", 0.34))
 
@@ -643,7 +643,7 @@ func compute_wall_spawn_transform(cam: Camera3D = null, _far_mode: bool = false)
 			bottom_y = catch_y - wall_thick * 0.5
 			spawn_dist = eye_origin.distance_to(center)
 		else:
-			var ray_dist: float = 2.25
+			var ray_dist: float = 2.75
 			if space != null:
 				var aim_q := PhysicsRayQueryParameters3D.create(eye_origin, eye_origin + cam_fwd * ray_dist, _GameConfig.MASK_SOLID_WORLD)
 				aim_q.collide_with_bodies = true
@@ -651,7 +651,7 @@ func compute_wall_spawn_transform(cam: Camera3D = null, _far_mode: bool = false)
 				aim_q.exclude = exclude_rids
 				var aim_hit: Dictionary = space.intersect_ray(aim_q)
 				if not aim_hit.is_empty():
-					ray_dist = maxf(1.15, eye_origin.distance_to(aim_hit["position"] as Vector3) - 0.35)
+					ray_dist = maxf(1.30, eye_origin.distance_to(aim_hit["position"] as Vector3) - 0.35)
 			center = eye_origin + cam_fwd * ray_dist
 			# Prevent horizontal slab from sinking below ground when standing on a floor
 			if player_on_ground and center.y < player_pos.y + wall_thick * 0.5 + 0.02:

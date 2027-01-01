@@ -60,9 +60,9 @@
 		"width": 3.78,
 		"height": 2.72,
 		"thickness": 0.34,
-		"forward_dist": 2.05,
-		"far_dist": 3.20,
-		"min_clearance": 1.05,
+		"forward_dist": 2.55,
+		"far_dist": 3.80,
+		"min_clearance": 1.20,
 		"snap_horizontal_deg": 36.0,
 		"block_hp": 52.0,
 		"max_active_per_owner": 0
