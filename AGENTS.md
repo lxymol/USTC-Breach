@@ -1,72 +1,95 @@
 ---
-description: Core architecture, Release-stability invariants, locked gameplay/UI/art specifications, and multiplayer design for USTC Campus Combat (Godot 4.8 Forward+ D3D12 / Jolt Physics).
+description: Core architecture, Release-stability & delta-update invariants, locked gameplay/UI/art/lighting specifications, and cross-platform Windows + macOS multiplayer design for Campus Fight (Godot 4.8 Forward+ D3D12/Metal / Jolt Physics / EOS).
 ---
 
-# USTC 校园战境 — Project Architecture & Engineering Rules
+# Campus Fight — Project Architecture & Engineering Rules
 
-> **Baseline Commit**: `ba378aa` (Release `.exe`: `build/USTC_Campus_Combat.exe`, ~475 MB, `embed_pck=true`).
-> **Engine & Hardware**: Portable **Godot 4.8-stable Win64** (`tools/godot/Godot_v4.8-stable_win64*.exe`), Forward+ **Direct3D 12** + built-in **Jolt Physics**, targeting Windows 11 x64 (`RTX 5060 Laptop GPU` baseline, `100+ FPS` solo / `65–70 FPS` dual-instance).
+> **Baseline Release**: `v4.5.3` (commit `00b415f`, GitHub `lxymol/USTC-Breach`).
+> **Distribution**: Modular multi-file portable builds (`embed_pck=false`, 5 asset packs under `packs/`):
+> - **Windows x64**: `build/CampusFight/CampusFight.exe` + `CampusFight.pck` + `packs/01..05.pck` + EOS/VC++ DLLs (`CampusFight_Win64.zip`, ~410.5 MB).
+> - **macOS Universal (`arm64` Apple Silicon + `x86_64` Intel)**: `CampusFight.app` (`Contents/Resources/packs/01..05.pck`, ad-hoc deep-signed) + `Fix_macOS_Launch.command` (`CampusFight_macOS.zip`, ~439.8 MB).
+> - **Delta Auto-Updates**: Cross-platform `patch_<ver>.pck` (~740 KB) fetched via `gh-proxy.com` mirror + SHA-256 verified, mounted by `BootLoader` before `main.tscn` (`min_base_version = "4.4.2"`).
+> **Engine & Hardware**: Portable **Godot 4.8-stable** (`tools/godot/Godot_v4.8-stable_win64*.exe`), Forward+ **Direct3D 12** (Windows) / **Apple Metal** (macOS) + built-in **Jolt Physics** (`RTX 5060 Laptop GPU` baseline: `~95 FPS` plaza / `~68 FPS` 1P).
 
 ---
 
 ## 1. Core Architecture Map
 
-### Autoload Singletons (`project.godot`)
-1. `GameEvents` (`scripts/core/game_events.gd`): Global decoupled event bus (combat, destruction, grapple, skill, HUD, audio, network status).
-2. `GameConfig` (`scripts/core/game_config.gd`): Collision layers (`LAYER_WORLD`, `LAYER_DESTRUCTIBLE`, `LAYER_DEBRIS`, `LAYER_PLAYER`, `LAYER_BOT`, `LAYER_BOT_HEAD`), weapon/skill/grapple tuning, `SKILL_LOADOUT_CATALOG` (extensible multi-skill dock), match settings.
-3. `AssetLibrary` (`scripts/core/asset_library.gd`): Lazy PBR material cache (`Grass004`, `Bark014`, `Bricks059/075A`, `Asphalt031`, `PavingStones138`), summer botanical shader materials (`get_summer_foliage_material`), multi-tier summer 3D tree/shrub mesh builders (`get_summer_tree_mesh`, `get_summer_shrub_mesh`), and USTC manifest loaders.
-4. `InputBindings` (`scripts/core/input_bindings.gd`): Runtime rebindable keybindings persisted to `user://keybindings.cfg`.
-5. `NetworkManager` (`scripts/net/network_manager.gd`): Decentralized **Listen-Server** ENet dual-stack (`*` wildcard IPv4+IPv6, UDP `7777`), per-interface multi-NIC UDP `7778` LAN beacon + IPv4 multicast `239.255.77.78` + active client probe `UDP 7779`, compact `USTC-...` Room Codes (binary IPv4+IPv6+port) with **Happy Eyeballs** 3.2s IPv6/IPv4 auto-fallback, and Host `_destruction_log` (cap 4096) for silent late-join replay.
+### Boot Sequence (`project.godot` -> `scenes/boot.tscn` -> `scenes/main.tscn`)
+- **`BootLoader` (`scripts/boot/boot_loader.gd`)**: Runs BEFORE `main.tscn` loads:
+  1. Mounts `packs/01_campus_buildings.pck` .. `05_characters_weapons.pck` (`replace=false`) from `<exe_dir>/packs` (Win) or `CampusFight.app/Contents/Resources/packs` (macOS) and registers their `.godot/uid_cache.bin` entries.
+  2. Cleans stale `user://updates/*.tmp` & old `patch_*.pck`, verifies `active_patch.json` SHA-256, mounts active `patch_<ver>.pck` (`replace=true`), and calls `GameConfig.reload_tuning_from_pack()` + `NetworkManager.reload_patchable_modules()`.
+  3. Transitions via `change_scene_to_file.call_deferred("res://scenes/main.tscn")`.
 
-### Runtime Subsystems (Mounted by `scripts/main.gd`)
-- **Orchestrator (`scripts/main.gd`)**: Match lifecycle (Offline / Host / Client), rotating panoramic USTC menu camera, CLI flags (`--windowed`, `--win-rect x,y,w,h`, `--mute`, `--nick`, `--port`, `--auto-host`, `--auto-join`, `--auto-start`), Host-authoritative damage/debris-crush/kill/respawn/score/5s-regen arbitration, `20 Hz` compact bot snapshot broadcast, and `RemotePlayer` lifecycle.
+### Autoload Singletons (`project.godot` — FROZEN FOR DELTA COMPATIBILITY!)
+1. `GameEvents` (`scripts/core/game_events.gd`): Global decoupled event bus.
+2. `GameConfig` (`scripts/core/game_config.gd`): Collision layers (`LAYER_WORLD`, `LAYER_DESTRUCTIBLE`, `LAYER_DEBRIS`, `LAYER_PLAYER`, `LAYER_BOT`, `LAYER_BOT_HEAD`), `SKILL_LOADOUT_CATALOG`, and hot-reloadable tuning from `data/gameplay_tuning.json`.
+3. `AssetLibrary` (`scripts/core/asset_library.gd`): Lazy PBR material cache, summer botanical shader materials, 3D tree/shrub builders, CJK `SystemFont`, and USTC asset loaders.
+4. `InputBindings` (`scripts/core/input_bindings.gd`): Runtime rebindable keybindings (`user://keybindings.cfg`).
+5. `PlayerProfile` (`scripts/core/player_profile.gd`): Persistent callsign/rename state (`user://profile.cfg`) synced across multiplayer.
+6. `NetworkManager` (`scripts/net/network_manager.gd`): Decentralized **Listen-Server** supporting **Global Mode (`USTCE-...` via Epic Online Services)** and **LAN Mode (`USTC2-...` dual-stack IPv4+IPv6 ENet + UDP 7778/7779 discovery)**, Host `_destruction_log` (cap 4096) for silent late-join replay, and hot-reloadable `data/network_config.json`.
+
+### Runtime Subsystems (Non-Autoload — Fully Delta-Patchable!)
+- **Orchestrator (`scripts/main.gd`)**: Match lifecycle, panoramic USTC menu camera, CLI QA/self-test flags, Host-authoritative damage/debris-crush/kill/respawn/score/5s-regen arbitration, `20 Hz` bot snapshot sync (`12 Hz` in relay mode), `RemotePlayer` lifecycle, **`UpdaterManager` mounting**, and **3-stage symmetric EOS handshake resilience** (`ForceRelays` 0–8.5s -> fresh retry 8.5–17s -> symmetric Host+Client `AllowRelays` escalation at 17s+).
+- **Networking Helpers (`scripts/net/*`)**: `eos_transport.gd` (anonymous EOS DeviceID login, `DisableOverlay`, `ForceRelays` default, `user://network_diag.log`), `nat_traversal.gd`, `stun_client.gd`, `zero_cost_signaling.gd`, `wss_relay_peer.gd`.
+- **Delta Updater (`scripts/core/updater_manager.gd`)**: Checks `update_manifest.json` (`gh-proxy.com` -> direct GitHub -> `ghfast.top`), selects `full_macos` on macOS or `full_exe` on Windows when full update is required, downloads + SHA-256 verifies `patch_<ver>.pck`, stages `active_patch.json`, and relaunches via `OS.create_instance()`.
 - **World & Destruction (`scripts/world/*`)**:
-  - `campus_world.gd` + `campus_nav.gd` (`173` connected corridor nav nodes + Old North Gate / West Gate assault spawns).
-  - **4 Enterable, Fine-Destructible, Directionally Collapsible Hero Buildings** (`147,846` `0.42m×0.34m` GPU-instanced blocks, `12` collapsible wings, `0/37` stair obstructions):
-    - `ustc_first_teaching.gd` (第一教学楼 201#), `ustc_sgy_building.gd` (少年班学院 204#), `ustc_h2o_auditorium.gd` (水上报告厅), `ustc_library_complex.gd` (东区老图书馆).
-  - `ustc_plaza_and_campus.gd`: Guo Moruo Square, enterable/collapsible USTC 1958 Café, Old North Gate (老北门 + cascading summer wisteria), Glasses Lake & Yijian Pavilion (眼镜湖 + cupped lotuses + animated water), West Gate (东区西大门 + sculpted 3D `I ❤ 科大`), 14 corridor/sightline buildings, tight L-shaped corridor airwalls, `32`-tri 360° panoramic summer USTC skyline billboard ring (`R=325m`), and `213` blastable campus micro-props.
-  - `destruction_system.gd`: 2-tier Jolt destruction (lazy intact box + debounced greedy 2D strip colliders; deterministic `_active_rng` seeded explosions/chips/collapses; dynamic launchable props; strict debris caps `56/36`; **own-velocity-only** kinetic crush damage with permanent ground disarm).
-  - `destructible_ground.gd`: 5-surface linear PBR ground + 3D carvable blast craters (`Grass004` manicured lawns).
-  - `tree_manager.gd`: `616` summer corridor & perimeter trees (`platanus`, `camphor`, `cedar`, `cherry_summer`, `willow`; `94` destructible toppling Jolt trees) + Glasses Lake lotuses.
-- **Player & Combat (`scripts/player/*`)**:
-  - `player_controller.gd`: 1P/3P (`V`) rigged `Soldier.glb` + 2-Bone IK FPS arms, zero fall damage, `Space` instant respawn, **5s out-of-combat auto health regen (`12 HP/s`)**, post-grapple inertia preservation & roof-parapet auto-mantle, `30 Hz` MP state sync.
-  - `grapple_controller.gd`: `E`-only braided steel cable + 3-prong piton, cooldown (`1.6s`) starts on fire, rooftop-aware arrival inertia (`2.05m` detach, clears all 7 hero roofs), 3-layer curb anti-snag.
-  - `weapon_manager.gd`: Assault rifle & semi-auto shotgun with sleek curved-arch open reflex sights (zero blocked ADS triangles).
-  - `skill_manager.gd` & `straight_bomb_projectile.gd`: `Q` toggles pure-hands Arcane Magic state (`RMB` focus aim, `LMB` zero-drop `40 m/s` straight-line orb, `3.8m` surgical blast, seeded MP sync, cosmetic remote orbs).
-  - `remote_player.gd`: Rigged `Soldier.glb` human peers with synced animations, weapon swap, muzzle flash, 3P magic aura, 3D grapple cable, and `LAYER_BOT`/`LAYER_BOT_HEAD` hitboxes.
-- **AI (`scripts/ai/*`)**: `bot_manager.gd`, `bot_agent.gd`, `bot_nav.gd`, `bot_rig.gd` — Host/Offline runs full AI; MP Client runs lightweight snapshot-interpolated proxy rigs forwarding hits via `NetworkManager.request_damage`.
-- **UI & Effects (`scripts/ui/*`, `scripts/effects/*`)**:
-  - `aaa_ui_kit.gd`, `game_hud.gd`, `lobby_panel.gd`, `keybind_panel.gd`, `minimap_control.gd`: Chamfered obsidian + brushed-gold AAA UI with sculpted `assets/ui/ustc_emblem.png` crest, PvZ:GW extensible multi-skill dock (`3+` slots), `WingedScoreboard`, 16-slot zero-alloc floating damage pool, readable IPv4/IPv6 + Room Code Lobby.
-  - `atmosphere_controller.gd`, `vfx_manager.gd` (pre-warmed zero-alloc pools), `audio_manager.gd` (procedural PCM spatial SFX).
+  - `campus_world.gd` + `campus_nav.gd` (`173` corridor nav nodes).
+  - **4 Enterable, Fine-Destructible, Collapsible Hero Buildings** (`168,931` fine GPU-instanced blocks, `12` collapsible wings): `ustc_first_teaching.gd` (201#), `ustc_sgy_building.gd` (204#, realistic facade + destructible entrance stairs), `ustc_h2o_auditorium.gd`, `ustc_library_complex.gd`.
+  - `ustc_plaza_and_campus.gd`: Guo Moruo Square, 1958 Café, Old North Gate, Glasses Lake & Yijian Pavilion, West Gate + 3D `I ❤ 科大`, destructible stairs/flagpoles/statues/micro-props, 360° summer skyline ring.
+  - `destruction_system.gd`: 2-tier Jolt destruction + fine-grained damage (no whole-slab vanish on small blasts), player-deployed destructible Barrier Walls (vertical & horizontal), deterministic seeded explosions (`MAX_DEBRIS_PER_EXPLOSION = 20`), own-velocity-only crush damage with permanent ground disarm.
+  - `destructible_ground.gd`: 5-surface linear PBR ground + 3D carvable blast craters including **deformable green grass lawns** (carved green craters + green chunks; lawns never vanish as blocks).
+  - `tree_manager.gd`: `547` summer corridor/perimeter trees (with culling bug fixed) & Glasses Lake lotuses.
+- **Player, Weapons & Skills (`scripts/player/*`)**:
+  - `player_controller.gd`, `grapple_controller.gd` (`E` universal grapple, works right after jumping, rooftop inertia + parapet mantle), `weapon_manager.gd` + `weapon_mesh_factory.gd` (Slot 1: **QBZ-191 Tactical Rifle** 30-rd; Slot 2: **CS/LR4 Precision Sniper Rifle** 5-rd scoped; reloadable infinite reserve), `skill_manager.gd` + `straight_bomb_projectile.gd` (`Q` Arcane Bomb, `F` Barrier Wall, distinct hand gestures, auto-return to weapon on cast), `remote_player.gd`.
+- **AI, UI & Effects (`scripts/ai/*`, `scripts/ui/*`, `scripts/effects/*`)**:
+  - `bot_manager.gd`, `bot_agent.gd`, `bot_nav.gd`, `bot_rig.gd`.
+  - `aaa_ui_kit.gd`, `game_hud.gd`, `lobby_panel.gd`, `keybind_panel.gd`, `minimap_control.gd` (distinct human vs. bot radar icons, callsign rename, concise zero-jargon AAA UI).
+  - `atmosphere_controller.gd` (golden-afternoon 3-plane cross-lighting, calibrated shadows/AO, zero acne / zero ceiling seam pinpricks), `vfx_manager.gd`, `audio_manager.gd`.
 
 ---
 
-## 2. Hard-Won Stability & Architecture Redlines (NEVER Violate)
+## 2. Hard-Won Stability, Delta-Update & Cross-Platform Redlines (NEVER Violate)
 
 1. **Release-Build `0xC0000005` (`Object::is_class`) Crash Guard**:
-   - Godot 4.8 Release templates (`DEBUG_ENABLED` OFF) segfault on freed `Object*` in `x is Class` or typed dict assignments.
-   - **ALWAYS** validate `is_instance_valid(x)` FIRST on a `Variant` before any `is` / `as` check.
-   - **NEVER** pass raw `Node`/`Object` references across RPCs, typed signals, or `call_deferred` — pass primitives, `String`, `Vector3`, `Dictionary`, or `int` `get_instance_id()` resolved via `instance_from_id()`.
-   - **ALWAYS** defer Jolt physics/node mutations out of `body_entered` via `call_deferred`.
+   - ALWAYS validate `is_instance_valid(x)` FIRST on a `Variant` before any `is` / `as` check.
+   - NEVER pass raw `Node`/`Object` references across `@rpc`, typed signals, or `call_deferred` — pass primitives, `String`, `Vector3`, `Dictionary`, or `int` `get_instance_id()` resolved via `instance_from_id()`.
+   - ALWAYS defer Jolt physics/node mutations out of `body_entered` via `call_deferred`.
+   - NEVER use `\uXXXX` escape sequences in `.gd` string literals.
 2. **Windows Renderer Lock (`d3d12`)**:
-   - Keep `rendering/rendering_device/driver.windows="d3d12"` in `project.godot`. **NEVER** add `--rendering-driver vulkan` to Windows launchers (causes `nvoglv64.dll` 591.91 stack overflow `0xC00000FD` on NVIDIA Optimus).
-3. **Standalone Embedded `.exe` Export**:
-   - Keep `binary_format/embed_pck=true` and `include_filter="*.json"` in `export_presets.cfg` so `USTC_Campus_Combat.exe` stays 100% single-file send-and-play (always verify from an isolated `%TEMP%` CWD).
-4. **Zero-Error / Zero-Leak Discipline**:
-   - Guard every custom `_draw()` polygon (`abs(area) > 0.5`, bar width `>= 1.5px`) so `stderr = 0 B` (no `Invalid polygon data, triangulation failed`).
-   - Keep VFX/damage-number pools allocation-free and verify `OBJECT_ORPHAN_NODE_COUNT == 0`.
-5. **Multiplayer Authority & Bandwidth**:
-   - **Listen-Server (Decentralized)**: Whoever clicks「创建联机房间」hosts that room; never hardcode a fixed server IP.
-   - **NEVER replicate dynamic `RigidBody3D` debris** over ENet — broadcast tiny seeded destruction RPCs (`chip`, `explosion`, `wing_collapse`, `tree_fell`) logged in Host `_destruction_log` for silent late-join replay.
-   - Note: USTC campus Wi-Fi (`eduroam` / `ustcnet`, `100.64.0.0/10`) blocks L2 UDP broadcast (`7778`), so preserve `USTC-...` Room Codes, visible IPv4/IPv6 in Host Lobby, Happy Eyeballs IPv6/IPv4 fallback, and `Fix_Multiplayer_Firewall.bat`.
-   - When adding `GameEvents.actor_killed` / score hooks in MP, guard against double-emitting on Host local-player death.
-   - When clearing grapple mantle state (`_parapet_mantle_dir`), always reset on landing, new grapple, and teleport/respawn.
+   - Keep `rendering/rendering_device/driver.windows="d3d12"` in `project.godot`. NEVER pass `--rendering-driver vulkan` on Windows (causes `nvoglv64.dll` stack overflow `0xC00000FD` on NVIDIA Optimus).
+3. **Zero-Autoload Delta Update Discipline (`min_base_version = "4.4.2"`)**:
+   - **DO NOT edit `project.godot` or any of the 6 `[autoload]` scripts** unless an engine/protocol change genuinely requires a full reinstall — touching any autoload forces `autoload_changed=true` and `requires_full_exe=true` (~410 MB download instead of ~740 KB delta!).
+   - Put tunable combat/network parameters in `data/gameplay_tuning.json` / `data/network_config.json`, and put hot-patchable hooks in `scripts/main.gd` (remember `NetworkManager` preloads `eos_transport.gd` before `BootLoader` mounts patches, so runtime patches to EOS behavior must hook through `main.gd` as well as `eos_transport.gd`).
+   - Keep `binary_format/embed_pck=false` and modular presets `Pack_CampusBuildings`..`Pack_CharactersWeapons` intact in `export_presets.cfg`.
+4. **EOS Credentials & Secret Hygiene**:
+   - `data/eos_credentials.local.json` is strictly gitignored — NEVER commit it or print credentials.
+   - Always write EOS JSON as **BOM-free UTF-8** and keep all tokens printable ASCII (`0x21..0x7E`); CI and `build_delta.py` enforce `verify_pck_eos_credentials()`.
+   - Keep EOS Connect `device_model` (`"Windows PC"` / `"macOS Mac"`) and `display_name` (`"CF_Player"`) pure ASCII; real Chinese nicknames sync via game RPC.
+5. **Cross-Platform Win ↔ macOS & Campus Network Invariants**:
+   - Maintain **100% identical `NetworkManager` RPC signatures** across Windows and macOS (enforced by CI `publish-release` SHA-256 parity gate).
+   - Keep Global Mode (`USTCE-...`) defaulting to symmetric `ForceRelays` + `main.gd`'s 3-stage self-healing escalation (`ForceRelays` -> retry -> symmetric `AllowRelays`) so domestic cross-city campus networks work across both relay and CERNET2 IPv6/direct paths; keep LAN Mode (`USTC2-...`) direct dual-stack ENet.
+   - NEVER replicate dynamic `RigidBody3D` debris over ENet/EOS — broadcast tiny seeded destruction RPCs logged in Host `_destruction_log`.
+   - NEVER mutate `AssetLibrary._cjk_font.font_names` with macOS private font `"PingFang SC"` (causes `FreeType: Error loading font: ''` errors on macOS).
+   - On Windows, always bundle VC++ runtime DLLs (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) alongside `EOSSDK-Win64-Shipping.dll`.
+6. **Zero-Error / Zero-Leak Discipline**:
+   - Guard every custom `_draw()` polygon (`abs(area) > 0.5`, bar width `>= 1.5px`) so `stderr = 0 B` and `OBJECT_ORPHAN_NODE_COUNT == 0`.
+   - Reset `_parapet_mantle_dir` on landing, new grapple, and teleport/respawn; guard against double-emitting `actor_killed` on Host local death.
 
 ---
 
-## 3. Locked User Gameplay, Visual & Map Preferences
+## 3. Locked User Gameplay, UI, Visual & Map Preferences
 
-- **Controls**: `Shift` Sprint default; `E`-only grapple (CD starts on fire, strong rooftop end inertia + auto parapet mantle); `Q` toggles pure-hands Arcane Magic (`RMB` focus aim, `LMB` straight-line orb, `3.8m` blast — NO bazooka); `Space` instant respawn on death; **zero fall damage**; self-service Keybind Panel; **5s out-of-combat auto health regen (`12 HP/s`)**.
-- **Physics Realism**: Debris/tree crush damage triggers ONLY on the object's **own velocity** toward the victim (`>= 5.8 m/s` / `>= 4.6 m/s` directional) during the active post-blast/fall window and **permanently disarms after landing** (running into settled rubble deals `0 HP`). Campus micro-props (road signs, signposts, bulletin boards, lamps, benches, bollards, bins, bikes, café parasols) blast flying as spinning `RigidBody3D`s.
-- **Focused High-Detail Summer Corridor**: Concentrate detail & memory on **老北门 — 眼镜湖/一鉴亭 — 4 Large Hero Buildings (第一教学楼, 少年班学院, 水上报告厅, 东区老图书馆) & 郭沫若广场/1958 咖啡馆 — 中直路/3D I❤科大 — 东区西大门**. Keep far outer areas behind tight L-corridor airwalls + lightweight 360° summer skyline billboard ring. Keep authentic **July/August summer USTC foliage** (`assets/textures/summer_ustc/*` + `summer_foliage.gdshader` + manicured `Grass004` lawns — NO spiky stubble or cartoon trees).
-- **UI & Homepage**: Keep the **sweeping aerial rotating USTC campus panorama** behind the **AAA chamfered obsidian-gold UI** (`ustc_emblem.png`, zero `|` vertical pipes, zero SaaS/AI dashboard forms, NO foreground 3D soldier stage on homepage), plus the PvZ:GW extensible multi-skill combat HUD (designed for adding more selectable skills next) and open curved-arch reflex optics.
+- **Brand & UI**:
+  - Name: **`Campus Fight`** (English-only title, minimalist crest `assets/ui/ustc_emblem.png` + `app_icon.ico`).
+  - Clean AAA obsidian-gold UI over the **sweeping aerial rotating USTC campus panorama** (zero `|` pipes, zero verbose explanatory paragraphs, zero technical IPv4/IPv6 jargon, NO foreground 3D soldier stage on homepage).
+  - Quick Deploy defaults to **FFA (混战模式)**; Multiplayer exposes **全球联机** (default) & **局域网联机** only; includes callsign rename and distinct human vs. bot minimap icons.
+- **Controls, Weapons & Skills** (`data/gameplay_tuning.json`):
+  - **Movement & Grapple**: `Shift` Sprint; `E` **Tactical Grapple** (universal ability for everyone, NOT a skill; works immediately after jumping with zero auto-cancel; `Space` releases mid-air; rooftop arrival inertia + auto parapet mantle); `Space` instant respawn on death; **zero fall damage**; **5s out-of-combat auto health regen (`12 HP/s`)**.
+  - **Weapons**: `[1]` **QBZ-191 Tactical Rifle** (`30` mag, `28` dmg, `ads_fov 38°`, curved-arch open reflex sight) & `[2]` **CS/LR4 Precision Sniper Rifle** (`5` mag, `88` dmg, `2.4x` HS, `ads_fov 18°`, scoped) — **both require reloading with infinite reserve ammo (`reserve_max = -1`)**. Low, natural FPS hip-fire placement with anatomical 1:1 hand grip (left thumb wraps on `-X` side, zero right-hand clipping).
+  - **`Q` Arcane Bomb**: Pure-hands charging gesture with enlarged glowing orb centered between both palms + distinct audible charge SFX; `LMB` fires `42 m/s` straight zero-drop orb (`4.4m` blast, `3.5m` crater); **auto-switches back to weapon on cast**.
+  - **`F` Barrier Wall**: Translucent non-obstructive preview; **always resets to Vertical on each activation** (never remembers previous mode); `RMB` toggles Vertical ↔ Horizontal (floor/ceiling); `LMB` deploys destructible wall at `2.55m` forward (`3.80m` far) with **no per-player wall count cap**; **auto-switches back to weapon on cast**.
+- **Physics, Destruction & Lighting**:
+  - Own-velocity-only debris/tree crush damage (`>= 5.8 / 4.6 m/s`), permanently disarmed after landing (`0 HP` when running into settled rubble).
+  - Fine-grained full destructibility (stairs, flagpoles, statues, walls, micro-props — no huge chunk vanishing on small blasts); **Guo Moruo Plaza grass lawns are deformable green ground** (carved green craters + green debris, never vanishing as blocks), while large trees/vegetation remain destructible.
+  - Golden-afternoon 3-plane cross-lighting with clear architectural light/dark relief across walls and facades, baked contact AO, zero shadow acne, zero ceiling pinpricks; no redundant floating text signs on gates/doors that already have modeled lettering; authentic July/August summer USTC foliage (`summer_foliage.gdshader`).
