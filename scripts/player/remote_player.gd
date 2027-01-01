@@ -1236,5 +1236,5 @@ func _get_cjk_font() -> Font:
 		if is_instance_valid(f) and f is Font:
 			return f as Font
 	var fallback := SystemFont.new()
-	fallback.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Arial"])
+	fallback.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Arial"])
 	return fallback

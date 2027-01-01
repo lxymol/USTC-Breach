@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Published GitHub Release tag to download & test (e.g. v4.5.2)"
+        description: "Published GitHub Release tag to download & test (e.g. v4.5.3)"
         required: true
-        default: "v4.5.2"
+        default: "v4.5.3"
       room_code:
         description: "Live Windows Host USTCE-... room code for cross-ocean EOS Relay E2E playtest"
         required: true

@@ -32,6 +32,7 @@ var _cached_creds: Dictionary = {}
 var _creds_loaded_once: bool = false
 var _signals_bound: bool = false
 var _tick_enabled: bool = false
+var _relay_control_override: int = -1
 var _diag_lines: Array[String] = []
 
 
@@ -155,7 +156,7 @@ func reload_credentials() -> void:
 			var d := parsed as Dictionary
 			var clean_d := {
 				"product_name": sanitize_ascii_label(d.get("product_name", "Campus Fight"), "Campus Fight", 48),
-				"product_version": sanitize_ascii_label(d.get("product_version", "4.5.2"), "4.5.2", 24),
+				"product_version": sanitize_ascii_label(d.get("product_version", "4.5.3"), "4.5.3", 24),
 				"product_id": sanitize_credential_token(d.get("product_id", "")),
 				"sandbox_id": sanitize_credential_token(d.get("sandbox_id", "")),
 				"deployment_id": sanitize_credential_token(d.get("deployment_id", "")),
@@ -226,7 +227,7 @@ func ensure_ready_async(_display_name: String = "CF_Player") -> Dictionary:
 	if not EOS.Platform.PlatformInterface.is_initialized():
 		var init_opts := EOS.Platform.InitializeOptions.new()
 		init_opts.product_name = sanitize_ascii_label(_cached_creds.get("product_name", "Campus Fight"), "Campus Fight", 48)
-		init_opts.product_version = sanitize_ascii_label(_cached_creds.get("product_version", "4.5.2"), "4.5.2", 24)
+		init_opts.product_version = sanitize_ascii_label(_cached_creds.get("product_version", "4.5.3"), "4.5.3", 24)
 		var init_res: int = int(EOS.Platform.PlatformInterface.initialize(init_opts))
 		if not (EOS.is_success(init_res) or init_res == EOS.Result.AlreadyConfigured):
 			var msg := "全球联机引擎初始化失败 (%s)" % EOS.result_str(init_res)
@@ -308,14 +309,25 @@ func ensure_ready_async(_display_name: String = "CF_Player") -> Dictionary:
 	return {"ok": true, "puid": _local_puid, "error": ""}
 
 
+func set_relay_policy(relay_control_val: int) -> void:
+	_relay_control_override = relay_control_val
+	_apply_relay_policy()
+
+
+func reset_relay_policy_default() -> void:
+	_relay_control_override = -1
+	_apply_relay_policy()
+
+
 func _apply_relay_policy() -> void:
 	if not is_extension_loaded() or not EOS.Platform.PlatformInterface.is_created():
 		return
+	var target_rc: int = _relay_control_override if _relay_control_override >= 0 else int(EOS.P2P.RelayControl.ForceRelays)
 	var rc_opts := EOS.P2P.SetRelayControlOptions.new()
-	rc_opts.relay_control = EOS.P2P.RelayControl.ForceRelays
+	rc_opts.relay_control = target_rc
 	var rc_res: int = int(EOS.P2P.P2PInterface.set_relay_control(rc_opts))
 	if not EOS.is_success(rc_res):
-		_log_diag("WARN: set_relay_control(ForceRelays) returned %s" % EOS.result_str(rc_res))
+		_log_diag("WARN: set_relay_control(%d) returned %s" % [target_rc, EOS.result_str(rc_res)])
 
 
 func _login_anonymous_device_id(is_retry: bool) -> Dictionary:

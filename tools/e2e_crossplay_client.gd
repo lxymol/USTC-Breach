@@ -144,7 +144,7 @@ func run_qa(main_node: Node) -> void:
 			var c_nat: Dictionary = await EOS.wait(EOS.P2P.P2PInterface.query_nat_type(EOS.P2P.QueryNATTypeOptions.new()))
 			print("[E2E_CLIENT] query_nat_type=%s" % str(c_nat))
 	var jerr: int = int(nm.call("join_room", room_code, 7777, nick))
-	var t_conn := Time.get_ticks_msec() + 45000
+	var t_conn := Time.get_ticks_msec() + 55000
 	while not _connected_ok and _connect_fail_reason == "" and Time.get_ticks_msec() < t_conn:
 		await get_tree().process_frame
 

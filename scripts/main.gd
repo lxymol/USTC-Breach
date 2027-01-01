@@ -52,6 +52,22 @@ var _host_last_synced_hp: float = 100.0
 var _cli_opts: Dictionary = {}
 var _auto_started_mp: bool = false
 var _mp_orb_seq: int = 1
+# 3-Stage Symmetric EOS Handshake Resilience (works on BOTH fresh installs & delta-patched installs!)
+var _eos_join_target_code: String = ""
+var _eos_join_stall_elapsed: float = 0.0
+var _eos_join_retry_count: int = 0
+var _eos_retry_wait_sec: float = 0.0
+var _eos_retry_code: String = ""
+var _eos_retry_nick: String = ""
+var _eos_retry_use_allow_relays: bool = false
+var _eos_client_needs_policy_restore: bool = false
+var _eos_host_bound_peer_id: int = 0
+var _eos_host_established_puids: Dictionary = {} # puid -> true
+var _eos_host_unestablished_fails: Dictionary = {} # puid -> int
+
+const EOS_RETRY_STALL_SEC: float = 8.5
+const EOS_RETRY_COOLDOWN_SEC: float = 0.70
+const EOS_MAX_AUTO_RETRIES: int = 2
 
 var _has_started_once: bool = false
 var _player_dead: bool = false
@@ -84,7 +100,6 @@ func _ready() -> void:
 		menu_camera.far = 1100.0
 		add_child(menu_camera)
 
-	_ensure_macos_cjk_font()
 	_bind_eos_force_relay_guard()
 	_mount_subsystems()
 	_connect_signals()
@@ -107,37 +122,17 @@ func _exit_tree() -> void:
 	_clear_remote_players()
 
 
-func _ensure_macos_cjk_font() -> void:
-	if OS.get_name() != "macOS":
-		return
-	var al: Variant = get_node_or_null("/root/AssetLibrary")
-	if is_instance_valid(al) and al.has_method("get_cjk_font"):
-		var f: Variant = al.call("get_cjk_font")
-		if is_instance_valid(f) and f is SystemFont:
-			var sf := f as SystemFont
-			var names := PackedStringArray([
-				"PingFang SC",
-				"Hiragino Sans GB",
-				"STHeiti",
-				"Heiti SC",
-				"Noto Sans CJK SC",
-				"Helvetica Neue",
-				"Arial",
-			])
-			for existing in sf.font_names:
-				if not names.has(existing):
-					names.append(existing)
-			sf.font_names = names
-
-
 func _bind_eos_force_relay_guard() -> void:
-	# Ensures BOTH fresh v4.5.2 installs AND delta-patched v4.4.2-v4.5.1 installs
+	# Ensures BOTH fresh v4.5.3 installs AND delta-patched v4.4.2-v4.5.2 installs
 	# (where NetworkManager autoload preloaded an earlier EosTransport script)
-	# symmetrically enforce EOS.P2P.RelayControl.ForceRelays BEFORE any EOS peer connects!
-	_enforce_eos_force_relays()
+	# symmetrically enforce EOS.P2P.RelayControl.ForceRelays BEFORE any EOS peer connects,
+	# AND automatically recover from stalled TURN allocations or campus TURN blocks!
+	_enforce_eos_relay_control(true)
 	var nm := _net()
 	if not is_instance_valid(nm):
 		return
+	_safe_connect(nm, "connected_to_host", _on_eos_resilience_connected)
+	_safe_connect(nm, "connection_failed", _on_eos_resilience_failed)
 	var et: Variant = nm.get("_eos_transport")
 	if is_instance_valid(et) and et is Object:
 		var et_obj := et as Object
@@ -146,9 +141,12 @@ func _bind_eos_force_relay_guard() -> void:
 
 
 func _unbind_eos_force_relay_guard() -> void:
+	_unbind_eos_host_peer_signals()
 	var nm := _net()
 	if not is_instance_valid(nm):
 		return
+	_safe_disconnect(nm, "connected_to_host", _on_eos_resilience_connected)
+	_safe_disconnect(nm, "connection_failed", _on_eos_resilience_failed)
 	var et: Variant = nm.get("_eos_transport")
 	if is_instance_valid(et) and et is Object:
 		var et_obj := et as Object
@@ -157,22 +155,167 @@ func _unbind_eos_force_relay_guard() -> void:
 
 
 func _on_eos_logged_in_enforce_relay(_puid: String) -> void:
-	_enforce_eos_force_relays()
+	_enforce_eos_relay_control(not _eos_retry_use_allow_relays)
 
 
 func _on_eos_status_enforce_relay(st: String, _detail: String) -> void:
 	if st == "ready":
-		_enforce_eos_force_relays()
+		_enforce_eos_relay_control(not _eos_retry_use_allow_relays)
 
 
-func _enforce_eos_force_relays() -> void:
+func _enforce_eos_relay_control(force_relays: bool) -> void:
 	if not Engine.has_singleton("IEOS"):
 		return
+	var target_rc: int = int(EOS.P2P.RelayControl.ForceRelays) if force_relays else int(EOS.P2P.RelayControl.AllowRelays)
+	var nm := _net()
+	if is_instance_valid(nm):
+		var et: Variant = nm.get("_eos_transport")
+		if is_instance_valid(et) and et is Object and (et as Object).has_method("set_relay_policy"):
+			(et as Object).call("set_relay_policy", target_rc)
+			return
 	if not EOS.Platform.PlatformInterface.is_created():
 		return
 	var rc_opts := EOS.P2P.SetRelayControlOptions.new()
-	rc_opts.relay_control = EOS.P2P.RelayControl.ForceRelays
+	rc_opts.relay_control = target_rc
 	EOS.P2P.P2PInterface.set_relay_control(rc_opts)
+
+
+func _on_eos_resilience_connected() -> void:
+	_eos_join_stall_elapsed = 0.0
+	_eos_join_retry_count = 0
+	_eos_retry_wait_sec = 0.0
+	_eos_retry_code = ""
+	if _eos_retry_use_allow_relays:
+		_eos_client_needs_policy_restore = true
+	_eos_retry_use_allow_relays = false
+
+
+func _on_eos_resilience_failed(_reason: String) -> void:
+	_eos_join_stall_elapsed = 0.0
+	_eos_join_retry_count = 0
+	_eos_retry_wait_sec = 0.0
+	_eos_retry_code = ""
+	_eos_retry_use_allow_relays = false
+	_enforce_eos_relay_control(true)
+
+
+func _bind_eos_host_peer_signals(ep_obj: Object) -> void:
+	_unbind_eos_host_peer_signals()
+	_eos_host_bound_peer_id = ep_obj.get_instance_id()
+	_eos_host_established_puids.clear()
+	_eos_host_unestablished_fails.clear()
+	_safe_connect(ep_obj, "peer_connection_established", _on_eos_host_peer_established)
+	_safe_connect(ep_obj, "peer_connection_closed", _on_eos_host_peer_closed)
+
+
+func _unbind_eos_host_peer_signals() -> void:
+	if _eos_host_bound_peer_id != 0:
+		var prev: Variant = instance_from_id(_eos_host_bound_peer_id)
+		if is_instance_valid(prev) and prev is Object:
+			var prev_obj := prev as Object
+			_safe_disconnect(prev_obj, "peer_connection_established", _on_eos_host_peer_established)
+			_safe_disconnect(prev_obj, "peer_connection_closed", _on_eos_host_peer_closed)
+	_eos_host_bound_peer_id = 0
+	_eos_host_established_puids.clear()
+	_eos_host_unestablished_fails.clear()
+
+
+func _on_eos_host_peer_established(data: Variant) -> void:
+	if data is Dictionary:
+		var ruid := str((data as Dictionary).get("remote_user_id", "")).strip_edges()
+		if ruid != "":
+			_eos_host_established_puids[ruid] = true
+			_eos_host_unestablished_fails.erase(ruid)
+	# Peer connected cleanly -> restore ForceRelays default for future joins
+	_enforce_eos_relay_control(true)
+
+
+func _on_eos_host_peer_closed(data: Variant) -> void:
+	if not (data is Dictionary):
+		return
+	var ruid := str((data as Dictionary).get("remote_user_id", "")).strip_edges()
+	if ruid == "":
+		return
+	if _eos_host_established_puids.has(ruid):
+		_eos_host_established_puids.erase(ruid)
+		return
+	# Peer disconnected BEFORE establishing (stalled ForceRelays TURN allocation):
+	# After 2 failed attempts from this peer, symmetrically switch Host to AllowRelays
+	# right before Client's Attempt 3 arrives!
+	var fail_cnt: int = int(_eos_host_unestablished_fails.get(ruid, 0)) + 1
+	_eos_host_unestablished_fails[ruid] = fail_cnt
+	if fail_cnt >= 2:
+		print("[Main][EOS] Peer %s... failed %d ForceRelays handshakes -> escalating Host to AllowRelays for Attempt 3" % [ruid.left(10), fail_cnt])
+		_enforce_eos_relay_control(false)
+
+
+func _tick_eos_handshake_resilience(delta: float) -> void:
+	var nm := _net()
+	if not is_instance_valid(nm):
+		return
+
+	# 1. Host side: attach peer_connection_established / closed listeners to active EOS Host peer
+	if bool(nm.call("is_host")) and bool(nm.call("is_eos_mode")):
+		var ep: Variant = nm.get("_eos_peer")
+		if is_instance_valid(ep) and ep is Object:
+			var ep_id := (ep as Object).get_instance_id()
+			if ep_id != _eos_host_bound_peer_id:
+				_bind_eos_host_peer_signals(ep as Object)
+	elif _eos_host_bound_peer_id != 0:
+		_unbind_eos_host_peer_signals()
+		if not _eos_retry_use_allow_relays:
+			_enforce_eos_relay_control(true)
+
+	# 2. Client side: execute scheduled cooldown retry cleanly
+	if _eos_retry_wait_sec > 0.0:
+		if in_match or not bool(nm.call("is_offline")):
+			_eos_retry_wait_sec = 0.0
+			_eos_retry_code = ""
+			return
+		_eos_retry_wait_sec -= delta
+		if _eos_retry_wait_sec <= 0.0:
+			var retry_code := _eos_retry_code
+			var retry_nick := _eos_retry_nick
+			_eos_retry_code = ""
+			if retry_code != "":
+				_enforce_eos_relay_control(not _eos_retry_use_allow_relays)
+				var step_label := "正在切换智能直连/中继通道 (3/3)..." if _eos_retry_use_allow_relays else "全球中继握手较慢，正在自动重连 (2/3)..."
+				print("[Main][EOS] Auto-retry %d/%d | policy=%s" % [
+					_eos_join_retry_count + 1,
+					EOS_MAX_AUTO_RETRIES + 1,
+					"AllowRelays" if _eos_retry_use_allow_relays else "ForceRelays",
+				])
+				nm.call("join_room", retry_code, 7777, retry_nick)
+				if nm.has_signal("connection_progress"):
+					nm.emit_signal("connection_progress", step_label)
+		return
+
+	# 3. Client side: monitor active EOS handshake stall
+	if bool(nm.call("is_client")) and bool(nm.call("is_eos_mode")) and bool(nm.get("_connecting_active")):
+		var cur_code := str(nm.call("get_room_code"))
+		if cur_code != "" and cur_code != _eos_join_target_code:
+			_eos_join_target_code = cur_code
+			_eos_join_retry_count = 0
+			_eos_join_stall_elapsed = 0.0
+			_eos_retry_use_allow_relays = false
+		_eos_join_stall_elapsed += delta
+		if _eos_join_stall_elapsed >= EOS_RETRY_STALL_SEC and _eos_join_retry_count < EOS_MAX_AUTO_RETRIES and cur_code != "":
+			_eos_join_stall_elapsed = 0.0
+			_eos_join_retry_count += 1
+			_eos_retry_use_allow_relays = (_eos_join_retry_count >= EOS_MAX_AUTO_RETRIES)
+			_eos_retry_code = cur_code
+			_eos_retry_nick = str(nm.get("local_nickname"))
+			_eos_retry_wait_sec = EOS_RETRY_COOLDOWN_SEC
+			var prep_msg := "正在切换智能直连/中继通道 (3/3)..." if _eos_retry_use_allow_relays else "全球中继握手较慢，正在自动重连 (2/3)..."
+			if nm.has_signal("connection_progress"):
+				nm.emit_signal("connection_progress", prep_msg)
+			# Tear down stalled PeerConnection silently so Host immediately cleans up SessionGuid!
+			nm.call("leave_room", false, "eos_auto_retry")
+	else:
+		_eos_join_stall_elapsed = 0.0
+		if _eos_client_needs_policy_restore and bool(nm.call("is_offline")):
+			_eos_client_needs_policy_restore = false
+			_enforce_eos_relay_control(true)
 
 
 func _net() -> Node:
@@ -588,6 +731,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_tick_eos_handshake_resilience(delta)
 	if not in_match:
 		_update_menu_panoramic_camera(delta)
 		return
