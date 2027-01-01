@@ -28,6 +28,7 @@ var _destruction: DestructionSystemScript
 var _static_root: Node3D
 var _decor_root: Node3D
 var _al: Node = null
+var _queued_louver_batches: Dictionary = {}
 
 
 func build(destruction: DestructionSystemScript) -> void:
@@ -48,6 +49,7 @@ func build(destruction: DestructionSystemScript) -> void:
 	_build_west_cantilevered_auditorium()
 	_build_east_lobby_and_curtain_wall()
 	_build_auditorium_interior_and_roof_stairs()
+	_flush_batched_h2o_props()
 
 
 # ---------------------------------------------------------------------------
@@ -213,55 +215,32 @@ func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
 	var yaw: float = atan2(diff.x, diff.z)
 	var steel: StandardMaterial3D = _al.call("get_material", "steel_silver")
 
-	var rail_root := Node3D.new()
-	rail_root.name = "H2OFiveBarRailing"
-	rail_root.position = mid
-	rail_root.rotation.y = yaw
-	_decor_root.add_child(rail_root)
-
+	var rail_parts: Array = []
 	# 5 Horizontal stainless-steel bars (H = 0.25, 0.45, 0.65, 0.85, 1.05m)
 	for b_idx in range(5):
 		var bar_y: float = 0.24 + float(b_idx) * 0.20
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.035 if b_idx < 4 else 0.06, 0.035 if b_idx < 4 else 0.055, length)
-		mi.mesh = bm
-		mi.material_override = steel
-		mi.position = Vector3(0.0, bar_y, 0.0)
-		rail_root.add_child(mi)
+		rail_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, bar_y, 0.0)), "size": Vector3(0.035 if b_idx < 4 else 0.06, 0.035 if b_idx < 4 else 0.055, length)})
 
 	# Vertical stanchion posts + welded flange baseplates every ~2.2m & top corner miter endcaps
 	var posts: int = maxi(2, int(ceil(length / 2.2)) + 1)
 	for i in range(posts):
 		var frac: float = float(i) / float(posts - 1)
 		var lz: float = (frac - 0.5) * length
-		var pmi := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(0.055, 1.05, 0.055)
-		pmi.mesh = pm
-		pmi.material_override = steel
-		pmi.position = Vector3(0.0, 0.525, lz)
-		rail_root.add_child(pmi)
-
-		var base_mi := MeshInstance3D.new()
-		var b_bm := BoxMesh.new()
-		b_bm.size = Vector3(0.13, 0.022, 0.13)
-		base_mi.mesh = b_bm
-		base_mi.material_override = steel
-		base_mi.position = Vector3(0.0, 0.011, lz)
-		rail_root.add_child(base_mi)
-
+		rail_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.525, lz)), "size": Vector3(0.055, 1.05, 0.055)})
+		rail_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.011, lz)), "size": Vector3(0.13, 0.022, 0.13)})
 		if i == 0 or i == posts - 1:
-			var cap_mi := MeshInstance3D.new()
-			var cap_bm := BoxMesh.new()
-			cap_bm.size = Vector3(0.075, 0.07, 0.075)
-			cap_mi.mesh = cap_bm
-			cap_mi.material_override = steel
-			cap_mi.position = Vector3(0.0, 1.045, lz)
-			rail_root.add_child(cap_mi)
+			rail_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 1.045, lz)), "size": Vector3(0.075, 0.07, 0.075)})
+
+	var rail_mi := MeshInstance3D.new()
+	rail_mi.name = "H2OFiveBarRailing"
+	rail_mi.mesh = DestructionSystemScript.build_merged_box_array_mesh({"steel_silver": rail_parts}, _al)
+	rail_mi.position = mid
+	rail_mi.rotation.y = yaw
+	_decor_root.add_child(rail_mi)
 
 	var rail_body := _create_prop_body(mid + Vector3(0.0, 0.54, 0.0), Vector3(0.14, 1.08, length), yaw)
-	_destruction.register_launchable_prop(BUILDING_ID, rail_body, rail_root, 28.0, "steel_silver", Vector3(0.18, 1.08, minf(length, 5.5)), 26.0, Vector3(0.0, 0.54, 0.0), "metal")
+	_destruction.register_launchable_prop(BUILDING_ID, rail_body, rail_mi, 28.0, "steel_silver", Vector3(0.18, 1.08, minf(length, 5.5)), 26.0, Vector3(0.0, 0.54, 0.0), "metal")
+	var _unused_steel := steel
 
 
 static func create_animated_water_material(deep_col: Color, shallow_col: Color) -> ShaderMaterial:
@@ -273,19 +252,57 @@ render_mode blend_mix, cull_disabled, specular_schlick_ggx;
 uniform vec4 deep_color : source_color = vec4(0.06, 0.22, 0.26, 0.88);
 uniform vec4 shallow_color : source_color = vec4(0.16, 0.38, 0.42, 0.92);
 
+varying vec3 v_world_pos;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
 void fragment() {
-	vec2 uv = UV * 16.0;
-	float t = TIME * 0.75;
-	float w1 = sin(uv.x * 2.1 + t * 1.3) * cos(uv.y * 1.8 - t * 0.9);
-	float w2 = sin((uv.x - uv.y) * 3.4 - t * 1.7) * 0.5;
-	float ripple = (w1 + w2) * 0.5;
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	vec3 col = mix(deep_color.rgb, shallow_color.rgb, clamp(0.35 + ripple * 0.15 + fresnel * 0.55, 0.0, 1.0));
-	ALBEDO = col;
-	ALPHA = mix(deep_color.a, 0.96, fresnel * 0.5);
-	ROUGHNESS = clamp(0.06 + abs(ripple) * 0.05, 0.04, 0.14);
-	METALLIC = 0.22;
-	NORMAL_MAP_DEPTH = 0.25;
+	vec2 wp = v_world_pos.xz;
+	float t = TIME;
+
+	// Dual-direction primary swells + crisp capillary cross-ripples in world space (m)
+	float p1 = wp.x * 1.15 + wp.y * 0.78 + t * 1.35;
+	float p2 = wp.x * -0.88 + wp.y * 1.24 - t * 1.05;
+	float p3 = wp.x * 3.10 - wp.y * 2.45 + t * 2.25;
+	float p4 = wp.x * -2.65 - wp.y * 3.35 - t * 1.85;
+
+	// Analytical partial derivatives (dh/dx, dh/dz) — zero TANGENT/BINORMAL/NORMAL_MAP dependency!
+	float c1 = cos(p1) * 0.032;
+	float c2 = cos(p2) * 0.026;
+	float c3 = cos(p3) * 0.013;
+	float c4 = cos(p4) * 0.011;
+
+	float dhdx = c1 * 1.15 + c2 * -0.88 + c3 * 3.10 + c4 * -2.65;
+	float dhdz = c1 * 0.78 + c2 * 1.24 + c3 * -2.45 + c4 * -3.35;
+
+	vec3 world_n = normalize(vec3(-dhdx, 1.0, -dhdz));
+	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
+
+	float wave_h = sin(p1) * 0.032 + sin(p2) * 0.026 + sin(p3) * 0.013 + sin(p4) * 0.011;
+	float slope_mag = clamp(length(vec2(dhdx, dhdz)) * 3.2, 0.0, 1.0);
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+
+	// Schlick Fresnel sky reflection (F0 = 0.02 for water)
+	float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+
+	// Depth-tinted emerald/teal absorption + warm golden-afternoon sun crest shimmer
+	float depth_mix = clamp(0.32 + wave_h * 2.6 + fresnel * 0.45, 0.0, 1.0);
+	vec3 water_tint = mix(deep_color.rgb, shallow_color.rgb, depth_mix);
+	vec3 sky_refl = vec3(0.44, 0.65, 0.86);
+	vec3 sun_dir = normalize(vec3(-0.55, 0.62, -0.56));
+	float crest_glint = pow(clamp(dot(world_n, sun_dir), 0.0, 1.0), 10.0) * 0.16;
+
+	vec3 final_col = mix(water_tint, sky_refl, clamp(fresnel * 0.78, 0.0, 0.82));
+	final_col += vec3(1.0, 0.90, 0.72) * crest_glint;
+	ALBEDO = clamp(final_col, vec3(0.0), vec3(0.95));
+
+	float shimmer_edge = smoothstep(0.02, 0.24, slope_mag) * 0.06;
+	ALPHA = clamp(mix(deep_color.a, 0.96, fresnel * 0.55 + shimmer_edge), 0.80, 0.96);
+	ROUGHNESS = clamp(0.055 + slope_mag * 0.045, 0.045, 0.11);
+	SPECULAR = 0.65;
+	METALLIC = 0.10;
 }
 """
 	var smat := ShaderMaterial.new()
@@ -431,13 +448,15 @@ func _build_east_lobby_and_curtain_wall() -> void:
 		var glass_cy: float = LOBBY_Y + 3.2 + glass_h * 0.5 # Y = 6.75m (base at Y = 4.45m, 3.2m clear doorway!)
 		var g_pid: int = _destruction.register_wall_box(BUILDING_ID, Vector3(106.2, glass_cy, cz), Vector3(cw, glass_h, 0.10), "glass_window", -PI * 0.5, 0.62, 0.55)
 		# Crisp destructible black aluminum transom mullions (only above Y = 4.45m so doorways stay 100% clear!)
-		var m_root := Node3D.new()
-		m_root.position = Vector3(106.18, glass_cy, cz)
-		_decor_root.add_child(m_root)
+		var m_parts: Array = []
 		for mz in [-cw * 0.48, 0.0, cw * 0.48]:
-			_add_child_box(m_root, Vector3(0.0, 0.0, mz), Vector3(0.14, glass_h, 0.14), "mullion_black")
+			m_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, mz)), "size": Vector3(0.14, glass_h, 0.14)})
 		for my in [-glass_h * 0.5, 0.0, glass_h * 0.5]:
-			_add_child_box(m_root, Vector3(0.0, my, 0.0), Vector3(0.14, 0.12, cw), "mullion_black")
+			m_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, my, 0.0)), "size": Vector3(0.14, 0.12, cw)})
+		var m_mi := MeshInstance3D.new()
+		m_mi.mesh = DestructionSystemScript.build_merged_box_array_mesh({"mullion_black": m_parts}, _al)
+		m_mi.position = Vector3(106.18, glass_cy, cz)
+		_decor_root.add_child(m_mi)
 		var m_body := StaticBody3D.new()
 		m_body.collision_mask = 0
 		m_body.position = Vector3(106.18, glass_cy, cz)
@@ -447,7 +466,7 @@ func _build_east_lobby_and_curtain_wall() -> void:
 		m_cs.shape = m_sh
 		m_body.add_child(m_cs)
 		_static_root.add_child(m_body)
-		_destruction.register_destructible_prop(BUILDING_ID, m_body, m_root, 38.0, "mullion_black", Vector3(0.25, 1.4, cw * 0.5), 34.0, g_pid, Rect2(0.0, 0.0, cw, glass_h))
+		_destruction.register_destructible_prop(BUILDING_ID, m_body, m_mi, 38.0, "mullion_black", Vector3(0.25, 1.4, cw * 0.5), 34.0, g_pid, Rect2(0.0, 0.0, cw, glass_h))
 
 	# Lobby Flat Roof Slab (Y = 9.5m) — 100% DESTRUCTIBLE with open stairwell cutout at X[+114..+119.5], Z[+9..+21.7]!
 	var lroof1: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(110.1, LOBBY_ROOF_Y - 0.16, 21.8), 7.8, 29.0, 0.32, "concrete", 0.78)
@@ -570,12 +589,6 @@ func _add_destructible_louver_ribs(wall_base_center: Vector3, wall_w: float, wal
 			var u0: float = float(c) * seg_w
 			var u_mid: float = u0 + seg_w * 0.5
 			var pos := origin + b * Vector3(u_mid, v_mid, 0.0)
-			var grp := Node3D.new()
-			grp.position = pos
-			grp.rotation.y = yaw_rad
-			_decor_root.add_child(grp)
-			for ry_off in ys:
-				_add_child_box(grp, Vector3(0.0, float(ry_off) - v_mid, 0.0), Vector3(seg_w + 0.04, 0.14, 0.16), "h2o_slats")
 			var body := StaticBody3D.new()
 			body.collision_mask = 0
 			body.position = pos
@@ -589,7 +602,7 @@ func _add_destructible_louver_ribs(wall_base_center: Vector3, wall_w: float, wal
 			_destruction.register_destructible_prop(
 				BUILDING_ID,
 				body,
-				grp,
+				null,
 				38.0,
 				"h2o_slats",
 				Vector3(seg_w * 0.45, 0.5, 0.22),
@@ -597,6 +610,37 @@ func _add_destructible_louver_ribs(wall_base_center: Vector3, wall_w: float, wal
 				support_panel_id,
 				Rect2(u0, v0, seg_w, vh)
 			)
+			var lkey := "%d_%.3f" % [band_idx, seg_w]
+			if not _queued_louver_batches.has(lkey):
+				_queued_louver_batches[lkey] = {"seg_w": seg_w, "v_mid": v_mid, "ys": ys, "items": [] as Array[Dictionary]}
+			var litems: Array = (_queued_louver_batches[lkey] as Dictionary)["items"]
+			litems.append({"body": body, "xform": Transform3D(Basis(Vector3.UP, yaw_rad), pos)})
+
+
+func _flush_batched_h2o_props() -> void:
+	var l_idx: int = 0
+	for lkey in _queued_louver_batches.keys():
+		var spec: Dictionary = _queued_louver_batches[lkey]
+		var seg_w: float = float(spec["seg_w"])
+		var v_mid: float = float(spec["v_mid"])
+		var ys: Array = spec["ys"]
+		var items: Array = spec["items"]
+		if items.is_empty():
+			continue
+		var parts: Array = []
+		for ry_off in ys:
+			parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, float(ry_off) - v_mid, 0.0)), "size": Vector3(seg_w + 0.04, 0.14, 0.16)})
+		var mesh: ArrayMesh = DestructionSystemScript.build_merged_box_array_mesh({"h2o_slats": parts}, _al)
+		var xforms: Array[Transform3D] = []
+		xforms.resize(items.size())
+		for i in range(items.size()):
+			xforms[i] = items[i]["xform"] as Transform3D
+		var mmi: MultiMeshInstance3D = DestructionSystemScript.create_batched_prop_mmi("H2OLouverRibs_%d" % l_idx, mesh, xforms, _decor_root, true, 2.5)
+		if mmi != null:
+			for i in range(items.size()):
+				_destruction.bind_prop_multimesh(items[i]["body"] as StaticBody3D, mmi, i, xforms[i])
+		l_idx += 1
+	_queued_louver_batches.clear()
 
 
 func _add_child_box(parent: Node3D, local_pos: Vector3, size: Vector3, mat_key: String) -> MeshInstance3D:

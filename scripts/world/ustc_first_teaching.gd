@@ -26,6 +26,9 @@ var _al: Node = null
 var _rich_lawn_mat: Material = null
 var _destructible_ground: Node = null
 var _raised_lawn_seq: int = 0
+var _queued_mullion_batches: Dictionary = {} # key -> {w, h, d, items: [{body, xform}]}
+var _queued_ac_batch: Array[Dictionary] = [] # [{body, xform}]
+var _shared_light_strip_mat: StandardMaterial3D = null
 
 
 func set_rich_lawn_material(mat: Material) -> void:
@@ -64,6 +67,7 @@ func build(destruction: DestructionSystemScript) -> void:
 	_build_staircases()
 	_build_interiors_and_classrooms()
 	_build_architectural_micro_details()
+	_flush_batched_building_props()
 
 
 # ---------------------------------------------------------------------------
@@ -594,22 +598,6 @@ func _add_destructible_window_mullion_frame(
 	wing_id: String = "",
 	floor_idx: int = 0
 ) -> void:
-	var frame_root := Node3D.new()
-	frame_root.position = center
-	frame_root.rotation.y = yaw_rad
-	_decor_root.add_child(frame_root)
-
-	var bar: float = 0.09
-	# Projecting stone cornice lintel + keystone + drip sill relief!
-	_add_child_box(frame_root, Vector3(0.0, h * 0.5 + 0.03, 0.04), Vector3(w + 0.28, bar * 1.65, d + 0.14), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, h * 0.5 + 0.10, 0.07), Vector3(0.24, 0.14, d + 0.16), "concrete")
-	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 - 0.03, 0.06), Vector3(w + 0.30, bar * 1.8, d + 0.18), "concrete")
-	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 - 0.11, 0.10), Vector3(w + 0.26, 0.05, 0.14), "concrete_dark")
-	_add_child_box(frame_root, Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.75, h, d * 0.85), "mullion_white")
-	_add_child_box(frame_root, Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, h * 0.22, 0.0), Vector3(w, bar * 0.75, d * 0.85), "mullion_white")
-
 	# Perimeter-only collider on LAYER_DESTRUCTIBLE (leaves center aperture clear for glass & gunfire!)
 	var body := StaticBody3D.new()
 	body.collision_mask = 0
@@ -624,7 +612,7 @@ func _add_destructible_window_mullion_frame(
 	_destruction.register_destructible_prop(
 		BUILDING_ID,
 		body,
-		frame_root,
+		null,
 		38.0,
 		"mullion_white",
 		Vector3(w * 0.5, h * 0.45, d),
@@ -634,6 +622,12 @@ func _add_destructible_window_mullion_frame(
 	)
 	if wing_id != "":
 		_destruction.register_wing_prop(wing_id, body, floor_idx, false, 0)
+
+	var bkey := "%.3f_%.3f_%.3f" % [w, h, d]
+	if not _queued_mullion_batches.has(bkey):
+		_queued_mullion_batches[bkey] = {"w": w, "h": h, "d": d, "items": [] as Array[Dictionary]}
+	var items: Array = (_queued_mullion_batches[bkey] as Dictionary)["items"]
+	items.append({"body": body, "xform": Transform3D(Basis(Vector3.UP, yaw_rad), center)})
 
 
 ## Destructible exterior wall-mounted AC condenser unit with dark fan grille & twin steel brackets!
@@ -645,18 +639,6 @@ func _add_destructible_ac_unit(
 	wing_id: String,
 	floor_idx: int
 ) -> void:
-	var ac_root := Node3D.new()
-	ac_root.position = center
-	ac_root.rotation.y = yaw_rad
-	_decor_root.add_child(ac_root)
-
-	_add_child_box(ac_root, Vector3.ZERO, Vector3(0.76, 0.52, 0.30), "mullion_white")
-	_add_child_box(ac_root, Vector3(-0.12, 0.0, 0.155), Vector3(0.36, 0.36, 0.02), "concrete_dark")
-	_add_child_box(ac_root, Vector3(0.24, 0.0, 0.155), Vector3(0.16, 0.34, 0.02), "steel_silver")
-	# Twin steel wall-mount L-brackets under unit
-	_add_child_box(ac_root, Vector3(-0.26, -0.30, -0.02), Vector3(0.05, 0.08, 0.34), "steel_silver")
-	_add_child_box(ac_root, Vector3(0.26, -0.30, -0.02), Vector3(0.05, 0.08, 0.34), "steel_silver")
-
 	var body := StaticBody3D.new()
 	body.collision_mask = 0
 	body.position = center
@@ -667,7 +649,7 @@ func _add_destructible_ac_unit(
 	_destruction.register_destructible_prop(
 		BUILDING_ID,
 		body,
-		ac_root,
+		null,
 		28.0,
 		"mullion_white",
 		Vector3(0.45, 0.35, 0.25),
@@ -677,6 +659,74 @@ func _add_destructible_ac_unit(
 	)
 	if wing_id != "":
 		_destruction.register_wing_prop(wing_id, body, floor_idx, false, 0)
+
+	_queued_ac_batch.append({"body": body, "xform": Transform3D(Basis(Vector3.UP, yaw_rad), center)})
+
+
+func _flush_batched_building_props() -> void:
+	var bar: float = 0.09
+	var batch_idx: int = 0
+	for bkey in _queued_mullion_batches.keys():
+		var spec: Dictionary = _queued_mullion_batches[bkey]
+		var w: float = float(spec["w"])
+		var h: float = float(spec["h"])
+		var d: float = float(spec["d"])
+		var items: Array = spec["items"]
+		if items.is_empty():
+			continue
+		var parts_by_mat: Dictionary = {
+			"mullion_white": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, h * 0.5 + 0.03, 0.04)), "size": Vector3(w + 0.28, bar * 1.65, d + 0.14)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(-w * 0.5, 0.0, 0.0)), "size": Vector3(bar, h, d)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.0)), "size": Vector3(bar * 0.75, h, d * 0.85)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(w * 0.5, 0.0, 0.0)), "size": Vector3(bar, h, d)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, h * 0.22, 0.0)), "size": Vector3(w, bar * 0.75, d * 0.85)},
+			],
+			"concrete": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, h * 0.5 + 0.10, 0.07)), "size": Vector3(0.24, 0.14, d + 0.16)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, -h * 0.5 - 0.03, 0.06)), "size": Vector3(w + 0.30, bar * 1.8, d + 0.18)},
+			],
+			"concrete_dark": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, -h * 0.5 - 0.11, 0.10)), "size": Vector3(w + 0.26, 0.05, 0.14)},
+			],
+		}
+		var mesh: ArrayMesh = DestructionSystemScript.build_merged_box_array_mesh(parts_by_mat, _al)
+		var xforms: Array[Transform3D] = []
+		xforms.resize(items.size())
+		for i in range(items.size()):
+			xforms[i] = items[i]["xform"] as Transform3D
+		var mmi: MultiMeshInstance3D = DestructionSystemScript.create_batched_prop_mmi("FirstTeachWindowFrames_%d" % batch_idx, mesh, xforms, _decor_root, true, 2.5)
+		if mmi != null:
+			for i in range(items.size()):
+				_destruction.bind_prop_multimesh(items[i]["body"] as StaticBody3D, mmi, i, xforms[i])
+		batch_idx += 1
+	_queued_mullion_batches.clear()
+
+	if not _queued_ac_batch.is_empty():
+		var ac_parts: Dictionary = {
+			"mullion_white": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3.ZERO), "size": Vector3(0.76, 0.52, 0.30)},
+			],
+			"concrete_dark": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(-0.12, 0.0, 0.155)), "size": Vector3(0.36, 0.36, 0.02)},
+			],
+			"steel_silver": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.24, 0.0, 0.155)), "size": Vector3(0.16, 0.34, 0.02)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(-0.26, -0.30, -0.02)), "size": Vector3(0.05, 0.08, 0.34)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.26, -0.30, -0.02)), "size": Vector3(0.05, 0.08, 0.34)},
+			],
+		}
+		var ac_mesh: ArrayMesh = DestructionSystemScript.build_merged_box_array_mesh(ac_parts, _al)
+		var ac_xforms: Array[Transform3D] = []
+		ac_xforms.resize(_queued_ac_batch.size())
+		for i in range(_queued_ac_batch.size()):
+			ac_xforms[i] = _queued_ac_batch[i]["xform"] as Transform3D
+		# < 0.65m wall AC condensers skip 4-split shadow casting (saves shadow work with zero visual change!)
+		var ac_mmi: MultiMeshInstance3D = DestructionSystemScript.create_batched_prop_mmi("FirstTeachACUnits", ac_mesh, ac_xforms, _decor_root, false, 1.5)
+		if ac_mmi != null:
+			for i in range(_queued_ac_batch.size()):
+				_destruction.bind_prop_multimesh(_queued_ac_batch[i]["body"] as StaticBody3D, ac_mmi, i, ac_xforms[i])
+		_queued_ac_batch.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -1213,16 +1263,17 @@ func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float, register_st
 
 
 func _add_emissive_light_strip(center: Vector3, size: Vector3) -> void:
+	if _shared_light_strip_mat == null:
+		_shared_light_strip_mat = StandardMaterial3D.new()
+		_shared_light_strip_mat.albedo_color = Color(0.98, 0.96, 0.90)
+		_shared_light_strip_mat.emission_enabled = true
+		_shared_light_strip_mat.emission = Color(1.0, 0.96, 0.86)
+		_shared_light_strip_mat.emission_energy_multiplier = 1.65
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
 	mi.mesh = bm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.98, 0.96, 0.90)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.96, 0.86)
-	mat.emission_energy_multiplier = 1.65
-	mi.material_override = mat
+	mi.material_override = _shared_light_strip_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = center
 	_decor_root.add_child(mi)

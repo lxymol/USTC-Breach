@@ -1234,7 +1234,12 @@ func _scan_for_targets() -> void:
 	var best_enemy: Node3D = null
 	var best_score: float = INF
 	var best_behind_cover := false
-	var combatants := tree.get_nodes_in_group("combatants")
+	var combatants: Array = []
+	var parent_mgr := get_parent()
+	if is_instance_valid(parent_mgr) and parent_mgr.has_method("get_cached_combatants"):
+		combatants = parent_mgr.call("get_cached_combatants") as Array
+	else:
+		combatants = tree.get_nodes_in_group("combatants")
 	var scan_range_sq := SCAN_RANGE * SCAN_RANGE
 	var candidates: Array = []
 
@@ -1946,7 +1951,13 @@ func _find_combatant_by_id(id_str: String) -> Node3D:
 	var tree := get_tree()
 	if tree == null:
 		return null
-	for n in tree.get_nodes_in_group("combatants"):
+	var combatants: Array = []
+	var parent_mgr := get_parent()
+	if is_instance_valid(parent_mgr) and parent_mgr.has_method("get_cached_combatants"):
+		combatants = parent_mgr.call("get_cached_combatants") as Array
+	else:
+		combatants = tree.get_nodes_in_group("combatants")
+	for n in combatants:
 		if is_instance_valid(n) and n is Node3D and str(n.get("actor_id")) == id_str:
 			return n as Node3D
 	return null

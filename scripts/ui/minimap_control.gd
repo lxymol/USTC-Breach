@@ -46,6 +46,10 @@ var _supply_drop_state: String = ""
 var _updraft_vents: Array[Vector3] = []
 var _marker_anim_time: float = 0.0
 var _cjk_font: Font = null
+var _redraw_accum: float = 0.0
+var _last_drawn_pos: Vector3 = Vector3(INF, INF, INF)
+var _last_drawn_yaw: float = -999.0
+var _radar_dirty: bool = true
 
 
 func _get_events() -> Node:
@@ -105,18 +109,23 @@ func _disconnect_events() -> void:
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
-	var dirty := false
+	var anim_dirty := false
 	var i := _explosion_pings.size() - 1
 	while i >= 0:
 		_explosion_pings[i]["age"] = float(_explosion_pings[i]["age"]) + delta
-		dirty = true
+		anim_dirty = true
 		if float(_explosion_pings[i]["age"]) >= float(_explosion_pings[i]["duration"]):
 			_explosion_pings.remove_at(i)
 		i -= 1
 	if _supply_drop_active or _game_mode == "domination":
 		_marker_anim_time += delta
-		dirty = true
-	if dirty:
+		anim_dirty = true
+	_redraw_accum += delta
+	if (anim_dirty or _radar_dirty) and _redraw_accum >= 0.05:
+		_redraw_accum = 0.0
+		_radar_dirty = false
+		_last_drawn_pos = player_pos
+		_last_drawn_yaw = player_yaw
 		queue_redraw()
 
 
@@ -129,11 +138,21 @@ func update_radar(p_pos: Vector3, p_yaw: float, entity_list: Array = []) -> void
 	if is_finite(p_yaw):
 		player_yaw = p_yaw
 	entities = entity_list
-	queue_redraw()
+	var pos_moved: bool = player_pos.distance_squared_to(_last_drawn_pos) > 0.16
+	var yaw_moved: bool = absf(wrapf(player_yaw - _last_drawn_yaw, -PI, PI)) > 0.02
+	if pos_moved or yaw_moved:
+		_last_drawn_pos = player_pos
+		_last_drawn_yaw = player_yaw
+		_redraw_accum = 0.0
+		_radar_dirty = false
+		queue_redraw()
+	else:
+		_radar_dirty = true
 
 
 func set_landmarks(landmarks: Array) -> void:
 	custom_landmarks = landmarks
+	_radar_dirty = false
 	queue_redraw()
 
 
@@ -148,6 +167,8 @@ func add_explosion_ping(world_pos: Vector3, radius: float = 7.2) -> void:
 	})
 	while _explosion_pings.size() > MAX_EXPLOSION_PINGS:
 		_explosion_pings.pop_front()
+	_redraw_accum = 0.0
+	_radar_dirty = false
 	queue_redraw()
 
 

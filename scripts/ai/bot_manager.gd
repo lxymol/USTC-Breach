@@ -48,6 +48,8 @@ var _ctx_mode: String = "ffa"
 var _ctx_dom_points: Array = []
 var _ctx_active_drop: Dictionary = {}
 var _ctx_updraft_positions: Array[Vector3] = []
+var _cached_combatants: Array = []
+var _combatants_cache_accum: float = 0.25
 
 
 func _ready() -> void:
@@ -86,6 +88,20 @@ func _exit_tree() -> void:
 func _physics_process(delta: float) -> void:
 	if _global_bomb_cooldown > 0.0:
 		_global_bomb_cooldown = maxf(0.0, _global_bomb_cooldown - delta)
+	_combatants_cache_accum += delta
+	if _combatants_cache_accum >= 0.10:
+		_combatants_cache_accum = 0.0
+		var tree := get_tree()
+		if tree != null:
+			_cached_combatants = tree.get_nodes_in_group("combatants")
+
+
+func get_cached_combatants() -> Array:
+	if _cached_combatants.is_empty():
+		var tree := get_tree()
+		if tree != null:
+			_cached_combatants = tree.get_nodes_in_group("combatants")
+	return _cached_combatants
 
 
 ## Squad-wide bomb rate limiter so multiple bots never stack simultaneous demolition blasts.
@@ -323,8 +339,10 @@ func spawn_bots(config: Dictionary = {}) -> void:
 		if is_inside_tree():
 			bot.global_position = spawn_pos
 		bot.set_match_context(_ctx_mode, _ctx_dom_points, _ctx_active_drop, _ctx_updraft_positions)
+		bot.set("_scan_timer", float(_bots.size() % 5) * 0.045)
 		_bots.append(bot)
 		_bots_by_id[bot.actor_id] = bot
+	_combatants_cache_accum = 0.25
 
 
 func reset_bots(config: Dictionary = {}) -> void:
@@ -345,6 +363,8 @@ func clear_bots() -> void:
 			bot.queue_free()
 	_bots.clear()
 	_bots_by_id.clear()
+	_cached_combatants.clear()
+	_combatants_cache_accum = 0.25
 	_global_bomb_cooldown = 2.0
 	_nav.reset_disabled_nodes()
 

@@ -17,6 +17,11 @@ const SWAY_SMOOTH: float = 11.0
 const POSE_LERP_SPEED: float = 13.0
 const RECOIL_SNAP_SPEED: float = 24.0
 const RECOIL_RECOVER_SPEED: float = 11.0
+const MAX_CASING_POOL: int = 16
+const RIFLE_BOLT_DURATION: float = 0.085
+
+static var _arm_ripstop_normal_tex: ImageTexture = null
+static var _arm_ripstop_rough_tex: ImageTexture = null
 
 var current_weapon_id: String = "rifle"
 var _is_skill_equipped: bool = false
@@ -75,8 +80,24 @@ var _muzzle_light: OmniLight3D = null
 var _muzzle_star: MeshInstance3D = null
 var _sniper_bolt_group: Node3D = null
 var _sniper_bolt_rest_pos: Vector3 = Vector3(0.010, 0.206, 0.045)
+var _sniper_casing_ejected: bool = false
+var _rifle_bolt_node: MeshInstance3D = null
+var _rifle_bolt_rest_pos: Vector3 = Vector3(0.021, 0.206, 0.012)
+var _rifle_bolt_timer: float = 0.0
 var _barrel_heat_mats: Dictionary = {}
 var _barrel_heat_level: Dictionary = {}
+var _ammo_strip_mats: Dictionary = {}
+var _ammo_strip_bars: Dictionary = {}
+var _ammo_strip_rest_z: Dictionary = {}
+var _ammo_strip_lens: Dictionary = {}
+var _current_ammo_strip_color: Color = Color(0.18, 0.92, 1.0)
+var _casing_pool_root: Node3D = null
+var _casing_pool: Array[Dictionary] = []
+var _casing_pool_cursor: int = 0
+var _forearm_cuff_nodes: Array[Node3D] = []
+var _wrist_telemetry_node: Node3D = null
+var _q_conduit_nodes: Array[Node3D] = []
+var _q_conduit_mat: StandardMaterial3D = null
 
 # Arcane / Quantum Floating Magic Orb Rig (active ONLY in Q Magic State!)
 var _magic_orb_pivot: Node3D = null
@@ -216,6 +237,8 @@ func reset_weapons() -> void:
 	_last_glass_hit_time_msec = 0
 	_fire_cooldown = 0.0
 	_bolt_cycle_timer = 0.0
+	_sniper_casing_ejected = false
+	_rifle_bolt_timer = 0.0
 	_cast_thrust_anim = 0.0
 	_barrel_heat_level.clear()
 	_is_skill_equipped = false
@@ -226,6 +249,8 @@ func reset_weapons() -> void:
 	current_weapon_id = "rifle"
 	_equip_anim = 0.35
 	_reset_sniper_bolt_pose()
+	_reset_rifle_bolt_pose()
+	_reset_casing_pool()
 	_apply_active_weapon_visibility()
 	_emit_weapon_and_ammo()
 
@@ -245,6 +270,7 @@ func _build_viewmodel() -> void:
 	_build_weapon_slot("rifle", "weapon_tactical_carbine")
 	_build_weapon_slot("sniper", "weapon_marksman_rifle")
 	_build_magic_slot()
+	_build_casing_pool()
 
 	# Muzzle flash star & point light attached dynamically to active firearm muzzle
 	_muzzle_light = OmniLight3D.new()
@@ -288,22 +314,34 @@ func _build_weapon_slot(slot_key: String, _scene_key: String) -> void:
 	slot_root.scale = Vector3.ONE * s
 	_weapon_holder.add_child(slot_root)
 
-	# Build crisp hard-surface CNC-machined 3D firearm geometry (zero melted scan artifacts!)
+	# Build crisp hard-surface CNC-machined 3D firearm geometry with 1P diegetic details!
 	var model: Node3D = null
 	if slot_key == "sniper":
-		model = _WeaponMeshFactory.build_precision_sniper(false)
+		model = _WeaponMeshFactory.build_precision_sniper(false, true)
 	else:
-		model = _WeaponMeshFactory.build_tactical_rifle(false)
+		model = _WeaponMeshFactory.build_tactical_rifle(false, true)
 	if model != null:
 		slot_root.add_child(model)
 		var raw_heat_mat: Variant = model.get_meta("barrel_heat_mat", null)
 		if is_instance_valid(raw_heat_mat) and raw_heat_mat is StandardMaterial3D:
 			_barrel_heat_mats[slot_key] = raw_heat_mat
+		var raw_strip_mat: Variant = model.get_meta("ammo_strip_mat", null)
+		var raw_strip_bar: Variant = model.get_meta("ammo_strip_bar", null)
+		if is_instance_valid(raw_strip_mat) and raw_strip_mat is Material and is_instance_valid(raw_strip_bar) and raw_strip_bar is MeshInstance3D:
+			_ammo_strip_mats[slot_key] = raw_strip_mat
+			_ammo_strip_bars[slot_key] = raw_strip_bar
+			_ammo_strip_rest_z[slot_key] = float(model.get_meta("ammo_strip_rest_z", 0.04))
+			_ammo_strip_lens[slot_key] = float(model.get_meta("ammo_strip_len", 0.092))
 		if slot_key == "sniper":
 			var raw_bolt: Variant = model.get_meta("bolt_group", null)
 			if is_instance_valid(raw_bolt) and raw_bolt is Node3D:
 				_sniper_bolt_group = raw_bolt as Node3D
 				_sniper_bolt_rest_pos = _sniper_bolt_group.position
+		elif slot_key == "rifle":
+			var raw_rbolt: Variant = model.get_meta("rifle_bolt_node", null)
+			if is_instance_valid(raw_rbolt) and raw_rbolt is MeshInstance3D:
+				_rifle_bolt_node = raw_rbolt as MeshInstance3D
+				_rifle_bolt_rest_pos = model.get_meta("rifle_bolt_rest", _rifle_bolt_node.position) as Vector3
 
 	# Mount sleek, low-profile contoured curved-arch reflex optic on flat-top Picatinny rail
 	if pose.has("optic_dot_y"):
@@ -517,28 +555,30 @@ func _build_magic_slot() -> void:
 	_magic_orb_pivot.position = Vector3(0.245, -0.165, -0.50)
 	slot_root.add_child(_magic_orb_pivot)
 
-	# 1. Swirling incandescent Golden-White / Quantum-Cyan / Violet Plasma Energy Core
+	# 1. Translucent Layered Quantum Plasma Core (deep azure-cyan vortex + warm golden Fresnel rim; center stays clear!)
 	var core_shader := Shader.new()
 	core_shader.code = """
 shader_type spatial;
-render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_never;
 
-uniform vec3 color_core : source_color = vec3(1.0, 0.94, 0.68);
-uniform vec3 color_cyan : source_color = vec3(0.24, 0.92, 1.0);
-uniform vec3 color_violet : source_color = vec3(0.64, 0.36, 1.0);
-uniform float power : hint_range(0.0, 3.0) = 1.25;
+uniform vec3 color_deep : source_color = vec3(0.06, 0.34, 0.68);
+uniform vec3 color_cyan : source_color = vec3(0.16, 0.78, 0.96);
+uniform vec3 color_gold : source_color = vec3(1.0, 0.78, 0.28);
+uniform float power : hint_range(0.0, 2.5) = 1.15;
 
 void fragment() {
 	vec3 n = normalize(NORMAL);
 	vec3 v = normalize(VIEW);
-	float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 1.65);
-	float wave = sin(UV.x * 22.0 + TIME * 7.5 + sin(UV.y * 15.0 - TIME * 5.2) * 1.8) * 0.5 + 0.5;
-	float arc = smoothstep(0.76, 0.97, sin(UV.x * 36.0 - TIME * 12.0 + UV.y * 18.0));
-	vec3 col = mix(color_core, color_cyan, smoothstep(0.14, 0.68, fres + wave * 0.40));
-	col = mix(col, color_violet, fres * 0.55);
-	col += vec3(1.0, 0.95, 0.80) * arc * 0.9;
-	ALBEDO = col * (2.35 * power);
-	ALPHA = clamp((0.68 + fres * 0.32) * power, 0.0, 0.96);
+	float ndv = clamp(dot(n, v), 0.0, 1.0);
+	float fres = pow(1.0 - ndv, 2.4);
+	float swirl_a = sin(UV.x * 20.0 + TIME * 5.8 + sin(UV.y * 14.0 - TIME * 4.4) * 1.9) * 0.5 + 0.5;
+	float swirl_b = cos(UV.y * 24.0 - TIME * 6.2 + UV.x * 12.0) * 0.5 + 0.5;
+	float filament = smoothstep(0.55, 0.94, swirl_a * 0.62 + swirl_b * 0.38);
+	vec3 col = mix(color_deep, color_cyan, smoothstep(0.18, 0.85, filament * 0.75 + fres * 0.45));
+	col = mix(col, color_gold, clamp(fres * 0.82 + filament * fres * 0.35, 0.0, 1.0));
+	ALBEDO = clamp(col * (0.92 + 0.38 * power), vec3(0.0), vec3(1.38));
+	float center_alpha = mix(0.38, 0.55, filament);
+	ALPHA = clamp(mix(center_alpha, 0.78, fres) * clamp(power, 0.28, 1.15), 0.0, 0.82);
 }
 """
 	_magic_core_mat = ShaderMaterial.new()
@@ -556,16 +596,16 @@ void fragment() {
 	_magic_core_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magic_orb_pivot.add_child(_magic_core_mesh)
 
-	# 1b. Soft glowing plasma corona halo shell around the core
+	# 1b. Soft glowing plasma corona halo shell around the core (controlled alpha & emission!)
 	_magic_aura_mat = StandardMaterial3D.new()
 	_magic_aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_magic_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_magic_aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_magic_aura_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_magic_aura_mat.albedo_color = Color(0.32, 0.86, 1.0, 0.26)
+	_magic_aura_mat.albedo_color = Color(0.16, 0.72, 0.96, 0.14)
 	_magic_aura_mat.emission_enabled = true
-	_magic_aura_mat.emission = Color(0.36, 0.88, 1.0)
-	_magic_aura_mat.emission_energy_multiplier = 3.0
+	_magic_aura_mat.emission = Color(0.18, 0.76, 0.98)
+	_magic_aura_mat.emission_energy_multiplier = 1.8
 	_magic_aura_mesh = MeshInstance3D.new()
 	_magic_aura_mesh.name = "HoloGlass"
 	var am := SphereMesh.new()
@@ -578,7 +618,7 @@ void fragment() {
 	_magic_aura_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magic_orb_pivot.add_child(_magic_aura_mesh)
 
-	# 2. Dual Counter-Rotating Translucent Geometric Arcane Rune Rings (sized cleanly clear of palm!)
+	# 2. Dual Counter-Rotating Translucent Geometric Arcane Rune Rings (Apple Metal safe smoothstep!)
 	var rune_shader := Shader.new()
 	rune_shader.code = """
 shader_type spatial;
@@ -586,20 +626,20 @@ render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
 
 uniform vec3 rune_color : source_color = vec3(0.28, 0.92, 1.0);
 uniform float spin_speed = 2.8;
-uniform float alpha_mult = 0.92;
+uniform float alpha_mult = 0.72;
 
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float ang = atan(p.y, p.x) + TIME * spin_speed;
-	float r_out = smoothstep(0.036, 0.008, abs(r - 0.88));
-	float r_in = smoothstep(0.028, 0.007, abs(r - 0.64));
-	float ticks = step(0.42, sin(ang * 16.0)) * smoothstep(0.072, 0.012, abs(r - 0.76));
-	float star = smoothstep(0.024, 0.006, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.55));
+	float r_out = 1.0 - smoothstep(0.008, 0.036, abs(r - 0.88));
+	float r_in = 1.0 - smoothstep(0.007, 0.028, abs(r - 0.64));
+	float ticks = step(0.42, sin(ang * 16.0)) * (1.0 - smoothstep(0.012, 0.072, abs(r - 0.76)));
+	float star = 1.0 - smoothstep(0.006, 0.024, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.55));
 	float mask = clamp(r_out + r_in * 0.85 + ticks * 0.95 + star * 0.68, 0.0, 1.0);
-	mask *= smoothstep(1.0, 0.92, r);
-	ALBEDO = rune_color * 3.1;
-	ALPHA = mask * alpha_mult;
+	mask *= (1.0 - smoothstep(0.92, 1.0, r));
+	ALBEDO = rune_color * 1.85;
+	ALPHA = mask * clamp(alpha_mult, 0.0, 0.78);
 }
 """
 	_magic_ring_outer_mat = ShaderMaterial.new()
@@ -755,7 +795,7 @@ uniform float power = 1.0;
 void fragment() {
 	vec2 g = fract(UV * vec2(6.0, 4.0));
 	float grid = clamp(step(g.x, 0.06) + step(0.94, g.x) + step(g.y, 0.07) + step(0.93, g.y), 0.0, 1.0);
-	float scan = smoothstep(0.08, 0.0, abs(fract(UV.y - TIME * 1.35) - 0.5));
+	float scan = 1.0 - smoothstep(0.0, 0.08, abs(fract(UV.y - TIME * 1.35) - 0.5));
 	ALBEDO = holo_col * (2.2 + scan * 1.8) * power;
 	ALPHA = clamp((0.10 + grid * 0.28 + scan * 0.34) * power, 0.0, 0.65);
 }
@@ -784,6 +824,79 @@ void fragment() {
 	_grip_l_markers["magic"] = gl
 
 
+func _build_casing_pool() -> void:
+	if _casing_pool_root != null and is_instance_valid(_casing_pool_root):
+		return
+	_casing_pool_root = Node3D.new()
+	_casing_pool_root.name = "CasingPoolRoot"
+	_viewmodel_root.add_child(_casing_pool_root)
+	_casing_pool.clear()
+	_casing_pool_cursor = 0
+
+	var casing_mesh := CylinderMesh.new()
+	casing_mesh.top_radius = 0.0055
+	casing_mesh.bottom_radius = 0.0055
+	casing_mesh.height = 0.026
+	casing_mesh.radial_segments = 8
+	casing_mesh.rings = 1
+
+	var brass_mat := StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.84, 0.66, 0.26, 1.0)
+	brass_mat.metallic = 0.94
+	brass_mat.roughness = 0.24
+
+	for i in range(MAX_CASING_POOL):
+		var mi := MeshInstance3D.new()
+		mi.name = "BrassCasing_%d" % i
+		mi.mesh = casing_mesh
+		mi.material_override = brass_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		_casing_pool_root.add_child(mi)
+		_casing_pool.append({
+			"mesh": mi,
+			"active": false,
+			"pos": Vector3.ZERO,
+			"vel": Vector3.ZERO,
+			"ang_vel": Vector3.ZERO,
+			"age": 0.0,
+			"lifetime": 0.55,
+		})
+
+
+static func _ensure_ripstop_textures() -> void:
+	if _arm_ripstop_normal_tex != null and _arm_ripstop_rough_tex != null:
+		return
+	var sz: int = 128
+	var heights := PackedFloat32Array()
+	heights.resize(sz * sz)
+	for y in range(sz):
+		for x in range(sz):
+			var wx: float = sin(float(x) * PI * 0.5) * 0.26
+			var wy: float = cos(float(y) * PI * 0.5) * 0.26
+			var rip_x: float = 0.40 if (x % 8) == 0 else 0.0
+			var rip_y: float = 0.40 if (y % 8) == 0 else 0.0
+			var n_hash: float = float(((x * 73856093 ^ y * 19349663) & 0xff)) / 255.0 * 0.14
+			heights[y * sz + x] = clampf(0.42 + wx + wy + maxf(rip_x, rip_y) + n_hash, 0.0, 1.0)
+	var img_norm := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var img_rough := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	for y in range(sz):
+		var ym: int = (y - 1 + sz) % sz
+		var yp: int = (y + 1) % sz
+		for x in range(sz):
+			var xm: int = (x - 1 + sz) % sz
+			var xp: int = (x + 1) % sz
+			var h_c: float = heights[y * sz + x]
+			var dx: float = (heights[y * sz + xp] - heights[y * sz + xm]) * 1.35
+			var dy: float = (heights[yp * sz + x] - heights[ym * sz + x]) * 1.35
+			var n := Vector3(-dx, -dy, 1.0).normalized()
+			img_norm.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5))
+			var rv: float = lerpf(0.76, 1.0, h_c)
+			img_rough.set_pixel(x, y, Color(rv, rv, rv))
+	_arm_ripstop_normal_tex = ImageTexture.create_from_image(img_norm)
+	_arm_ripstop_rough_tex = ImageTexture.create_from_image(img_rough)
+
+
 func _build_fps_arms() -> void:
 	var assets := _assets()
 	if assets == null or not assets.has_method("instantiate_scene"):
@@ -798,10 +911,18 @@ func _build_fps_arms() -> void:
 	_viewmodel_root.add_child(_arms_root)
 	_arms_root.add_child(arms)
 
+	_ensure_ripstop_textures()
 	var tac_mat := StandardMaterial3D.new()
-	tac_mat.albedo_color = Color(0.11, 0.14, 0.20, 1.0)
-	tac_mat.roughness = 0.54
-	tac_mat.metallic = 0.18
+	tac_mat.albedo_color = Color(0.10, 0.125, 0.175, 1.0)
+	tac_mat.roughness = 0.62
+	tac_mat.metallic = 0.14
+	tac_mat.normal_enabled = true
+	tac_mat.normal_texture = _arm_ripstop_normal_tex
+	tac_mat.normal_scale = 0.35
+	tac_mat.roughness_texture = _arm_ripstop_rough_tex
+	tac_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	tac_mat.uv1_triplanar = true
+	tac_mat.uv1_scale = Vector3(14.0, 14.0, 14.0)
 	_style_arms_recursive(arms, tac_mat)
 
 	_arms_skel = _find_skeleton(arms)
@@ -809,6 +930,175 @@ func _build_fps_arms() -> void:
 		_cache_ik_bones()
 		_cache_finger_bones()
 		_apply_per_finger_pose()
+		_build_arms_tactical_attachments()
+
+
+func _build_arms_tactical_attachments() -> void:
+	_forearm_cuff_nodes.clear()
+	_q_conduit_nodes.clear()
+	_wrist_telemetry_node = null
+	if _arms_skel == null:
+		return
+
+	var i_wrist_l: int = int(_ik_bones.get("wrist.l", -1))
+	var len2: float = 2.5185
+	if i_wrist_l >= 0:
+		var measured: float = _arms_skel.get_bone_rest(i_wrist_l).origin.length()
+		if measured > 0.25:
+			len2 = measured
+
+	var cuff_mat := StandardMaterial3D.new()
+	cuff_mat.albedo_color = Color(0.13, 0.145, 0.17, 1.0)
+	cuff_mat.metallic = 0.68
+	cuff_mat.roughness = 0.38
+
+	var strap_mat := StandardMaterial3D.new()
+	strap_mat.albedo_color = Color(0.07, 0.08, 0.10, 1.0)
+	strap_mat.metallic = 0.12
+	strap_mat.roughness = 0.72
+
+	var sleeve_mesh := CylinderMesh.new()
+	sleeve_mesh.top_radius = 0.285
+	sleeve_mesh.bottom_radius = 0.355
+	sleeve_mesh.height = 0.33 * len2
+	sleeve_mesh.radial_segments = 14
+	sleeve_mesh.rings = 1
+
+	var band_mesh := CylinderMesh.new()
+	band_mesh.top_radius = 0.315
+	band_mesh.bottom_radius = 0.335
+	band_mesh.height = 0.036 * len2
+	band_mesh.radial_segments = 14
+	band_mesh.rings = 1
+
+	var plate_mesh := BoxMesh.new()
+	plate_mesh.size = Vector3(0.085, 0.27 * len2, 0.30)
+
+	for side: String in ["l", "r"]:
+		var bname: String = "forearm.%s" % side
+		if int(_ik_bones.get(bname, -1)) < 0:
+			continue
+		var ba := BoneAttachment3D.new()
+		ba.name = "ForearmCuff_%s" % side
+		ba.bone_name = bname
+		_arms_skel.add_child(ba)
+
+		var sleeve := MeshInstance3D.new()
+		sleeve.name = "CuffSleeve_%s" % side
+		sleeve.mesh = sleeve_mesh
+		sleeve.position = Vector3(0.0, 0.725 * len2, 0.0)
+		sleeve.material_override = strap_mat
+		sleeve.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ba.add_child(sleeve)
+
+		var side_sign: float = -1.0 if side == "l" else 1.0
+		var armor_plate := MeshInstance3D.new()
+		armor_plate.name = "CuffArmorPlate_%s" % side
+		armor_plate.mesh = plate_mesh
+		armor_plate.position = Vector3(side_sign * 0.295, 0.72 * len2, 0.0)
+		armor_plate.material_override = cuff_mat
+		armor_plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ba.add_child(armor_plate)
+
+		for by: float in [0.58 * len2, 0.86 * len2]:
+			var band := MeshInstance3D.new()
+			band.name = "CuffStrap"
+			band.mesh = band_mesh
+			band.position = Vector3(0.0, by, 0.0)
+			band.material_override = cuff_mat
+			band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ba.add_child(band)
+
+		_forearm_cuff_nodes.append(ba)
+
+	# Slim wrist telemetry band on left forearm (strictly outside sightline!)
+	if int(_ik_bones.get("forearm.l", -1)) >= 0:
+		var tele_ba := BoneAttachment3D.new()
+		tele_ba.name = "WristTelemetryBand"
+		tele_ba.bone_name = "forearm.l"
+		_arms_skel.add_child(tele_ba)
+		_wrist_telemetry_node = tele_ba
+
+		var bezel := MeshInstance3D.new()
+		bezel.name = "TelemetryBezel"
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.056, 0.095 * len2, 0.25)
+		bezel.mesh = bm
+		bezel.position = Vector3(-0.275, 0.835 * len2, 0.115)
+		bezel.rotation = Vector3(0.0, deg_to_rad(22.0), 0.0)
+		bezel.material_override = cuff_mat
+		bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tele_ba.add_child(bezel)
+
+		var disp_mat := StandardMaterial3D.new()
+		disp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		disp_mat.albedo_color = Color(0.18, 0.88, 1.0, 1.0)
+		disp_mat.emission_enabled = true
+		disp_mat.emission = Color(0.18, 0.88, 1.0)
+		disp_mat.emission_energy_multiplier = 2.2
+
+		var disp := MeshInstance3D.new()
+		disp.name = "TelemetryDisplay"
+		var dm := BoxMesh.new()
+		dm.size = Vector3(0.022, 0.072 * len2, 0.20)
+		disp.mesh = dm
+		disp.position = Vector3(-0.300, 0.835 * len2, 0.125)
+		disp.rotation = Vector3(0.0, deg_to_rad(22.0), 0.0)
+		disp.material_override = disp_mat
+		disp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tele_ba.add_child(disp)
+
+	# Q-mode armored glove knuckle/palm conduits (strictly hidden outside Q Arcane mode!)
+	_q_conduit_mat = StandardMaterial3D.new()
+	_q_conduit_mat.albedo_color = Color(0.20, 0.88, 1.0, 1.0)
+	_q_conduit_mat.metallic = 0.45
+	_q_conduit_mat.roughness = 0.28
+	_q_conduit_mat.emission_enabled = true
+	_q_conduit_mat.emission = Color(0.20, 0.88, 1.0)
+	_q_conduit_mat.emission_energy_multiplier = 0.0
+
+	var knuckle_mesh := BoxMesh.new()
+	knuckle_mesh.size = Vector3(0.032, 0.088, 0.44)
+	var rail_mesh := BoxMesh.new()
+	rail_mesh.size = Vector3(0.022, 0.34, 0.040)
+
+	for side: String in ["l", "r"]:
+		var wname: String = "wrist.%s" % side
+		if int(_ik_bones.get(wname, -1)) < 0:
+			continue
+		var q_ba := BoneAttachment3D.new()
+		q_ba.name = "QKnuckleConduit_%s" % side
+		q_ba.bone_name = wname
+		q_ba.visible = false
+		_arms_skel.add_child(q_ba)
+
+		var dorsal_sign: float = -1.0 if side == "l" else 1.0
+		var knuckle := MeshInstance3D.new()
+		knuckle.name = "HoloGlass"
+		knuckle.mesh = knuckle_mesh
+		knuckle.position = Vector3(dorsal_sign * 0.145, 0.64, 0.02)
+		knuckle.material_override = _q_conduit_mat
+		knuckle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		q_ba.add_child(knuckle)
+
+		for rz: float in [-0.11, 0.11]:
+			var dorsal_rail := MeshInstance3D.new()
+			dorsal_rail.name = "HoloGlass"
+			dorsal_rail.mesh = rail_mesh
+			dorsal_rail.position = Vector3(dorsal_sign * 0.135, 0.38, rz)
+			dorsal_rail.material_override = _q_conduit_mat
+			dorsal_rail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			q_ba.add_child(dorsal_rail)
+
+		var palm_rail := MeshInstance3D.new()
+		palm_rail.name = "HoloGlass"
+		palm_rail.mesh = rail_mesh
+		palm_rail.position = Vector3(-dorsal_sign * 0.265, 0.42, 0.03)
+		palm_rail.material_override = _q_conduit_mat
+		palm_rail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		q_ba.add_child(palm_rail)
+
+		_q_conduit_nodes.append(q_ba)
 
 
 func _style_arms_recursive(node: Node, mat: Material) -> void:
@@ -1115,7 +1405,11 @@ func set_skill_equipped_visual(equipped: bool) -> void:
 		_reload_timer = 0.0
 	if equipped and _bolt_cycle_timer > 0.0:
 		_bolt_cycle_timer = 0.0
+		_sniper_casing_ejected = false
 		_reset_sniper_bolt_pose()
+	if equipped and _rifle_bolt_timer > 0.0:
+		_rifle_bolt_timer = 0.0
+		_reset_rifle_bolt_pose()
 	_equip_anim = 0.52
 	_snap_holder_for_clean_draw()
 	_apply_active_weapon_visibility()
@@ -1130,6 +1424,7 @@ func set_wall_preview_visual(active: bool) -> void:
 		_magic_orb_pivot.visible = (_is_skill_equipped and not _is_wall_preview)
 	if is_instance_valid(_wall_holo_pivot):
 		_wall_holo_pivot.visible = (_is_skill_equipped and _is_wall_preview)
+	_sync_q_conduit_visibility()
 
 
 func _snap_holder_for_clean_draw() -> void:
@@ -1161,7 +1456,10 @@ func switch_weapon(weapon_id: String) -> bool:
 	_reload_timer = 0.0
 	_fire_cooldown = 0.0
 	_bolt_cycle_timer = 0.0
+	_sniper_casing_ejected = false
+	_rifle_bolt_timer = 0.0
 	_reset_sniper_bolt_pose()
+	_reset_rifle_bolt_pose()
 	_equip_anim = 0.68
 	_snap_holder_for_clean_draw()
 	_apply_active_weapon_visibility()
@@ -1408,6 +1706,10 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 	)
 	if is_sniper:
 		_bolt_cycle_timer = _bolt_cycle_duration
+		_sniper_casing_ejected = false
+	else:
+		_rifle_bolt_timer = RIFLE_BOLT_DURATION
+		_eject_brass_casing(false)
 	if ev != null:
 		ev.emit_signal(
 			"sfx_requested",
@@ -1458,6 +1760,14 @@ func update_viewmodel(
 	if _bolt_cycle_timer > 0.0:
 		_bolt_cycle_timer = maxf(0.0, _bolt_cycle_timer - delta)
 		_update_sniper_bolt_anim()
+
+	if _rifle_bolt_timer > 0.0:
+		_rifle_bolt_timer = maxf(0.0, _rifle_bolt_timer - delta)
+		_update_rifle_bolt_anim()
+
+	_update_casing_pool(delta)
+	_update_ammo_strip()
+	_sync_q_conduit_visibility()
 
 	for wid_k in _barrel_heat_mats.keys():
 		var h_val: float = maxf(0.0, float(_barrel_heat_level.get(wid_k, 0.0)) - delta * 0.34)
@@ -1730,18 +2040,18 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 				sin(ang) * rad * sin(tilt)
 			)
 
-	var power_val: float = (1.65 if _is_ads else 1.32) if has_charge else 0.32
+	var power_val: float = (1.12 if _is_ads else 0.96) if has_charge else 0.30
 	if _magic_core_mat != null:
-		_magic_core_mat.set_shader_parameter("power", power_val + thrust * 1.0)
+		_magic_core_mat.set_shader_parameter("power", clampf(power_val + thrust * 0.25, 0.28, 1.15))
 	if _magic_aura_mat != null:
-		_magic_aura_mat.albedo_color = Color(0.32, 0.88, 1.0, (0.30 if _is_ads else 0.22) if has_charge else 0.08)
-		_magic_aura_mat.emission_energy_multiplier = (3.6 if _is_ads else 2.6) + thrust * 3.5
+		_magic_aura_mat.albedo_color = Color(0.16, 0.72, 0.96, (0.17 if _is_ads else 0.14) if has_charge else 0.06)
+		_magic_aura_mat.emission_energy_multiplier = clampf((1.95 if _is_ads else 1.65) + thrust * 0.50, 0.6, 2.2)
 	if _magic_ring_outer_mat != null:
-		_magic_ring_outer_mat.set_shader_parameter("alpha_mult", (0.96 if _is_ads else 0.84) if has_charge else 0.25)
+		_magic_ring_outer_mat.set_shader_parameter("alpha_mult", (0.76 if _is_ads else 0.68) if has_charge else 0.22)
 	if _magic_ring_inner_mat != null:
-		_magic_ring_inner_mat.set_shader_parameter("alpha_mult", (0.96 if _is_ads else 0.82) if has_charge else 0.20)
+		_magic_ring_inner_mat.set_shader_parameter("alpha_mult", (0.74 if _is_ads else 0.66) if has_charge else 0.18)
 	if _magic_finger_light != null:
-		var target_energy: float = ((3.6 if _is_ads else 2.4) if has_charge else 0.40) + thrust * 6.0
+		var target_energy: float = ((2.6 if _is_ads else 1.9) if has_charge else 0.35) + thrust * 3.8
 		_magic_finger_light.light_energy = lerpf(_magic_finger_light.light_energy, target_energy, clampf(14.0 * delta, 0.0, 1.0))
 
 
@@ -1790,6 +2100,7 @@ func _apply_active_weapon_visibility() -> void:
 		_magic_orb_pivot.visible = (_is_skill_equipped and not _is_wall_preview)
 	if is_instance_valid(_wall_holo_pivot):
 		_wall_holo_pivot.visible = (_is_skill_equipped and _is_wall_preview)
+	_sync_q_conduit_visibility()
 
 
 func _emit_weapon_and_ammo() -> void:
@@ -1806,6 +2117,7 @@ func _emit_weapon_and_ammo() -> void:
 
 
 func _emit_ammo_only() -> void:
+	_update_ammo_strip()
 	var cfg := get_current_weapon_config()
 	var st: Dictionary = _ammo_state.get(current_weapon_id, {"mag": 0, "reserve": 0})
 	var ev := _events()
@@ -1970,6 +2282,9 @@ func _update_sniper_bolt_anim() -> void:
 	if u <= 0.0 or u >= 1.0:
 		_reset_sniper_bolt_pose()
 		return
+	if not _sniper_casing_ejected and u >= 0.35:
+		_sniper_casing_ejected = true
+		_eject_brass_casing(true)
 	# Crisp 3-phase bolt cycle: lift handle (0..0.22) -> pull back & push forward (0.22..0.78) -> lock down (0.78..1.0)
 	var lift: float = clampf(sin(clampf(u / 0.28, 0.0, 1.0) * PI * 0.5), 0.0, 1.0)
 	if u > 0.72:
@@ -1979,6 +2294,194 @@ func _update_sniper_bolt_anim() -> void:
 		pull = sin(((u - 0.20) / 0.60) * PI)
 	_sniper_bolt_group.position = _sniper_bolt_rest_pos + Vector3(0.0, 0.0, 0.058 * pull)
 	_sniper_bolt_group.rotation = Vector3(0.0, 0.0, deg_to_rad(52.0 * lift))
+
+
+func _reset_rifle_bolt_pose() -> void:
+	if is_instance_valid(_rifle_bolt_node):
+		_rifle_bolt_node.position = _rifle_bolt_rest_pos
+
+
+func _update_rifle_bolt_anim() -> void:
+	if not is_instance_valid(_rifle_bolt_node):
+		return
+	if _rifle_bolt_timer <= 0.0:
+		_reset_rifle_bolt_pose()
+		return
+	var p: float = clampf(1.0 - (_rifle_bolt_timer / RIFLE_BOLT_DURATION), 0.0, 1.0)
+	var kick: float = (p / 0.25) if p < 0.25 else clampf(1.0 - ((p - 0.25) / 0.75), 0.0, 1.0)
+	_rifle_bolt_node.position = _rifle_bolt_rest_pos + Vector3(0.0, 0.0, 0.048 * kick)
+
+
+func _reset_casing_pool() -> void:
+	for slot in _casing_pool:
+		slot["active"] = false
+		slot["age"] = 0.0
+		var raw_m: Variant = slot.get("mesh", null)
+		if is_instance_valid(raw_m) and raw_m is MeshInstance3D:
+			(raw_m as MeshInstance3D).visible = false
+
+
+func _eject_brass_casing(is_sniper: bool) -> void:
+	if _casing_pool.is_empty():
+		return
+	var slot: Dictionary = _casing_pool[_casing_pool_cursor]
+	_casing_pool_cursor = (_casing_pool_cursor + 1) % _casing_pool.size()
+	var raw_m: Variant = slot.get("mesh", null)
+	if not is_instance_valid(raw_m) or not (raw_m is MeshInstance3D):
+		return
+	var mi := raw_m as MeshInstance3D
+
+	var slot_key: String = "sniper" if is_sniper else "rifle"
+	var port_model := Vector3(0.026, 0.206, 0.040 if is_sniper else 0.012)
+	var port_local := port_model
+	var raw_wn: Variant = _weapon_nodes.get(slot_key, null)
+	if is_instance_valid(raw_wn) and raw_wn is Node3D and is_instance_valid(_weapon_holder):
+		port_local = _weapon_holder.transform * ((raw_wn as Node3D).transform * port_model)
+
+	slot["active"] = true
+	slot["age"] = 0.0
+	slot["lifetime"] = 0.55
+	slot["pos"] = port_local
+	slot["vel"] = Vector3(
+		randf_range(1.6, 2.4),
+		randf_range(1.1, 1.7),
+		randf_range(0.3, 0.8)
+	)
+	slot["ang_vel"] = Vector3(
+		randf_range(-32.0, 32.0),
+		randf_range(18.0, 32.0),
+		randf_range(-28.0, 28.0)
+	)
+	mi.scale = Vector3.ONE * (1.35 if is_sniper else 1.0)
+	mi.position = port_local
+	mi.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+	mi.visible = (not _is_tps_hidden) and (_sniper_scope_blend <= 0.62)
+
+
+func _update_casing_pool(delta: float) -> void:
+	if _casing_pool.is_empty():
+		return
+	var show_casings: bool = (not _is_tps_hidden) and (_sniper_scope_blend <= 0.62)
+	for slot in _casing_pool:
+		if not bool(slot.get("active", false)):
+			continue
+		var age: float = float(slot.get("age", 0.0)) + delta
+		var life: float = float(slot.get("lifetime", 0.55))
+		var raw_m: Variant = slot.get("mesh", null)
+		if age >= life or not is_instance_valid(raw_m) or not (raw_m is MeshInstance3D):
+			slot["active"] = false
+			if is_instance_valid(raw_m) and raw_m is MeshInstance3D:
+				(raw_m as MeshInstance3D).visible = false
+			continue
+		var vel: Vector3 = (slot.get("vel", Vector3.ZERO) as Vector3) + Vector3(0.0, -9.8 * delta, 0.0)
+		var pos: Vector3 = (slot.get("pos", Vector3.ZERO) as Vector3) + vel * delta
+		var ang_vel: Vector3 = slot.get("ang_vel", Vector3.ZERO) as Vector3
+		var mi := raw_m as MeshInstance3D
+		slot["age"] = age
+		slot["vel"] = vel
+		slot["pos"] = pos
+		mi.position = pos
+		mi.rotation += ang_vel * delta
+		mi.visible = show_casings
+
+
+func _update_ammo_strip() -> void:
+	if current_weapon_id != "rifle" and current_weapon_id != "sniper":
+		return
+	var raw_mat: Variant = _ammo_strip_mats.get(current_weapon_id, null)
+	var raw_bar: Variant = _ammo_strip_bars.get(current_weapon_id, null)
+	if not (is_instance_valid(raw_mat) and raw_mat is StandardMaterial3D and is_instance_valid(raw_bar) and raw_bar is MeshInstance3D):
+		return
+	var mat := raw_mat as StandardMaterial3D
+	var bar := raw_bar as MeshInstance3D
+	var cfg := get_current_weapon_config()
+	var st: Dictionary = _ammo_state.get(current_weapon_id, {"mag": 0, "reserve": 0})
+	var mag_size: int = maxi(1, int(cfg.get("mag_size", 30)))
+	var mag: int = int(st.get("mag", mag_size))
+	var ratio: float = clampf(float(mag) / float(mag_size), 0.0, 1.0)
+
+	var col: Color
+	if ratio > 0.50:
+		col = Color(0.18, 0.92, 1.0)
+	elif ratio > 0.25:
+		col = Color(1.0, 0.68, 0.14)
+	else:
+		col = Color(1.0, 0.18, 0.16)
+
+	var eff_ratio: float = ratio
+	var energy: float = 2.4
+	if is_reloading:
+		var r_total: float = maxf(0.1, float(cfg.get("reload_time", 1.85)))
+		var r_prog: float = clampf(1.0 - (_reload_timer / r_total), 0.0, 1.0)
+		eff_ratio = lerpf(ratio, 1.0, r_prog)
+		var pulse: float = 0.55 + 0.45 * sin(_magic_time * 10.0)
+		energy = 1.1 + 1.4 * pulse
+		col = col.lerp(Color(0.18, 0.92, 1.0), r_prog * 0.65)
+
+	_current_ammo_strip_color = col
+	mat.albedo_color = col
+	mat.emission = col
+	mat.emission_energy_multiplier = energy
+
+	var bar_scale_z: float = maxf(0.02, eff_ratio)
+	bar.visible = (eff_ratio > 0.001) or is_reloading
+	bar.scale = Vector3(1.0, 1.0, bar_scale_z)
+	var rest_z: float = float(_ammo_strip_rest_z.get(current_weapon_id, 0.04))
+	var len_z: float = float(_ammo_strip_lens.get(current_weapon_id, 0.092))
+	# Anchor toward front (-Z) so strip drains cleanly from rear toward muzzle
+	bar.position.z = rest_z - len_z * 0.5 * (1.0 - bar_scale_z)
+
+
+func _sync_q_conduit_visibility() -> void:
+	var q_active: bool = _is_skill_equipped and not _is_wall_preview
+	for raw_n in _q_conduit_nodes:
+		if is_instance_valid(raw_n) and raw_n is Node3D:
+			(raw_n as Node3D).visible = q_active
+	if is_instance_valid(_q_conduit_mat):
+		if q_active:
+			var thrust: float = clampf(_cast_thrust_anim, 0.0, 1.0)
+			_q_conduit_mat.emission_energy_multiplier = 1.65 + 0.45 * sin(_magic_time * 5.0) + thrust * 1.4
+		else:
+			_q_conduit_mat.emission_energy_multiplier = 0.0
+
+
+func get_viewmodel_qa_metrics() -> Dictionary:
+	var active_casings: int = 0
+	for slot in _casing_pool:
+		if bool(slot.get("active", false)):
+			active_casings += 1
+	var strip_key: String = current_weapon_id if (current_weapon_id == "rifle" or current_weapon_id == "sniper") else "rifle"
+	var has_strip: bool = (
+		_ammo_strip_bars.has(strip_key)
+		and is_instance_valid(_ammo_strip_bars[strip_key])
+		and _ammo_strip_mats.has(strip_key)
+		and is_instance_valid(_ammo_strip_mats[strip_key])
+	)
+	var cuffs_ok: bool = _forearm_cuff_nodes.size() >= 2 and is_instance_valid(_wrist_telemetry_node)
+	for raw_c in _forearm_cuff_nodes:
+		if not is_instance_valid(raw_c):
+			cuffs_ok = false
+			break
+	var q_orb_ok: bool = (
+		is_instance_valid(_magic_core_mat)
+		and is_instance_valid(_magic_core_mat.shader)
+		and is_instance_valid(_magic_ring_outer_mat)
+		and is_instance_valid(_magic_ring_outer_mat.shader)
+	)
+	var pbr_ok: bool = (
+		_WeaponMeshFactory.has_pbr_textures()
+		and is_instance_valid(_arm_ripstop_normal_tex)
+		and is_instance_valid(_arm_ripstop_rough_tex)
+	)
+	return {
+		"has_pbr_textures": pbr_ok,
+		"casing_pool_size": _casing_pool.size(),
+		"active_casings": active_casings,
+		"has_ammo_strip": has_strip,
+		"ammo_strip_color": _current_ammo_strip_color,
+		"has_forearm_cuffs": cuffs_ok,
+		"q_orb_shader_active": q_orb_ok,
+	}
 
 
 func _detect_surface_type(collider: Variant, hit_pos: Vector3 = Vector3.ZERO) -> String:

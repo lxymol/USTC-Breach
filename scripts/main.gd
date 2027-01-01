@@ -111,6 +111,13 @@ var _updraft_minimap_pushed: bool = false
 var _last_destruction_actor_id: String = ""
 var _last_destruction_time: float = -10.0
 var _method_arg_cache: Dictionary = {}
+var _hud_slow_sync_accum: float = 0.05
+var _cached_loc_name: String = "郭沫若广场"
+var _cached_minimap_entities: Array = []
+var _cached_destroyed_cnt: int = 0
+var _cached_crater_cnt: int = 0
+var _cached_collapsed_cnt: int = 0
+var _cached_ping_ms: int = 0
 
 const INSTANT_RESPAWN_GRACE_SEC: float = 0.25
 const BOT_SYNC_INTERVAL: float = 0.05   # 20Hz Host -> Client bot snapshot sync
@@ -884,6 +891,10 @@ func _connect_signals() -> void:
 		if ev.has_signal("building_collapsed_directional") and not ev.is_connected("building_collapsed_directional", _on_game_building_collapsed_directional):
 			ev.connect("building_collapsed_directional", _on_game_building_collapsed_directional)
 
+	if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system):
+		var ds_c: Object = campus_world.destruction_system
+		_safe_connect(ds_c, "wing_stress_warning", _on_wing_stress_warning)
+
 	# Connect NetworkManager orchestration signals (CampusWorld owns the 5 destruction signals directly!)
 	var nm := _net()
 	if nm != null:
@@ -943,6 +954,10 @@ func _disconnect_signals() -> void:
 			ev.disconnect("building_collapsed", _on_game_building_collapsed)
 		if ev.has_signal("building_collapsed_directional") and ev.is_connected("building_collapsed_directional", _on_game_building_collapsed_directional):
 			ev.disconnect("building_collapsed_directional", _on_game_building_collapsed_directional)
+
+	if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system):
+		var ds_d: Object = campus_world.destruction_system
+		_safe_disconnect(ds_d, "wing_stress_warning", _on_wing_stress_warning)
 
 	var nm := _net()
 	if nm != null:
@@ -1143,32 +1158,36 @@ func _push_live_hud_telemetry(delta: float) -> void:
 	var p_vel: Vector3 = pstate.get("vel", player.velocity)
 	var move_spd: float = Vector2(p_vel.x, p_vel.z).length()
 
-	var loc_name: String = campus_world.get_location_name(p_pos) if is_instance_valid(campus_world) else "郭沫若广场"
-	var entities: Array = bot_manager.get_minimap_entities() if is_instance_valid(bot_manager) else []
-
-	# Append remote human players onto the circular USTC radar!
-	for pid in _remote_players.keys():
-		var raw_rp: Variant = _remote_players[pid]
-		if not is_instance_valid(raw_rp) or not (raw_rp is RemotePlayerScript):
-			continue
-		var rp := raw_rp as RemotePlayerScript
-		entities.append({
-			"id": rp.actor_id,
-			"name": rp.actor_name,
-			"team": rp.team,
-			"team_id": rp.team_id,
-			"pos": rp.global_position,
-			"yaw": rp.rotation.y,
-			"alive": rp.alive,
-			"hp_ratio": rp.hp / maxf(rp.max_hp, 1.0),
-			"state": "remote",
-			"is_bot": false,
-			"is_player": false,
-		})
-
-	var destroyed_cnt: int = campus_world.destruction_system.get_destroyed_block_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) else 0
-	var crater_cnt: int = campus_world.get_crater_count() if is_instance_valid(campus_world) and campus_world.has_method("get_crater_count") else 0
-	var collapsed_cnt: int = campus_world.destruction_system.get_collapsed_wing_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) and campus_world.destruction_system.has_method("get_collapsed_wing_count") else 0
+	_hud_slow_sync_accum += delta
+	var refresh_slow: bool = (delta <= 0.0) or (_hud_slow_sync_accum >= 0.05)
+	if refresh_slow:
+		_hud_slow_sync_accum = 0.0
+		_cached_loc_name = campus_world.get_location_name(p_pos) if is_instance_valid(campus_world) else "郭沫若广场"
+		var entities: Array = bot_manager.get_minimap_entities() if is_instance_valid(bot_manager) else []
+		for pid in _remote_players.keys():
+			var raw_rp: Variant = _remote_players[pid]
+			if not is_instance_valid(raw_rp) or not (raw_rp is RemotePlayerScript):
+				continue
+			var rp := raw_rp as RemotePlayerScript
+			entities.append({
+				"id": rp.actor_id,
+				"name": rp.actor_name,
+				"team": rp.team,
+				"team_id": rp.team_id,
+				"pos": rp.global_position,
+				"yaw": rp.rotation.y,
+				"alive": rp.alive,
+				"hp_ratio": rp.hp / maxf(rp.max_hp, 1.0),
+				"state": "remote",
+				"is_bot": false,
+				"is_player": false,
+			})
+		_cached_minimap_entities = entities
+		_cached_destroyed_cnt = campus_world.destruction_system.get_destroyed_block_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) else 0
+		_cached_crater_cnt = campus_world.get_crater_count() if is_instance_valid(campus_world) and campus_world.has_method("get_crater_count") else 0
+		_cached_collapsed_cnt = campus_world.destruction_system.get_collapsed_wing_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) and campus_world.destruction_system.has_method("get_collapsed_wing_count") else 0
+		var nm := _net()
+		_cached_ping_ms = int(nm.call("get_ping_ms")) if nm != null else 0
 
 	var pull_spd: float = float(pstate.get("grapple_pull_speed", 0.0))
 	if is_instance_valid(player.grapple_controller) and player.grapple_controller.has_method("get_pull_speed"):
@@ -1176,16 +1195,14 @@ func _push_live_hud_telemetry(delta: float) -> void:
 	if is_instance_valid(audio_manager) and audio_manager.has_method("set_grapple_reel_speed"):
 		audio_manager.set_grapple_reel_speed(pull_spd)
 
-	var nm := _net()
-	var ping_ms: int = int(nm.call("get_ping_ms")) if nm != null else 0
-
 	var payload: Dictionary = {
 		"player_pos": p_pos,
 		"player_yaw": p_yaw,
-		"minimap_entities": entities,
-		"location_name": loc_name,
+		"minimap_entities": _cached_minimap_entities,
+		"location_name": _cached_loc_name,
 		"time_remaining": match_time_remaining,
 		"move_speed": move_spd,
+		"is_sliding": bool(pstate.get("is_sliding", false)),
 		"weapon_id": str(pstate.get("weapon_id", "rifle")),
 		"sniper_scope_blend": float(pstate.get("sniper_scope_blend", 0.0)),
 		"skill_range": float(pstate.get("skill_aim_distance", -1.0)),
@@ -1194,10 +1211,10 @@ func _push_live_hud_telemetry(delta: float) -> void:
 		"grapple_distance": float(pstate.get("grapple_target_dist", 0.0)),
 		"grapple_pull_speed": pull_spd,
 		"grapple_cooldown_ratio": float(pstate.get("grapple_cooldown_ratio", 0.0)),
-		"blocks_destroyed": destroyed_cnt,
-		"crater_count": crater_cnt,
-		"collapsed_wings": collapsed_cnt,
-		"ping_ms": ping_ms,
+		"blocks_destroyed": _cached_destroyed_cnt,
+		"crater_count": _cached_crater_cnt,
+		"collapsed_wings": _cached_collapsed_cnt,
+		"ping_ms": _cached_ping_ms,
 		"is_dead": _player_dead,
 		"respawn_remaining": maxf(0.0, _player_respawn_timer) if _player_dead else 0.0,
 		"respawn_can_instant": _player_dead and _death_elapsed >= INSTANT_RESPAWN_GRACE_SEC,
@@ -1213,7 +1230,7 @@ func _push_live_hud_telemetry(delta: float) -> void:
 	if not _updraft_minimap_pushed:
 		_sync_minimap_updraft_vents()
 
-	if str(current_settings.get("mode", "tdm")).to_lower() == "domination" and is_instance_valid(domination_manager):
+	if refresh_slow and str(current_settings.get("mode", "tdm")).to_lower() == "domination" and is_instance_valid(domination_manager):
 		if game_hud.has_method("update_domination_status"):
 			game_hud.call(
 				"update_domination_status",
@@ -3610,6 +3627,13 @@ func _on_game_building_collapsed(_bid: String, wing_id: String, _center: Vector3
 
 func _on_game_building_collapsed_directional(_bid: String, wing_id: String, _center: Vector3, _dir: Vector3, _intensity: float) -> void:
 	_record_wing_collapse_stat(wing_id)
+
+
+func _on_wing_stress_warning(_building_id: String, wing_id: String, center: Vector3, _integrity: float) -> void:
+	if is_instance_valid(vfx_manager) and vfx_manager.has_method("spawn_wing_stress_plume"):
+		vfx_manager.call("spawn_wing_stress_plume", center)
+	if in_match and is_instance_valid(game_hud) and game_hud.has_method("show_wing_stress_warning"):
+		game_hud.call("show_wing_stress_warning", wing_id)
 
 
 func _record_wing_collapse_stat(wing_id: String) -> void:

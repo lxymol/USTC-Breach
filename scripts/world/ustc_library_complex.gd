@@ -27,6 +27,8 @@ var _static_root: Node3D
 var _decor_root: Node3D
 var _al: Node = null
 var _destructible_ground: Node = null
+var _queued_rect_win_batches: Dictionary = {}
+var _queued_arch_win_batches: Dictionary = {}
 
 
 func set_destructible_ground(dg: Node) -> void:
@@ -57,6 +59,7 @@ func build(destruction: DestructionSystemScript) -> void:
 	_build_old_library_entrance_and_stairs()
 	_build_old_library_interiors()
 	_build_new_library_crown()
+	_flush_batched_library_props()
 
 
 # ---------------------------------------------------------------------------
@@ -69,18 +72,11 @@ func _build_forecourt_and_topiary() -> void:
 		var ring_segs: int = 16
 		var ring_r: float = 3.54
 		var seg_len: float = (TAU * ring_r / float(ring_segs)) + 0.14
-		var maroon_mat: Material = _al.call("get_material", "granite_maroon")
+		var ring_parts: Array = []
 		for si in range(ring_segs):
 			var ang: float = float(si) * (TAU / float(ring_segs))
 			var sp := Vector3(tpos.x + cos(ang) * ring_r, 0.22, tpos.z + sin(ang) * ring_r)
-			var rmi := MeshInstance3D.new()
-			var rbm := BoxMesh.new()
-			rbm.size = Vector3(0.32, 0.44, seg_len)
-			rmi.mesh = rbm
-			rmi.material_override = maroon_mat
-			rmi.position = sp
-			rmi.rotation.y = -ang
-			_static_root.add_child(rmi)
+			ring_parts.append({"xform": Transform3D(Basis(Vector3.UP, -ang), sp), "size": Vector3(0.32, 0.44, seg_len)})
 			var rsb := StaticBody3D.new()
 			rsb.collision_layer = GameConfigScript.LAYER_WORLD
 			rsb.collision_mask = 0
@@ -92,6 +88,10 @@ func _build_forecourt_and_topiary() -> void:
 			rcs.shape = rsh
 			rsb.add_child(rcs)
 			_static_root.add_child(rsb)
+		var rmi := MeshInstance3D.new()
+		rmi.name = "OldLibTopiaryCurbRing"
+		rmi.mesh = DestructionSystemScript.build_merged_box_array_mesh({"granite_maroon": ring_parts}, _al)
+		_static_root.add_child(rmi)
 		_destructible_ground.call("register_circular_deformable_lawn", "lib_topiary_mound", Vector2(tpos.x, tpos.z), 3.44, 0.44, 0.56, 0.42)
 	else:
 		var mound_root := Node3D.new()
@@ -447,19 +447,6 @@ func _add_rect_white_window_frame(
 	wing_id: String = "",
 	floor_idx: int = 0
 ) -> void:
-	var frame_root := Node3D.new()
-	frame_root.position = center
-	frame_root.rotation.y = yaw_rad
-	_decor_root.add_child(frame_root)
-
-	var bar: float = 0.09
-	_add_child_box(frame_root, Vector3(0.0, h * 0.5, 0.0), Vector3(w + 0.14, bar * 1.3, d), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.18, bar * 1.5, d + 0.06), "mullion_white")
-	_add_child_box(frame_root, Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.7, h, d * 0.8), "mullion_white")
-	_add_child_box(frame_root, Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, h * 0.18, 0.0), Vector3(w, bar * 0.7, d * 0.8), "mullion_white")
-
 	var body := StaticBody3D.new()
 	body.collision_mask = 0
 	body.position = center
@@ -473,7 +460,7 @@ func _add_rect_white_window_frame(
 	_destruction.register_destructible_prop(
 		BUILDING_ID,
 		body,
-		frame_root,
+		null,
 		38.0,
 		"mullion_white",
 		Vector3(w * 0.5, h * 0.45, d),
@@ -483,6 +470,12 @@ func _add_rect_white_window_frame(
 	)
 	if wing_id != "":
 		_destruction.register_wing_prop(wing_id, body, floor_idx, false, 0)
+
+	var bkey := "%.3f_%.3f_%.3f" % [w, h, d]
+	if not _queued_rect_win_batches.has(bkey):
+		_queued_rect_win_batches[bkey] = {"w": w, "h": h, "d": d, "items": [] as Array[Dictionary]}
+	var items: Array = (_queued_rect_win_batches[bkey] as Dictionary)["items"]
+	items.append({"body": body, "xform": Transform3D(Basis(Vector3.UP, yaw_rad), center)})
 
 
 ## Builds one of the 15 iconic semi-circular arched 4th-floor Old Library windows with curved white architrave & shatterable glass!
@@ -499,48 +492,11 @@ func _add_semi_circular_arched_window(
 ) -> void:
 	var radius: float = w * 0.5
 	var rect_h: float = h - radius
-	var arch_cy: float = -h * 0.5 + rect_h
 
 	# Shatterable dark glass panel filling the arched bay
 	var g_pid: int = _destruction.register_wall_box(BUILDING_ID, center, Vector3(w - 0.14, h - 0.14, 0.08), "glass_window", yaw_rad, 0.44, 0.42)
 	if wing_id != "":
 		_destruction.register_wing_panel(wing_id, g_pid, false, floor_idx)
-
-	var frame_root := Node3D.new()
-	frame_root.position = center
-	frame_root.rotation.y = yaw_rad
-	_decor_root.add_child(frame_root)
-
-	# White sill, jambs, and interior cross mullions
-	_add_child_box(frame_root, Vector3(0.0, -h * 0.5, 0.0), Vector3(w + 0.22, 0.14, d + 0.08), "mullion_white")
-	_add_child_box(frame_root, Vector3(-radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.11, rect_h, d), "mullion_white")
-	_add_child_box(frame_root, Vector3(radius, -h * 0.5 + rect_h * 0.5, 0.0), Vector3(0.11, rect_h, d), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, arch_cy, 0.0), Vector3(w, 0.08, d * 0.82), "mullion_white")
-	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 + (rect_h + radius * 0.85) * 0.5, 0.0), Vector3(0.07, rect_h + radius * 0.85, d * 0.82), "mullion_white")
-
-	# True 8-segment semi-circular white architrave molding crowning the window!
-	var segs: int = 8
-	for s in range(segs):
-		var a0: float = PI * float(s) / float(segs)
-		var a1: float = PI * float(s + 1) / float(segs)
-		var am: float = (a0 + a1) * 0.5
-		var seg_len: float = 2.0 * radius * sin(PI / (2.0 * float(segs))) + 0.06
-		var lx: float = cos(am) * radius
-		var ly: float = arch_cy + sin(am) * radius
-
-		var seg_mi := MeshInstance3D.new()
-		var sbox := BoxMesh.new()
-		sbox.size = Vector3(seg_len, 0.14, d + 0.05)
-		seg_mi.mesh = sbox
-		seg_mi.material_override = _al.call("get_material", "mullion_white")
-		seg_mi.position = Vector3(lx, ly, 0.0)
-		seg_mi.basis = Basis(Vector3.FORWARD, am - PI * 0.5)
-		frame_root.add_child(seg_mi)
-
-	# Protruding classical stone keystone crowning the semi-circular arch apex + flanking impost caps!
-	_add_child_box(frame_root, Vector3(0.0, arch_cy + radius + 0.04, -0.04), Vector3(0.24, 0.34, d + 0.16), "mullion_white")
-	_add_child_box(frame_root, Vector3(-radius - 0.04, arch_cy, 0.0), Vector3(0.24, 0.12, d + 0.10), "mullion_white")
-	_add_child_box(frame_root, Vector3(radius + 0.04, arch_cy, 0.0), Vector3(0.24, 0.12, d + 0.10), "mullion_white")
 
 	var body := StaticBody3D.new()
 	body.collision_mask = 0
@@ -555,7 +511,7 @@ func _add_semi_circular_arched_window(
 	_destruction.register_destructible_prop(
 		BUILDING_ID,
 		body,
-		frame_root,
+		null,
 		38.0,
 		"mullion_white",
 		Vector3(w * 0.52, h * 0.48, d),
@@ -565,6 +521,87 @@ func _add_semi_circular_arched_window(
 	)
 	if wing_id != "":
 		_destruction.register_wing_prop(wing_id, body, floor_idx, false, 0)
+
+	var bkey := "%.3f_%.3f_%.3f" % [w, h, d]
+	if not _queued_arch_win_batches.has(bkey):
+		_queued_arch_win_batches[bkey] = {"w": w, "h": h, "d": d, "items": [] as Array[Dictionary]}
+	var items: Array = (_queued_arch_win_batches[bkey] as Dictionary)["items"]
+	items.append({"body": body, "xform": Transform3D(Basis(Vector3.UP, yaw_rad), center)})
+
+
+func _flush_batched_library_props() -> void:
+	var bar: float = 0.09
+	var r_idx: int = 0
+	for bkey in _queued_rect_win_batches.keys():
+		var spec: Dictionary = _queued_rect_win_batches[bkey]
+		var w: float = float(spec["w"])
+		var h: float = float(spec["h"])
+		var d: float = float(spec["d"])
+		var items: Array = spec["items"]
+		if items.is_empty():
+			continue
+		var parts: Array = [
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, h * 0.5, 0.0)), "size": Vector3(w + 0.14, bar * 1.3, d)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, -h * 0.5, 0.0)), "size": Vector3(w + 0.18, bar * 1.5, d + 0.06)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(-w * 0.5, 0.0, 0.0)), "size": Vector3(bar, h, d)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.0)), "size": Vector3(bar * 0.7, h, d * 0.8)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(w * 0.5, 0.0, 0.0)), "size": Vector3(bar, h, d)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, h * 0.18, 0.0)), "size": Vector3(w, bar * 0.7, d * 0.8)},
+		]
+		var mesh: ArrayMesh = DestructionSystemScript.build_merged_box_array_mesh({"mullion_white": parts}, _al)
+		var xforms: Array[Transform3D] = []
+		xforms.resize(items.size())
+		for i in range(items.size()):
+			xforms[i] = items[i]["xform"] as Transform3D
+		var mmi: MultiMeshInstance3D = DestructionSystemScript.create_batched_prop_mmi("OldLibRectWinFrames_%d" % r_idx, mesh, xforms, _decor_root, true, 2.5)
+		if mmi != null:
+			for i in range(items.size()):
+				_destruction.bind_prop_multimesh(items[i]["body"] as StaticBody3D, mmi, i, xforms[i])
+		r_idx += 1
+	_queued_rect_win_batches.clear()
+
+	var a_idx: int = 0
+	for bkey in _queued_arch_win_batches.keys():
+		var spec: Dictionary = _queued_arch_win_batches[bkey]
+		var w: float = float(spec["w"])
+		var h: float = float(spec["h"])
+		var d: float = float(spec["d"])
+		var items: Array = spec["items"]
+		if items.is_empty():
+			continue
+		var radius: float = w * 0.5
+		var rect_h: float = h - radius
+		var arch_cy: float = -h * 0.5 + rect_h
+		var parts: Array = [
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, -h * 0.5, 0.0)), "size": Vector3(w + 0.22, 0.14, d + 0.08)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(-radius, -h * 0.5 + rect_h * 0.5, 0.0)), "size": Vector3(0.11, rect_h, d)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(radius, -h * 0.5 + rect_h * 0.5, 0.0)), "size": Vector3(0.11, rect_h, d)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, arch_cy, 0.0)), "size": Vector3(w, 0.08, d * 0.82)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, -h * 0.5 + (rect_h + radius * 0.85) * 0.5, 0.0)), "size": Vector3(0.07, rect_h + radius * 0.85, d * 0.82)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, arch_cy + radius + 0.04, -0.04)), "size": Vector3(0.24, 0.34, d + 0.16)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(-radius - 0.04, arch_cy, 0.0)), "size": Vector3(0.24, 0.12, d + 0.10)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(radius + 0.04, arch_cy, 0.0)), "size": Vector3(0.24, 0.12, d + 0.10)},
+		]
+		var segs: int = 8
+		for s in range(segs):
+			var a0: float = PI * float(s) / float(segs)
+			var a1: float = PI * float(s + 1) / float(segs)
+			var am: float = (a0 + a1) * 0.5
+			var seg_len: float = 2.0 * radius * sin(PI / (2.0 * float(segs))) + 0.06
+			var lx: float = cos(am) * radius
+			var ly: float = arch_cy + sin(am) * radius
+			parts.append({"xform": Transform3D(Basis(Vector3.FORWARD, am - PI * 0.5), Vector3(lx, ly, 0.0)), "size": Vector3(seg_len, 0.14, d + 0.05)})
+		var mesh: ArrayMesh = DestructionSystemScript.build_merged_box_array_mesh({"mullion_white": parts}, _al)
+		var xforms: Array[Transform3D] = []
+		xforms.resize(items.size())
+		for i in range(items.size()):
+			xforms[i] = items[i]["xform"] as Transform3D
+		var mmi: MultiMeshInstance3D = DestructionSystemScript.create_batched_prop_mmi("OldLibArchWinFrames_%d" % a_idx, mesh, xforms, _decor_root, true, 2.5)
+		if mmi != null:
+			for i in range(items.size()):
+				_destruction.bind_prop_multimesh(items[i]["body"] as StaticBody3D, mmi, i, xforms[i])
+		a_idx += 1
+	_queued_arch_win_batches.clear()
 
 
 # ---------------------------------------------------------------------------

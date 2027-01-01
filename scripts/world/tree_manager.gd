@@ -196,9 +196,19 @@ func _populate_authentic_ustc_trees() -> void:
 	var manifest: Dictionary = al.call("load_ustc_nature_manifest") if (al != null and al.has_method("load_ustc_nature_manifest")) else {}
 	var manifest_trees: Array = manifest.get("trees", []) as Array
 
+	# 5 photorealistic summer species GPU-instanced MultiMesh batches for ALL corridor + combat-core trees
+	# (eliminates 94 individual MeshInstance3Ds & 658 hidden stump nodes while keeping 100% Jolt trunk physics!)
+	var species_xforms: Dictionary = {
+		"platanus": [] as Array[Transform3D],
+		"camphor": [] as Array[Transform3D],
+		"cedar": [] as Array[Transform3D],
+		"cherry_summer": [] as Array[Transform3D],
+		"willow": [] as Array[Transform3D],
+	}
+
 	# Always guarantee the iconic twin Old Library front Himalayan Cedars (雪松) at (-15, 114) & (+17, 114)!
-	_place_tree("cedar_lib_west", "cedar", Vector3(-15.0, 0.0, 114.0), Vector3(1.08, 1.16, 1.08), false, true, false, 0.4)
-	_place_tree("cedar_lib_east", "cedar", Vector3(17.0, 0.0, 114.0), Vector3(1.08, 1.16, 1.08), false, true, false, 2.1)
+	(species_xforms["cedar"] as Array).append(Transform3D(Basis(Vector3.UP, 0.4).scaled(Vector3(1.08, 1.16, 1.08)), Vector3(-15.0, 0.0, 114.0)))
+	(species_xforms["cedar"] as Array).append(Transform3D(Basis(Vector3.UP, 2.1).scaled(Vector3(1.08, 1.16, 1.08)), Vector3(17.0, 0.0, 114.0)))
 
 	# Track every placed tree XZ coordinate for strict >= 2.8m trunk-to-trunk spacing (zero double-spawned / clipping trunks!)
 	var placed_tree_pts: Array[Vector2] = [Vector2(-15.0, 114.0), Vector2(17.0, 114.0)]
@@ -278,17 +288,6 @@ func _populate_authentic_ustc_trees() -> void:
 		Rect2(6.0, -40.8, 27.0, 17.5),
 	]
 
-	# 5 photorealistic summer species MultiMesh batches for all non-destructible corridor trees!
-	var species_xforms: Dictionary = {
-		"platanus": [] as Array[Transform3D],
-		"camphor": [] as Array[Transform3D],
-		"cedar": [] as Array[Transform3D],
-		"cherry_summer": [] as Array[Transform3D],
-		"willow": [] as Array[Transform3D],
-	}
-	var destructible_cap: int = 92
-	var destructible_placed: int = 0
-
 	for idx in range(manifest_trees.size()):
 		var td: Dictionary = manifest_trees[idx]
 		var tx: float = float(td.get("x", 0.0))
@@ -321,18 +320,13 @@ func _populate_authentic_ustc_trees() -> void:
 		var base_y: float = resolved_p.y
 		tz = resolved_p.z
 
-		var in_combat_core: bool = (tx >= -78.0 and tx <= 122.0 and tz >= -82.0 and tz <= 146.0)
 		# Keep the Water Auditorium South bridge crosswalk (Z=32.0) 100% clear of overhanging roadside branches!
 		if absf(tx - 69.25) < 1.5 and absf(tz - 34.0) < 2.0:
 			tz = 37.8
 			ry += 1.25
 		placed_tree_pts.append(Vector2(tx, tz))
-		if in_combat_core and destructible_placed < destructible_cap:
-			_place_tree("ustc_m_%03d" % idx, species, Vector3(tx, base_y, tz), Vector3(sx, sy, sx), false, true, false, ry)
-			destructible_placed += 1
-		else:
-			var basis := Basis(Vector3.UP, ry).scaled(Vector3(sx, sy, sx))
-			(species_xforms[species] as Array).append(Transform3D(basis, Vector3(tx, base_y, tz)))
+		var basis := Basis(Vector3.UP, ry).scaled(Vector3(sx, sy, sx))
+		(species_xforms[species] as Array).append(Transform3D(basis, Vector3(tx, base_y, tz)))
 
 	# Curated Corridor Guarantees (all verified against excl_rects, lake water, props & >= 2.8m trunk spacing!):
 	# 1. Lush weeping willows strictly on verified dry shoreline banks framing Glasses Lake & crimson 一鉴亭!

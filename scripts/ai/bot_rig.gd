@@ -22,7 +22,7 @@ const IK_HALF_RATE_DIST_SQ: float = 22.0 * 22.0
 # Shared caches across all BotRig instances (eliminates per-bot material/mesh/AnimationLibrary churn!)
 static var _shared_team_mats: Dictionary = {}
 static var _shared_loop_libs: Dictionary = {}
-static var _shared_hit_overlay_mat: StandardMaterial3D = null
+static var _shared_hit_overlay_mat: ShaderMaterial = null
 static var _shared_flash_mesh: SphereMesh = null
 static var _shared_flash_mat: StandardMaterial3D = null
 static var _shared_cable_mesh: CylinderMesh = null
@@ -82,6 +82,7 @@ var _ik_active: bool = false
 var _ik_tick_counter: int = 0
 var _cached_cam_dist_sq: float = 100.0
 var _lod_check_timer: float = 0.0
+var _hp_orient_timer: float = 0.0
 
 # Grapple cable visual (world-space top_level so coordinates never double-transform)
 var _grapple_cable: MeshInstance3D = null
@@ -319,14 +320,29 @@ func _apply_team_materials(p_team: String) -> void:
 		if is_body_mesh:
 			_body_meshes.append(mi)
 
+	_get_or_create_hit_overlay_mat()
+
+
+static func _get_or_create_hit_overlay_mat() -> ShaderMaterial:
 	if _shared_hit_overlay_mat == null:
-		_shared_hit_overlay_mat = StandardMaterial3D.new()
-		_shared_hit_overlay_mat.albedo_color = Color(1.0, 0.94, 0.88, 0.34)
-		_shared_hit_overlay_mat.emission_enabled = true
-		_shared_hit_overlay_mat.emission = Color(1.0, 0.92, 0.82, 1.0)
-		_shared_hit_overlay_mat.emission_energy_multiplier = 1.2
-		_shared_hit_overlay_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_shared_hit_overlay_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var sh := Shader.new()
+		sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_back, blend_add, depth_draw_never;
+
+void fragment() {
+	float fres = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.6);
+	ALBEDO = vec3(1.0, 0.72, 0.22) * fres * 2.4;
+	ALPHA = clamp(fres * 0.88, 0.0, 0.90);
+}
+"""
+		_shared_hit_overlay_mat = ShaderMaterial.new()
+		_shared_hit_overlay_mat.shader = sh
+	return _shared_hit_overlay_mat
+
+
+func get_hit_overlay_material() -> Material:
+	return _get_or_create_hit_overlay_mat()
 
 
 func _build_weapon_mount() -> void:
@@ -610,12 +626,15 @@ func _process(delta: float) -> void:
 		_lod_check_timer = 0.14
 		_refresh_camera_lod()
 	if is_instance_valid(_overhead_root) and _overhead_root.visible:
-		_orient_hp_bar_to_camera()
+		_hp_orient_timer -= delta
+		if _hp_orient_timer <= 0.0:
+			_hp_orient_timer = 0.033
+			_orient_hp_bar_to_camera()
 
 
 func _set_hit_overlay(active: bool) -> void:
 	_hit_overlay_active = active
-	var ov: Material = _shared_hit_overlay_mat if active else null
+	var ov: Material = _get_or_create_hit_overlay_mat() if active else null
 	for raw_mi in _body_meshes:
 		if is_instance_valid(raw_mi) and raw_mi is MeshInstance3D:
 			(raw_mi as MeshInstance3D).material_overlay = ov
@@ -649,7 +668,7 @@ func update_health_bar(hp_ratio: float, mark_damaged: bool = false) -> void:
 	_hp_ratio = clampf(hp_ratio, 0.0, 1.0)
 	if mark_damaged:
 		_damage_visible_timer = 6.0
-		_hit_flash_timer = 0.14
+		_hit_flash_timer = 0.11
 	if _hp_fill_mesh != null:
 		var clamped := maxf(_hp_ratio, 0.001)
 		_hp_fill_mesh.scale.x = clamped
@@ -890,7 +909,7 @@ func play_flinch(heavy: bool = false) -> void:
 	if _is_dead:
 		return
 	_damage_visible_timer = 6.0
-	_hit_flash_timer = 0.14
+	_hit_flash_timer = 0.11
 	if variant == "tps_hero" and _anim_player != null:
 		var clip := "flinch_heavy" if heavy else ("flinch1" if randf() < 0.55 else "flinch2")
 		if _anim_player.has_animation(clip):

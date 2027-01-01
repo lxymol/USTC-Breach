@@ -485,9 +485,9 @@ void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float ang = atan(p.y, p.x) + TIME * 3.0;
-	float ring = smoothstep(0.04, 0.01, abs(r - 0.84)) + step(0.5, sin(ang * 12.0)) * smoothstep(0.06, 0.01, abs(r - 0.68));
+	float ring = (1.0 - smoothstep(0.01, 0.04, abs(r - 0.84))) + step(0.5, sin(ang * 12.0)) * (1.0 - smoothstep(0.01, 0.06, abs(r - 0.68)));
 	ALBEDO = col * 2.5;
-	ALPHA = clamp(ring, 0.0, 1.0) * 0.88 * smoothstep(1.0, 0.92, r);
+	ALPHA = clamp(ring, 0.0, 1.0) * 0.88 * (1.0 - smoothstep(0.92, 1.0, r));
 }
 """
 	var q_mesh := QuadMesh.new()

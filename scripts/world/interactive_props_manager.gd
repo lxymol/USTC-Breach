@@ -815,7 +815,7 @@ uniform float boost_flash : hint_range(0.0, 1.0) = 0.0;
 void fragment() {
 	float v = UV.y;
 	float base_fade = smoothstep(0.0, 0.08, v) * pow(clamp(1.0 - v, 0.0, 1.0), 1.45);
-	float rings = smoothstep(0.11, 0.0, abs(fract(v * 3.8 - TIME * 1.85) - 0.5));
+	float rings = 1.0 - smoothstep(0.0, 0.11, abs(fract(v * 3.8 - TIME * 1.85) - 0.5));
 	float streaks = 0.55 + 0.45 * sin(UV.x * 37.6991 + v * 6.0 - TIME * 3.2);
 	float intensity = 1.8 + boost_flash * 2.2;
 	float alpha = base_fade * (0.08 + rings * 0.38) * streaks * (1.0 + boost_flash * 0.8);

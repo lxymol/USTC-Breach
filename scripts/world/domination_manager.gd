@@ -498,14 +498,14 @@ void fragment() {
 	float ang = atan(p.y, p.x);
 	float ang_norm = (ang + 3.14159265) / 6.2831853;
 
-	float outer_ring = smoothstep(0.040, 0.008, abs(r - 0.965));
-	float mid_ring = smoothstep(0.024, 0.006, abs(r - 0.885));
-	float prog_band = smoothstep(0.036, 0.010, abs(r - 0.925)) * step(ang_norm, clamp(progress_abs, 0.02, 1.0));
-	float ticks = step(0.55, sin(ang * 24.0 - TIME * pulse_speed)) * smoothstep(0.045, 0.010, abs(r - 0.84));
-	float inner_glow = smoothstep(0.98, 0.65, r) * (0.04 + 0.06 * smoothstep(0.70, 0.98, r));
+	float outer_ring = 1.0 - smoothstep(0.008, 0.040, abs(r - 0.965));
+	float mid_ring = 1.0 - smoothstep(0.006, 0.024, abs(r - 0.885));
+	float prog_band = (1.0 - smoothstep(0.010, 0.036, abs(r - 0.925))) * step(ang_norm, clamp(progress_abs, 0.02, 1.0));
+	float ticks = step(0.55, sin(ang * 24.0 - TIME * pulse_speed)) * (1.0 - smoothstep(0.010, 0.045, abs(r - 0.84)));
+	float inner_glow = (1.0 - smoothstep(0.65, 0.98, r)) * (0.04 + 0.06 * smoothstep(0.70, 0.98, r));
 
 	float mask = clamp(outer_ring * 1.15 + mid_ring * 0.55 + prog_band * 0.95 + ticks * 0.65 + inner_glow, 0.0, 1.0);
-	mask *= smoothstep(1.0, 0.975, r);
+	mask *= (1.0 - smoothstep(0.975, 1.0, r));
 	float pulse = 0.88 + 0.14 * sin(TIME * 3.4);
 	ALBEDO = ring_color * (2.6 * pulse);
 	ALPHA = mask * 0.82;
@@ -525,7 +525,7 @@ void fragment() {
 	float v = UV.y;
 	float bottom_fade = smoothstep(0.0, 0.08, v);
 	float top_fade = pow(clamp(1.0 - v, 0.0, 1.0), 1.85);
-	float rise_wave = smoothstep(0.14, 0.0, abs(fract(v * 2.5 - TIME * 0.55) - 0.5));
+	float rise_wave = 1.0 - smoothstep(0.0, 0.14, abs(fract(v * 2.5 - TIME * 0.55) - 0.5));
 	float vert_ribs = 0.55 + 0.45 * sin(UV.x * 50.26548 + TIME * 0.9);
 	float pulse = 0.85 + 0.25 * contested_mix * sin(TIME * 9.0);
 	float alpha = bottom_fade * top_fade * (0.14 + rise_wave * 0.22) * vert_ribs * pulse;
@@ -666,6 +666,8 @@ func _resolve_target_color(pt: Dictionary) -> Color:
 
 
 func _sync_all_point_visuals(delta: float, snap: bool) -> void:
+	if not is_instance_valid(_visual_root) and _initialized == false:
+		pass
 	for idx in range(_points.size()):
 		var pt: Dictionary = _points[idx]
 		var vis: Dictionary = pt.get("visuals", {}) as Dictionary
@@ -680,27 +682,46 @@ func _sync_all_point_visuals(delta: float, snap: bool) -> void:
 		var c_vec := Vector3(cur_col.r, cur_col.g, cur_col.b)
 		var vprog_abs: float = clampf(absf(float(pt.get("visual_progress", 0.0))), 0.0, 1.0)
 		var is_contested: bool = bool(pt.get("contested", false))
+		var pulse_spd: float = 5.5 if is_contested else 2.0
+		var cont_mix: float = 1.0 if is_contested else 0.0
 
-		var ring_mat := vis.get("ring_mat", null) as ShaderMaterial
-		if is_instance_valid(ring_mat):
-			ring_mat.set_shader_parameter("ring_color", c_vec)
-			ring_mat.set_shader_parameter("progress_abs", vprog_abs)
-			ring_mat.set_shader_parameter("pulse_speed", 5.5 if is_contested else 2.0)
+		var prev_vec: Vector3 = pt.get("_pushed_col_vec", Vector3(-1.0, -1.0, -1.0)) as Vector3
+		var col_changed: bool = snap or prev_vec.distance_squared_to(c_vec) > 0.00001
+		var prog_changed: bool = snap or absf(float(pt.get("_pushed_prog", -1.0)) - vprog_abs) > 0.002
+		var cont_changed: bool = snap or absf(float(pt.get("_pushed_cont", -1.0)) - cont_mix) > 0.002
 
-		var curtain_mat := vis.get("curtain_mat", null) as ShaderMaterial
-		if is_instance_valid(curtain_mat):
-			curtain_mat.set_shader_parameter("curtain_color", c_vec)
-			curtain_mat.set_shader_parameter("contested_mix", 1.0 if is_contested else 0.0)
+		if col_changed or prog_changed or cont_changed:
+			pt["_pushed_col_vec"] = c_vec
+			pt["_pushed_prog"] = vprog_abs
+			pt["_pushed_cont"] = cont_mix
 
-		var beacon_mat := vis.get("beacon_mat", null) as StandardMaterial3D
-		if is_instance_valid(beacon_mat):
-			beacon_mat.albedo_color = Color(cur_col.r, cur_col.g, cur_col.b, 0.92)
-			beacon_mat.emission = cur_col
-			beacon_mat.emission_energy_multiplier = 3.2 if is_contested else 2.4
+			var ring_mat := vis.get("ring_mat", null) as ShaderMaterial
+			if is_instance_valid(ring_mat):
+				if col_changed:
+					ring_mat.set_shader_parameter("ring_color", c_vec)
+				if prog_changed:
+					ring_mat.set_shader_parameter("progress_abs", vprog_abs)
+				if cont_changed:
+					ring_mat.set_shader_parameter("pulse_speed", pulse_spd)
 
-		var label := vis.get("label", null) as Label3D
-		if is_instance_valid(label):
-			label.modulate = cur_col
+			var curtain_mat := vis.get("curtain_mat", null) as ShaderMaterial
+			if is_instance_valid(curtain_mat):
+				if col_changed:
+					curtain_mat.set_shader_parameter("curtain_color", c_vec)
+				if cont_changed:
+					curtain_mat.set_shader_parameter("contested_mix", cont_mix)
+
+			var beacon_mat := vis.get("beacon_mat", null) as StandardMaterial3D
+			if is_instance_valid(beacon_mat):
+				if col_changed:
+					beacon_mat.albedo_color = Color(cur_col.r, cur_col.g, cur_col.b, 0.92)
+					beacon_mat.emission = cur_col
+				if cont_changed:
+					beacon_mat.emission_energy_multiplier = 3.2 if is_contested else 2.4
+
+			var label := vis.get("label", null) as Label3D
+			if is_instance_valid(label) and col_changed:
+				label.modulate = cur_col
 
 		var beacon_pivot := vis.get("beacon_pivot", null) as Node3D
 		if is_instance_valid(beacon_pivot):

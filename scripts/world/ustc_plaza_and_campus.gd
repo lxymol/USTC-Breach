@@ -847,16 +847,18 @@ func _build_cafe_wall_with_windows(center: Vector3, width: float, height: float,
 		for op_v in openings:
 			var r: Rect2 = op_v as Rect2
 			var wc: Vector3 = origin + b * Vector3(r.position.x + r.size.x * 0.5, r.position.y + r.size.y * 0.5, 0.0)
-			var f_root := Node3D.new()
-			f_root.position = wc
-			f_root.rotation.y = yaw_rad
-			_decor_root.add_child(f_root)
-			var wood_mat: Material = _al.call("get_material", "wood")
-			_add_sculpt_box(f_root, Vector3(0.0, r.size.y * 0.5, 0.0), Vector3(r.size.x + 0.14, 0.11, thickness + 0.06), Vector3.ZERO, wood_mat)
-			_add_sculpt_box(f_root, Vector3(0.0, -r.size.y * 0.5, 0.0), Vector3(r.size.x + 0.18, 0.12, thickness + 0.10), Vector3.ZERO, wood_mat)
-			_add_sculpt_box(f_root, Vector3(-r.size.x * 0.5, 0.0, 0.0), Vector3(0.10, r.size.y, thickness + 0.05), Vector3.ZERO, wood_mat)
-			_add_sculpt_box(f_root, Vector3(r.size.x * 0.5, 0.0, 0.0), Vector3(0.10, r.size.y, thickness + 0.05), Vector3.ZERO, wood_mat)
-			_add_sculpt_box(f_root, Vector3(0.0, 0.0, 0.0), Vector3(0.07, r.size.y, thickness + 0.03), Vector3.ZERO, wood_mat)
+			var w_parts: Array = [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, r.size.y * 0.5, 0.0)), "size": Vector3(r.size.x + 0.14, 0.11, thickness + 0.06)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, -r.size.y * 0.5, 0.0)), "size": Vector3(r.size.x + 0.18, 0.12, thickness + 0.10)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(-r.size.x * 0.5, 0.0, 0.0)), "size": Vector3(0.10, r.size.y, thickness + 0.05)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(r.size.x * 0.5, 0.0, 0.0)), "size": Vector3(0.10, r.size.y, thickness + 0.05)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.0)), "size": Vector3(0.07, r.size.y, thickness + 0.03)},
+			]
+			var f_mi := MeshInstance3D.new()
+			f_mi.mesh = DestructionSystemScript.build_merged_box_array_mesh({"wood": w_parts}, _al)
+			f_mi.position = wc
+			f_mi.rotation.y = yaw_rad
+			_decor_root.add_child(f_mi)
 			var f_body := StaticBody3D.new()
 			f_body.collision_mask = 0
 			f_body.position = wc
@@ -868,7 +870,7 @@ func _build_cafe_wall_with_windows(center: Vector3, width: float, height: float,
 			cs.position = Vector3(0.0, r.size.y * 0.5, 0.0)
 			f_body.add_child(cs)
 			_static_root.add_child(f_body)
-			_destruction.register_destructible_prop(CAFE_ID, f_body, f_root, 32.0, "wood", Vector3(r.size.x * 0.45, r.size.y * 0.45, thickness), 24.0, pid, r)
+			_destruction.register_destructible_prop(CAFE_ID, f_body, f_mi, 32.0, "wood", Vector3(r.size.x * 0.45, r.size.y * 0.45, thickness), 24.0, pid, r)
 			if wing_id != "":
 				_destruction.register_wing_prop(wing_id, f_body, 0, false, 0)
 
@@ -1309,27 +1311,47 @@ func _build_ustc_brick_iron_wall(center: Vector3, length: float, yaw_rad: float)
 	var b := Basis(Vector3.UP, yaw_rad)
 	var bays: int = maxi(4, int(round(length / 2.6)))
 	var bay_len: float = length / float(bays)
-	var brick_mat: Material = _al.call("get_material", "red_brick")
-	var conc_mat: Material = _al.call("get_material", "concrete")
-	var iron_mat: Material = _al.call("get_material", "mullion_black")
+	var parts_by_mat: Dictionary = {
+		"red_brick": [
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.55, 0.0)), "size": Vector3(bay_len, 1.10, 0.40)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(-bay_len * 0.5, 1.32, 0.0)), "size": Vector3(0.54, 2.64, 0.54)},
+		],
+		"concrete": [
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 1.16, 0.0)), "size": Vector3(bay_len + 0.04, 0.12, 0.48)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(-bay_len * 0.5, 2.70, 0.0)), "size": Vector3(0.64, 0.12, 0.64)},
+		],
+		"mullion_black": [
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 2.38, 0.0)), "size": Vector3(bay_len, 0.07, 0.07)},
+			{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 1.38, 0.0)), "size": Vector3(bay_len, 0.06, 0.06)},
+		],
+	}
+	var bay_mesh: ArrayMesh = DestructionSystemScript.build_merged_box_array_mesh(parts_by_mat, _al)
+	var xforms: Array[Transform3D] = []
+	var bodies: Array[StaticBody3D] = []
 	for i in range(bays):
 		var u_mid: float = -length * 0.5 + (float(i) + 0.5) * bay_len
 		var seg_center := center + b * Vector3(u_mid, 0.0, 0.0)
-		var seg_root := Node3D.new()
-		seg_root.position = seg_center
-		seg_root.rotation.y = yaw_rad
-		_decor_root.add_child(seg_root)
-		_add_sculpt_box(seg_root, Vector3(0.0, 0.55, 0.0), Vector3(bay_len, 1.10, 0.40), Vector3.ZERO, brick_mat)
-		_add_sculpt_box(seg_root, Vector3(0.0, 1.16, 0.0), Vector3(bay_len + 0.04, 0.12, 0.48), Vector3.ZERO, conc_mat)
-		_add_sculpt_box(seg_root, Vector3(0.0, 2.38, 0.0), Vector3(bay_len, 0.07, 0.07), Vector3.ZERO, iron_mat)
-		_add_sculpt_box(seg_root, Vector3(0.0, 1.38, 0.0), Vector3(bay_len, 0.06, 0.06), Vector3.ZERO, iron_mat)
-		_add_sculpt_box(seg_root, Vector3(-bay_len * 0.5, 1.32, 0.0), Vector3(0.54, 2.64, 0.54), Vector3.ZERO, brick_mat)
-		_add_sculpt_box(seg_root, Vector3(-bay_len * 0.5, 2.70, 0.0), Vector3(0.64, 0.12, 0.64), Vector3.ZERO, conc_mat)
-		if i == bays - 1:
-			_add_sculpt_box(seg_root, Vector3(bay_len * 0.5, 1.32, 0.0), Vector3(0.54, 2.64, 0.54), Vector3.ZERO, brick_mat)
-			_add_sculpt_box(seg_root, Vector3(bay_len * 0.5, 2.70, 0.0), Vector3(0.64, 0.12, 0.64), Vector3.ZERO, conc_mat)
+		xforms.append(Transform3D(b, seg_center))
 		var seg_body := _create_prop_body(seg_center + Vector3(0.0, 1.32, 0.0), Vector3(bay_len, 2.64, 0.52), yaw_rad)
-		_destruction.register_destructible_prop(PLAZA_ID, seg_body, seg_root, 68.0, "red_brick", Vector3(0.95, 0.80, 0.48), 64.0)
+		_destruction.register_destructible_prop(PLAZA_ID, seg_body, null, 68.0, "red_brick", Vector3(0.95, 0.80, 0.48), 64.0)
+		bodies.append(seg_body)
+	var mmi: MultiMeshInstance3D = DestructionSystemScript.create_batched_prop_mmi("CampusBrickIronWall", bay_mesh, xforms, _decor_root, true, 3.0)
+	if mmi != null:
+		for i in range(bays):
+			_destruction.bind_prop_multimesh(bodies[i], mmi, i, xforms[i])
+
+	# End pillar cap on the final bay
+	var end_pos := center + b * Vector3(length * 0.5, 0.0, 0.0)
+	var end_mi := MeshInstance3D.new()
+	end_mi.mesh = DestructionSystemScript.build_merged_box_array_mesh({
+		"red_brick": [{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 1.32, 0.0)), "size": Vector3(0.54, 2.64, 0.54)}],
+		"concrete": [{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 2.70, 0.0)), "size": Vector3(0.64, 0.12, 0.64)}],
+	}, _al)
+	end_mi.position = end_pos
+	end_mi.rotation.y = yaw_rad
+	_decor_root.add_child(end_mi)
+	var end_body := _create_prop_body(end_pos + Vector3(0.0, 1.32, 0.0), Vector3(0.54, 2.64, 0.54), yaw_rad)
+	_destruction.register_destructible_prop(PLAZA_ID, end_body, end_mi, 68.0, "red_brick", Vector3(0.65, 0.80, 0.65), 48.0)
 
 
 ## Sculpted 3D "I ❤ 科大 · 1958" Landmark Monument on Localized Stepped Granite Plinth + Independent Launchable Letters!
@@ -1618,7 +1640,7 @@ func _build_batched_campus_life_props() -> void:
 	var steel_mat_b: Material = _al.call("get_material", "steel_silver")
 	var tire_mat: Material = _al.call("get_material", "mullion_black")
 	var wheel_mmi := _spawn_batched_multimesh("CampusBikeWheels", wheel_mesh, tire_mat, wheel_xf, false, 80.0)
-	var frame_mmi := _spawn_batched_multimesh("CampusBikeFrames", frame_mesh, null, frame_xf, true, 80.0)
+	var frame_mmi := _spawn_batched_multimesh("CampusBikeFrames", frame_mesh, null, frame_xf, false, 80.0)
 	var bar_mmi := _spawn_batched_multimesh("CampusBikeHandlebars", bar_mesh, steel_mat_b, bar_xf, false, 80.0)
 	if wheel_mmi != null and frame_mmi != null and bar_mmi != null:
 		_destruction.register_batched_launchable_group(
@@ -2263,6 +2285,8 @@ func _add_decor_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_
 	mi.material_override = _al.call("get_material", mat_key)
 	mi.position = center
 	mi.rotation.y = yaw_rad
+	if size.y < 0.65 and center.y < 0.65:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_decor_root.add_child(mi)
 	return mi
 
@@ -2429,17 +2453,20 @@ func _build_glasses_lake_shoreline_polish() -> void:
 	for sb_spec in stone_bench_specs:
 		var sp: Vector3 = sb_spec["pos"] as Vector3
 		var syaw: float = float(sb_spec["yaw"])
-		var sb_root := Node3D.new()
-		sb_root.position = sp
-		sb_root.rotation.y = syaw
-		_decor_root.add_child(sb_root)
-		var g_mat: Material = _al.call("get_material", "granite_plaza")
-		var d_mat: Material = _al.call("get_material", "concrete_dark")
-		_add_sculpt_box(sb_root, Vector3(0.0, 0.44, 0.0), Vector3(1.95, 0.11, 0.56), Vector3.ZERO, g_mat)
-		_add_sculpt_box(sb_root, Vector3(-0.68, 0.21, 0.0), Vector3(0.22, 0.42, 0.44), Vector3.ZERO, d_mat)
-		_add_sculpt_box(sb_root, Vector3(0.68, 0.21, 0.0), Vector3(0.22, 0.42, 0.44), Vector3.ZERO, d_mat)
+		var sb_mi := MeshInstance3D.new()
+		sb_mi.mesh = DestructionSystemScript.build_merged_box_array_mesh({
+			"granite_plaza": [{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.44, 0.0)), "size": Vector3(1.95, 0.11, 0.56)}],
+			"concrete_dark": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(-0.68, 0.21, 0.0)), "size": Vector3(0.22, 0.42, 0.44)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.68, 0.21, 0.0)), "size": Vector3(0.22, 0.42, 0.44)},
+			],
+		}, _al)
+		sb_mi.position = sp
+		sb_mi.rotation.y = syaw
+		sb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_decor_root.add_child(sb_mi)
 		var sb_body := _create_prop_body(sp + Vector3(0.0, 0.25, 0.0), Vector3(1.95, 0.50, 0.56), syaw)
-		_destruction.register_launchable_prop(PLAZA_ID, sb_body, sb_root, 42.0, "concrete", Vector3(1.95, 0.50, 0.56), 55.0, Vector3(0.0, 0.25, 0.0), "brick_crumble")
+		_destruction.register_launchable_prop(PLAZA_ID, sb_body, sb_mi, 42.0, "concrete", Vector3(1.95, 0.50, 0.56), 55.0, Vector3(0.0, 0.25, 0.0), "brick_crumble")
 
 	# 2. Carved Stone Garden Lanterns (石灯笼) with warm amber glowing core strictly on verified dry banks!
 	var lantern_glow := StandardMaterial3D.new()

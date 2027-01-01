@@ -99,6 +99,8 @@ const ALIASES: Dictionary = {
 	"massive_collapse": "building_collapse",
 	"structural_groan": "building_collapse",
 	"tower_collapse": "building_collapse",
+	"wing_stress": "building_stress_creak",
+	"structural_creak": "building_stress_creak",
 	"crater": "ground_crater",
 	"ground_blast": "ground_crater",
 	"earth_shatter": "ground_crater",
@@ -593,6 +595,12 @@ func _configure_3d_spatial_profile(p3d: AudioStreamPlayer3D, canonical: String) 
 			p3d.attenuation_filter_cutoff_hz = 3400.0
 			p3d.attenuation_filter_db = -18.0
 			p3d.max_db = 8.0
+		"building_stress_creak":
+			p3d.unit_size = 28.0
+			p3d.max_distance = 220.0
+			p3d.attenuation_filter_cutoff_hz = 4000.0
+			p3d.attenuation_filter_db = -18.0
+			p3d.max_db = 7.0
 		"explosion", "debris_crush", "headshot_crush", "ground_crater", "supply_landed":
 			p3d.unit_size = 22.0
 			p3d.max_distance = 210.0
@@ -948,6 +956,7 @@ func _build_all_samples() -> void:
 	_samples["explosion"] = _synth_explosion()
 	_samples["brick_crumble"] = _synth_brick_crumble()
 	_samples["building_collapse"] = _synth_building_collapse()
+	_samples["building_stress_creak"] = _synth_building_stress_creak()
 	_samples["ground_crater"] = _synth_ground_crater()
 	_samples["glass_shatter"] = _synth_glass_shatter()
 	_samples["glass_penetration"] = _synth_glass_penetration()
@@ -1842,6 +1851,49 @@ func _synth_building_collapse() -> AudioStreamWAV:
 		var avalanche := (lp2 * 1.25 + lp1 * 0.65 + wn * grain * 0.55) * main_env
 		buf[i] = tanh((groan + sub + avalanche) * 1.55) * 0.96
 	return _pack_pcm16(buf)
+
+
+## Structural instability warning (~1.35s): tense steel rebar groan + descending creak + trickling masonry grit
+func _synth_building_stress_creak() -> AudioStreamWAV:
+	var dur := 1.35
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1962
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var groan_phase := 0.0
+	var creak_phase := 0.0
+	var grit_env := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var u := clampf(t / dur, 0.0, 1.0)
+		var wn := _rng_noise(rng)
+		lp1 = lerpf(lp1, wn, 0.14)
+		lp2 = lerpf(lp2, lp1, 0.045)
+
+		# Low-frequency concrete/rebar structural groan
+		var groan_f := lerpf(92.0, 48.0, pow(u, 0.75)) + sin(TAU * 4.5 * t) * 4.0
+		groan_phase += TAU * groan_f / float(MIX_RATE)
+		var groan_env := clampf(t / 0.10, 0.0, 1.0) * exp(-maxf(t - 0.25, 0.0) * 1.85)
+		var groan := (sin(groan_phase) * 0.62 + sin(groan_phase * 2.02) * 0.34) * groan_env
+
+		# Metallic rebar tension creak (descending saw/stick-slip resonance)
+		var creak_f := lerpf(365.0, 165.0, pow(u, 0.90)) + sin(TAU * 13.0 * t) * 14.0
+		creak_phase += TAU * creak_f / float(MIX_RATE)
+		var pulse := 0.45 + 0.55 * maxf(0.0, sin(TAU * 6.5 * t + 0.4))
+		var creak_env := clampf(t / 0.06, 0.0, 1.0) * exp(-maxf(t - 0.18, 0.0) * 2.3)
+		var creak := (sin(creak_phase) * 0.42 + sin(creak_phase * 1.52) * 0.24) * pulse * creak_env
+
+		# Trickling masonry grit
+		if t > 0.20 and rng.randf() > 0.985:
+			grit_env = rng.randf_range(0.45, 0.95)
+		grit_env *= 0.988
+		var grit := ((wn - lp1) * 0.52 + lp2 * 0.58) * grit_env * exp(-maxf(t - 0.20, 0.0) * 1.9)
+
+		buf[i] = tanh((groan + creak + grit) * 1.48) * 0.92
+	return _pack_pcm16(buf, false, 3.0, 24.0)
 
 
 ## Compressed ground blast thump + asphalt/granite fracture crack + falling clod rain

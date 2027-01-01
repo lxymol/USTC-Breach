@@ -1669,7 +1669,7 @@ void fragment() {
 	vec2 g = fract(UV * vec2(10.0, 8.0));
 	float grid = clamp(step(g.x, 0.055) + step(0.945, g.x) + step(g.y, 0.055) + step(0.945, g.y), 0.0, 1.0);
 	float edge = clamp(step(UV.x, 0.04) + step(0.96, UV.x) + step(UV.y, 0.05) + step(0.95, UV.y), 0.0, 1.0);
-	float wave = smoothstep(0.18, 0.0, abs(UV.y - progress));
+	float wave = 1.0 - smoothstep(0.0, 0.18, abs(UV.y - progress));
 	float mask = clamp(edge * 0.95 + grid * 0.38 + wave * 0.85 + 0.08, 0.0, 1.0);
 	ALBEDO = glow_col * (2.6 + wave * 2.2 + edge * 1.4);
 	ALPHA = mask * fade_alpha * 0.65;
@@ -2372,6 +2372,25 @@ func spawn_breach_dust(center: Vector3, count: int, material_type: String) -> vo
 	_fire_gpu_particles(slot["dust"] as GPUParticles3D, center, Basis.IDENTITY, Vector3.ONE * intensity, d_mat)
 	if not mat_key.contains("wood"):
 		_fire_gpu_particles(slot["chips"] as GPUParticles3D, center, Basis.IDENTITY, Vector3.ONE * (intensity * 0.9), c_mat)
+
+
+## Pre-collapse structural stress dust plume & masonry grit shedding from elevated wing eaves (reuses _breach_pool!)
+func spawn_wing_stress_plume(center: Vector3, footprint_y: float = 10.0) -> void:
+	if _breach_pool.is_empty():
+		return
+	var eave_y := maxf(center.y + 1.5, footprint_y * 0.65)
+	var eave_pos := Vector3(center.x, eave_y, center.z)
+	var slot_a: Dictionary = _breach_pool[_breach_cursor]
+	_breach_cursor = (_breach_cursor + 1) % _breach_pool.size()
+	_fire_gpu_particles(slot_a["dust"] as GPUParticles3D, eave_pos, Basis.IDENTITY, Vector3.ONE * 1.45, _mat_dust_concrete)
+	_fire_gpu_particles(slot_a["chips"] as GPUParticles3D, eave_pos + Vector3(0.0, 0.6, 0.0), Basis.IDENTITY, Vector3.ONE * 1.30, _mat_chip_brick)
+
+	var slot_b: Dictionary = _breach_pool[_breach_cursor]
+	_breach_cursor = (_breach_cursor + 1) % _breach_pool.size()
+	var lower_pos := center + Vector3(0.0, 1.5, 0.0)
+	_fire_gpu_particles(slot_b["dust"] as GPUParticles3D, lower_pos, Basis.IDENTITY, Vector3.ONE * 1.25, _mat_dust_brick)
+	_fire_gpu_particles(slot_b["chips"] as GPUParticles3D, lower_pos, Basis.IDENTITY, Vector3.ONE * 1.15, _mat_chip_concrete)
+	_trigger_distance_shake(center, 0.24, 0.55, 58.0)
 
 
 func spawn_collapse_plume(center: Vector3, collapsed_count: int) -> void:

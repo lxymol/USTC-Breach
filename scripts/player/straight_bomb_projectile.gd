@@ -129,12 +129,12 @@ void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float ang = atan(p.y, p.x) + TIME * spin_speed;
-	float ring1 = smoothstep(0.042, 0.010, abs(r - 0.84));
-	float ring2 = smoothstep(0.030, 0.008, abs(r - 0.62));
-	float ticks = step(0.50, sin(ang * 12.0)) * smoothstep(0.08, 0.012, abs(r - 0.73));
-	float hex = smoothstep(0.026, 0.006, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.54));
+	float ring1 = 1.0 - smoothstep(0.010, 0.042, abs(r - 0.84));
+	float ring2 = 1.0 - smoothstep(0.008, 0.030, abs(r - 0.62));
+	float ticks = step(0.50, sin(ang * 12.0)) * (1.0 - smoothstep(0.012, 0.08, abs(r - 0.73)));
+	float hex = 1.0 - smoothstep(0.006, 0.026, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.54));
 	float mask = clamp(ring1 + ring2 * 0.88 + ticks * 0.92 + hex * 0.68, 0.0, 1.0);
-	mask *= smoothstep(1.0, 0.90, r);
+	mask *= (1.0 - smoothstep(0.90, 1.0, r));
 	ALBEDO = rune_color * 3.8;
 	ALPHA = mask * alpha_mult;
 }
@@ -169,7 +169,7 @@ uniform vec3 wake_gold : source_color = vec3(1.0, 0.78, 0.30);
 void fragment() {
 	float along = UV.y;
 	float streak = sin(UV.x * 18.8495 - TIME * 18.0) * 0.35 + 0.65;
-	float fade = pow(clamp(along, 0.0, 1.0), 1.65) * smoothstep(1.0, 0.82, along);
+	float fade = pow(clamp(along, 0.0, 1.0), 1.65) * (1.0 - smoothstep(0.82, 1.0, along));
 	vec3 col = mix(wake_cyan, wake_gold, along * 0.48);
 	ALBEDO = col * (3.2 * streak);
 	ALPHA = fade * 0.52 * streak;

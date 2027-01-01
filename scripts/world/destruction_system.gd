@@ -15,6 +15,10 @@ extends Node3D
 
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 
+signal wing_stress_warning(building_id: String, wing_id: String, center: Vector3, integrity: float)
+
+const WING_STRESS_MARGIN_THRESHOLD: float = 0.38
+
 const MAX_ACTIVE_DEBRIS_HIGH: int = 56
 const MAX_ACTIVE_DEBRIS_PERF: int = 36
 const MAX_DEBRIS_PER_EXPLOSION: int = 20
@@ -57,6 +61,8 @@ var _prop_to_wing: Dictionary = {}        # int(body_iid) -> Dictionary {wing_id
 var _reactive_buildings: Array[Dictionary] = [] # Surrounding USTC-East.glb buildings that emit facade rubble spall on blast/hit!
 var _pending_wing_cascades: Array[Dictionary] = []
 var _collapsed_wing_count: int = 0
+var _defer_wing_stress_checks: bool = false
+var _deferred_stress_wings: Dictionary = {}
 var _active_debris: Array[Dictionary] = []
 var _pending_collapses: Array[Dictionary] = []
 var _dirty_collider_panels: Dictionary = {} # int(panel_idx) -> true (debounced once-per-frame rebuild)
@@ -624,7 +630,7 @@ func register_wall_panel(
 	mmi.multimesh = mm
 	if not use_dual_slab_mat:
 		mmi.material_override = _get_instanced_material(material_key)
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_glass else GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_glass else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var panel_aabb := AABB(Vector3(-0.25, -0.25, -thickness * 0.5 - 0.25), Vector3(width + 0.5, height + 0.5, thickness + 0.5))
 	mm.custom_aabb = panel_aabb
 	mmi.custom_aabb = panel_aabb
@@ -1259,6 +1265,14 @@ func register_destructible_stair_flight(
 			ramp_cs.basis = ramp_basis
 			chunk_sb.add_child(ramp_cs)
 
+			var st_steps := SurfaceTool.new()
+			st_steps.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var has_steps_geo: bool = false
+			var st_nosings := SurfaceTool.new()
+			st_nosings.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var has_nosings_geo: bool = false
+			var yaw_basis := Basis(Vector3.UP, yaw)
+
 			for s in range(s0, s1):
 				var frac: float = (float(s) + 0.5) / float(steps)
 				var s_pos := p_start.lerp(p_end, frac) + lane_shift
@@ -1267,25 +1281,21 @@ func register_destructible_stair_flight(
 				box_h = maxf(box_h, 0.08)
 				var box_cy: float = (base_y_floor + box_h * 0.5) if solid_underneath else (p_start.y + (float(s) + 0.5) * riser_h)
 
-				var step_mi := MeshInstance3D.new()
-				var sbm := BoxMesh.new()
-				sbm.size = Vector3(lane_w + 0.015, box_h, tread_d * 1.06)
-				step_mi.mesh = sbm
-				if step_mat != null:
-					step_mi.material_override = step_mat
-				step_mi.position = Vector3(s_pos.x, box_cy, s_pos.z)
-				step_mi.rotation.y = yaw
-				chunk_vis.add_child(step_mi)
+				append_box_to_surface_tool(
+					st_steps,
+					Transform3D(yaw_basis, Vector3(s_pos.x, box_cy, s_pos.z)),
+					Vector3(lane_w + 0.015, box_h, tread_d * 1.06)
+				)
+				has_steps_geo = true
 
 				if add_nosings and nosing_mat != null:
-					var nose_mi := MeshInstance3D.new()
-					var nbm := BoxMesh.new()
-					nbm.size = Vector3(lane_w + 0.015, 0.014, 0.05)
-					nose_mi.mesh = nbm
-					nose_mi.material_override = nosing_mat
-					nose_mi.position = Vector3(s_pos.x, top_y + 0.006, s_pos.z) - fwd * (tread_d * 0.44)
-					nose_mi.rotation.y = yaw
-					chunk_vis.add_child(nose_mi)
+					var np: Vector3 = Vector3(s_pos.x, top_y + 0.006, s_pos.z) - fwd * (tread_d * 0.44)
+					append_box_to_surface_tool(
+						st_nosings,
+						Transform3D(yaw_basis, np),
+						Vector3(lane_w + 0.015, 0.014, 0.05)
+					)
+					has_nosings_geo = true
 
 				if solid_underneath:
 					var under_h: float = (p_start.y + float(s) * riser_h) - base_y_floor - 0.06
@@ -1297,6 +1307,19 @@ func register_destructible_stair_flight(
 						core_cs.position = Vector3(s_pos.x, base_y_floor + under_h * 0.5, s_pos.z) - sb_pos
 						core_cs.rotation.y = yaw
 						chunk_sb.add_child(core_cs)
+
+			if has_steps_geo:
+				var chunk_mesh := ArrayMesh.new()
+				st_steps.commit(chunk_mesh)
+				if step_mat != null:
+					chunk_mesh.surface_set_material(0, step_mat)
+				if has_nosings_geo and nosing_mat != null:
+					var n_surf_idx: int = chunk_mesh.get_surface_count()
+					st_nosings.commit(chunk_mesh)
+					chunk_mesh.surface_set_material(n_surf_idx, nosing_mat)
+				var chunk_mi := MeshInstance3D.new()
+				chunk_mi.mesh = chunk_mesh
+				chunk_vis.add_child(chunk_mi)
 
 			parent_static.add_child(chunk_sb)
 			register_destructible_prop(
@@ -1706,6 +1729,89 @@ func _compute_body_world_aabb(body: StaticBody3D, fallback_size: Vector3) -> AAB
 	return AABB(body_xf.origin - fs * 0.5, fs)
 
 
+static func append_box_to_surface_tool(st: SurfaceTool, xform: Transform3D, size: Vector3) -> void:
+	var bm := BoxMesh.new()
+	bm.size = size
+	var arrs: Array = bm.get_mesh_arrays()
+	var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var norms: PackedVector3Array = arrs[Mesh.ARRAY_NORMAL] as PackedVector3Array
+	var uvs: PackedVector2Array = arrs[Mesh.ARRAY_TEX_UV] as PackedVector2Array
+	var indices: PackedInt32Array = arrs[Mesh.ARRAY_INDEX] as PackedInt32Array
+	var nbasis: Basis = xform.basis.orthonormalized()
+	for idx in indices:
+		st.set_normal((nbasis * norms[idx]).normalized())
+		st.set_uv(uvs[idx])
+		st.add_vertex(xform * verts[idx])
+
+
+static func build_merged_box_array_mesh(parts_by_mat: Dictionary, al: Node) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	for mat_key_v in parts_by_mat.keys():
+		var mat_key: String = str(mat_key_v)
+		var parts: Array = parts_by_mat[mat_key_v] as Array
+		if parts.is_empty():
+			continue
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for p_v in parts:
+			var pd: Dictionary = p_v as Dictionary
+			var xf: Transform3D = pd.get("xform", Transform3D.IDENTITY) as Transform3D
+			var sz: Vector3 = pd.get("size", Vector3.ONE) as Vector3
+			append_box_to_surface_tool(st, xf, sz)
+		var surf_idx: int = mesh.get_surface_count()
+		st.commit(mesh)
+		if is_instance_valid(al):
+			var mat: Variant = al.call("get_material", mat_key)
+			if is_instance_valid(mat) and mat is Material:
+				mesh.surface_set_material(surf_idx, mat as Material)
+	return mesh
+
+
+static func create_batched_prop_mmi(
+	mm_name: String,
+	mesh: Mesh,
+	xforms: Array[Transform3D],
+	parent: Node3D,
+	cast_shadows: bool = true,
+	pad: float = 3.0
+) -> MultiMeshInstance3D:
+	if xforms.is_empty() or mesh == null or not is_instance_valid(parent):
+		return null
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	var b_min := Vector3(INF, INF, INF)
+	var b_max := Vector3(-INF, -INF, -INF)
+	for i in range(xforms.size()):
+		var xf: Transform3D = xforms[i]
+		mm.set_instance_transform(i, xf)
+		b_min = b_min.min(xf.origin)
+		b_max = b_max.max(xf.origin)
+	var aabb := AABB(b_min - Vector3.ONE * pad, (b_max - b_min) + Vector3.ONE * (pad * 2.0))
+	mm.custom_aabb = aabb
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = mm_name
+	mmi.multimesh = mm
+	mmi.custom_aabb = aabb
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 0.0
+	mmi.ignore_occlusion_culling = true
+	parent.add_child(mmi)
+	return mmi
+
+
+func bind_prop_multimesh(body: StaticBody3D, mmi: MultiMeshInstance3D, mm_idx: int, orig_xform: Transform3D) -> void:
+	if not is_instance_valid(body) or not is_instance_valid(mmi):
+		return
+	var body_iid: int = body.get_instance_id()
+	if _props.has(body_iid):
+		var prop: Dictionary = _props[body_iid]
+		prop["mmi"] = mmi
+		prop["mm_idx"] = mm_idx
+		prop["orig_xform"] = orig_xform
+
+
 ## Registers an intact campus streetscape / courtyard prop (road sign, directional signpost,
 ## bulletin board, bench, street lamp, patio parasol/table) as a zero-cost StaticBody3D while intact
 ## that snaps off and launches as a spinning dynamic Jolt RigidBody3D when blasted or shot!
@@ -2071,6 +2177,7 @@ func register_structural_wing(
 		"outward_dir": out_xz,
 		"collapse_dir": Vector3.ZERO,
 		"collapsed": false,
+		"stress_warned": false,
 		"total_support": 0,
 		"destroyed_support": 0,
 		"destroyed_support_pos_sum": Vector3.ZERO,
@@ -2392,13 +2499,106 @@ func _record_wing_support_loss(
 			if nm != null and nm.has_method("broadcast_wing_collapse"):
 				nm.call("broadcast_wing_collapse", wing_id, collapse_dir, attacker_id, attacker_name, collapse_seed)
 		_collapse_structural_wing(wing_id, attacker_id, attacker_name, _obj_id(attacker_node), collapse_dir, collapse_seed, false)
+	else:
+		_queue_or_check_wing_stress(wing_id)
+
+
+func _queue_or_check_wing_stress(wing_id: String, silent_replay: bool = false) -> void:
+	if silent_replay or wing_id == "" or not _wings.has(wing_id):
+		return
+	if _defer_wing_stress_checks:
+		_deferred_stress_wings[wing_id] = true
+	else:
+		_maybe_emit_wing_stress_warning(wing_id, false)
+
+
+func _compute_wing_structural_state(wing: Dictionary) -> Dictionary:
+	if bool(wing.get("collapsed", false)):
+		return {
+			"lost_ratio": 1.0,
+			"col_progress": 1.0,
+			"collapse_triggered": true,
+			"structural_margin": 0.0,
+		}
+	var total_sup: int = int(wing.get("total_support", 0))
+	var destroyed_sup: int = int(wing.get("destroyed_support", 0))
+	var lost_ratio: float = (float(destroyed_sup) / float(total_sup)) if total_sup > 0 else 0.0
+	var threshold: float = maxf(float(wing.get("threshold", 0.52)), 0.01)
+	var col_tot: int = int(wing.get("ground_columns_total", 0))
+	var col_sev: int = int(wing.get("ground_columns_severed", 0))
+
+	var partial_col_damage: float = 0.0
+	if col_tot > 0:
+		var cols_arr: Array = wing.get("columns", [])
+		for raw_col in cols_arr:
+			if not (raw_col is Dictionary):
+				continue
+			var col_info := raw_col as Dictionary
+			if not bool(col_info.get("is_ground", false)) or bool(col_info.get("severed", false)):
+				continue
+			var pid: int = int(col_info.get("panel_id", -1))
+			if pid >= 0 and pid < _panels.size():
+				var p: Dictionary = _panels[pid]
+				var ptot: int = maxi(1, int(p.get("total_count", 1)))
+				var palive: int = int(p.get("alive_count", ptot))
+				var cell_frac: float = clampf(1.0 - float(palive) / float(ptot), 0.0, 1.0)
+				var max_row_frac: float = 0.0
+				var pcols: int = maxi(1, int(p.get("cols", 1)))
+				var prows: int = int(p.get("rows", 0))
+				var grid_to_cell: PackedInt32Array = p.get("grid_to_cell", PackedInt32Array())
+				var cell_alive: PackedByteArray = p.get("cell_alive", PackedByteArray())
+				if prows > 0 and grid_to_cell.size() >= prows * pcols:
+					for r in range(prows):
+						var row_damaged: int = 0
+						var row_valid: int = 0
+						var r_off: int = r * pcols
+						for c in range(pcols):
+							var ci: int = grid_to_cell[r_off + c]
+							if ci >= 0 and ci < cell_alive.size():
+								row_valid += 1
+								if cell_alive[ci] == 0:
+									row_damaged += 1
+						if row_valid > 0:
+							max_row_frac = maxf(max_row_frac, float(row_damaged) / float(row_valid))
+				partial_col_damage += maxf(cell_frac, max_row_frac)
+
+	var col_progress: float = clampf((float(col_sev) + partial_col_damage) / float(col_tot) / 0.495, 0.0, 1.0) if col_tot > 0 else 0.0
+	var collapse_triggered: bool = (col_tot > 0 and col_sev >= 2 and (float(col_sev) / float(col_tot)) >= 0.495) or (total_sup > 0 and lost_ratio >= threshold)
+	var structural_margin: float = 0.0 if collapse_triggered else clampf(1.0 - maxf(lost_ratio / threshold, col_progress), 0.0, 1.0)
+	return {
+		"lost_ratio": lost_ratio,
+		"col_progress": col_progress,
+		"collapse_triggered": collapse_triggered,
+		"structural_margin": structural_margin,
+	}
+
+
+func _maybe_emit_wing_stress_warning(wing_id: String, silent_replay: bool = false) -> void:
+	if silent_replay or wing_id == "" or not _wings.has(wing_id):
+		return
+	var wing: Dictionary = _wings[wing_id]
+	if bool(wing.get("collapsed", false)) or bool(wing.get("stress_warned", false)):
+		return
+	var state: Dictionary = _compute_wing_structural_state(wing)
+	if bool(state["collapse_triggered"]):
+		return
+	var margin: float = float(state["structural_margin"])
+	if margin < WING_STRESS_MARGIN_THRESHOLD:
+		wing["stress_warned"] = true
+		var b_id: String = str(wing.get("building_id", ""))
+		var center: Vector3 = wing.get("center", Vector3.ZERO) as Vector3
+		wing_stress_warning.emit(b_id, wing_id, center, margin)
+		var ge := _events()
+		if ge != null:
+			ge.sfx_requested.emit("building_stress_creak", center, 2.5, 1.0)
 
 
 func _check_column_severed(
 	panel: Dictionary,
 	attacker_id: String,
 	attacker_name: String,
-	attacker_node: Variant
+	attacker_node: Variant,
+	silent_replay: bool = false
 ) -> void:
 	var pid: int = int(panel["id"])
 	if not _panel_to_column.has(pid):
@@ -2428,11 +2628,13 @@ func _check_column_severed(
 				severed = true
 				break
 
+	var wid: String = str(col_info["wing_id"])
 	if not severed:
+		if not silent_replay and bool(col_info["is_ground"]) and wid != "":
+			_queue_or_check_wing_stress(wid, silent_replay)
 		return
 
 	col_info["severed"] = true
-	var wid: String = str(col_info["wing_id"])
 	if wid == "" or not _wings.has(wid):
 		return
 	var wing: Dictionary = _wings[wid]
@@ -2842,6 +3044,20 @@ func get_wing_integrity(wing_id: String) -> float:
 	if tot <= 0:
 		return 1.0
 	return clampf(1.0 - float(int(wing["destroyed_support"])) / float(tot), 0.0, 1.0)
+
+
+func get_wing_structural_margin(wing_id: String) -> float:
+	if not _wings.has(wing_id):
+		return 1.0
+	var wing: Dictionary = _wings[wing_id]
+	var state: Dictionary = _compute_wing_structural_state(wing)
+	return float(state["structural_margin"])
+
+
+func has_wing_stress_warned(wing_id: String) -> bool:
+	if not _wings.has(wing_id):
+		return false
+	return bool((_wings[wing_id] as Dictionary).get("stress_warned", false))
 
 
 func get_wing_collapse_dir(wing_id: String) -> Vector3:
@@ -3405,6 +3621,10 @@ func apply_explosion(
 	var total_destroyed: int = 0
 	var total_collapsed: int = 0
 	var affected_buildings: Dictionary = {}
+	var prev_defer_stress: bool = _defer_wing_stress_checks
+	_defer_wing_stress_checks = true
+	if not prev_defer_stress:
+		_deferred_stress_wings.clear()
 
 	# 1. Collect all fine blocks destroyed across panels in blast sphere so we can enforce a strict
 	#    per-explosion rubble budget (<= MAX_DEBRIS_PER_EXPLOSION) fairly across every impacted wall!
@@ -3677,6 +3897,14 @@ func apply_explosion(
 		if total_destroyed > 0 and ge != null:
 			for b_id in affected_buildings.keys():
 				ge.blocks_destroyed.emit(str(b_id), int(affected_buildings[b_id]), center, "brick")
+
+	_defer_wing_stress_checks = prev_defer_stress
+	if not prev_defer_stress:
+		var stress_wings: Array = _deferred_stress_wings.keys()
+		_deferred_stress_wings.clear()
+		if not eff_silent:
+			for sw_id in stress_wings:
+				_maybe_emit_wing_stress_warning(str(sw_id), false)
 
 	_active_rng = prev_rng
 	return {
@@ -4263,6 +4491,13 @@ func _damage_prop(
 			body.collision_layer = 0
 		if visual != null:
 			visual.visible = false
+		var prop_mmi_v: Variant = prop.get("mmi", null)
+		if is_instance_valid(prop_mmi_v) and prop_mmi_v is MultiMeshInstance3D:
+			var prop_mmi := prop_mmi_v as MultiMeshInstance3D
+			if prop_mmi.multimesh != null:
+				var mm_idx: int = int(prop.get("mm_idx", -1))
+				if mm_idx >= 0 and mm_idx < prop_mmi.multimesh.instance_count:
+					prop_mmi.multimesh.set_instance_transform(mm_idx, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), base_pos))
 		var csize: Vector3 = prop["chunk_size"]
 		var total_mass: float = float(prop["mass"])
 		var safe_att: Node3D = _safe_node3d(attacker_node)
@@ -4823,9 +5058,12 @@ func reset() -> void:
 	_victim_crush_times.clear()
 
 	# Restore all collapsed structural wings, columns, static slabs/pilasters, and hide rubble mounds
+	_defer_wing_stress_checks = false
+	_deferred_stress_wings.clear()
 	for wid in _wings.keys():
 		var wing: Dictionary = _wings[wid]
 		wing["collapsed"] = false
+		wing["stress_warned"] = false
 		wing["collapse_dir"] = Vector3.ZERO
 		wing["destroyed_support"] = 0
 		wing["destroyed_support_pos_sum"] = Vector3.ZERO
@@ -4894,6 +5132,13 @@ func reset() -> void:
 			body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
 		if visual != null:
 			visual.visible = true
+		var prop_mmi_v: Variant = prop.get("mmi", null)
+		if is_instance_valid(prop_mmi_v) and prop_mmi_v is MultiMeshInstance3D:
+			var prop_mmi := prop_mmi_v as MultiMeshInstance3D
+			if prop_mmi.multimesh != null:
+				var mm_idx: int = int(prop.get("mm_idx", -1))
+				if mm_idx >= 0 and mm_idx < prop_mmi.multimesh.instance_count:
+					prop_mmi.multimesh.set_instance_transform(mm_idx, prop.get("orig_xform", Transform3D.IDENTITY) as Transform3D)
 
 	# Restore all collapsible campus landmark buildings
 	for rb_info in _reactive_buildings:

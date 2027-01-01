@@ -29,10 +29,13 @@ const POND_CUTOUT := Rect2(81.6, 4.1, 41.8, 35.8)
 
 var destruction_system: Node = null
 
+const SUPER_TILE_SPAN: int = 4
+
 var _heights := PackedFloat32Array()
 var _scorch := PackedFloat32Array()
 var _surface_weights: Array[Color] = [] # Precomputed intact (r=granite, g=asphalt, b=grass, a=0)
 var _tiles: Array[Dictionary] = []      # Flat array [tz * TILES_X + tx]
+var _super_chunks: Array[Dictionary] = [] # Merged 4x4 intact tile meshes (cuts ~195 ground draw calls -> ~16!)
 var _dirty_tiles: Dictionary = {}       # int(tile_idx) -> true
 var _carved_tiles: Dictionary = {}      # int(tile_idx) -> true (for ultra-fast reset)
 var _flush_queued: bool = false
@@ -1581,6 +1584,7 @@ func _build_all_tiles() -> void:
 				"idx": tile_idx,
 				"tx": tx,
 				"tz": tz,
+				"super_idx": (tz / SUPER_TILE_SPAN) * ((TILES_X + SUPER_TILE_SPAN - 1) / SUPER_TILE_SPAN) + (tx / SUPER_TILE_SPAN),
 				"min_x": min_x,
 				"min_z": min_z,
 				"overlaps_pond": overlaps_pond,
@@ -1591,6 +1595,118 @@ func _build_all_tiles() -> void:
 			}
 			_tiles[tile_idx] = tile
 			_rebuild_tile(tile, false)
+
+	_build_super_chunks()
+
+
+func _build_super_chunks() -> void:
+	_super_chunks.clear()
+	var sx_count: int = (TILES_X + SUPER_TILE_SPAN - 1) / SUPER_TILE_SPAN
+	var sz_count: int = (TILES_Z + SUPER_TILE_SPAN - 1) / SUPER_TILE_SPAN
+	for sz in range(sz_count):
+		for sx in range(sx_count):
+			var sc_idx: int = sz * sx_count + sx
+			var sc_mi := MeshInstance3D.new()
+			sc_mi.name = "GroundSuperChunk_%d_%d" % [sx, sz]
+			sc_mi.material_override = _terrain_material
+			sc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			sc_mi.visibility_range_end = 0.0
+			sc_mi.ignore_occlusion_culling = true
+			add_child(sc_mi)
+			var tile_ids: Array[int] = []
+			var tz0: int = sz * SUPER_TILE_SPAN
+			var tz1: int = mini(TILES_Z, tz0 + SUPER_TILE_SPAN)
+			var tx0: int = sx * SUPER_TILE_SPAN
+			var tx1: int = mini(TILES_X, tx0 + SUPER_TILE_SPAN)
+			for tz in range(tz0, tz1):
+				for tx in range(tx0, tx1):
+					tile_ids.append(tz * TILES_X + tx)
+			var sc := {"idx": sc_idx, "mi": sc_mi, "tile_ids": tile_ids}
+			_super_chunks.append(sc)
+			_rebuild_super_chunk(sc)
+
+
+func _rebuild_super_chunk(sc: Dictionary) -> void:
+	var raw_mi: Variant = sc.get("mi", null)
+	if not is_instance_valid(raw_mi) or not (raw_mi is MeshInstance3D):
+		return
+	var sc_mi := raw_mi as MeshInstance3D
+	var tile_ids: Array = sc["tile_ids"]
+
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	var v_side: int = TILE_CELLS + 1
+	for tid_v in tile_ids:
+		var tile: Dictionary = _tiles[int(tid_v)]
+		if bool(tile["carved"]):
+			continue
+		var tx: int = int(tile["tx"])
+		var tz: int = int(tile["tz"])
+		var gx0: int = tx * TILE_CELLS
+		var gz0: int = tz * TILE_CELLS
+		var overlaps_pond: bool = bool(tile["overlaps_pond"])
+		var base_v: int = verts.size()
+		verts.resize(base_v + v_side * v_side)
+		normals.resize(base_v + v_side * v_side)
+		colors.resize(base_v + v_side * v_side)
+		uvs.resize(base_v + v_side * v_side)
+
+		for lz in range(v_side):
+			var gz: int = gz0 + lz
+			var wz: float = GRID_MIN_Z + float(gz) * CELL_SIZE
+			var g_row: int = gz * VERTS_X
+			var l_row: int = base_v + lz * v_side
+			for lx in range(v_side):
+				var gx: int = gx0 + lx
+				var wx: float = GRID_MIN_X + float(gx) * CELL_SIZE
+				var gidx: int = g_row + gx
+				var lidx: int = l_row + lx
+				verts[lidx] = Vector3(wx, _heights[gidx], wz)
+				normals[lidx] = Vector3.UP
+				var sw: Color = _surface_weights[gidx]
+				colors[lidx] = Color(sw.r, sw.g, sw.b, _scorch[gidx])
+				uvs[lidx] = Vector2(wx * 0.25, wz * 0.25)
+
+		for lz in range(TILE_CELLS):
+			var l_row0: int = base_v + lz * v_side
+			var l_row1: int = base_v + (lz + 1) * v_side
+			var cell_cz: float = GRID_MIN_Z + (float(gz0 + lz) + 0.5) * CELL_SIZE
+			for lx in range(TILE_CELLS):
+				if overlaps_pond:
+					var cell_cx: float = GRID_MIN_X + (float(gx0 + lx) + 0.5) * CELL_SIZE
+					if POND_CUTOUT.has_point(Vector2(cell_cx, cell_cz)):
+						continue
+				var i00: int = l_row0 + lx
+				var i10: int = i00 + 1
+				var i01: int = l_row1 + lx
+				var i11: int = i01 + 1
+				indices.append(i00)
+				indices.append(i10)
+				indices.append(i11)
+				indices.append(i00)
+				indices.append(i11)
+				indices.append(i01)
+
+	if indices.is_empty():
+		sc_mi.mesh = null
+		sc_mi.visible = false
+		return
+
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var arr_mesh := ArrayMesh.new()
+	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	sc_mi.mesh = arr_mesh
+	sc_mi.visible = true
 
 
 func _rebuild_tile(tile: Dictionary, use_concave_collider: bool) -> void:
@@ -1683,9 +1799,28 @@ func _rebuild_tile(tile: Dictionary, use_concave_collider: bool) -> void:
 	var raw_cs: Variant = tile.get("cshape", null)
 	var cshape: CollisionShape3D = raw_cs as CollisionShape3D if (is_instance_valid(raw_cs) and raw_cs is CollisionShape3D) else null
 
+	if not is_carved:
+		# Intact tiles are rendered by their 4x4 GroundSuperChunk mesh (cuts ~195 draw calls -> ~16!)
+		if mi != null:
+			mi.mesh = null
+			mi.visible = false
+		if cshape != null:
+			if build_concave:
+				var concave_p := ConcavePolygonShape3D.new()
+				concave_p.set_faces(collision_faces)
+				cshape.position = Vector3.ZERO
+				cshape.shape = concave_p
+			else:
+				var box := BoxShape3D.new()
+				box.size = Vector3(TILE_SIZE, 0.50, TILE_SIZE)
+				cshape.position = Vector3(float(tile["min_x"]) + TILE_SIZE * 0.5, -0.25, float(tile["min_z"]) + TILE_SIZE * 0.5)
+				cshape.shape = box
+		return
+
 	if indices.is_empty():
 		if mi != null:
 			mi.mesh = null
+			mi.visible = false
 		if cshape != null:
 			cshape.shape = null
 		return
@@ -1702,6 +1837,7 @@ func _rebuild_tile(tile: Dictionary, use_concave_collider: bool) -> void:
 	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	if mi != null:
 		mi.mesh = arr_mesh
+		mi.visible = true
 
 	if cshape != null:
 		if build_concave:
@@ -1903,10 +2039,16 @@ func _flush_dirty_tiles() -> void:
 	if not _dirty_tiles.is_empty():
 		var keys: Array = _dirty_tiles.keys()
 		_dirty_tiles.clear()
+		var dirty_super: Dictionary = {}
 		for tidx in keys:
 			var idx_i: int = int(tidx)
 			if idx_i >= 0 and idx_i < _tiles.size():
 				_rebuild_tile(_tiles[idx_i], bool(_tiles[idx_i]["carved"]))
+				dirty_super[int(_tiles[idx_i]["super_idx"])] = true
+		for sc_idx_v in dirty_super.keys():
+			var sci: int = int(sc_idx_v)
+			if sci >= 0 and sci < _super_chunks.size():
+				_rebuild_super_chunk(_super_chunks[sci])
 	if not _dirty_raised_lawns.is_empty():
 		var lkeys: Array = _dirty_raised_lawns.keys()
 		_dirty_raised_lawns.clear()
@@ -2057,9 +2199,15 @@ func reset() -> void:
 	_scorch.fill(0.0)
 	var keys: Array = _carved_tiles.keys()
 	_carved_tiles.clear()
+	var dirty_super: Dictionary = {}
 	for tidx in keys:
 		var idx_i: int = int(tidx)
 		if idx_i >= 0 and idx_i < _tiles.size():
 			_tiles[idx_i]["carved"] = false
 			_rebuild_tile(_tiles[idx_i], false)
+			dirty_super[int(_tiles[idx_i]["super_idx"])] = true
+	for sc_idx_v in dirty_super.keys():
+		var sci: int = int(sc_idx_v)
+		if sci >= 0 and sci < _super_chunks.size():
+			_rebuild_super_chunk(_super_chunks[sci])
 	_crater_count = 0

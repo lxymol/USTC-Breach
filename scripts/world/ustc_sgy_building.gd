@@ -44,6 +44,8 @@ var _destruction: DestructionSystemScript
 var _static_root: Node3D
 var _decor_root: Node3D
 var _al: Node = null
+var _queued_win_batches: Dictionary = {}
+var _shared_light_strip_mat: StandardMaterial3D = null
 
 
 func build(destruction: DestructionSystemScript) -> void:
@@ -70,6 +72,7 @@ func build(destruction: DestructionSystemScript) -> void:
 	_build_rooftop_dishes_and_penthouse()
 	_build_interiors_and_classrooms()
 	_build_courtyard_summer_beds()
+	_flush_batched_sgy_props()
 
 
 # ---------------------------------------------------------------------------
@@ -352,21 +355,22 @@ func _build_windowed_wall(
 	# Authentic 2F-5F Recessed Horizontal 3-Bar Steel Balcony Railing + Narrow Balcony Deck!
 	if with_balcony_rail:
 		var out_n: Vector3 = b.z # Normal pointing outward from facade
-		var rail_root := Node3D.new()
-		rail_root.position = center + Vector3(0.0, -height * 0.5, 0.0) + out_n * (thickness * 0.5 + 0.24)
-		rail_root.rotation.y = yaw_rad
-		_decor_root.add_child(rail_root)
-		# Balcony slab lip
-		_add_child_box(rail_root, Vector3(0.0, 0.06, -0.14), Vector3(width - 0.16, 0.12, 0.44), "concrete")
-		# 3 crisp horizontal dark-steel railing bars (Y = 0.36, 0.68, 1.00m) + vertical balusters
+		var rail_pos := center + Vector3(0.0, -height * 0.5, 0.0) + out_n * (thickness * 0.5 + 0.24)
+		var conc_parts: Array = [{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.06, -0.14)), "size": Vector3(width - 0.16, 0.12, 0.44)}]
+		var steel_parts: Array = []
 		for ry in [0.36, 0.68, 1.00]:
-			_add_child_box(rail_root, Vector3(0.0, ry, 0.06), Vector3(width - 0.18, 0.045, 0.045), "mullion_black")
+			steel_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, ry, 0.06)), "size": Vector3(width - 0.18, 0.045, 0.045)})
 		var post_cnt: int = maxi(4, int(round(width / 1.8)))
 		for pi in range(post_cnt + 1):
 			var px: float = -width * 0.5 + 0.12 + float(pi) * ((width - 0.24) / float(post_cnt))
-			_add_child_box(rail_root, Vector3(px, 0.52, 0.06), Vector3(0.045, 1.00, 0.045), "mullion_black")
-		var r_body := _create_prop_body(rail_root.position + Vector3(0.0, 0.52, 0.0), Vector3(width - 0.2, 1.0, 0.22), yaw_rad)
-		_destruction.register_destructible_prop(BUILDING_ID, r_body, rail_root, 34.0, "mullion_black", Vector3(width * 0.4, 0.6, 0.18), 26.0, pid, Rect2(0.0, 0.0, width, 1.2))
+			steel_parts.append({"xform": Transform3D(Basis.IDENTITY, Vector3(px, 0.52, 0.06)), "size": Vector3(0.045, 1.00, 0.045)})
+		var rail_mi := MeshInstance3D.new()
+		rail_mi.mesh = DestructionSystemScript.build_merged_box_array_mesh({"concrete": conc_parts, "mullion_black": steel_parts}, _al)
+		rail_mi.position = rail_pos
+		rail_mi.rotation.y = yaw_rad
+		_decor_root.add_child(rail_mi)
+		var r_body := _create_prop_body(rail_pos + Vector3(0.0, 0.52, 0.0), Vector3(width - 0.2, 1.0, 0.22), yaw_rad)
+		_destruction.register_destructible_prop(BUILDING_ID, r_body, rail_mi, 34.0, "mullion_black", Vector3(width * 0.4, 0.6, 0.18), 26.0, pid, Rect2(0.0, 0.0, width, 1.2))
 		if wing_id != "":
 			_destruction.register_wing_prop(wing_id, r_body, floor_idx, false, 0)
 
@@ -383,20 +387,6 @@ func _add_3d_recessed_window_frame(
 	floor_idx: int,
 	is_balcony_bay: bool = false
 ) -> void:
-	var frame_root := Node3D.new()
-	frame_root.position = center
-	frame_root.rotation.y = yaw_rad
-	_decor_root.add_child(frame_root)
-
-	var bar: float = 0.085
-	var trim_mat: String = "concrete" if is_balcony_bay else "mullion_black"
-	_add_child_box(frame_root, Vector3(0.0, h * 0.5 + 0.025, 0.04), Vector3(w + 0.18, bar * 1.4, d + 0.10), trim_mat)
-	_add_child_box(frame_root, Vector3(0.0, -h * 0.5 - 0.025, 0.05), Vector3(w + 0.22, bar * 1.5, d + 0.14), "concrete")
-	_add_child_box(frame_root, Vector3(-w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_black")
-	_add_child_box(frame_root, Vector3(0.0, 0.0, 0.0), Vector3(bar * 0.72, h, d * 0.84), "mullion_black")
-	_add_child_box(frame_root, Vector3(w * 0.5, 0.0, 0.0), Vector3(bar, h, d), "mullion_black")
-	_add_child_box(frame_root, Vector3(0.0, h * 0.22, 0.0), Vector3(w, bar * 0.72, d * 0.84), "mullion_black")
-
 	var body := StaticBody3D.new()
 	body.collision_mask = 0
 	body.position = center
@@ -407,9 +397,53 @@ func _add_3d_recessed_window_frame(
 	_add_collider_box(body, Vector3(w * 0.5, 0.0, 0.0), Vector3(0.10, h, d))
 	_static_root.add_child(body)
 
-	_destruction.register_destructible_prop(BUILDING_ID, body, frame_root, 34.0, "mullion_black", Vector3(w * 0.48, h * 0.44, d), 28.0, support_panel_id, support_rect)
+	_destruction.register_destructible_prop(BUILDING_ID, body, null, 34.0, "mullion_black", Vector3(w * 0.48, h * 0.44, d), 28.0, support_panel_id, support_rect)
 	if wing_id != "":
 		_destruction.register_wing_prop(wing_id, body, floor_idx, false, 0)
+
+	var bkey := "%.3f_%.3f_%.3f_%d" % [w, h, d, 1 if is_balcony_bay else 0]
+	if not _queued_win_batches.has(bkey):
+		_queued_win_batches[bkey] = {"w": w, "h": h, "d": d, "balc": is_balcony_bay, "items": [] as Array[Dictionary]}
+	var items: Array = (_queued_win_batches[bkey] as Dictionary)["items"]
+	items.append({"body": body, "xform": Transform3D(Basis(Vector3.UP, yaw_rad), center)})
+
+
+func _flush_batched_sgy_props() -> void:
+	var bar: float = 0.085
+	var batch_idx: int = 0
+	for bkey in _queued_win_batches.keys():
+		var spec: Dictionary = _queued_win_batches[bkey]
+		var w: float = float(spec["w"])
+		var h: float = float(spec["h"])
+		var d: float = float(spec["d"])
+		var is_balc: bool = bool(spec["balc"])
+		var items: Array = spec["items"]
+		if items.is_empty():
+			continue
+		var parts_by_mat: Dictionary = {
+			"concrete": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, -h * 0.5 - 0.025, 0.05)), "size": Vector3(w + 0.22, bar * 1.5, d + 0.14)},
+			],
+			"mullion_black": [
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(-w * 0.5, 0.0, 0.0)), "size": Vector3(bar, h, d)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.0)), "size": Vector3(bar * 0.72, h, d * 0.84)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(w * 0.5, 0.0, 0.0)), "size": Vector3(bar, h, d)},
+				{"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, h * 0.22, 0.0)), "size": Vector3(w, bar * 0.72, d * 0.84)},
+			],
+		}
+		var top_mat: String = "concrete" if is_balc else "mullion_black"
+		(parts_by_mat[top_mat] as Array).append({"xform": Transform3D(Basis.IDENTITY, Vector3(0.0, h * 0.5 + 0.025, 0.04)), "size": Vector3(w + 0.18, bar * 1.4, d + 0.10)})
+		var mesh: ArrayMesh = DestructionSystemScript.build_merged_box_array_mesh(parts_by_mat, _al)
+		var xforms: Array[Transform3D] = []
+		xforms.resize(items.size())
+		for i in range(items.size()):
+			xforms[i] = items[i]["xform"] as Transform3D
+		var mmi: MultiMeshInstance3D = DestructionSystemScript.create_batched_prop_mmi("SGYWindowFrames_%d" % batch_idx, mesh, xforms, _decor_root, true, 2.5)
+		if mmi != null:
+			for i in range(items.size()):
+				_destruction.bind_prop_multimesh(items[i]["body"] as StaticBody3D, mmi, i, xforms[i])
+		batch_idx += 1
+	_queued_win_batches.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -912,16 +946,17 @@ func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float, register_st
 
 
 func _add_destructible_light_strip(center: Vector3, size: Vector3, wing_id: String, floor_idx: int) -> void:
+	if _shared_light_strip_mat == null:
+		_shared_light_strip_mat = StandardMaterial3D.new()
+		_shared_light_strip_mat.albedo_color = Color(0.98, 0.96, 0.90)
+		_shared_light_strip_mat.emission_enabled = true
+		_shared_light_strip_mat.emission = Color(1.0, 0.96, 0.86)
+		_shared_light_strip_mat.emission_energy_multiplier = 1.60
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.98, 0.96, 0.90)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.96, 0.86)
-	mat.emission_energy_multiplier = 1.60
 	mi.mesh = bm
-	mi.material_override = mat
+	mi.material_override = _shared_light_strip_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = center
 	_decor_root.add_child(mi)

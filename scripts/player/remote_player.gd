@@ -44,7 +44,7 @@ const IK_HALF_RATE_DIST_SQ: float = 22.0 * 22.0
 # Static shared caches across all RemotePlayer instances (zero per-player VRAM/shader churn!)
 static var _shared_team_mats: Dictionary = {}
 static var _shared_loop_lib: AnimationLibrary = null
-static var _shared_hit_overlay_mat: StandardMaterial3D = null
+static var _shared_hit_overlay_mat: ShaderMaterial = null
 static var _shared_flash_mesh: SphereMesh = null
 static var _shared_flash_mat: StandardMaterial3D = null
 static var _shared_cable_mesh: CylinderMesh = null
@@ -387,14 +387,34 @@ func _apply_team_materials(p_team: String) -> void:
 		if is_body_mesh:
 			_body_meshes.append(mi)
 
+	_get_or_create_hit_overlay_mat()
+
+
+static func _get_or_create_hit_overlay_mat() -> ShaderMaterial:
 	if _shared_hit_overlay_mat == null:
-		_shared_hit_overlay_mat = StandardMaterial3D.new()
-		_shared_hit_overlay_mat.albedo_color = Color(1.0, 0.94, 0.88, 0.34)
-		_shared_hit_overlay_mat.emission_enabled = true
-		_shared_hit_overlay_mat.emission = Color(1.0, 0.92, 0.82, 1.0)
-		_shared_hit_overlay_mat.emission_energy_multiplier = 1.25
-		_shared_hit_overlay_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_shared_hit_overlay_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var sh := Shader.new()
+		sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_back, blend_add, depth_draw_never;
+
+void fragment() {
+	float fres = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.6);
+	ALBEDO = vec3(1.0, 0.72, 0.22) * fres * 2.4;
+	ALPHA = clamp(fres * 0.88, 0.0, 0.90);
+}
+"""
+		_shared_hit_overlay_mat = ShaderMaterial.new()
+		_shared_hit_overlay_mat.shader = sh
+	return _shared_hit_overlay_mat
+
+
+func get_hit_overlay_material() -> Material:
+	return _get_or_create_hit_overlay_mat()
+
+
+func trigger_hit_flash(duration: float = 0.11) -> void:
+	_hit_flash_timer = maxf(0.01, duration)
+	_damage_visible_timer = maxf(_damage_visible_timer, 4.0)
 
 
 func _build_weapon_mount() -> void:
@@ -481,9 +501,9 @@ void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float ang = atan(p.y, p.x) + TIME * 3.0;
-	float ring = smoothstep(0.04, 0.01, abs(r - 0.84)) + step(0.5, sin(ang * 12.0)) * smoothstep(0.06, 0.01, abs(r - 0.68));
+	float ring = (1.0 - smoothstep(0.01, 0.04, abs(r - 0.84))) + step(0.5, sin(ang * 12.0)) * (1.0 - smoothstep(0.01, 0.06, abs(r - 0.68)));
 	ALBEDO = col * 2.5;
-	ALPHA = clamp(ring, 0.0, 1.0) * 0.88 * smoothstep(1.0, 0.92, r);
+	ALPHA = clamp(ring, 0.0, 1.0) * 0.88 * (1.0 - smoothstep(0.92, 1.0, r));
 }
 """
 		_shared_magic_ring_mat_a = ShaderMaterial.new()
@@ -929,7 +949,7 @@ func _apply_weapon_and_skill_visibility() -> void:
 
 func _set_hit_overlay(active: bool) -> void:
 	_hit_overlay_active = active
-	var ov: Material = _shared_hit_overlay_mat if active else null
+	var ov: Material = _get_or_create_hit_overlay_mat() if active else null
 	for raw_mi in _body_meshes:
 		if is_instance_valid(raw_mi) and raw_mi is MeshInstance3D:
 			(raw_mi as MeshInstance3D).material_overlay = ov
@@ -963,7 +983,7 @@ func _update_health_bar_visual(ratio: float, mark_damaged: bool) -> void:
 	_hp_ratio = clampf(ratio, 0.0, 1.0)
 	if mark_damaged:
 		_damage_visible_timer = 6.0
-		_hit_flash_timer = 0.14
+		_hit_flash_timer = 0.11
 	if is_instance_valid(_hp_fill_mesh):
 		var clamped := maxf(_hp_ratio, 0.001)
 		_hp_fill_mesh.scale.x = clamped
@@ -1354,13 +1374,15 @@ func set_network_health(new_hp: float, is_alive_now: bool = true, new_max_hp: fl
 
 
 func apply_network_damage(
-	_amount: float,
+	amount: float,
 	new_hp: float,
 	new_max_hp: float = -1.0,
 	_hit_pos: Vector3 = Vector3.ZERO,
 	_is_headshot: bool = false
 ) -> void:
 	set_network_health(new_hp, new_hp > 0.0, new_max_hp)
+	if amount > 0.0 and alive:
+		trigger_hit_flash(0.11)
 
 
 func respawn_at(pos: Vector3, yaw: float = 0.0) -> void:
@@ -1497,7 +1519,7 @@ func take_damage(
 	if is_instance_valid(net) and bool(net.call("is_multiplayer")):
 		net.call("request_damage", actor_id, amount, source, hit_pos, impulse, is_headshot)
 		# Crisp immediate local hit-flash without mutating authoritative HP!
-		_hit_flash_timer = 0.10
+		_hit_flash_timer = 0.11
 		_damage_visible_timer = 4.0
 		return
 

@@ -1,4 +1,4 @@
-# Campus Fight (`v4.5.3`)
+# Campus Fight (`v5.0.0`)
 
 A Windows & macOS cross-platform destructible 3D tactical FPS built with **Godot 4.8-stable (Forward+ D3D12 / Apple Metal + Jolt Physics + Epic Online Services)** — **支持 Windows 与 macOS 原生跨平台联机（全球联机 & 局域网联机互通）**。
 
@@ -8,9 +8,9 @@ A Windows & macOS cross-platform destructible 3D tactical FPS built with **Godot
 
 ### 1. 下载便携安装包（Windows x64 / macOS 通用版 Apple Silicon + Intel）
 - **Windows（国内校园网高速镜像直链）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.5.3/CampusFight_Win64.zip
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v5.0.0/CampusFight_Win64.zip
 - **macOS 通用版 M1/M2/M3/M4 & Intel（国内校园网高速镜像直链）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.5.3/CampusFight_macOS.zip
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v5.0.0/CampusFight_macOS.zip
 - **GitHub Release 全部版本页面**：
   https://github.com/lxymol/USTC-Breach/releases/latest
 

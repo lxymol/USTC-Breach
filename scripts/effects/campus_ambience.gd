@@ -19,6 +19,7 @@ var _quality_preset: String = "high"
 var _quality_scale: float = 0.65
 var _indoors_blend: float = 0.0
 var _time_accum: float = 0.0
+var _swallow_accum: float = 0.034
 var _signals_bound: bool = false
 var _initialized: bool = false
 
@@ -105,7 +106,10 @@ func update_ambience(camera_pos: Vector3, player_pos: Vector3, delta: float) -> 
 		if is_instance_valid(_chalk_particles):
 			_chalk_particles.position = camera_pos + Vector3(0.0, 0.6, 0.0)
 
-	_update_swallows()
+	_swallow_accum += delta
+	if _swallow_accum >= 0.0333:
+		_swallow_accum = 0.0
+		_update_swallows()
 
 
 func cleanup() -> void:

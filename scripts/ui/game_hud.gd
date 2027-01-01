@@ -34,6 +34,21 @@ signal sandbox_collapse_requested()
 
 const MAX_DAMAGE_NUMBERS: int = 16
 
+const WING_DISPLAY_NAMES: Dictionary = {
+	"yj_west_pavilion": "一教西亭",
+	"yj_east_pavilion": "一教东亭",
+	"yj_west_wing": "一教西翼",
+	"yj_east_wing": "一教东翼",
+	"yj_center_portico": "一教门廊",
+	"h2o_cantilever": "水上报告厅",
+	"lib_west_wing": "老图书馆西翼",
+	"lib_east_wing": "老图书馆东翼",
+	"lib_center_hall": "老图书馆主厅",
+	"cafe_1958": "1958咖啡馆",
+	"sgy_north_wing": "少年班学院北翼",
+	"sgy_south_wing": "少年班学院南翼",
+}
+
 
 ## Minimalist Architectural Hairline Rule (Zero "|" Pipes!)
 class GoldUnderlineWedge extends Control:
@@ -704,6 +719,7 @@ class TacticalReticleLayer extends Control:
 	var grapple_locked: bool = false
 	var grapple_pulling: bool = false
 	var grapple_distance: float = 0.0
+	var is_sliding: bool = false
 	var move_speed: float = 0.0
 	var speedline_intensity: float = 0.0
 	var speedline_time: float = 0.0
@@ -723,32 +739,102 @@ class TacticalReticleLayer extends Control:
 	var player_pos: Vector3 = Vector3.ZERO
 	var player_yaw: float = PI
 
+	var _redraw_dirty: bool = true
+	var _prev_ads: bool = false
+	var _prev_weapon_id: String = "rifle"
+	var _prev_scope_blend: float = 0.0
+	var _prev_skill_mode: bool = false
+	var _prev_wall_mode: bool = false
+	var _prev_wall_label: String = "竖直墙"
+	var _prev_wall_pitch: float = 0.0
+	var _prev_wall_dist: float = 3.0
+	var _prev_wall_charges: int = 2
+	var _prev_skill_range: float = -1.0
+	var _prev_skill_charges: int = 2
+	var _prev_grapple_locked: bool = false
+	var _prev_grapple_pulling: bool = false
+	var _prev_grapple_dist: float = 0.0
+	var _prev_sliding: bool = false
+
 	func _process(delta: float) -> void:
 		if not is_visible_in_tree():
 			return
-		spread_px = lerpf(spread_px, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+		var dirty: bool = _redraw_dirty
+		if spread_px > 0.02:
+			spread_px = lerpf(spread_px, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+			if spread_px <= 0.02:
+				spread_px = 0.0
+			dirty = true
 		if hitmarker_timer > 0.0:
 			hitmarker_timer = maxf(hitmarker_timer - delta, 0.0)
+			dirty = true
 		var target_sl := 0.0
-		if grapple_pulling:
-			target_sl = clampf(0.50 + (move_speed - 8.0) / 24.0, 0.44, 0.95)
-		elif move_speed > 13.5:
-			target_sl = clampf((move_speed - 13.5) / 15.0, 0.0, 0.65)
-		speedline_intensity = lerpf(speedline_intensity, target_sl, clampf(delta * (10.0 if target_sl > speedline_intensity else 5.5), 0.0, 1.0))
-		if speedline_intensity > 0.01:
-			speedline_time += delta * (14.0 + move_speed * 0.45)
+		if (grapple_pulling and move_speed > 14.0) or move_speed > 14.0:
+			target_sl = clampf(0.46 + (move_speed - 14.0) / 16.0, 0.44, 0.95)
+		elif is_sliding:
+			target_sl = clampf((move_speed - 5.0) / 7.5, 0.0, 1.0) * 0.72
+		if absf(speedline_intensity - target_sl) > 0.004 or speedline_intensity > 0.005:
+			speedline_intensity = lerpf(speedline_intensity, target_sl, clampf(delta * (10.0 if target_sl > speedline_intensity else 5.5), 0.0, 1.0))
+			if speedline_intensity <= 0.005 and target_sl <= 0.005:
+				speedline_intensity = 0.0
+			else:
+				speedline_time += delta * (14.0 + move_speed * 0.45)
+			dirty = true
 		if is_skill_mode:
 			arcane_focus_blend = lerpf(arcane_focus_blend, 1.0 if is_ads else 0.0, clampf(delta * 11.0, 0.0, 1.0))
 			arcane_sigil_angle = fmod(arcane_sigil_angle + delta * lerpf(0.72, 1.82, arcane_focus_blend), TAU)
-		else:
+			dirty = true
+		elif arcane_focus_blend > 0.004:
 			arcane_focus_blend = lerpf(arcane_focus_blend, 0.0, clampf(delta * 10.0, 0.0, 1.0))
-		var i := damage_arcs.size() - 1
-		while i >= 0:
-			damage_arcs[i]["timer"] = float(damage_arcs[i]["timer"]) - delta
-			if float(damage_arcs[i]["timer"]) <= 0.0:
-				damage_arcs.remove_at(i)
-			i -= 1
-		queue_redraw()
+			if arcane_focus_blend <= 0.004:
+				arcane_focus_blend = 0.0
+			dirty = true
+		if not damage_arcs.is_empty():
+			var i := damage_arcs.size() - 1
+			while i >= 0:
+				damage_arcs[i]["timer"] = float(damage_arcs[i]["timer"]) - delta
+				if float(damage_arcs[i]["timer"]) <= 0.0:
+					damage_arcs.remove_at(i)
+				i -= 1
+			dirty = true
+
+		if (
+			_prev_ads != is_ads
+			or _prev_weapon_id != active_weapon_id
+			or absf(_prev_scope_blend - sniper_scope_blend) > 0.002
+			or _prev_skill_mode != is_skill_mode
+			or _prev_wall_mode != is_wall_mode
+			or _prev_wall_label != wall_mode_label
+			or absf(_prev_wall_pitch - wall_pitch_deg) > 0.5
+			or absf(_prev_wall_dist - wall_distance_m) > 0.05
+			or _prev_wall_charges != wall_charges
+			or absf(_prev_skill_range - skill_range_m) > 0.2
+			or _prev_skill_charges != skill_charges
+			or _prev_grapple_locked != grapple_locked
+			or _prev_grapple_pulling != grapple_pulling
+			or absf(_prev_grapple_dist - grapple_distance) > 0.2
+			or _prev_sliding != is_sliding
+		):
+			_prev_ads = is_ads
+			_prev_weapon_id = active_weapon_id
+			_prev_scope_blend = sniper_scope_blend
+			_prev_skill_mode = is_skill_mode
+			_prev_wall_mode = is_wall_mode
+			_prev_wall_label = wall_mode_label
+			_prev_wall_pitch = wall_pitch_deg
+			_prev_wall_dist = wall_distance_m
+			_prev_wall_charges = wall_charges
+			_prev_skill_range = skill_range_m
+			_prev_skill_charges = skill_charges
+			_prev_grapple_locked = grapple_locked
+			_prev_grapple_pulling = grapple_pulling
+			_prev_grapple_dist = grapple_distance
+			_prev_sliding = is_sliding
+			dirty = true
+
+		if dirty:
+			_redraw_dirty = false
+			queue_redraw()
 
 	func _draw() -> void:
 		if size.x < 4.0 or size.y < 4.0:
@@ -830,13 +916,15 @@ class TacticalReticleLayer extends Control:
 
 	func _draw_grapple_speedlines(c: Vector2) -> void:
 		var max_r := c.length()
+		if max_r < 16.0:
+			return
 		for idx in range(26):
 			var base_ang := float(idx) * TAU / 26.0
 			var ang := base_ang + sin(float(idx) * 19.7 + floor(speedline_time * 0.7)) * 0.032
 			var dir := Vector2(cos(ang), sin(ang))
 			var phase := fmod(speedline_time * 0.45 + float(idx) * 0.37, 1.0)
-			var inner_frac := lerpf(0.62, 0.80, phase) - speedline_intensity * 0.07
-			var outer_frac := clampf(inner_frac + 0.15 + speedline_intensity * 0.13, inner_frac + 0.08, 1.04)
+			var inner_frac := clampf(lerpf(0.68, 0.84, phase) - speedline_intensity * 0.02, 0.66, 0.90)
+			var outer_frac := clampf(inner_frac + 0.14 + speedline_intensity * 0.12, inner_frac + 0.06, 1.04)
 			var alpha := speedline_intensity * (0.22 + 0.36 * (1.0 - phase))
 			draw_line(c + dir * (max_r * inner_frac), c + dir * (max_r * outer_frac), Color(0.95, 0.98, 1.0, alpha), 1.3 + speedline_intensity * 1.0, true)
 
@@ -1024,6 +1112,8 @@ var _minimap: MinimapScript = null
 var _damage_vignette: ColorRect = null
 var _debris_banner: PanelContainer = null
 var _debris_banner_label: Label = null
+var _wing_stress_banner: PanelContainer = null
+var _wing_stress_banner_label: Label = null
 var _skill_banner: PanelContainer = null
 var _skill_banner_label: Label = null
 var _winged_scoreboard: _Kit.WingedScoreboard = null
@@ -1122,6 +1212,7 @@ var _is_regenerating: bool = false
 var _regen_hold_timer: float = 0.0
 var _vignette_alpha: float = 0.0
 var _debris_banner_timer: float = 0.0
+var _wing_stress_banner_timer: float = 0.0
 var _is_player_dead: bool = false
 var _respawn_timer: float = 0.0
 var _death_elapsed: float = 0.0
@@ -1197,6 +1288,16 @@ func _resolve_local_nickname() -> String:
 func _resolve_app_version() -> String:
 	if is_instance_valid(_updater_ref) and _updater_ref.has_method("get_current_version"):
 		return str(_updater_ref.call("get_current_version"))
+	const VER_PATH := "res://version.json"
+	if FileAccess.file_exists(VER_PATH):
+		var raw := FileAccess.get_file_as_string(VER_PATH)
+		while raw.length() > 0 and raw.unicode_at(0) == 0xFEFF:
+			raw = raw.substr(1)
+		var parsed: Variant = JSON.parse_string(raw)
+		if parsed is Dictionary:
+			var ver := str((parsed as Dictionary).get("version", "")).strip_edges()
+			if ver != "":
+				return ver
 	var cfg := _get_config()
 	if cfg != null:
 		var v: Variant = cfg.get("APP_VERSION")
@@ -1254,8 +1355,8 @@ func _process(delta: float) -> void:
 				_home_nick_feedback.visible = false
 
 	var low_hp_pulse := 0.0
-	if _in_match and _current_hp > 0.0 and _current_hp < 30.0:
-		low_hp_pulse = (0.14 + 0.07 * sin(Time.get_ticks_msec() * 0.008)) * (1.0 - _current_hp / 30.0)
+	if _in_match and _current_hp > 0.0 and _current_hp <= 30.0:
+		low_hp_pulse = (0.14 + 0.07 * sin(Time.get_ticks_msec() * 0.008)) * clampf(1.0 - _current_hp / 36.0, 0.16, 1.0)
 	_vignette_alpha = maxf(_vignette_alpha - delta * 1.4, 0.0)
 	if _damage_vignette != null:
 		_damage_vignette.color = Color(0.80, 0.08, 0.06, clampf(maxf(_vignette_alpha, low_hp_pulse), 0.0, 0.46))
@@ -1265,6 +1366,12 @@ func _process(delta: float) -> void:
 		if _debris_banner != null:
 			_debris_banner.visible = _debris_banner_timer > 0.0
 			_debris_banner.modulate.a = clampf(_debris_banner_timer * 2.2, 0.0, 1.0)
+
+	if _wing_stress_banner_timer > 0.0:
+		_wing_stress_banner_timer = maxf(_wing_stress_banner_timer - delta, 0.0)
+		if _wing_stress_banner != null:
+			_wing_stress_banner.visible = _wing_stress_banner_timer > 0.0
+			_wing_stress_banner.modulate.a = clampf(_wing_stress_banner_timer * 2.2, 0.0, 1.0)
 
 	if _supply_callout_timer > 0.0 and _supply_callout_banner != null:
 		_supply_callout_timer = maxf(_supply_callout_timer - delta, 0.0)
@@ -1385,6 +1492,9 @@ func show_main_menu() -> void:
 	if _supply_callout_banner != null:
 		_supply_callout_banner.visible = false
 		_supply_callout_timer = 0.0
+	if _wing_stress_banner != null:
+		_wing_stress_banner.visible = false
+		_wing_stress_banner_timer = 0.0
 	if _accolade_banner != null:
 		_accolade_banner.visible = false
 		_accolade_timer = 0.0
@@ -1519,6 +1629,9 @@ func show_combat_hud() -> void:
 	if _supply_callout_banner != null:
 		_supply_callout_banner.visible = false
 		_supply_callout_timer = 0.0
+	if _wing_stress_banner != null:
+		_wing_stress_banner.visible = false
+		_wing_stress_banner_timer = 0.0
 	if _buff_pill_panel != null:
 		_buff_pill_panel.visible = false
 	if _hp_gauge != null:
@@ -1866,6 +1979,8 @@ func update_hud_telemetry(data: Dictionary) -> void:
 			_reticle.grapple_pulling = bool(data["grapple_pulling"])
 		if data.has("grapple_distance"):
 			_reticle.grapple_distance = float(data["grapple_distance"])
+		if data.has("is_sliding"):
+			_reticle.is_sliding = bool(data["is_sliding"])
 		if data.has("move_speed"):
 			var spd := float(data["move_speed"])
 			_reticle.move_speed = maxf(spd, float(data.get("grapple_pull_speed", 0.0)))
@@ -2097,6 +2212,18 @@ func show_debris_crush_banner(custom_text: String = "建筑碎块撞击") -> voi
 	_debris_banner_timer = 2.4
 	if _debris_banner != null:
 		_debris_banner.visible = true
+
+
+func show_wing_stress_warning(wing_id: String, wing_label: String = "") -> void:
+	var resolved_label := wing_label.strip_edges()
+	if resolved_label == "":
+		resolved_label = str(WING_DISPLAY_NAMES.get(wing_id, wing_id))
+	if _wing_stress_banner_label != null:
+		_wing_stress_banner_label.text = "⚠ %s 承重危急!" % resolved_label
+	_wing_stress_banner_timer = 2.8
+	if _wing_stress_banner != null:
+		_wing_stress_banner.modulate.a = 1.0
+		_wing_stress_banner.visible = true
 
 
 # ---------------------------------------------------------------------------
@@ -3381,6 +3508,33 @@ func _build_combat_hud() -> void:
 	_debris_banner_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	_debris_banner.add_child(_debris_banner_label)
 
+	_wing_stress_banner = PanelContainer.new()
+	_wing_stress_banner.name = "WingStressBanner"
+	_wing_stress_banner.visible = false
+	_wing_stress_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_wing_stress_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ws_sb := StyleBoxFlat.new()
+	ws_sb.bg_color = Color(0.085, 0.062, 0.032, 0.90)
+	ws_sb.border_color = Color("F59E0B")
+	ws_sb.border_width_left = 3
+	ws_sb.border_width_right = 3
+	ws_sb.border_width_top = 1
+	ws_sb.border_width_bottom = 1
+	ws_sb.set_corner_radius_all(2)
+	ws_sb.content_margin_left = 16.0
+	ws_sb.content_margin_right = 16.0
+	ws_sb.content_margin_top = 4.0
+	ws_sb.content_margin_bottom = 4.0
+	_wing_stress_banner.add_theme_stylebox_override("panel", ws_sb)
+	top_center.add_child(_wing_stress_banner)
+
+	_wing_stress_banner_label = Label.new()
+	_wing_stress_banner_label.text = "⚠ 承重危急!"
+	_wing_stress_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wing_stress_banner_label.add_theme_font_size_override("font_size", 14)
+	_wing_stress_banner_label.add_theme_color_override("font_color", Color("F59E0B"))
+	_wing_stress_banner.add_child(_wing_stress_banner_label)
+
 	_skill_banner = PanelContainer.new()
 	_skill_banner.visible = false
 	_skill_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -3537,19 +3691,36 @@ func _build_combat_hud() -> void:
 	_vanquish_points_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	v_row.add_child(_vanquish_points_label)
 
-	# Bottom-Left Minimalist Health & Universal Mobility Cluster
+	# Bottom-Left Minimalist Health & Universal Mobility Cluster (Smoked-Glass Panel)
+	var bl_panel := PanelContainer.new()
+	bl_panel.name = "BottomLeftSmokedPanel"
+	bl_panel.anchor_left = 0.0
+	bl_panel.anchor_top = 1.0
+	bl_panel.anchor_bottom = 1.0
+	bl_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bl_panel.offset_left = 20.0
+	bl_panel.offset_right = 304.0
+	bl_panel.offset_top = -82.0
+	bl_panel.offset_bottom = -14.0
+	bl_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bl_sb := StyleBoxFlat.new()
+	bl_sb.bg_color = Color(0.022, 0.028, 0.040, 0.44)
+	bl_sb.border_color = Color(1.0, 1.0, 1.0, 0.10)
+	bl_sb.set_border_width_all(1)
+	bl_sb.border_width_left = 2
+	bl_sb.set_corner_radius_all(0)
+	bl_sb.content_margin_left = 11.0
+	bl_sb.content_margin_right = 11.0
+	bl_sb.content_margin_top = 6.0
+	bl_sb.content_margin_bottom = 6.0
+	bl_panel.add_theme_stylebox_override("panel", bl_sb)
+	_combat_root.add_child(bl_panel)
+
 	var bl_box := VBoxContainer.new()
-	bl_box.anchor_left = 0.0
-	bl_box.anchor_top = 1.0
-	bl_box.anchor_bottom = 1.0
-	bl_box.offset_left = 26.0
-	bl_box.offset_right = 340.0
-	bl_box.offset_top = -114.0
-	bl_box.offset_bottom = -18.0
 	bl_box.alignment = BoxContainer.ALIGNMENT_END
 	bl_box.add_theme_constant_override("separation", 3)
 	bl_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_combat_root.add_child(bl_box)
+	bl_panel.add_child(bl_box)
 
 	_buff_pill_panel = PanelContainer.new()
 	_buff_pill_panel.visible = false
@@ -3614,20 +3785,37 @@ func _build_combat_hud() -> void:
 	_combat_root.add_child(_ability_dock_row)
 	_rebuild_ability_dock()
 
-	# Bottom-Right Minimalist Weapon & Ammo Readout
+	# Bottom-Right Minimalist Weapon & Ammo Readout (Smoked-Glass Panel)
+	var br_panel := PanelContainer.new()
+	br_panel.name = "BottomRightSmokedPanel"
+	br_panel.anchor_left = 1.0
+	br_panel.anchor_right = 1.0
+	br_panel.anchor_top = 1.0
+	br_panel.anchor_bottom = 1.0
+	br_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	br_panel.offset_left = -286.0
+	br_panel.offset_right = -20.0
+	br_panel.offset_top = -82.0
+	br_panel.offset_bottom = -14.0
+	br_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var br_sb := StyleBoxFlat.new()
+	br_sb.bg_color = Color(0.022, 0.028, 0.040, 0.44)
+	br_sb.border_color = Color(1.0, 1.0, 1.0, 0.10)
+	br_sb.set_border_width_all(1)
+	br_sb.border_width_right = 2
+	br_sb.set_corner_radius_all(0)
+	br_sb.content_margin_left = 11.0
+	br_sb.content_margin_right = 11.0
+	br_sb.content_margin_top = 6.0
+	br_sb.content_margin_bottom = 6.0
+	br_panel.add_theme_stylebox_override("panel", br_sb)
+	_combat_root.add_child(br_panel)
+
 	var br_box := VBoxContainer.new()
-	br_box.anchor_left = 1.0
-	br_box.anchor_right = 1.0
-	br_box.anchor_top = 1.0
-	br_box.anchor_bottom = 1.0
-	br_box.offset_left = -286.0
-	br_box.offset_right = -26.0
-	br_box.offset_top = -112.0
-	br_box.offset_bottom = -18.0
 	br_box.alignment = BoxContainer.ALIGNMENT_END
 	br_box.add_theme_constant_override("separation", 1)
 	br_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_combat_root.add_child(br_box)
+	br_panel.add_child(br_box)
 
 	_reload_label = _Kit.make_shadow_label("换弹中", 10, _Kit.COL_AMBER)
 	_reload_label.visible = false
@@ -3652,6 +3840,7 @@ func _build_combat_hud() -> void:
 	br_box.add_child(_weapon_gauge)
 
 	_reload_bar = ProgressBar.new()
+	_reload_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_reload_bar.visible = false
 	_reload_bar.custom_minimum_size = Vector2(188.0, 3.0)
 	_reload_bar.size_flags_horizontal = Control.SIZE_SHRINK_END

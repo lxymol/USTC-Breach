@@ -137,7 +137,7 @@ void fragment() {
 	float grid_y = step(g.y, 0.024) + step(0.976, g.y);
 	float grid = clamp(grid_x + grid_y, 0.0, 1.0);
 	float edge = clamp(step(UV.x, 0.022) + step(0.978, UV.x) + step(UV.y, 0.026) + step(0.974, UV.y), 0.0, 1.0);
-	float scan = smoothstep(0.08, 0.0, abs(fract(UV.y - TIME * 0.65) - 0.5)) * 0.65;
+	float scan = (1.0 - smoothstep(0.0, 0.08, abs(fract(UV.y - TIME * 0.65) - 0.5))) * 0.65;
 	float pulse = 0.88 + 0.12 * sin(TIME * 5.2);
 	vec3 col = holo_color * (1.20 + edge * 1.15 + grid * 0.35 + scan * 0.90) * pulse;
 	ALBEDO = col;
@@ -182,7 +182,7 @@ uniform float intensity = 0.65;
 
 void fragment() {
 	float pulse = sin(UV.y * 55.0 - TIME * 16.0) * 0.5 + 0.5;
-	float edge_fade = smoothstep(0.0, 0.08, UV.y) * smoothstep(1.0, 0.92, UV.y);
+	float edge_fade = smoothstep(0.0, 0.08, UV.y) * (1.0 - smoothstep(0.92, 1.0, UV.y));
 	vec3 col = mix(color_a, color_b, pulse * 0.45);
 	ALBEDO = col * (1.8 + pulse * 1.4);
 	ALPHA = (0.35 + 0.65 * pulse) * intensity * edge_fade;
@@ -214,13 +214,13 @@ void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float ang = atan(p.y, p.x);
-	float outer = smoothstep(0.032, 0.008, abs(r - 0.86));
-	float inner = smoothstep(0.025, 0.007, abs(r - 0.56));
-	float runes = step(0.45, sin((ang + TIME * 2.4) * 16.0)) * smoothstep(0.055, 0.012, abs(r - 0.71));
-	float diamond = smoothstep(0.022, 0.006, abs((abs(p.x) + abs(p.y)) - 0.56));
-	float center_dot = smoothstep(0.09, 0.03, r);
+	float outer = 1.0 - smoothstep(0.008, 0.032, abs(r - 0.86));
+	float inner = 1.0 - smoothstep(0.007, 0.025, abs(r - 0.56));
+	float runes = step(0.45, sin((ang + TIME * 2.4) * 16.0)) * (1.0 - smoothstep(0.012, 0.055, abs(r - 0.71)));
+	float diamond = 1.0 - smoothstep(0.006, 0.022, abs((abs(p.x) + abs(p.y)) - 0.56));
+	float center_dot = 1.0 - smoothstep(0.03, 0.09, r);
 	float mask = clamp(outer + inner * 0.85 + runes * 0.75 + diamond * 0.65 + center_dot, 0.0, 1.0);
-	mask *= smoothstep(1.0, 0.92, r);
+	mask *= (1.0 - smoothstep(0.92, 1.0, r));
 	vec3 col = mix(sigil_cyan, sigil_gold, clamp(inner + center_dot + diamond * 0.6, 0.0, 1.0));
 	ALBEDO = col * 2.6;
 	ALPHA = mask * focus_alpha;
