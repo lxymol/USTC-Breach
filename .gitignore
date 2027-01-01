@@ -24,6 +24,12 @@ __pycache__/
 # Local secret EOS credentials (injected at build/CI time, NEVER committed publicly!)
 data/eos_credentials.local.json
 
+# Local AI agent rules & skills (kept local-only; repository holds clean game code only)
+AGENTS.md
+GEMINI.md
+.agents/
+.agent/
+
 # OS / Editor
 .DS_Store
 Thumbs.db
