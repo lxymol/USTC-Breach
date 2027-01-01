@@ -14,6 +14,10 @@ on:
         description: "Runner OS to test: macos, windows, or both"
         required: false
         default: "macos"
+      force_relays:
+        description: "Force Epic Official Relay (true/false)"
+        required: false
+        default: "false"
 
 jobs:
   windows-live-e2e:
@@ -150,6 +154,7 @@ jobs:
       - name: LIVE CROSS-PLATFORM E2E PLAYTEST (Apple Silicon macOS Client <-> China Windows ForceRelays Host!)
         env:
           LIVE_ROOM_CODE: ${{ inputs.room_code }}
+          FORCE_RELAYS: ${{ inputs.force_relays }}
         shell: bash
         run: |
           python3 - <<'PY'
@@ -160,9 +165,12 @@ jobs:
           exe = str((app / "Contents/MacOS" / str(info["CFBundleExecutable"])).resolve())
           script = str((Path.cwd() / "tools/e2e_crossplay_client.gd").resolve())
           code = os.environ["LIVE_ROOM_CODE"].strip()
-          print(f"=== Connecting published Apple Silicon CampusFight.app to LIVE Windows Host (code_prefix={code[:14]}...) ===")
+          cmd = [exe, "--headless", "--mute", "--", "--qa-script", script, "--room-code", code, "--nick", "MacClient_ARM64", "--test-reverse-host"]
+          if os.environ.get("FORCE_RELAYS", "false").lower() == "true":
+              cmd.append("--force-relays")
+          print(f"=== Connecting published Apple Silicon CampusFight.app to LIVE Windows Host (code_prefix={code[:14]}..., force_relays={os.environ.get('FORCE_RELAYS')}) ===")
           proc = subprocess.run(
-              [exe, "--headless", "--mute", "--", "--qa-script", script, "--room-code", code, "--nick", "MacClient_ARM64", "--test-reverse-host"],
+              cmd,
               capture_output=True,
               text=True,
               timeout=130,

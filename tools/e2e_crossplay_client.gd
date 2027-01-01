@@ -116,17 +116,26 @@ func run_qa(main_node: Node) -> void:
 	)
 
 	# 2. Join live remote Host!
+	var force_relays: bool = _has_flag("--force-relays")
 	if Engine.has_singleton("IEOS"):
 		IEOS.logging_interface_log_message.connect(func(msg: Dictionary) -> void:
 			var cat := str(msg.get("category", ""))
-			if cat == "LogEOSP2P":
-				print("[CLIENT_EOS_P2P lvl=%d] %s" % [int(msg.get("level", 0)), str(msg.get("message", ""))])
+			var txt := str(msg.get("message", ""))
+			if (cat == "LogEOSP2P" or cat == "LogEOSRTC") and not txt.contains("TickTracker"):
+				print("[CLIENT_%s lvl=%d] %s" % [cat, int(msg.get("level", 0)), txt])
 		)
 	var et_c: Node = nm.get("_eos_transport")
 	if is_instance_valid(et_c) and room_code.to_upper().begins_with("USTCE-"):
 		await et_c.call("ensure_ready_async", nick)
 		if Engine.has_singleton("IEOS"):
 			EOS.Logging.LoggingInterface.set_log_level(EOS.Logging.LogCategory.P2P, EOS.Logging.LogLevel.VeryVerbose)
+			EOS.Logging.LoggingInterface.set_log_level(EOS.Logging.LogCategory.RTC, EOS.Logging.LogLevel.Verbose)
+			if force_relays:
+				var rc_f := EOS.P2P.SetRelayControlOptions.new()
+				rc_f.relay_control = EOS.P2P.RelayControl.ForceRelays
+				var rc_r: int = int(EOS.P2P.P2PInterface.set_relay_control(rc_f))
+				print("[E2E_CLIENT] Set RelayControl.ForceRelays result=%s" % EOS.result_str(rc_r))
+			print("[E2E_CLIENT] get_relay_control=%s" % str(EOS.P2P.P2PInterface.get_relay_control(EOS.P2P.GetRelayControlOptions.new())))
 			var c_nat: Dictionary = await EOS.wait(EOS.P2P.P2PInterface.query_nat_type(EOS.P2P.QueryNATTypeOptions.new()))
 			print("[E2E_CLIENT] query_nat_type=%s" % str(c_nat))
 	var jerr: int = int(nm.call("join_room", room_code, 7777, nick))
