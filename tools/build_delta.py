@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -41,6 +42,11 @@ DEFAULT_PRESET = "Windows Desktop"
 DEFAULT_EXE_NAME = "CampusFight.exe"
 DEFAULT_ZIP_NAME = "CampusFight_Win64.zip"
 DEFAULT_PKG_FOLDER = "CampusFight"
+VCRT_RUNTIME_DLLS: tuple[str, ...] = (
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "msvcp140.dll",
+)
 
 MODULAR_PACK_SPECS: list[tuple[str, str]] = [
     ("Pack_CampusBuildings", "01_campus_buildings.pck"),
@@ -251,6 +257,59 @@ def zip_portable_folder(pkg_dir: Path, zip_out: Path) -> Path:
     return zip_out
 
 
+def verify_pck_eos_credentials(pck_path: Path) -> None:
+    """Verify data/eos_credentials.local.json inside a Godot .pck has zero BOM and valid ASCII tokens."""
+    with pck_path.open("rb") as f:
+        if f.read(4) != b"GDPC":
+            raise RuntimeError(f"Not a valid GDPC pack: {pck_path}")
+        fmt, _maj, _mn, _pat, flags = struct.unpack("<IIIII", f.read(20))
+        base_ofs, dir_ofs = struct.unpack("<QQ", f.read(16))
+        f.seek(64, 1)
+        if fmt >= 3 and (flags & 2) and dir_ofs > 0:
+            f.seek(dir_ofs)
+        cnt, = struct.unpack("<I", f.read(4))
+        raw_creds: bytes | None = None
+        for _ in range(cnt):
+            plen, = struct.unpack("<I", f.read(4))
+            rel = f.read(plen).rstrip(b"\x00").decode("utf-8", "replace")
+            ofs, sz = struct.unpack("<QQ", f.read(16))
+            f.seek(20, 1)
+            if rel in ("data/eos_credentials.local.json", "res://data/eos_credentials.local.json"):
+                f.seek(base_ofs + ofs)
+                raw_creds = f.read(sz)
+                break
+    if raw_creds is None:
+        print(f"[build_delta] Note: {pck_path.name} does not contain data/eos_credentials.local.json")
+        return
+    if raw_creds.startswith(b"\xef\xbb\xbf"):
+        raise RuntimeError(f"{pck_path.name}: data/eos_credentials.local.json starts with a UTF-8 BOM!")
+    parsed = json.loads(raw_creds.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"{pck_path.name}: data/eos_credentials.local.json is not a JSON object")
+    for field in ("product_id", "sandbox_id", "deployment_id", "client_id", "client_secret"):
+        val = str(parsed.get(field, ""))
+        if not val or len(val) < 16:
+            raise RuntimeError(f"{pck_path.name}: EOS field '{field}' is missing or too short (len={len(val)})")
+        if any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in val):
+            raise RuntimeError(f"{pck_path.name}: EOS field '{field}' contains invalid/non-ASCII/BOM character!")
+    print(f"[build_delta] Verified clean BOM-free EOS credentials inside {pck_path.name} (5/5 fields valid ASCII)")
+
+
+def bundle_vcrt_runtime_dlls(pkg_dir: Path) -> list[str]:
+    """Copy app-local Visual C++ 2015-2022 runtime DLLs required by EOSSDK-Win64-Shipping.dll."""
+    bundled: list[str] = []
+    if os.name != "nt":
+        return bundled
+    sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    sys32 = sys_root / "System32"
+    for dll_name in VCRT_RUNTIME_DLLS:
+        src = sys32 / dll_name
+        if src.exists() and src.is_file():
+            shutil.copy2(src, pkg_dir / dll_name)
+            bundled.append(dll_name)
+    return bundled
+
+
 def build_modular_folder(
     godot_bin: Path,
     project_dir: Path,
@@ -270,6 +329,7 @@ def build_modular_folder(
     core_pck_path = pkg_dir / "CampusFight.pck"
     if not core_pck_path.exists():
         raise RuntimeError(f"Expected core pack missing: {core_pck_path}")
+    verify_pck_eos_credentials(core_pck_path)
 
     pack_paths: list[Path] = []
     for preset_name, pack_filename in MODULAR_PACK_SPECS:
@@ -278,6 +338,10 @@ def build_modular_folder(
         if not dest.exists():
             raise RuntimeError(f"Expected asset pack missing: {dest}")
         pack_paths.append(dest)
+
+    bundled_vcrt = bundle_vcrt_runtime_dlls(pkg_dir)
+    if bundled_vcrt:
+        print(f"[build_delta] Bundled VC++ runtime DLLs: {', '.join(bundled_vcrt)}")
 
     fw_bat = project_dir / "Fix_Multiplayer_Firewall.bat"
     if fw_bat.exists():

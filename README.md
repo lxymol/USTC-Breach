@@ -1,4 +1,4 @@
-# Campus Fight (`v4.4.0`)
+# Campus Fight (`v4.4.1`)
 
 A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (Forward+ Direct3D 12 + Jolt Physics + Epic Online Services)**.
 
@@ -8,13 +8,15 @@ A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (For
 
 ### 1. 下载便携安装包（Windows 10/11 x64）
 - **国内校园网高速镜像直链（无代理直连）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.4.0/CampusFight_Win64.zip
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.4.1/CampusFight_Win64.zip
 - **GitHub 官方直链**：
   https://github.com/lxymol/USTC-Breach/releases/latest/download/CampusFight_Win64.zip
 - **Release 页面**：
   https://github.com/lxymol/USTC-Breach/releases/latest
 
-解压后保持文件夹完整，双击 **`CampusFight\CampusFight.exe`** 即可进入游戏。
+> **首次运行提示**：
+> 1. 请先右键 ZIP 选择 **「全部解压缩」** 到独立文件夹，**切勿在压缩包预览窗口内直接双击 exe**。
+> 2. 双击 **`CampusFight\CampusFight.exe`** 即可运行。若 Windows 弹出蓝色「Windows 已保护你的电脑」提示（独立游戏未购商业数字签名时的正常提示），点击 **「更多信息」→「仍要运行」** 即可（也可先运行目录内 `Fix_Multiplayer_Firewall.bat` 一键解除下载标记并放行防火墙）。
 
 ### 2. 模块化多文件结构（为后续高画质与地图拓展留足空间）
 ```text

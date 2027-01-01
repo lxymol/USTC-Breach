@@ -169,19 +169,35 @@ jobs:
           EOS_CLIENT_ID: ${{ secrets.EOS_CLIENT_ID }}
           EOS_CLIENT_SECRET: ${{ secrets.EOS_CLIENT_SECRET }}
         run: |
-          if ($env:EOS_PRODUCT_ID -and $env:EOS_CLIENT_ID -and $env:EOS_CLIENT_SECRET) {
-            $creds = @{
+          $ErrorActionPreference = "Stop"
+          function Clean-Token([string]$s) {
+            if ([string]::IsNullOrEmpty($s)) { return "" }
+            # Strip UTF-8 BOM (U+FEFF), zero-width chars, quotes, CR/LF and whitespace!
+            return ($s -replace '[^\x21-\x7E]', '' -replace '["'']', '')
+          }
+          $pid_clean = Clean-Token $env:EOS_PRODUCT_ID
+          $sid_clean = Clean-Token $env:EOS_SANDBOX_ID
+          $did_clean = Clean-Token $env:EOS_DEPLOYMENT_ID
+          $cid_clean = Clean-Token $env:EOS_CLIENT_ID
+          $sec_clean = Clean-Token $env:EOS_CLIENT_SECRET
+
+          if ($pid_clean -and $cid_clean -and $sec_clean) {
+            if ($pid_clean.Length -lt 16 -or $sid_clean.Length -lt 16 -or $did_clean.Length -lt 16 -or $cid_clean.Length -lt 16 -or $sec_clean.Length -lt 16) {
+              throw "EOS secret length validation failed after sanitization!"
+            }
+            $creds = [ordered]@{
               product_name = "Campus Fight"
               product_version = "${{ steps.meta.outputs.version }}"
-              product_id = $env:EOS_PRODUCT_ID
-              sandbox_id = $env:EOS_SANDBOX_ID
-              deployment_id = $env:EOS_DEPLOYMENT_ID
-              client_id = $env:EOS_CLIENT_ID
-              client_secret = $env:EOS_CLIENT_SECRET
+              product_id = $pid_clean
+              sandbox_id = $sid_clean
+              deployment_id = $did_clean
+              client_id = $cid_clean
+              client_secret = $sec_clean
               encryption_key = ""
             } | ConvertTo-Json -Depth 4
-            $creds | Out-File -FilePath "data/eos_credentials.local.json" -Encoding utf8
-            Write-Host "Injected data/eos_credentials.local.json from GitHub Secrets."
+            $outPath = Join-Path (Get-Location) "data\eos_credentials.local.json"
+            [System.IO.File]::WriteAllText($outPath, $creds + "`n", (New-Object System.Text.UTF8Encoding($false)))
+            Write-Host "Injected BOM-free data/eos_credentials.local.json (lengths: pid=$($pid_clean.Length) sid=$($sid_clean.Length) did=$($did_clean.Length) cid=$($cid_clean.Length) sec=$($sec_clean.Length))."
           } else {
             Write-Host "No EOS secrets configured; building without baked EOS credentials."
           }

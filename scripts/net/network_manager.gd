@@ -104,6 +104,7 @@ var _eos_peer: MultiplayerPeer = null
 var _eos_transport: EosTransportScript = null
 var _eos_socket_id: String = ""
 var _eos_host_puid: String = ""
+var _eos_host_pending: bool = false
 var _eos_op_serial: int = 0
 var _active_relay_url: String = ""
 var _custom_relay_url: String = ""
@@ -183,16 +184,25 @@ func is_eos_mode() -> bool:
 	return _eos_peer != null and is_instance_valid(_eos_peer)
 
 
+func is_eos_host_pending() -> bool:
+	return _eos_host_pending and role == NetRole.HOST
+
+
 func get_eos_status() -> Dictionary:
 	_ensure_nat_subsystems()
 	if not is_instance_valid(_eos_transport):
-		return {"available": false, "extension_loaded": false, "ready": false, "status": "unconfigured", "detail": "未初始化 EOS", "puid": ""}
+		return {"available": false, "extension_loaded": false, "ready": false, "status": "unconfigured", "detail": "未初始化全球联机模块", "error": "未初始化全球联机模块", "puid": ""}
+	var detail := _eos_transport.get_status_detail()
+	if not _eos_transport.is_available():
+		detail = _eos_transport.get_unavailable_reason()
 	return {
 		"available": _eos_transport.is_available(),
 		"extension_loaded": _eos_transport.is_extension_loaded(),
 		"ready": _eos_transport.is_ready(),
+		"host_pending": _eos_host_pending,
 		"status": _eos_transport.get_status(),
-		"detail": _eos_transport.get_status_detail(),
+		"detail": detail,
+		"error": _eos_transport.get_last_error(),
 		"puid": _eos_transport.get_local_product_user_id(),
 	}
 
@@ -997,6 +1007,8 @@ static func decode_room_code(code: String) -> Dictionary:
 
 
 func get_room_code() -> String:
+	if _eos_host_pending:
+		return ""
 	if is_eos_mode() and _eos_host_puid != "" and _eos_socket_id != "":
 		return encode_room_code_eos(_eos_host_puid, _eos_socket_id)
 	if _relay_peer != null and is_instance_valid(_relay_peer) and _active_relay_url != "" and _host_room_token != "":
@@ -1149,6 +1161,7 @@ func get_nat_status() -> Dictionary:
 		"relay_mode": is_relay_mode(),
 		"relay_url": _active_relay_url if (_relay_peer != null and is_instance_valid(_relay_peer)) else get_configured_relay_url(),
 		"eos_mode": is_eos_mode(),
+		"eos_host_pending": _eos_host_pending,
 		"eos_available": is_eos_available(),
 		"eos_ready": is_instance_valid(_eos_transport) and _eos_transport.is_ready(),
 		"eos_status": _eos_transport.get_status() if is_instance_valid(_eos_transport) else "unconfigured",
@@ -1189,7 +1202,9 @@ func host_room(settings: Dictionary = {}) -> Error:
 	# Option 0: Epic Online Services (EOS) Global P2P + Automatic Official Relay (Zero-Server Campus-Proof!)
 	if bool(settings.get("use_eos", false)):
 		if not is_eos_available():
-			var emsg := "全球联机暂不可用，请切换局域网联机"
+			var emsg := _eos_transport.get_unavailable_reason() if is_instance_valid(_eos_transport) else "全球联机暂不可用，请切换局域网联机"
+			if emsg == "":
+				emsg = "全球联机暂不可用，请切换局域网联机"
 			push_warning("[NetworkManager] " + emsg)
 			connection_failed.emit(emsg)
 			return ERR_UNAVAILABLE
@@ -1205,13 +1220,21 @@ func host_room(settings: Dictionary = {}) -> Error:
 		peers.clear()
 		peers[1] = _make_peer_record(1, host_name, "ffa" if mode_str_e == "ffa" else "blue")
 		if _eos_transport.is_ready():
+			_eos_host_pending = false
 			var ok_sync := _attach_eos_host_peer(sock_name)
 			if not ok_sync:
+				var sync_err := _eos_transport.get_last_error()
+				if sync_err == "":
+					sync_err = "创建全球房间失败，请稍后重试"
 				leave_room(false)
+				connection_failed.emit(sync_err)
 				return ERR_CANT_CREATE
 			return OK
-		# Background anonymous DeviceID login (~0.5s), then automatically attach EOSGMultiplayerPeer!
-		connection_progress.emit("正在创建全球联机房间...")
+		# Background anonymous DeviceID login (~1-3s), keep room_code gated until EOS attaches!
+		_eos_host_pending = true
+		connection_progress.emit("正在连接全球联机节点...")
+		nat_status_updated.emit(get_nat_status())
+		lobby_updated.emit(peers.duplicate(true), room_settings.duplicate(true))
 		_finish_eos_host_async(op_id, sock_name, host_name)
 		return OK
 
@@ -1481,7 +1504,9 @@ func _begin_connect_candidate(idx: int) -> Error:
 
 	if mode == "eos_p2p":
 		if not is_eos_available():
-			var emsg := "全球联机暂不可用"
+			var emsg := _eos_transport.get_unavailable_reason() if is_instance_valid(_eos_transport) else "全球联机暂不可用"
+			if emsg == "":
+				emsg = "全球联机暂不可用"
 			_fail_connection_with_diagnosis(emsg)
 			return ERR_UNAVAILABLE
 		var host_puid := str(cand.get("eos_puid", "")).strip_edges()
@@ -1495,15 +1520,16 @@ func _begin_connect_candidate(idx: int) -> Error:
 		_ping_accum = 0.0
 		local_ping_ms = 0
 		_connect_elapsed = 0.0
-		_connect_timeout_sec = 18.0
+		_connect_timeout_sec = 28.0
 		_connecting_active = true
 		_emit_network_status()
 		if _eos_transport.is_ready():
 			if not _attach_eos_client_peer(sock_id, host_puid):
-				_fail_connection_with_diagnosis("连接失败，请核对房间号")
+				var attach_err := _eos_transport.get_last_error()
+				_fail_connection_with_diagnosis(attach_err if attach_err != "" else "连接失败，请核对房间号")
 				return ERR_CANT_CONNECT
 			return OK
-		connection_progress.emit("正在连接全球联机...")
+		connection_progress.emit("正在连接全球联机节点...")
 		_finish_eos_client_async(op_id, sock_id, host_puid)
 		return OK
 
@@ -1766,6 +1792,7 @@ func leave_room(emit_disconnect_signal: bool = true, reason: String = "left") ->
 		_signaling.stop()
 
 	_eos_op_serial += 1
+	_eos_host_pending = false
 	_stop_lan_beacon()
 	_disconnect_mp_signals()
 	if _enet_peer != null:
@@ -1804,9 +1831,11 @@ func _attach_eos_host_peer(sock_name: String) -> bool:
 	var peer := _eos_transport.create_host_peer(sock_name)
 	if peer == null:
 		return false
+	_eos_host_pending = false
 	_eos_peer = peer
 	_eos_socket_id = sock_name
 	_eos_host_puid = _eos_transport.get_local_product_user_id()
+	_bind_eos_peer_diag_signals(_eos_peer)
 	_connect_mp_signals()
 	mp.multiplayer_peer = _eos_peer
 	_emit_network_status()
@@ -1824,13 +1853,20 @@ func _finish_eos_host_async(op_id: int, sock_name: String, host_name: String) ->
 	var res: Dictionary = await _eos_transport.ensure_ready_async(host_name)
 	if op_id != _eos_op_serial or role != NetRole.HOST:
 		return
+	_eos_host_pending = false
 	if not bool(res.get("ok", false)):
+		var err_txt := str(res.get("error", "")).strip_edges()
+		if err_txt == "":
+			err_txt = "全球联机连接失败，请稍后重试或切换局域网联机"
 		leave_room(false)
-		connection_failed.emit("全球联机连接失败，请稍后重试")
+		connection_failed.emit(err_txt)
 		return
 	if not _attach_eos_host_peer(sock_name):
+		var err_txt2 := _eos_transport.get_last_error() if is_instance_valid(_eos_transport) else ""
+		if err_txt2 == "":
+			err_txt2 = "创建全球房间失败，请稍后重试"
 		leave_room(false)
-		connection_failed.emit("创建房间失败，请稍后重试")
+		connection_failed.emit(err_txt2)
 
 
 func _attach_eos_client_peer(sock_name: String, host_puid: String) -> bool:
@@ -1843,6 +1879,9 @@ func _attach_eos_client_peer(sock_name: String, host_puid: String) -> bool:
 	_eos_peer = peer
 	_eos_socket_id = sock_name
 	_eos_host_puid = host_puid
+	_connect_elapsed = 0.0
+	_connect_timeout_sec = 28.0
+	_bind_eos_peer_diag_signals(_eos_peer)
 	_connect_mp_signals()
 	mp.multiplayer_peer = _eos_peer
 	connection_progress.emit("正在加入全球联机房间...")
@@ -1857,10 +1896,35 @@ func _finish_eos_client_async(op_id: int, sock_name: String, host_puid: String) 
 	if op_id != _eos_op_serial or role != NetRole.CLIENT or not _connecting_active:
 		return
 	if not bool(res.get("ok", false)):
-		_fail_connection_with_diagnosis("全球联机连接失败，请稍后重试")
+		var err_txt := str(res.get("error", "")).strip_edges()
+		_fail_connection_with_diagnosis(err_txt if err_txt != "" else "全球联机连接失败，请稍后重试")
 		return
 	if not _attach_eos_client_peer(sock_name, host_puid):
-		_fail_connection_with_diagnosis("加入失败，请核对房间号")
+		var err_txt2 := _eos_transport.get_last_error() if is_instance_valid(_eos_transport) else ""
+		_fail_connection_with_diagnosis(err_txt2 if err_txt2 != "" else "加入失败，请核对房间号")
+
+
+func _bind_eos_peer_diag_signals(peer: MultiplayerPeer) -> void:
+	if peer == null or not is_instance_valid(peer):
+		return
+	if peer.has_signal("peer_connection_established") and not peer.is_connected("peer_connection_established", _on_eos_peer_established):
+		peer.connect("peer_connection_established", _on_eos_peer_established)
+	if peer.has_signal("peer_connection_closed") and not peer.is_connected("peer_connection_closed", _on_eos_peer_closed):
+		peer.connect("peer_connection_closed", _on_eos_peer_closed)
+	if peer.has_signal("incoming_connection_request") and not peer.is_connected("incoming_connection_request", _on_eos_incoming_request):
+		peer.connect("incoming_connection_request", _on_eos_incoming_request)
+
+
+func _on_eos_peer_established(data: Variant) -> void:
+	print("[NetworkManager][EOS] peer_connection_established: %s" % str(data))
+
+
+func _on_eos_peer_closed(data: Variant) -> void:
+	print("[NetworkManager][EOS] peer_connection_closed: %s" % str(data))
+
+
+func _on_eos_incoming_request(data: Variant) -> void:
+	print("[NetworkManager][EOS] incoming_connection_request: %s" % str(data))
 
 
 func _connect_mp_signals() -> void:

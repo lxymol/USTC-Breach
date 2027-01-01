@@ -50,6 +50,7 @@ var _host_relay_row: HBoxContainer = null
 var _host_relay_edit: LineEdit = null
 var _host_nat_label: Label = null
 var _host_status_label: Label = null
+var _host_create_btn: _Kit.KineticButton = null
 
 # Join Browser Widgets
 var _join_nick_edit: LineEdit = null
@@ -246,15 +247,25 @@ func refresh_local_addresses() -> void:
 		_lobby_nat_label.text = _cached_nat_summary
 	if _join_diag_label != null:
 		_join_diag_label.text = _cached_nat_summary
-	if _lobby_room_code_btn != null and _copy_feedback_timer <= 0.0:
-		_lobby_room_code_btn.set_label(_default_room_code_btn_label())
+	if _lobby_room_code_btn != null:
+		var eos_pending := nm != null and nm.has_method("is_eos_host_pending") and bool(nm.call("is_eos_host_pending"))
+		_lobby_room_code_btn.disabled = eos_pending
+		if _copy_feedback_timer <= 0.0:
+			_lobby_room_code_btn.set_label(_default_room_code_btn_label())
+	if _lobby_start_btn != null:
+		var eos_pending_s := nm != null and nm.has_method("is_eos_host_pending") and bool(nm.call("is_eos_host_pending"))
+		_lobby_start_btn.disabled = eos_pending_s
 
 
 func _build_nat_diagnostic_summary(nm: Node) -> String:
 	if nm != null and nm.has_method("get_nat_status"):
 		var ns_v: Variant = nm.call("get_nat_status")
-		if ns_v is Dictionary and bool((ns_v as Dictionary).get("eos_mode", false)):
-			return "全球联机 · 复制房间号发给好友"
+		if ns_v is Dictionary:
+			var ns := ns_v as Dictionary
+			if bool(ns.get("eos_host_pending", false)):
+				return "正在连接全球联机节点，请稍候..."
+			if bool(ns.get("eos_mode", false)):
+				return "全球联机已就绪 · 复制房间号发给好友"
 	return "局域网联机 · 同网可直接搜房或使用房间号"
 
 
@@ -442,16 +453,26 @@ func _on_connected_to_host() -> void:
 
 
 func _on_connection_failed(reason: String) -> void:
+	var msg := reason if reason.strip_edges() != "" else "连接失败，请核对房间号或切换联机方式"
 	if _join_connect_btn != null:
 		_join_connect_btn.disabled = false
 		_join_connect_btn.set_label("加入房间")
-	_set_join_status(reason if reason != "" else "连接失败，请核对房间号", _Kit.COL_CRIMSON)
+	if _host_create_btn != null:
+		_host_create_btn.disabled = false
+		_host_create_btn.set_label("创建房间")
+	if _active_tab == "host":
+		_set_host_status(msg, _Kit.COL_CRIMSON)
+	else:
+		_set_join_status(msg, _Kit.COL_CRIMSON)
 	sync_view_from_network()
 
 
 func _on_connection_progress(status_text: String) -> void:
 	if status_text.strip_edges() != "":
-		_set_join_status(status_text, _Kit.COL_GOLD_BRIGHT)
+		if _active_tab == "host":
+			_set_host_status(status_text, _Kit.COL_GOLD_BRIGHT)
+		else:
+			_set_join_status(status_text, _Kit.COL_GOLD_BRIGHT)
 
 
 func _on_disconnected_from_network(reason: String) -> void:
@@ -550,9 +571,9 @@ func _build_host_setup_view() -> void:
 	host_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_host_setup_view.add_child(host_spacer)
 
-	var create_btn := _make_gold_cta("创建房间", 46.0)
-	create_btn.pressed.connect(_on_create_room_pressed)
-	_host_setup_view.add_child(create_btn)
+	_host_create_btn = _make_gold_cta("创建房间", 46.0)
+	_host_create_btn.pressed.connect(_on_create_room_pressed)
+	_host_setup_view.add_child(_host_create_btn)
 
 	_refresh_chips(_host_mode_btns, _host_mode)
 	_refresh_chips(_host_maxp_btns, str(_host_max_players))
@@ -968,12 +989,23 @@ func _on_create_room_pressed() -> void:
 		if typed != cur:
 			_commit_nick_from_input(typed)
 	var settings := get_host_form_settings()
+	_set_host_status("正在创建房间...", _Kit.COL_GOLD_BRIGHT)
 	var err: int = int(nm.call("host_room", settings))
 	if err != OK:
-		var fail_msg := "全球联机暂时不可用，请重试或切换局域网联机" if bool(settings.get("use_eos", false)) else "创建房间失败，请稍后重试"
+		var fail_msg := ""
+		if bool(settings.get("use_eos", false)) and nm.has_method("get_eos_status"):
+			var est: Variant = nm.call("get_eos_status")
+			if est is Dictionary:
+				var d := est as Dictionary
+				fail_msg = str(d.get("error", "")).strip_edges()
+				if fail_msg == "":
+					fail_msg = str(d.get("detail", "")).strip_edges()
+		if fail_msg == "":
+			fail_msg = "全球联机暂时不可用，请重试或切换局域网联机" if bool(settings.get("use_eos", false)) else "创建房间失败，请稍后重试"
 		_set_host_status(fail_msg, _Kit.COL_CRIMSON)
 		return
-	_set_host_status("", _Kit.COL_EMERALD)
+	if not (nm.has_method("is_eos_host_pending") and bool(nm.call("is_eos_host_pending"))):
+		_set_host_status("", _Kit.COL_EMERALD)
 	refresh_local_addresses()
 	sync_view_from_network()
 
@@ -1078,8 +1110,15 @@ func _on_copy_vlan() -> void:
 
 
 func _on_copy_room_code() -> void:
+	var nm := _get_net()
+	if nm != null and nm.has_method("is_eos_host_pending") and bool(nm.call("is_eos_host_pending")):
+		if _lobby_room_code_btn != null:
+			_lobby_room_code_btn.set_label("正在生成全球房间号...")
+		return
 	var code := _get_current_room_code()
 	if code == "":
+		if nm != null and nm.has_method("is_eos_mode") and bool(nm.call("is_eos_mode")):
+			return
 		var port := _get_effective_host_port()
 		code = "%s:%d" % [_cached_ipv4, port]
 	if DisplayServer.get_name() != "headless":
@@ -1113,6 +1152,8 @@ func _get_effective_host_port() -> int:
 func _get_current_room_code() -> String:
 	var nm := _get_net()
 	if nm != null:
+		if nm.has_method("is_eos_host_pending") and bool(nm.call("is_eos_host_pending")):
+			return ""
 		if nm.has_method("get_room_code"):
 			var rc := str(nm.call("get_room_code"))
 			if rc != "":
@@ -1125,6 +1166,12 @@ func _get_current_room_code() -> String:
 
 
 func _default_room_code_btn_label() -> String:
+	var nm := _get_net()
+	if nm != null:
+		if nm.has_method("is_eos_host_pending") and bool(nm.call("is_eos_host_pending")):
+			return "正在生成全球房间号..."
+		if nm.has_method("is_eos_mode") and bool(nm.call("is_eos_mode")):
+			return "复制全球房间号"
 	return "复制房间号"
 
 
