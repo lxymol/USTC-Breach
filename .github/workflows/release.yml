@@ -249,6 +249,13 @@ jobs:
           }
 
       - name: Upload Windows release artifacts
+        shell: pwsh
+        run: |
+          if (Test-Path "Fix_Multiplayer_Firewall.bat") {
+            Copy-Item "Fix_Multiplayer_Firewall.bat" "build/Fix_Multiplayer_Firewall.bat" -Force
+          }
+
+      - name: Publish Windows artifact bundle
         uses: actions/upload-artifact@v4
         with:
           name: release-windows
@@ -258,7 +265,7 @@ jobs:
             build/update_manifest.json
             build/patch_*.pck
             build/win_smoke.log
-            Fix_Multiplayer_Firewall.bat
+            build/Fix_Multiplayer_Firewall.bat
           retention-days: 1
 
   build-macos:
