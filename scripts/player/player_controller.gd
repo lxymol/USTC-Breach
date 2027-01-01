@@ -677,11 +677,18 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 		if weapon_manager != null and (skill_manager == null or not bool(skill_manager.call("is_any_skill_equipped"))):
 			weapon_manager.call("start_reload")
 
-	# RMB (aim) -> ADS in Rifle/Shotgun/Bomb Mode, or Far Placement Distance Toggle in Wall Preview Mode!
-	var wants_ads: bool = Input.is_action_pressed("aim") or _qa_ads_override
+	# RMB (aim) -> In Wall Preview Mode: toggles Vertical <-> Horizontal (NO ADS zoom!);
+	#              In Rifle/Shotgun/Bomb Mode: normal ADS aim!
+	var wall_eq_now: bool = skill_manager != null and bool(skill_manager.get("is_wall_equipped"))
+	var wants_ads: bool = false
+	if wall_eq_now:
+		if Input.is_action_just_pressed("aim") and skill_manager.has_method("toggle_wall_orientation"):
+			skill_manager.call("toggle_wall_orientation")
+	else:
+		wants_ads = Input.is_action_pressed("aim") or _qa_ads_override
 	_update_ads_state(wants_ads)
 
-	# LMB (fire) -> If Q Bomb Ready: launch orb! If F Wall Preview: deploy tilted wall! Else: fire gun!
+	# LMB (fire) -> If Q Bomb Ready: launch orb! If F Wall Preview: deploy wall! Else: fire gun!
 	var fire_just: bool = Input.is_action_just_pressed("fire")
 	var fire_held: bool = Input.is_action_pressed("fire")
 	if fire_just or fire_held:
@@ -689,9 +696,9 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 			if fire_just:
 				var muzzle_pos: Vector3 = _get_skill_muzzle_pos(active_cam)
 				skill_manager.call("try_launch_bomb", active_cam, muzzle_pos)
-		elif skill_manager != null and bool(skill_manager.get("is_wall_equipped")):
+		elif wall_eq_now:
 			if fire_just:
-				skill_manager.call("try_deploy_wall", active_cam, is_ads)
+				skill_manager.call("try_deploy_wall", active_cam, false)
 		elif weapon_manager != null:
 			var horiz_spd: float = Vector2(velocity.x, velocity.z).length()
 			weapon_manager.call("try_fire", active_cam, is_ads, horiz_spd, fire_just)
@@ -1647,9 +1654,15 @@ func qa_trigger_grapple() -> bool:
 	return false
 
 
+func qa_toggle_wall_orientation() -> bool:
+	if skill_manager != null and skill_manager.has_method("toggle_wall_orientation"):
+		return bool(skill_manager.call("toggle_wall_orientation"))
+	return false
+
+
 func qa_trigger_barrier_wall() -> Dictionary:
 	if skill_manager != null and skill_manager.has_method("try_deploy_wall"):
-		var res: Variant = skill_manager.call("try_deploy_wall", get_active_camera(), is_ads)
+		var res: Variant = skill_manager.call("try_deploy_wall", get_active_camera(), false)
 		if res is Dictionary:
 			return res as Dictionary
 	return {"deployed": false, "reason": "no_skill_manager"}
@@ -1684,6 +1697,7 @@ func get_qa_state() -> Dictionary:
 		"is_reloading": bool(weapon_manager.get("is_reloading")) if weapon_manager != null else false,
 		"is_skill_equipped": bool(skill_manager.get("is_skill_equipped")) if skill_manager != null else false,
 		"is_wall_equipped": bool(skill_manager.get("is_wall_equipped")) if skill_manager != null else false,
+		"wall_is_horizontal": bool(skill_manager.get("wall_is_horizontal")) if skill_manager != null else false,
 		"skill_charges": int(skill_manager.get("charges")) if skill_manager != null else 0,
 		"skill_max_charges": int(skill_manager.get("max_charges")) if skill_manager != null else 2,
 		"skill_aim_distance": float(skill_manager.call("get_last_aim_distance")) if skill_manager != null else 0.0,

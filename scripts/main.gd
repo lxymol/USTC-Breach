@@ -89,7 +89,7 @@ func _ready() -> void:
 	_enter_title_menu_state(false)
 	_apply_post_mount_cli_flags()
 
-	print("[USTC Campus Combat] Integrated Native Desktop Ready | Godot %s | Fine Blocks: %d | Wings: %d | Trees: %d" % [
+	print("[Campus Fight] Ready | Godot %s | Fine Blocks: %d | Wings: %d | Trees: %d" % [
 		Engine.get_version_info().get("string", "4.8"),
 		campus_world.destruction_system.get_total_block_count() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) else 0,
 		campus_world.destruction_system.get_wing_ids().size() if is_instance_valid(campus_world) and is_instance_valid(campus_world.destruction_system) and campus_world.destruction_system.has_method("get_wing_ids") else 0,
@@ -131,7 +131,7 @@ func _update_window_title_for_nick(nick_override: String = "") -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var active_nick := nick_override if nick_override != "" else _resolve_local_nickname()
-	DisplayServer.window_set_title("科大战境 // USTC: BREACH — %s" % active_nick)
+	DisplayServer.window_set_title("Campus Fight — %s" % active_nick)
 
 
 func _is_mp() -> bool:

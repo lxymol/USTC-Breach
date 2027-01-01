@@ -16,7 +16,7 @@ const ACTION_DEFS: Array[Dictionary] = [
 	{"action": "crouch", "label_zh": "蹲伏", "category": "移动", "type": "key", "code": KEY_C, "alt_code": KEY_CTRL},
 	{"action": "grapple", "label_zh": "战术抓钩 (通用机动)", "category": "移动", "type": "key", "code": KEY_E},
 	{"action": "fire", "label_zh": "开火 / 释放技能", "category": "战斗", "type": "mouse", "code": MOUSE_BUTTON_LEFT},
-	{"action": "aim", "label_zh": "瞄准 / 切换距离", "category": "战斗", "type": "mouse", "code": MOUSE_BUTTON_RIGHT},
+	{"action": "aim", "label_zh": "瞄准 / 墙体方向", "category": "战斗", "type": "mouse", "code": MOUSE_BUTTON_RIGHT},
 	{"action": "skill_toggle", "label_zh": "奥术爆破 (准备)", "category": "技能", "type": "key", "code": KEY_Q},
 	{"action": "skill_wall", "label_zh": "构筑墙体 (准备)", "category": "技能", "type": "key", "code": KEY_F},
 	{"action": "reload", "label_zh": "换弹", "category": "战斗", "type": "key", "code": KEY_R},

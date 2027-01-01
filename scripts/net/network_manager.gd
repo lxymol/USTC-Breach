@@ -1060,7 +1060,7 @@ static func parse_address_and_port(raw_address: String, default_port: int = DEFA
 # ---------------------------------------------------------------------------
 func _reset_room_settings_defaults() -> void:
 	room_settings = {
-		"room_name": "中科大东区战局",
+		"room_name": "Campus Fight",
 		"host_name": local_nickname,
 		"mode": "tdm",
 		"max_players": 8,
@@ -1189,7 +1189,7 @@ func host_room(settings: Dictionary = {}) -> Error:
 	# Option 0: Epic Online Services (EOS) Global P2P + Automatic Official Relay (Zero-Server Campus-Proof!)
 	if bool(settings.get("use_eos", false)):
 		if not is_eos_available():
-			var emsg := "Epic EOS 尚未配置免费密钥（请按指南填入 5 串 Epic ID）"
+			var emsg := "全球联机暂不可用，请切换局域网联机"
 			push_warning("[NetworkManager] " + emsg)
 			connection_failed.emit(emsg)
 			return ERR_UNAVAILABLE
@@ -1211,7 +1211,7 @@ func host_room(settings: Dictionary = {}) -> Error:
 				return ERR_CANT_CREATE
 			return OK
 		# Background anonymous DeviceID login (~0.5s), then automatically attach EOSGMultiplayerPeer!
-		connection_progress.emit("正在匿名接入 Epic EOS 全球节点...")
+		connection_progress.emit("正在创建全球联机房间...")
 		_finish_eos_host_async(op_id, sock_name, host_name)
 		return OK
 
@@ -1342,7 +1342,7 @@ func join_room(address: String, port: int = DEFAULT_PORT, nickname: String = "")
 	if upper_in.begins_with(ROOM_CODE_EOS_PREFIX) or upper_in.begins_with(ROOM_CODE_V3_PREFIX) or upper_in.begins_with(ROOM_CODE_V2_PREFIX) or upper_in.begins_with(ROOM_CODE_PREFIX):
 		var dec := decode_room_code(raw_input)
 		if not bool(dec.get("valid", false)):
-			var err_msg := "房间码格式无效，请完整复制以 USTCE- / USTC3- / USTC2- / USTC- 开头的房间码"
+			var err_msg := "房间号无效，请重新复制"
 			push_warning("[NetworkManager] " + err_msg)
 			connection_failed.emit(err_msg)
 			return ERR_INVALID_PARAMETER
@@ -1475,14 +1475,13 @@ func _begin_connect_candidate(idx: int) -> Error:
 	var display_addr: String = str(cand.get("relay_url", "")) if mode == "wss_relay" else (("[%s]:%d" % [target_ip, target_port]) if bool(cand.get("is_ipv6", false)) else ("%s:%d" % [target_ip, target_port]))
 
 	if idx == 0:
-		connection_progress.emit("正在连接 %s (%s)..." % [label, display_addr])
+		connection_progress.emit("正在连接房间...")
 	else:
-		var prev_label: String = str(_connect_candidates[idx - 1].get("label", "首选地址"))
-		connection_progress.emit("%s 未响应，自动切换 %s..." % [prev_label, label])
+		connection_progress.emit("正在重试连接...")
 
 	if mode == "eos_p2p":
 		if not is_eos_available():
-			var emsg := "Epic EOS 尚未配置免费密钥，无法解析 USTCE- 房间码"
+			var emsg := "全球联机暂不可用"
 			_fail_connection_with_diagnosis(emsg)
 			return ERR_UNAVAILABLE
 		var host_puid := str(cand.get("eos_puid", "")).strip_edges()
@@ -1501,10 +1500,10 @@ func _begin_connect_candidate(idx: int) -> Error:
 		_emit_network_status()
 		if _eos_transport.is_ready():
 			if not _attach_eos_client_peer(sock_id, host_puid):
-				_fail_connection_with_diagnosis("无法建立 Epic EOS 联机通道（请检查网络连接）")
+				_fail_connection_with_diagnosis("连接失败，请核对房间号")
 				return ERR_CANT_CONNECT
 			return OK
-		connection_progress.emit("正在匿名接入 Epic EOS 全球节点...")
+		connection_progress.emit("正在连接全球联机...")
 		_finish_eos_client_async(op_id, sock_id, host_puid)
 		return OK
 
@@ -1636,8 +1635,8 @@ func _on_client_stun_probe_completed(res: Dictionary) -> void:
 	var client_pub_port: int = int(res.get("pub_port", 0))
 
 	if client_nat_type == "symmetric" or not host_is_cone:
-		_last_nat_diag = "检测到对称型 NAT 或严格运营商级 CGNAT（UDP 穿透受限）。建议：① 双方开启校园网/运营商 IPv6 并复制 USTC2- 房间码重连；② 或使用免费虚拟局域网 EasyTier / Tailscale 组网后直连。"
-		connection_progress.emit("检测到对称型 NAT，尝试穿透中（若超时请改用 IPv6 或 EasyTier/Tailscale）...")
+		_last_nat_diag = "无法直连该局域网房间，建议改用「全球联机」"
+		connection_progress.emit("正在连接房间...")
 
 	var mp := _mp()
 	if mp == null:
@@ -1735,7 +1734,7 @@ func _advance_or_fail_connection() -> void:
 
 
 func _fail_connection_with_diagnosis(detail: String = "") -> void:
-	var diag := detail if detail != "" else "连接超时 — 请确认：① 若跨城/对称NAT穿透失败，优先使用 IPv6 或免费虚拟局域网 EasyTier / Tailscale；② 同校园网/路由器请确认房主防火墙已放行「公用网络」（可运行 Fix_Multiplayer_Firewall.bat）；③ 优先复制完整 USTC2- 房间码重连"
+	var diag := detail if detail != "" else "连接超时，请确认房主仍在房间内或核对房间号"
 	leave_room(false)
 	connection_failed.emit(diag)
 
@@ -1826,13 +1825,12 @@ func _finish_eos_host_async(op_id: int, sock_name: String, host_name: String) ->
 	if op_id != _eos_op_serial or role != NetRole.HOST:
 		return
 	if not bool(res.get("ok", false)):
-		var err_s := str(res.get("error", "Epic EOS 节点初始化失败"))
 		leave_room(false)
-		connection_failed.emit(err_s)
+		connection_failed.emit("全球联机连接失败，请稍后重试")
 		return
 	if not _attach_eos_host_peer(sock_name):
 		leave_room(false)
-		connection_failed.emit("无法创建 Epic EOS P2P 房间（请稍后重试）")
+		connection_failed.emit("创建房间失败，请稍后重试")
 
 
 func _attach_eos_client_peer(sock_name: String, host_puid: String) -> bool:
@@ -1847,7 +1845,7 @@ func _attach_eos_client_peer(sock_name: String, host_puid: String) -> bool:
 	_eos_host_puid = host_puid
 	_connect_mp_signals()
 	mp.multiplayer_peer = _eos_peer
-	connection_progress.emit("正在通过 Epic EOS 全球节点连接房主...")
+	connection_progress.emit("正在加入全球联机房间...")
 	_emit_network_status()
 	return true
 
@@ -1859,11 +1857,10 @@ func _finish_eos_client_async(op_id: int, sock_name: String, host_puid: String) 
 	if op_id != _eos_op_serial or role != NetRole.CLIENT or not _connecting_active:
 		return
 	if not bool(res.get("ok", false)):
-		var err_s := str(res.get("error", "Epic EOS 匿名接入失败"))
-		_fail_connection_with_diagnosis(err_s)
+		_fail_connection_with_diagnosis("全球联机连接失败，请稍后重试")
 		return
 	if not _attach_eos_client_peer(sock_name, host_puid):
-		_fail_connection_with_diagnosis("无法通过 Epic EOS 连接房主（请核对完整 USTCE- 房间码）")
+		_fail_connection_with_diagnosis("加入失败，请核对房间号")
 
 
 func _connect_mp_signals() -> void:

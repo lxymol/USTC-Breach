@@ -1,54 +1,65 @@
-# 科大战境 // USTC: BREACH (`v4.2.0`)
+# Campus Fight (`v4.3.0`)
 
-一款基于 **Godot 4.8-stable（Forward+ Direct3D 12 渲染 + 内置 Jolt Physics 物理引擎 + Epic Online Services 全球联机中继）** 打造的 **Windows 64 位原生 3D 校园可破坏战术射击游戏**，以真实地理尺度复原 **中国科学技术大学东区（合肥市包河区金寨路 96 号）夏季实景核心战区**：**老北门 — 眼镜湖/一鉴亭 — 第一教学楼 / 少年班学院 / 水上报告厅 / 东区老图书馆 & 郭沫若广场 / 1958 咖啡馆 — 中直路 3D `I ❤ 科大` — 东区西大门**。
-
-> 早期浏览器原型已归档在 Git 标签 `v0.1-web-prototype`。
+A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (Forward+ Direct3D 12 + Jolt Physics + Epic Online Services)**.
 
 ---
 
-## 玩家一键下载与自动增量更新（首次解压即玩，后续几十 KB 自动更新！）
+## 下载与自动更新（模块化分包 · 解压即玩 · 后续几十 KB 自动更新）
 
-### 1. 下载便携压缩包（Windows 10/11 x64，解压后双击 `USTC_Campus_Combat.exe` 即可）
-- **中国高校校园网高速镜像直链（国内无代理直连实测稳定秒开）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.2.0/USTC_Campus_Combat_Win64.zip
+### 1. 下载便携安装包（Windows 10/11 x64）
+- **国内校园网高速镜像直链（无代理直连）**：
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.3.0/CampusFight_Win64.zip
 - **GitHub 官方直链**：
-  https://github.com/lxymol/USTC-Breach/releases/latest/download/USTC_Campus_Combat_Win64.zip
-- **Release 版本页**：
+  https://github.com/lxymol/USTC-Breach/releases/latest/download/CampusFight_Win64.zip
+- **Release 页面**：
   https://github.com/lxymol/USTC-Breach/releases/latest
 
-> 解压后的文件夹内仅包含 `USTC_Campus_Combat.exe` 与 3 个 Epic EOS 原生联机运行库 DLL，请**保持在同一文件夹内**直接双击 `.exe` 运行。
+解压后保持文件夹完整，双击 **`CampusFight\CampusFight.exe`** 即可进入游戏。
 
-### 2. 后续自动增量更新（不再重下大包）
-- 启动游戏时自动静默检测 GitHub 最新版本（内置 **国内校园网 `gh-proxy.com` 自动镜像 + SHA-256 严格校验**）。
-- 有新版本时，主界面右上角直接提示 **「一键更新 (xxx KB)」**，点击即可自动下载极小差量 `.pck` 补丁并重启生效，保证所有玩家版本一致无缝开黑。
+### 2. 模块化多文件结构（为后续高画质与地图拓展留足空间）
+```text
+CampusFight/
+├── CampusFight.exe                 # 游戏主程序
+├── CampusFight.pck                 # 核心逻辑、界面与着色器 (~2 MB)
+├── packs/
+│   ├── 01_campus_buildings.pck     # 校园建筑模型包
+│   ├── 02_campus_environment.pck   # 外围场景与街景包
+│   ├── 03_campus_props.pck         # 植被与互动组件包
+│   ├── 04_textures_sky.pck         # PBR 材质与天空光照包
+│   └── 05_characters_weapons.pck   # 角色与武器模型包
+├── EOSSDK-Win64-Shipping.dll       # 全球联机运行库
+├── libeosg.windows.template_release.x86_64.dll
+├── xaudio2_9redist.dll
+└── Fix_Multiplayer_Firewall.bat
+```
+- 游戏启动时自动挂载 `packs/` 下的全部资源包，并静默检查更新（内置国内 `gh-proxy.com` 镜像与 SHA-256 校验）。
+- 后续玩法、界面、技能与平衡更新只需自动下载极小的增量 `.pck` 补丁，无需重下整包。
 
 ---
 
-## 全国高校校园网零操作联机（Epic EOS 全球中继 · 免账号免配置）
+## 联机模式（全球联机 & 局域网联机）
 
-游戏默认集成 **Epic Online Services（EOS）全球 P2P + 自动官方中继**，所有玩家**无需注册或登录 Epic 账号**（后台自动使用本机 Device ID 匿名接入）、**无需开热点、无需配置路由器或防火墙**：
-
-1. **房主开房**：点击主菜单 **「创建房间」**（默认已选中 **`Epic EOS 全球节点`**）→ 点击 **「创建房间」** → 点击 **「复制 Epic EOS 房间码 USTCE」** 发给朋友；
-2. **队友进房**：点击主菜单 **「加入房间」** → 在下方输入框粘贴 **`USTCE-...`** 房间码 → 点击 **「连接房间」**，即可直接进入战局！
-3. **备选低延迟通道**：若双方同在教育网 CERNET2（具备原生 IPv6）或同一局域网/热点，也可切换 **「IPv6 双向打洞」** 生成 `USTC2-...` 房间码实现 ~20 ms 极低延迟直连；亦内置 **「443 自建中继」**（`USTC3-...`）。
+- **全球联机（默认）**：内置免账号、免配置全球中继，跨校跨城市直接连通。
+  1. 房主点击 **「创建房间」** → 选择 **「全球联机」** → 创建后点击 **「复制房间号」** 发给好友；
+  2. 好友点击 **「加入房间」** → 粘贴房间号 → 点击 **「加入房间」** 即可进入。
+- **局域网联机**：同一路由器或热点下可自动搜索房间，或复制房间号直接加入。
 
 ---
 
-## 键鼠操作说明 / Controls
+## 操作按键 / Controls
 
 | 功能 | 默认按键 | 说明 |
 |---|---|---|
-| 移动 / 疾跑 / 下蹲 | `W A S D` / `Shift` / `C` 或 `Ctrl` | 所有键位均可在设置 / `Esc` 暂停菜单自助改键并自动保存 |
-| **立体抓钩（通用能力）** | **`E`** | 46m 锁定校园建筑与屋顶，发射即刻冷却，支持先跳后抓钩、屋顶惯性跃顶与防卡死保护；飞行中按 `Space` 可主动脱钩借力飞跃 |
-| **奥术爆破技能** | **`Q`** | 切换纯手部施法状态：**左键** 发射直线无下坠奥术球（`4.4m` 精准爆破破墙/断柱/弹坑），**右键** 聚能聚焦瞄准；再按 `Q`/`1`/`2` 切回枪械 |
-| **构筑物理墙体技能** | **`F`** | 切换高透明全息预览状态（不挡视线）：视角快速自动切换 **竖直墙 / 水平地板 / 水平天花板**（`±36°` 分界），**右键** 切近/远距，**左键** 地面或空中即时生成可破坏、可站立、可挡子弹的实体建筑墙体（无单人 3 墙上限） |
-| 枪械开火 / 高倍开镜 / 换弹 | `左键` / `右键` / `R` | `[1]` QBZ-191 突击步枪（`40°` 高倍开放式弧形反射镜） / `[2]` M870 战术霰弹枪（`48°` 开镜） |
-| 跳跃 / 阵亡立即复活 | `Space` | 零坠落伤害、脱战 5 秒自动回血（`12 HP/s`）；阵亡后按 `Space` 立即复活 |
-| 第一 / 第三人称切换 | `V` | 1P 2-Bone IK 手臂视图 ↔ 3P 完整骨骼战术角色 |
-| 战绩板 / 暂停改键 | `Tab` / `Esc` | 实时比分、小地图区分人类玩家与 AI 干员、支持随时自定义干员呼号 |
+| 移动 / 疾跑 / 下蹲 | `W A S D` / `Shift` / `C` 或 `Ctrl` | 全部按键可在设置或 `Esc` 菜单自定义 |
+| **战术抓钩（通用机动）** | **`E`** | 46m 钢索抓钩，支持先跳后抓、屋顶惯性跃顶；飞行中按 `Space` 可主动脱钩 |
+| **奥术爆破** | **`Q`** | 按 `Q` 准备，**左键**发射直线爆破法球，**右键**聚能瞄准 |
+| **构筑墙体** | **`F`** | 按 `F` 预览，**右键**在 **竖直 / 水平** 之间切换，**左键**地面或空中即时放置可破坏物理墙体 |
+| 射击 / 瞄准 / 换弹 | `左键` / `右键` / `R` | `[1]` QBZ-191 步枪 / `[2]` 战术霰弹枪 |
+| 跳跃 / 立即复活 | `Space` | 零坠落伤害、脱战 5 秒自动回血 |
+| 视角切换 / 战绩 / 暂停 | `V` / `Tab` / `Esc` | 1P/3P 视角切换、实时战绩与呼号修改 |
 
 ---
 
 ## 开源许可与资产致谢
 
-完整版权与第三方开源资产署名清单（含 Godot 4.8、EOSG MIT、Poly Haven、AmbientCG、`williamjoe-hub/USTC` 等）见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+完整版权与第三方开源资产署名清单见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

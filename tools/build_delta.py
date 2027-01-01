@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """
-Delta Patch Packager & Manifest Generator for USTC: BREACH (Godot 4.8)
+Modular Multi-Pack Release Builder, Delta Patch Packager & Manifest Generator
+for Campus Fight (Godot 4.8 Forward+ D3D12)
 
-Wraps Godot 4.8 CLI:
-  - --export-pack "Windows Desktop" <USTC_Base.pck>
-  - --export-patch "Windows Desktop" <patch_<ver>.pck> --patches <base.pck>
-  - --export-release "Windows Desktop" <USTC_Campus_Combat.exe> (optional)
-
-Also compares `project.godot` and all `[autoload]` scripts against a baseline git ref
-to automatically flag `autoload_changed: true` & `requires_full_exe: true`, and
-produces `update_manifest.json` with SHA-256 checksums and byte sizes.
+Supports:
+  - Modular multi-file portable builds (--export-modular):
+      build/CampusFight/
+        CampusFight.exe               (lean Godot 4.8 Release binary)
+        CampusFight.pck               (lightweight core scripts/scenes/UI/shaders/JSON)
+        packs/
+          01_campus_models.pck        (3D campus architecture & props)
+          02_textures_sky.pck         (PBR textures, summer foliage, HDRI skies)
+          03_characters_weapons.pck   (rigged characters & weapon GLBs)
+        *.dll                         (Epic EOS native runtime DLLs)
+        Fix_Multiplayer_Firewall.bat
+      -> Packaged cleanly into build/CampusFight_Win64.zip
+  - Tiny core delta patches (--export-patch against USTC_Base.pck):
+      Because USTC_Base.pck is the lean core CampusFight.pck, gameplay/UI/skill
+      updates produce ultra-small patches in seconds!
 """
 
 from __future__ import annotations
@@ -22,14 +30,25 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
 
 MAX_SYNTHETIC_DELTA_BYTES = 20 * 1024 * 1024  # 20 MB QA threshold
-PRODUCT_NAME = "USTC: BREACH"
+PRODUCT_NAME = "Campus Fight"
 DEFAULT_PRESET = "Windows Desktop"
-DEFAULT_EXE_NAME = "USTC_Campus_Combat.exe"
+DEFAULT_EXE_NAME = "CampusFight.exe"
+DEFAULT_ZIP_NAME = "CampusFight_Win64.zip"
+DEFAULT_PKG_FOLDER = "CampusFight"
+
+MODULAR_PACK_SPECS: list[tuple[str, str]] = [
+    ("Pack_CampusBuildings", "01_campus_buildings.pck"),
+    ("Pack_CampusEnvironment", "02_campus_environment.pck"),
+    ("Pack_CampusProps", "03_campus_props.pck"),
+    ("Pack_TexturesSky", "04_textures_sky.pck"),
+    ("Pack_CharactersWeapons", "05_characters_weapons.pck"),
+]
 
 
 def sha256_file(path: Path) -> str:
@@ -90,8 +109,8 @@ def parse_project_version(project_dir: Path) -> tuple[str, int]:
     if from_json is not None:
         return from_json
     cfg_path = project_dir / "scripts" / "core" / "game_config.gd"
-    version = "4.0.0"
-    version_code = 40000
+    version = "4.3.0"
+    version_code = 40300
     if not cfg_path.exists():
         return version, version_code
     text = cfg_path.read_text(encoding="utf-8", errors="replace")
@@ -167,7 +186,6 @@ def inspect_git_diff(project_dir: Path, base_ref: str | None) -> tuple[bool, lis
             if line.strip()
         ]
 
-    # Check both committed diff and uncommitted working tree edits against base_ref
     autoload_changed = False
     for fpath in changed_files:
         if fpath == "project.godot" or fpath in autoload_files:
@@ -221,6 +239,60 @@ def make_artifact_entry(path: Path | None, base_url: str, fallback_filename: str
     }
 
 
+def zip_portable_folder(pkg_dir: Path, zip_out: Path) -> Path:
+    if zip_out.exists():
+        zip_out.unlink()
+    parent_root = pkg_dir.parent
+    with zipfile.ZipFile(zip_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for file_path in sorted(pkg_dir.rglob("*")):
+            if file_path.is_file():
+                arcname = file_path.relative_to(parent_root).as_posix()
+                zf.write(file_path, arcname)
+    return zip_out
+
+
+def build_modular_folder(
+    godot_bin: Path,
+    project_dir: Path,
+    out_dir: Path,
+    core_preset: str,
+) -> tuple[Path, Path, list[Path]]:
+    pkg_dir = out_dir / DEFAULT_PKG_FOLDER
+    packs_dir = pkg_dir / "packs"
+    if pkg_dir.exists():
+        shutil.rmtree(pkg_dir)
+    packs_dir.mkdir(parents=True, exist_ok=True)
+
+    exe_path = pkg_dir / DEFAULT_EXE_NAME
+    run_godot(godot_bin, project_dir, ["--export-release", core_preset, str(exe_path)])
+    if not exe_path.exists():
+        raise RuntimeError(f"Expected modular exe missing: {exe_path}")
+    core_pck_path = pkg_dir / "CampusFight.pck"
+    if not core_pck_path.exists():
+        raise RuntimeError(f"Expected core pack missing: {core_pck_path}")
+
+    pack_paths: list[Path] = []
+    for preset_name, pack_filename in MODULAR_PACK_SPECS:
+        dest = packs_dir / pack_filename
+        run_godot(godot_bin, project_dir, ["--export-pack", preset_name, str(dest)])
+        if not dest.exists():
+            raise RuntimeError(f"Expected asset pack missing: {dest}")
+        pack_paths.append(dest)
+
+    fw_bat = project_dir / "Fix_Multiplayer_Firewall.bat"
+    if fw_bat.exists():
+        shutil.copy2(fw_bat, pkg_dir / fw_bat.name)
+
+    zip_path = zip_portable_folder(pkg_dir, out_dir / DEFAULT_ZIP_NAME)
+    print(f"[build_delta] Modular folder ready: {pkg_dir}")
+    print(f"  - {exe_path.name}: {exe_path.stat().st_size / (1024 * 1024):.2f} MB")
+    print(f"  - {core_pck_path.name}: {core_pck_path.stat().st_size / (1024 * 1024):.2f} MB")
+    for pp in pack_paths:
+        print(f"  - packs/{pp.name}: {pp.stat().st_size / (1024 * 1024):.2f} MB")
+    print(f"  - Archive: {zip_path.name} ({zip_path.stat().st_size / (1024 * 1024):.2f} MB)")
+    return pkg_dir, zip_path, pack_paths
+
+
 def build_delta(args: argparse.Namespace) -> int:
     project_dir = Path(args.project_dir).resolve()
     out_dir = Path(args.out_dir)
@@ -252,23 +324,33 @@ def build_delta(args: argparse.Namespace) -> int:
     elif git_changelog:
         changelog = git_changelog
     else:
-        changelog = f"USTC: BREACH v{version}"
+        changelog = f"{PRODUCT_NAME} v{version}"
 
-    # Optional full .exe export
-    full_exe_path: Path | None = None
-    if args.export_full_exe:
-        full_exe_path = out_dir / DEFAULT_EXE_NAME
-        run_godot(godot_bin, project_dir, ["--export-release", args.preset, str(full_exe_path)])
+    full_pkg_path: Path | None = None
+    modular_pack_paths: list[Path] = []
+    exported_base_pck = out_dir / "USTC_Base.pck"
+
+    if args.export_modular:
+        pkg_dir, zip_path, modular_pack_paths = build_modular_folder(
+            godot_bin, project_dir, out_dir, args.preset
+        )
+        full_pkg_path = zip_path
+        # Core CampusFight.pck IS the exact lean baseline pack for fast future delta patches!
+        shutil.copy2(pkg_dir / "CampusFight.pck", exported_base_pck)
+    elif args.export_full_exe:
+        exe_out = out_dir / DEFAULT_EXE_NAME
+        run_godot(godot_bin, project_dir, ["--export-release", args.preset, str(exe_out)])
+        full_pkg_path = exe_out
     elif args.full_exe:
         cand_exe = Path(args.full_exe)
         if not cand_exe.is_absolute():
             cand_exe = (project_dir / cand_exe).resolve()
         if cand_exe.exists():
-            full_exe_path = cand_exe
+            full_pkg_path = cand_exe
     else:
-        default_exe = out_dir / DEFAULT_EXE_NAME
-        if default_exe.exists():
-            full_exe_path = default_exe
+        default_zip = out_dir / DEFAULT_ZIP_NAME
+        if default_zip.exists():
+            full_pkg_path = default_zip
 
     base_pck_path: Path | None = None
     if args.from_base:
@@ -278,12 +360,14 @@ def build_delta(args: argparse.Namespace) -> int:
         if not base_pck_path.exists():
             raise FileNotFoundError(f"Baseline .pck not found: {base_pck_path}")
 
-    # Export baseline pack if requested (or needed for synthetic delta QA)
-    exported_base_pck = out_dir / "USTC_Base.pck"
-    if args.export_base or args.export_base_only or (args.synthetic_delta_test and base_pck_path is None):
+    if not args.export_modular and (
+        args.export_base or args.export_base_only or (args.synthetic_delta_test and base_pck_path is None)
+    ):
         run_godot(godot_bin, project_dir, ["--export-pack", args.preset, str(exported_base_pck)])
         if base_pck_path is None:
             base_pck_path = exported_base_pck
+    elif args.export_modular and base_pck_path is None and exported_base_pck.exists():
+        base_pck_path = exported_base_pck
 
     patch_pck_path: Path | None = None
     synthetic_probe_file: Path | None = None
@@ -296,8 +380,6 @@ def build_delta(args: argparse.Namespace) -> int:
         if should_export_patch:
             patch_pck_path = out_dir / f"patch_{version}.pck"
             if args.synthetic_delta_test:
-                # Create a tiny valid JSON asset (included by export_presets.cfg include_filter="*.json")
-                # so --export-patch produces a non-empty delta even on a clean working tree.
                 synthetic_probe_file = project_dir / "delta_probe_qa.json"
                 synthetic_probe_file.write_text(
                     json.dumps(
@@ -344,7 +426,7 @@ def build_delta(args: argparse.Namespace) -> int:
     requires_full_exe = bool(args.require_full_exe or autoload_changed or patch_pck_path is None)
 
     manifest: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "product": PRODUCT_NAME,
         "version": version,
         "version_code": version_code,
@@ -354,7 +436,15 @@ def build_delta(args: argparse.Namespace) -> int:
         "patch_pck": make_artifact_entry(
             patch_pck_path, base_url, fallback_filename=f"patch_{version}.pck" if patch_pck_path else ""
         ),
-        "full_exe": make_artifact_entry(full_exe_path, base_url, fallback_filename=DEFAULT_EXE_NAME),
+        "full_exe": make_artifact_entry(full_pkg_path, base_url, fallback_filename=DEFAULT_ZIP_NAME),
+        "modular_packs": [
+            {
+                "filename": pp.name,
+                "sha256": sha256_file(pp),
+                "size": pp.stat().st_size,
+            }
+            for pp in modular_pack_paths
+        ],
         "changed_files": changed_files,
         "changelog": changelog,
     }
@@ -363,28 +453,31 @@ def build_delta(args: argparse.Namespace) -> int:
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     print(f"[build_delta] Manifest written: {manifest_path}")
-    print(f"[build_delta] version={version} ({version_code}), autoload_changed={autoload_changed}, requires_full_exe={requires_full_exe}")
+    print(
+        f"[build_delta] version={version} ({version_code}), autoload_changed={autoload_changed}, requires_full_exe={requires_full_exe}"
+    )
     if patch_pck_path and patch_pck_path.exists():
         print(f"[build_delta] patch_pck={patch_pck_path} ({patch_pck_path.stat().st_size} B)")
-    if full_exe_path and full_exe_path.exists():
-        print(f"[build_delta] full_exe={full_exe_path} ({full_exe_path.stat().st_size} B)")
+    if full_pkg_path and full_pkg_path.exists():
+        print(f"[build_delta] full_pkg={full_pkg_path} ({full_pkg_path.stat().st_size} B)")
     return 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Build Godot 4.8 delta .pck patch and update_manifest.json")
+    p = argparse.ArgumentParser(description="Build Campus Fight modular multi-pack release & delta .pck patch")
     p.add_argument("--project-dir", default=".", help="Path to Godot project root")
     p.add_argument("--godot", default=None, help="Path to Godot 4.8 console executable")
-    p.add_argument("--preset", default=DEFAULT_PRESET, help="Export preset name in export_presets.cfg")
-    p.add_argument("--version", default=None, help="Release semver (e.g. 4.0.1)")
+    p.add_argument("--preset", default=DEFAULT_PRESET, help="Core export preset name in export_presets.cfg")
+    p.add_argument("--version", default=None, help="Release semver (e.g. 4.3.0)")
     p.add_argument("--version-code", type=int, default=None, help="Monotonic integer version code")
-    p.add_argument("--min-base-version", default="4.0.0", help="Minimum base .exe version compatible with delta")
+    p.add_argument("--min-base-version", default="4.3.0", help="Minimum base version compatible with delta")
     p.add_argument("--out-dir", default="build", help="Output directory for packs & update_manifest.json")
     p.add_argument("--from-base", default=None, help="Path to baseline USTC_Base.pck for --export-patch")
-    p.add_argument("--export-base", action="store_true", help="Export USTC_Base.pck into --out-dir")
+    p.add_argument("--export-modular", action="store_true", help="Export full modular CampusFight/ folder + packs/*.pck + CampusFight_Win64.zip")
+    p.add_argument("--export-base", action="store_true", help="Export lean core USTC_Base.pck into --out-dir")
     p.add_argument("--export-base-only", action="store_true", help="Only export USTC_Base.pck (no patch)")
-    p.add_argument("--export-full-exe", action="store_true", help="Also export standalone USTC_Campus_Combat.exe")
-    p.add_argument("--full-exe", default=None, help="Existing standalone .exe path to hash into manifest")
+    p.add_argument("--export-full-exe", action="store_true", help="Export single core exe")
+    p.add_argument("--full-exe", default=None, help="Existing package path to hash into manifest")
     p.add_argument("--base-ref", default=None, help="Baseline git tag/commit to detect autoload/project.godot diffs")
     p.add_argument("--release-base-url", default="", help="Base URL prefix for artifact download URLs")
     p.add_argument("--changelog", default="", help="Release changelog text")

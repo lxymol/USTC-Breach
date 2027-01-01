@@ -1,12 +1,14 @@
 extends Node
-## Lightweight Boot Loader for USTC: BREACH (Godot 4.8)
-## Runs BEFORE main.tscn loads any gameplay/UI resources so delta .pck patches
-## can cleanly override scripts, scenes, and assets on Windows without file locks.
-## 1. Cleans up stale/inactive user://updates/patch_*.pck files BEFORE mounting.
-## 2. Verifies SHA-256 of active_patch.json's target .pck via HashingContext.
-## 3. Mounts valid patch via ProjectSettings.load_resource_pack(..., true).
+## Lightweight Modular Boot Loader for Campus Fight (Godot 4.8)
+## Runs BEFORE main.tscn loads any gameplay/UI resources so:
+## 1. Modular asset packs in <exe_dir>/packs/*.pck mount in sorted order (replace=false),
+##    enabling small core updates and drop-in future expansion packs (maps, 4K textures, weapons).
+## 2. Stale/inactive user://updates/patch_*.pck files are cleaned up BEFORE mounting.
+## 3. Verified delta patch mounts via ProjectSettings.load_resource_pack(..., true) so patches
+##    cleanly override scripts, scenes, configs, or assets across ANY pack without file locks.
 ## 4. Transitions cleanly via deferred change_scene_to_file("res://scenes/main.tscn").
 
+const PACKS_SUBDIR := "packs"
 const UPDATES_DIR := "user://updates"
 const ACTIVE_PATCH_META := "user://updates/active_patch.json"
 const VERSION_JSON_PATH := "res://version.json"
@@ -15,8 +17,111 @@ const HASH_CHUNK_BYTES := 65536
 
 
 func _ready() -> void:
+	_mount_modular_packs()
 	_apply_active_delta_patch()
 	get_tree().change_scene_to_file.call_deferred(NEXT_SCENE)
+
+
+func _mount_modular_packs() -> void:
+	# Editor / source runs read directly from res://; exported builds auto-mount <exe_dir>/packs/*.pck.
+	if OS.has_feature("editor"):
+		return
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	var packs_dir := exe_dir.path_join(PACKS_SUBDIR)
+	if not DirAccess.dir_exists_absolute(packs_dir):
+		return
+	var dir := DirAccess.open(packs_dir)
+	if dir == null:
+		return
+
+	var pack_files: Array[String] = []
+	dir.list_dir_begin()
+	var entry := dir.get_next()
+	while entry != "":
+		if not dir.current_is_dir() and entry.to_lower().ends_with(".pck"):
+			pack_files.append(entry)
+		entry = dir.get_next()
+	dir.list_dir_end()
+	pack_files.sort()
+
+	var mounted_names: PackedStringArray = PackedStringArray()
+	var total_uids_registered := 0
+	for fname in pack_files:
+		var full_path := packs_dir.path_join(fname)
+		# replace_files = false guarantees core CampusFight.pck metadata/scripts are never clobbered
+		var ok := ProjectSettings.load_resource_pack(full_path, false)
+		if ok:
+			mounted_names.append(fname)
+			var uid_cnt := _register_pck_uid_cache(full_path)
+			total_uids_registered += uid_cnt
+			print("[BootLoader] Mounted modular pack: %s (+%d UIDs)" % [fname, uid_cnt])
+		else:
+			push_warning("[BootLoader] Failed to mount modular pack: %s" % full_path)
+
+	ProjectSettings.set_setting("campus_fight/mounted_packs", mounted_names)
+	ProjectSettings.set_setting("campus_fight/mounted_pack_uids", total_uids_registered)
+
+
+func _register_pck_uid_cache(pck_path: String) -> int:
+	# Merge .godot/uid_cache.bin from a mounted modular .pck into Godot's ResourceUID table
+	# so external UID references inside packs resolve in O(1) with ZERO "invalid UID" warnings.
+	var f := FileAccess.open(pck_path, FileAccess.READ)
+	if f == null:
+		return 0
+	if f.get_32() != 0x43504447: # "GDPC"
+		f.close()
+		return 0
+	var fmt_ver := f.get_32()
+	f.get_32() # major
+	f.get_32() # minor
+	f.get_32() # patch
+	var flags := f.get_32()
+	var file_base := f.get_64()
+	var dir_offset := 0
+	if fmt_ver >= 3:
+		dir_offset = f.get_64()
+	f.seek(f.get_position() + 64) # reserved 16 x uint32
+	if fmt_ver >= 3 and (flags & 2) != 0 and dir_offset > 0:
+		f.seek(dir_offset)
+
+	var file_count := f.get_32()
+	var uid_bin_ofs := -1
+	var uid_bin_size := 0
+	for _i in range(file_count):
+		var path_len := f.get_32()
+		if path_len <= 0 or path_len > 4096:
+			break
+		var raw_path := f.get_buffer(path_len)
+		var end_idx := raw_path.size()
+		while end_idx > 0 and raw_path[end_idx - 1] == 0:
+			end_idx -= 1
+		var entry_path := raw_path.slice(0, end_idx).get_string_from_utf8()
+		var entry_ofs := f.get_64()
+		var entry_size := f.get_64()
+		f.seek(f.get_position() + 20) # 16-byte md5 + 4-byte flags
+		if entry_path == ".godot/uid_cache.bin" or entry_path == "res://.godot/uid_cache.bin":
+			uid_bin_ofs = file_base + entry_ofs
+			uid_bin_size = entry_size
+			break
+
+	if uid_bin_ofs < 0 or uid_bin_size < 4:
+		f.close()
+		return 0
+
+	f.seek(uid_bin_ofs)
+	var uid_count := f.get_32()
+	var added := 0
+	for _j in range(uid_count):
+		var uid_val := f.get_64()
+		var plen := f.get_32()
+		if plen <= 0 or plen > 4096:
+			break
+		var res_path := f.get_buffer(plen).get_string_from_utf8()
+		if uid_val != ResourceUID.INVALID_ID and res_path != "" and not ResourceUID.has_id(uid_val):
+			ResourceUID.add_id(uid_val, res_path)
+			added += 1
+	f.close()
+	return added
 
 
 func _apply_active_delta_patch() -> void:

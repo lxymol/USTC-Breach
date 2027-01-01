@@ -10,8 +10,8 @@ config_version=5
 
 [application]
 
-config/name="科大战境 — USTC: BREACH"
-config/description="USTC East Campus Destructible Tactical FPS (Godot 4.8 Forward+ / Jolt Physics)"
+config/name="Campus Fight"
+config/description="Campus Fight — Destructible 3D Tactical FPS (Godot 4.8 Forward+ / Jolt Physics)"
 run/main_scene="res://scenes/boot.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://assets/ui/ustc_emblem.png"

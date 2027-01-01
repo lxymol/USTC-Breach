@@ -21,7 +21,7 @@ const FALLBACK_ACTIONS: Array[Dictionary] = [
 	{"action": "skill_toggle", "label_zh": "奥术爆破 (准备)", "category": "技能"},
 	{"action": "skill_wall", "label_zh": "构筑墙体 (准备)", "category": "技能"},
 	{"action": "fire", "label_zh": "开火 / 释放技能", "category": "战斗"},
-	{"action": "aim", "label_zh": "瞄准 / 切换距离", "category": "战斗"},
+	{"action": "aim", "label_zh": "瞄准 / 墙体方向", "category": "战斗"},
 	{"action": "reload", "label_zh": "换弹", "category": "战斗"},
 	{"action": "weapon_1", "label_zh": "主武器 · 步枪", "category": "武器"},
 	{"action": "weapon_2", "label_zh": "副武器 · 霰弹枪", "category": "武器"},
@@ -78,7 +78,7 @@ func open_panel() -> void:
 	_listening_action = ""
 	visible = true
 	refresh_bindings()
-	_update_hint("点击任意键位重新绑定 · 支持键盘与鼠标键 · 按 Esc 取消 · 自动保存", _Kit.COL_IVORY_MUTED)
+	_update_hint("点击键位修改 · Esc 取消", _Kit.COL_IVORY_MUTED)
 
 
 func close_panel() -> void:
@@ -236,7 +236,7 @@ func _build_ui() -> void:
 	hdr_row.add_child(spacer_h)
 
 	_hint_label = Label.new()
-	_hint_label.text = "点击任意键位重新绑定 · 支持键盘与鼠标键 · 按 Esc 取消 · 自动保存"
+	_hint_label.text = "点击键位修改 · Esc 取消"
 	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	_hint_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)

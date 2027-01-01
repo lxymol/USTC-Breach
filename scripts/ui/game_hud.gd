@@ -668,7 +668,7 @@ class TacticalReticleLayer extends Control:
 				draw_polyline(pts, col, 1.4, true)
 		draw_circle(c, 1.6, Color(1.0, 1.0, 1.0, 0.96))
 		if cjk_font != null:
-			var info_txt := "%s · %.1fm" % [wall_mode_label, wall_distance_m]
+			var info_txt := "%s · 右键切换" % wall_mode_label
 			var tp := c + Vector2(-80.0, h + 18.0)
 			draw_string(cjk_font, tp + Vector2(0.0, 1.0), info_txt, HORIZONTAL_ALIGNMENT_CENTER, 160.0, 11, Color(0.0, 0.0, 0.0, 0.78))
 			draw_string(cjk_font, tp, info_txt, HORIZONTAL_ALIGNMENT_CENTER, 160.0, 11, col)
@@ -729,8 +729,8 @@ var _cjk_font: Font = null
 var _root: Control = null
 var _theme: Theme = null
 
-# Selected match config state
-var _selected_mode: String = "tdm"
+# Selected match config state (Quick Deploy defaults to FFA)
+var _selected_mode: String = "ffa"
 var _selected_bots: int = 5
 var _selected_difficulty: String = "normal"
 var _selected_target_kills: int = 25
@@ -1893,10 +1893,10 @@ func _refresh_skill_banner() -> void:
 	var k_wall := _key_label("skill_wall", "F")
 	if _is_skill_equipped:
 		_skill_banner.visible = true
-		_skill_banner_label.text = "奥术爆破就绪 · %s发射 · %s聚能 · %s 取消" % [k_fire, k_aim, k_skill]
+		_skill_banner_label.text = "%s 发射 · %s 瞄准 · %s 取消" % [k_fire, k_aim, k_skill]
 	elif _is_wall_equipped:
 		_skill_banner.visible = true
-		_skill_banner_label.text = "构筑墙体预览 · 视角切换(竖直墙/地板/天花板) · %s构筑 · %s切换距离 · %s 取消" % [k_fire, k_aim, k_wall]
+		_skill_banner_label.text = "%s 放置 · %s 竖直/水平 · %s 取消" % [k_fire, k_aim, k_wall]
 	else:
 		_skill_banner.visible = false
 
@@ -2003,14 +2003,14 @@ func _load_skill_loadout_defs() -> Array[Dictionary]:
 			"icon": "arcane", "action": "skill_toggle", "default_key": "Q",
 			"cooldown": float(_GameConfig.BOMB_SKILL.get("cooldown", 7.0)), "max_charges": int(_GameConfig.BOMB_SKILL.get("max_charges", 2)),
 			"hero_slot": false, "accent_color": _Kit.COL_AMBER, "unlocked": true, "coming_soon": false,
-			"description": "按 Q 进入聚能准备，左键发射高爆破墙法球，右键聚能瞄准",
+			"description": "左键发射 · 右键瞄准",
 		},
 		{
 			"id": "barrier_wall", "display_name": "构筑墙体", "short_name": "构筑墙体", "category": "构筑技能",
 			"icon": "barrier", "action": "skill_wall", "default_key": "F",
 			"cooldown": 9.0, "max_charges": 2,
 			"hero_slot": false, "accent_color": _Kit.COL_CYAN, "unlocked": true, "coming_soon": false,
-			"description": "按 F 进入透明投影预览，左键构筑竖直墙体、水平地板或天花板",
+			"description": "左键放置 · 右键竖直/水平",
 		},
 	]
 	var raw_entries: Array = []
@@ -2168,7 +2168,7 @@ func _build_main_menu() -> void:
 	ver_panel.anchor_left = 1.0
 	ver_panel.anchor_right = 1.0
 	ver_panel.anchor_top = 0.0
-	ver_panel.offset_left = -362.0
+	ver_panel.offset_left = -414.0
 	ver_panel.offset_right = -140.0
 	ver_panel.offset_top = 20.0
 	ver_panel.offset_bottom = 52.0
@@ -2249,14 +2249,11 @@ func _build_main_menu() -> void:
 	title_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lockup_row.add_child(title_stack)
 
-	var main_title := _Kit.make_shadow_label("科大战境", 30, _Kit.COL_TEXT_PRIMARY)
+	var main_title := _Kit.make_shadow_label("Campus Fight", 32, _Kit.COL_TEXT_PRIMARY)
 	title_stack.add_child(main_title)
 
 	var wedge := GoldUnderlineWedge.new()
 	title_stack.add_child(wedge)
-
-	var sub_title := _Kit.make_shadow_label("USTC : BREACH   ·   EAST CAMPUS", 10, Color(0.84, 0.87, 0.92, 0.78))
-	title_stack.add_child(sub_title)
 
 	# Whisper-Subtle Inline Callsign ("呼号") Bar (translucent smoked glass, no clunky dark slab)
 	var callsign_panel := PanelContainer.new()
@@ -2292,7 +2289,7 @@ func _build_main_menu() -> void:
 
 	_home_nick_edit = LineEdit.new()
 	_home_nick_edit.text = _resolve_local_nickname()
-	_home_nick_edit.placeholder_text = "输入干员呼号 (1-16字)"
+	_home_nick_edit.placeholder_text = "输入呼号"
 	_home_nick_edit.max_length = 16
 	_home_nick_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_Kit.style_line_edit(_home_nick_edit)
@@ -2332,7 +2329,7 @@ func _build_main_menu() -> void:
 	quick_play.variant = "hero_gold"
 	quick_play.icon_kind = "play"
 	quick_play.label_text = "快速开战"
-	quick_play.sub_text = "东区校园 · 即刻部署"
+	quick_play.sub_text = "混战模式"
 	quick_play.cjk_font = _cjk_font
 	quick_play.custom_minimum_size = Vector2(270.0, 50.0)
 	quick_play.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -2344,10 +2341,10 @@ func _build_main_menu() -> void:
 	menu_stack.add_child(gap_after_cta)
 
 	var nav_defs := [
-		["单人演习", "drill", "single"],
-		["创建联机房间", "host", "host"],
-		["加入联机房间", "join", "join"],
-		["技能与按键", "loadout", "loadout"],
+		["单人模式", "drill", "single"],
+		["创建房间", "host", "host"],
+		["加入房间", "join", "join"],
+		["装备与按键", "loadout", "loadout"],
 	]
 	for nd: Array in nav_defs:
 		var kbtn := _Kit.KineticButton.new()
@@ -2392,7 +2389,7 @@ func _build_main_menu() -> void:
 	_rebuild_home_medallions()
 
 	# Bottom-Left Whisper-Clean Micro Footer
-	var footer := _Kit.make_shadow_label("USTC: BREACH · 中国科学技术大学东区 · Esc 设置", 10, Color(0.84, 0.87, 0.92, 0.66))
+	var footer := _Kit.make_shadow_label("Campus Fight · Esc 设置", 10, Color(0.84, 0.87, 0.92, 0.66))
 	footer.add_theme_color_override("font_shadow_color", Color(0.01, 0.015, 0.025, 0.85))
 	footer.add_theme_constant_override("shadow_offset_x", 0)
 	footer.add_theme_constant_override("shadow_offset_y", 1)
@@ -2436,10 +2433,10 @@ func _build_main_menu() -> void:
 	nav_ribbon.add_child(back_btn)
 
 	for tab_d: Array in [
-		["single", "单人演习"],
+		["single", "单人模式"],
 		["host", "创建房间"],
 		["join", "加入房间"],
-		["loadout", "技能装配"],
+		["loadout", "装备按键"],
 	]:
 		var tk := str(tab_d[0])
 		var tab := _Kit.NavRibbonTab.new()
@@ -2480,18 +2477,18 @@ func _build_main_menu() -> void:
 	frame_body.add_child(_singleplayer_view)
 
 	var sp_hdr := _Kit.SectionHeader.new()
-	sp_hdr.title_text = "单人演习配置"
+	sp_hdr.title_text = "单人模式"
 	sp_hdr.cjk_font = _cjk_font
 	_singleplayer_view.add_child(sp_hdr)
 
-	_add_chip_row(_singleplayer_view, "对战模式", [
-		{"key": "ffa", "label": "单人混战"},
+	_add_chip_row(_singleplayer_view, "模式", [
+		{"key": "ffa", "label": "混战模式"},
 		{"key": "tdm", "label": "红蓝对抗"},
 	], _mode_buttons, func(k: String) -> void:
 		_selected_mode = k
 		_refresh_chips(_mode_buttons, k)
 	)
-	_add_chip_row(_singleplayer_view, "AI 数量", [
+	_add_chip_row(_singleplayer_view, "AI", [
 		{"key": "3", "label": "3"},
 		{"key": "5", "label": "5"},
 		{"key": "7", "label": "7"},
@@ -2499,62 +2496,28 @@ func _build_main_menu() -> void:
 		_selected_bots = int(k)
 		_refresh_chips(_bot_buttons, k)
 	)
-	_add_chip_row(_singleplayer_view, "战术难度", [
+	_add_chip_row(_singleplayer_view, "难度", [
 		{"key": "easy", "label": "普通"},
-		{"key": "normal", "label": "战术"},
-		{"key": "hard", "label": "精英"},
+		{"key": "normal", "label": "标准"},
+		{"key": "hard", "label": "困难"},
 	], _diff_buttons, func(k: String) -> void:
 		_selected_difficulty = k
 		_refresh_chips(_diff_buttons, k)
 	)
-	_add_chip_row(_singleplayer_view, "目标击杀", [
-		{"key": "15", "label": "15 击杀"},
-		{"key": "25", "label": "25 击杀"},
+	_add_chip_row(_singleplayer_view, "目标", [
+		{"key": "15", "label": "15"},
+		{"key": "25", "label": "25"},
 	], _kills_buttons, func(k: String) -> void:
 		_selected_target_kills = int(k)
 		_refresh_chips(_kills_buttons, k)
 	)
-	_add_chip_row(_singleplayer_view, "画质预设", [
+	_add_chip_row(_singleplayer_view, "画质", [
 		{"key": "ultra", "label": "极致"},
-		{"key": "high", "label": "高画质"},
+		{"key": "high", "label": "高"},
 		{"key": "performance", "label": "流畅"},
 	], _gfx_buttons, func(k: String) -> void:
 		_set_graphics_selection(k)
 	)
-
-	# Compact East Campus Tactical Briefing Card (eliminates dead space cleanly)
-	var sp_brief_hdr := _Kit.SectionHeader.new()
-	sp_brief_hdr.title_text = "东区实战简报"
-	sp_brief_hdr.right_text = "USTC EAST"
-	sp_brief_hdr.cjk_font = _cjk_font
-	_singleplayer_view.add_child(sp_brief_hdr)
-
-	var brief_card := _Kit.ChamferPanel.new()
-	brief_card.bg_color = Color(0.044, 0.054, 0.076, 0.84)
-	brief_card.cut_tr = 10.0
-	brief_card.cut_bl = 10.0
-	brief_card.show_header_stripes = false
-	brief_card.show_shadow = false
-	brief_card.configure_margins(14.0, 10.0, 14.0, 10.0)
-	_singleplayer_view.add_child(brief_card)
-
-	var brief_v := VBoxContainer.new()
-	brief_v.add_theme_constant_override("separation", 6)
-	brief_card.add_child(brief_v)
-
-	var loc_lbl := Label.new()
-	loc_lbl.text = "作战区域 · 郭沫若广场 / 第一教学楼 / 老图书馆 / 水上报告厅"
-	loc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	loc_lbl.add_theme_font_size_override("font_size", 12)
-	loc_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY)
-	brief_v.add_child(loc_lbl)
-
-	var feat_lbl := Label.new()
-	feat_lbl.text = "14万+ 可破坏体素砖墙 · 建筑定向倒塌与碎块砸杀 · 46m 立体抓钩 & 量子奥术破墙"
-	feat_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feat_lbl.add_theme_font_size_override("font_size", 11)
-	feat_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
-	brief_v.add_child(feat_lbl)
 
 	var sp_spacer := Control.new()
 	sp_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2563,14 +2526,13 @@ func _build_main_menu() -> void:
 	var deploy_btn := _Kit.KineticButton.new()
 	deploy_btn.variant = "hero_gold"
 	deploy_btn.icon_kind = "play"
-	deploy_btn.label_text = "部署开战"
-	deploy_btn.sub_text = "进入中国科学技术大学东区"
+	deploy_btn.label_text = "开始战斗"
 	deploy_btn.cjk_font = _cjk_font
-	deploy_btn.custom_minimum_size.y = 56.0
+	deploy_btn.custom_minimum_size.y = 50.0
 	deploy_btn.pressed.connect(_on_deploy_pressed)
 	_singleplayer_view.add_child(deploy_btn)
 
-	# --- SUB-SCREEN 2: INTERACTIVE HERO LOADOUT & KEYBINDS ("loadout") ---
+	# --- SUB-SCREEN 2: CLEAN LOADOUT & KEYBINDS ("loadout") ---
 	_loadout_view = VBoxContainer.new()
 	_loadout_view.name = "LoadoutShowcaseView"
 	_loadout_view.visible = false
@@ -2579,7 +2541,7 @@ func _build_main_menu() -> void:
 	frame_body.add_child(_loadout_view)
 
 	var w_hdr := _Kit.SectionHeader.new()
-	w_hdr.title_text = "主战武器检视"
+	w_hdr.title_text = "武器"
 	w_hdr.cjk_font = _cjk_font
 	_loadout_view.add_child(w_hdr)
 
@@ -2588,8 +2550,8 @@ func _build_main_menu() -> void:
 	_loadout_view.add_child(w_row)
 
 	for wd: Array in [
-		["rifle", "QBZ-191 步枪", "1 键 · 全自动突击", "rifle"],
-		["shotgun", "半自动霰弹枪", "2 键 · 近战破墙", "shotgun"],
+		["rifle", "QBZ-191 步枪", "[1] 突击步枪", "rifle"],
+		["shotgun", "战术霰弹枪", "[2] 半自动霰弹", "shotgun"],
 	]:
 		var wcard := ShowcaseGearCard.new()
 		wcard.title_text = str(wd[1])
@@ -2598,15 +2560,14 @@ func _build_main_menu() -> void:
 		wcard.accent_color = _Kit.COL_GOLD_BRIGHT
 		wcard.cjk_font = _cjk_font
 		wcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		wcard.custom_minimum_size.y = 56.0
+		wcard.custom_minimum_size.y = 52.0
 		var pm := str(wd[0])
 		wcard.pressed.connect(func() -> void: set_hero_preview_mode(pm))
 		w_row.add_child(wcard)
 		_loadout_weapon_cards[pm] = wcard
 
 	var sk_hdr := _Kit.SectionHeader.new()
-	sk_hdr.title_text = "战术技能装配"
-	sk_hdr.right_text = "按下准备 · 左键释放"
+	sk_hdr.title_text = "技能"
 	sk_hdr.cjk_font = _cjk_font
 	_loadout_view.add_child(sk_hdr)
 
@@ -2616,27 +2577,20 @@ func _build_main_menu() -> void:
 	_rebuild_loadout_skill_cards()
 
 	var univ_hdr := _Kit.SectionHeader.new()
-	univ_hdr.title_text = "通用机动能力 (全员标配)"
-	univ_hdr.right_text = "非技能槽"
+	univ_hdr.title_text = "机动"
 	univ_hdr.cjk_font = _cjk_font
 	_loadout_view.add_child(univ_hdr)
 
 	var grapple_card := ShowcaseGearCard.new()
 	grapple_card.title_text = "[%s] 战术抓钩" % _key_label("grapple", "E")
-	grapple_card.subtitle_text = "全员标配 46m 编织钢索抓钩，飞楼跃顶与快速拉扯"
-	grapple_card.tag_text = "通用能力"
+	grapple_card.subtitle_text = "钢索抓钩"
+	grapple_card.tag_text = "通用"
 	grapple_card.icon_kind = "grapple"
 	grapple_card.accent_color = _Kit.COL_CYAN
 	grapple_card.cjk_font = _cjk_font
-	grapple_card.custom_minimum_size.y = 50.0
+	grapple_card.custom_minimum_size.y = 48.0
 	grapple_card.pressed.connect(func() -> void: set_hero_preview_mode("grapple"))
 	_loadout_view.add_child(grapple_card)
-
-	_loadout_preview_hint = Label.new()
-	_loadout_preview_hint.text = "装备详情: QBZ-191 突击步枪 · 均衡中远程压制"
-	_loadout_preview_hint.add_theme_font_size_override("font_size", 11)
-	_loadout_preview_hint.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
-	_loadout_view.add_child(_loadout_preview_hint)
 
 	var lo_spacer := Control.new()
 	lo_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2644,7 +2598,7 @@ func _build_main_menu() -> void:
 
 	var kb_cta := _Kit.KineticButton.new()
 	kb_cta.variant = "primary_gold"
-	kb_cta.label_text = "自定义按键配置"
+	kb_cta.label_text = "按键设置"
 	kb_cta.cjk_font = _cjk_font
 	kb_cta.custom_minimum_size.y = 44.0
 	kb_cta.pressed.connect(open_keybinds)

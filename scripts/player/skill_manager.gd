@@ -21,6 +21,7 @@ const SHOT_INTERVAL: float = 0.42
 
 var is_skill_equipped: bool = false
 var is_wall_equipped: bool = false
+var wall_is_horizontal: bool = false
 var last_deployed_pitch_rad: float = 0.0
 var max_charges: int = int(_GameConfig.BOMB_SKILL.get("max_charges", 2))
 var charges: int = int(_GameConfig.BOMB_SKILL.get("max_charges", 2))
@@ -367,6 +368,31 @@ func set_wall_equipped(equipped: bool) -> bool:
 	return is_wall_equipped
 
 
+## Exact RMB action while Barrier Wall Preview is active: toggles strictly between Vertical (0°) and Horizontal (-90°)!
+func toggle_wall_orientation() -> bool:
+	return set_wall_horizontal(not wall_is_horizontal)
+
+
+func set_wall_horizontal(horizontal: bool) -> bool:
+	if wall_is_horizontal == horizontal:
+		return wall_is_horizontal
+	wall_is_horizontal = horizontal
+	var ev := _events()
+	if ev != null:
+		ev.emit_signal(
+			"sfx_requested",
+			"skill_toggle",
+			_player.global_position if is_instance_valid(_player) else Vector3.ZERO,
+			-4.0,
+			1.24 if wall_is_horizontal else 0.94
+		)
+		ev.emit_signal("qa_event_logged", "barrier_orientation_toggled", {
+			"horizontal": wall_is_horizontal,
+			"mode_label": "水平" if wall_is_horizontal else "竖直",
+		})
+	return wall_is_horizontal
+
+
 func is_any_skill_equipped() -> bool:
 	return is_skill_equipped or is_wall_equipped
 
@@ -502,6 +528,7 @@ func reset_charges() -> void:
 	barrier_charges = barrier_max_charges
 	barrier_recharge_timer = 0.0
 	_barrier_cast_cooldown = 0.0
+	wall_is_horizontal = false
 	if is_skill_equipped:
 		set_skill_equipped(false)
 	if is_wall_equipped:
@@ -515,29 +542,17 @@ func reset() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Deployable Destructible Physical Barrier Wall Skill (F Preview -> LMB Deploy)
-# Supports Vertical Walls, Angled Ramps, Horizontal Floors, & Overhead Ceilings based on camera pitch!
+# Deployable Destructible Physical Barrier Wall Skill (F Preview -> RMB Vertical/Horizontal -> LMB Deploy)
+# Orientation is controlled strictly by wall_is_horizontal (RMB toggle), NEVER by camera pitch angle!
 # ---------------------------------------------------------------------------
-func _resolve_camera_pitch(cam: Camera3D = null) -> float:
-	if is_instance_valid(cam):
-		var fwd: Vector3 = -cam.global_basis.z
-		var horiz: float = Vector2(fwd.x, fwd.z).length()
-		return clampf(atan2(fwd.y, maxf(horiz, 0.0001)), deg_to_rad(-86.0), deg_to_rad(86.0))
-	if is_instance_valid(_player):
-		var p_val: Variant = _player.get("_pitch_rad")
-		if p_val is float or p_val is int:
-			return clampf(float(p_val), deg_to_rad(-86.0), deg_to_rad(86.0))
-	return 0.0
-
-
-func compute_wall_spawn_transform(cam: Camera3D = null, far_mode: bool = false) -> Dictionary:
+func compute_wall_spawn_transform(cam: Camera3D = null, _far_mode: bool = false) -> Dictionary:
 	if not is_instance_valid(_player) or not _player.is_inside_tree():
 		return {
 			"center": Vector3.ZERO,
 			"yaw": 0.0,
-			"pitch": 0.0,
-			"pitch_deg": 0.0,
-			"mode_label": "竖直墙",
+			"pitch": -PI * 0.5 if wall_is_horizontal else 0.0,
+			"pitch_deg": -90.0 if wall_is_horizontal else 0.0,
+			"mode_label": "水平" if wall_is_horizontal else "竖直",
 			"grounded": false,
 			"distance": 0.0,
 			"bottom_y": 0.0,
@@ -552,31 +567,11 @@ func compute_wall_spawn_transform(cam: Camera3D = null, far_mode: bool = false) 
 		fwd_xz = fwd_xz.normalized()
 	var wall_yaw: float = yaw
 
-	var raw_pitch: float = _resolve_camera_pitch(cam)
-	var pitch_deg: float = rad_to_deg(raw_pitch)
-	var snap_horiz: float = float(_GameConfig.BARRIER_SKILL.get("snap_horizontal_deg", 36.0))
+	# Strictly obey RMB-toggled orientation (NO camera pitch auto-switching!)
+	var wall_pitch: float = -PI * 0.5 if wall_is_horizontal else 0.0
+	var mode_label: String = "水平" if wall_is_horizontal else "竖直"
 
-	# Clean 3-mode instant snap (NO angled/tilted walls!):
-	#   pitch <= -36° -> Horizontal Floor (-90°)
-	#   pitch >= +36° -> Horizontal Ceiling (+90°)
-	#   otherwise     -> Vertical Wall (0°)
-	var wall_pitch: float = 0.0
-	var mode_label: String = "竖直墙"
-	var placement_kind: String = "vertical" # "vertical" | "floor" | "ceiling"
-	if pitch_deg <= -snap_horiz:
-		wall_pitch = -PI * 0.5
-		mode_label = "水平地板"
-		placement_kind = "floor"
-	elif pitch_deg >= snap_horiz:
-		wall_pitch = PI * 0.5
-		mode_label = "水平天花板"
-		placement_kind = "ceiling"
-	else:
-		wall_pitch = 0.0
-		mode_label = "竖直墙"
-		placement_kind = "vertical"
-
-	var base_dist: float = float(_GameConfig.BARRIER_SKILL.get("far_dist", 4.55)) if far_mode else float(_GameConfig.BARRIER_SKILL.get("forward_dist", 3.05))
+	var base_dist: float = float(_GameConfig.BARRIER_SKILL.get("forward_dist", 3.15))
 	var min_clearance: float = float(_GameConfig.BARRIER_SKILL.get("min_clearance", 1.35))
 	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
 	var wall_thick: float = float(_GameConfig.BARRIER_SKILL.get("thickness", 0.34))
@@ -586,15 +581,15 @@ func compute_wall_spawn_transform(cam: Camera3D = null, far_mode: bool = false) 
 	var exclude_rids: Array[RID] = [_player.get_rid()]
 
 	var eye_origin: Vector3 = cam.global_position if is_instance_valid(cam) else (player_pos + Vector3(0.0, 1.58, 0.0))
-	var cam_fwd: Vector3 = (-cam.global_basis.z).normalized() if is_instance_valid(cam) else (Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, raw_pitch) * Vector3.FORWARD).normalized()
+	var cam_fwd: Vector3 = (-cam.global_basis.z).normalized() if is_instance_valid(cam) else fwd_xz
 
 	var grounded: bool = false
 	var bottom_y: float = player_pos.y - 0.15
 	var center: Vector3 = player_pos + fwd_xz * base_dist + Vector3(0.0, wall_height * 0.5, 0.0)
 	var spawn_dist: float = base_dist
 
-	if placement_kind == "vertical":
-		# Vertical wall: chest-height raycast clearance + crisp ground snap when standing on floor
+	if not wall_is_horizontal:
+		# Vertical wall: chest-height raycast clearance + crisp ground snap when standing near floor
 		spawn_dist = base_dist
 		if space != null:
 			var chest_origin: Vector3 = player_pos + Vector3(0.0, 1.0, 0.0)
@@ -623,62 +618,37 @@ func compute_wall_spawn_transform(cam: Camera3D = null, far_mode: bool = false) 
 					grounded = true
 					bottom_y = ground_y - 0.04
 		center = Vector3(target_xz.x, bottom_y + wall_height * 0.5, target_xz.z)
-
-	elif placement_kind == "floor":
-		# Horizontal floor / sky platform! In mid-air, spawns right underneath player's feet so you can catch yourself!
+	else:
+		# Horizontal slab: always horizontal (-90°), placed along camera aim (or right under feet when falling & looking down)
 		var player_on_ground: bool = _player.is_on_floor()
 		if not player_on_ground and space != null:
 			var ft_q := PhysicsRayQueryParameters3D.create(player_pos + Vector3(0.0, 0.2, 0.0), player_pos - Vector3(0.0, 0.85, 0.0), _GameConfig.MASK_SOLID_WORLD)
 			ft_q.exclude = exclude_rids
-			var ft_hit := space.intersect_ray(ft_q)
-			player_on_ground = not ft_hit.is_empty()
-		var fwd_off: float = (2.15 if far_mode else 0.35) if not player_on_ground else (3.35 if far_mode else 2.25)
-		var floor_y: float = (player_pos.y - wall_thick * 0.5 - 0.10) if not player_on_ground else (player_pos.y + wall_thick * 0.5 + 0.04)
-		grounded = player_on_ground
-		bottom_y = floor_y - wall_thick * 0.5
-		center = Vector3(player_pos.x + fwd_xz.x * fwd_off, floor_y, player_pos.z + fwd_xz.z * fwd_off)
-		spawn_dist = eye_origin.distance_to(center)
+			player_on_ground = not space.intersect_ray(ft_q).is_empty()
 
-	elif placement_kind == "ceiling":
-		# Horizontal overhead ceiling / roof shielding player from above!
-		var fwd_off: float = 1.9 if far_mode else 0.65
-		var ceil_y: float = player_pos.y + 2.55
-		if space != null:
-			var up_q := PhysicsRayQueryParameters3D.create(eye_origin, eye_origin + Vector3(0.0, 2.2, 0.0), _GameConfig.MASK_SOLID_WORLD)
-			up_q.exclude = exclude_rids
-			var up_hit := space.intersect_ray(up_q)
-			if not up_hit.is_empty():
-				ceil_y = minf(ceil_y, (up_hit["position"] as Vector3).y - wall_thick * 0.5 - 0.05)
-				ceil_y = maxf(ceil_y, player_pos.y + 2.05)
-		bottom_y = ceil_y - wall_thick * 0.5
-		center = Vector3(player_pos.x + fwd_xz.x * fwd_off, ceil_y, player_pos.z + fwd_xz.z * fwd_off)
-		spawn_dist = eye_origin.distance_to(center)
-
-	else:
-		# Angled Ramp (looking down) or Sloped Overhead Shield (looking up): smoothly tracks camera pitch!
-		var ray_dist: float = base_dist + (0.25 if placement_kind == "ramp" else 0.10)
-		if space != null:
-			var q := PhysicsRayQueryParameters3D.create(eye_origin, eye_origin + cam_fwd * ray_dist, _GameConfig.MASK_SOLID_WORLD)
-			q.collide_with_bodies = true
-			q.collide_with_areas = false
-			q.exclude = exclude_rids
-			var hit: Dictionary = space.intersect_ray(q)
-			if not hit.is_empty():
-				ray_dist = maxf(2.15, eye_origin.distance_to(hit["position"] as Vector3) - 0.35)
-		center = eye_origin + cam_fwd * ray_dist
-		# Keep angled ramp bottom edge neatly reachable / grounded when player stands on ground!
-		var half_v_y: float = absf(cos(wall_pitch)) * (wall_height * 0.5)
-		if placement_kind == "ramp" and space != null:
-			var d_q := PhysicsRayQueryParameters3D.create(Vector3(center.x, player_pos.y + 1.0, center.z), Vector3(center.x, player_pos.y - 1.2, center.z), _GameConfig.MASK_SOLID_WORLD)
-			d_q.exclude = exclude_rids
-			var d_hit := space.intersect_ray(d_q)
-			if not d_hit.is_empty():
-				var g_y: float = (d_hit["position"] as Vector3).y
-				if center.y - half_v_y < g_y - 0.06:
-					center.y = g_y + half_v_y - 0.04
-					grounded = true
-		bottom_y = center.y - half_v_y
-		spawn_dist = eye_origin.distance_to(center)
+		if not player_on_ground and cam_fwd.y < -0.55:
+			# Mid-air downward catch platform right underneath player's feet
+			var catch_y: float = player_pos.y - wall_thick * 0.5 - 0.08
+			center = Vector3(player_pos.x + fwd_xz.x * 0.45, catch_y, player_pos.z + fwd_xz.z * 0.45)
+			bottom_y = catch_y - wall_thick * 0.5
+			spawn_dist = eye_origin.distance_to(center)
+		else:
+			var ray_dist: float = 3.25
+			if space != null:
+				var aim_q := PhysicsRayQueryParameters3D.create(eye_origin, eye_origin + cam_fwd * ray_dist, _GameConfig.MASK_SOLID_WORLD)
+				aim_q.collide_with_bodies = true
+				aim_q.collide_with_areas = false
+				aim_q.exclude = exclude_rids
+				var aim_hit: Dictionary = space.intersect_ray(aim_q)
+				if not aim_hit.is_empty():
+					ray_dist = maxf(1.55, eye_origin.distance_to(aim_hit["position"] as Vector3) - 0.35)
+			center = eye_origin + cam_fwd * ray_dist
+			# Prevent horizontal slab from sinking below ground when standing on a floor
+			if player_on_ground and center.y < player_pos.y + wall_thick * 0.5 + 0.02:
+				center.y = player_pos.y + wall_thick * 0.5 + 0.02
+				grounded = true
+			bottom_y = center.y - wall_thick * 0.5
+			spawn_dist = eye_origin.distance_to(center)
 
 	return {
 		"center": center,

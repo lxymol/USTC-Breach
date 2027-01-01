@@ -1,4 +1,4 @@
-name: Release USTC BREACH
+name: Release Campus Fight
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 4.0.1)"
+        description: "Release version without leading v (e.g. 4.3.1)"
         required: false
         default: ""
 
@@ -51,7 +51,7 @@ jobs:
               if ($cfg -match 'APP_VERSION\s*:?=?\s*"([^"]+)"') {
                 $ver = $Matches[1]
               } else {
-                $ver = "4.0.0"
+                $ver = "4.3.0"
               }
             }
             $tag = "v$ver"
@@ -123,7 +123,7 @@ jobs:
             throw "$fail GDScript files failed --check-only."
           }
 
-      - name: Fetch baseline USTC_Base.pck from latest full-exe release
+      - name: Fetch baseline USTC_Base.pck from latest modular release
         id: baseline
         shell: pwsh
         env:
@@ -135,22 +135,17 @@ jobs:
           New-Item -ItemType Directory -Force -Path $baseDir | Out-Null
 
           $selectedTag = ""
-          $fallbackTag = ""
           foreach ($t in $tags) {
             $manifestOut = Join-Path $baseDir "manifest_$t.json"
             gh release download $t -p "update_manifest.json" -O $manifestOut 2>$null
             if ($LASTEXITCODE -eq 0 -and (Test-Path $manifestOut)) {
               $m = Get-Content $manifestOut -Raw | ConvertFrom-Json
-              if ($m.requires_full_exe -eq $true) {
+              if ($m.schema_version -ge 2 -and $m.requires_full_exe -eq $true) {
                 $selectedTag = $t
                 break
               }
-              if ($fallbackTag -eq "") { $fallbackTag = $t }
-            } elseif ($fallbackTag -eq "") {
-              $fallbackTag = $t
             }
           }
-          if ($selectedTag -eq "") { $selectedTag = $fallbackTag }
 
           $hasBase = "false"
           if ($selectedTag -ne "") {
@@ -176,7 +171,7 @@ jobs:
         run: |
           if ($env:EOS_PRODUCT_ID -and $env:EOS_CLIENT_ID -and $env:EOS_CLIENT_SECRET) {
             $creds = @{
-              product_name = "USTC Breach"
+              product_name = "Campus Fight"
               product_version = "${{ steps.meta.outputs.version }}"
               product_id = $env:EOS_PRODUCT_ID
               sandbox_id = $env:EOS_SANDBOX_ID
@@ -191,7 +186,7 @@ jobs:
             Write-Host "No EOS secrets configured; building without baked EOS credentials."
           }
 
-      - name: Export full .exe + EOS DLLs, portable Win64 .zip, baseline .pck, delta patch & update_manifest.json
+      - name: Export modular Win64 package, baseline core pack, delta patch & update_manifest.json
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -203,8 +198,7 @@ jobs:
             "tools/build_delta.py",
             "--version", $ver,
             "--out-dir", "build",
-            "--export-full-exe",
-            "--export-base",
+            "--export-modular",
             "--release-base-url", $baseUrl
           )
 
@@ -223,27 +217,14 @@ jobs:
           & python @pyArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # Assemble portable Win64 folder zip (exe + EOS native DLLs + firewall helper)
-          $pkgDir = "build/USTC_Campus_Combat"
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $pkgDir
-          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
-          Copy-Item "build/USTC_Campus_Combat.exe" -Destination $pkgDir -Force
-          Get-ChildItem "build" -Filter "*.dll" | Copy-Item -Destination $pkgDir -Force
-          Copy-Item "Fix_Multiplayer_Firewall.bat" -Destination $pkgDir -Force
-          $zipOut = "build/USTC_Campus_Combat_Win64.zip"
-          Remove-Item -Force -ErrorAction SilentlyContinue $zipOut
-          Compress-Archive -Path $pkgDir -DestinationPath $zipOut -CompressionLevel Optimal
-          Write-Host "Portable folder archive ready: $zipOut"
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "USTC: BREACH ${{ steps.meta.outputs.tag }}"
+          name: "Campus Fight ${{ steps.meta.outputs.tag }}"
           generate_release_notes: true
           files: |
-            build/USTC_Campus_Combat_Win64.zip
-            build/USTC_Campus_Combat.exe
+            build/CampusFight_Win64.zip
             build/USTC_Base.pck
             build/update_manifest.json
             build/patch_*.pck

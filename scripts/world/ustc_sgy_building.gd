@@ -715,7 +715,7 @@ func _build_courtyard_summer_beds() -> void:
 		# Sculpted green hedges flanking BOTH sides of the iconic Grand Granite Staircase!
 		# Keep X>=83 on South side clear for direct 1F side doorway ramp at (84.4..86.7, Z=76.7)
 		for side_z in [-1.0, 1.0]:
-			var sx_list: Array[float] = [79.8, 81.8, 83.8] if side_z < 0.0 else [79.6, 81.6]
+			var sx_list: Array = [79.8, 81.8, 83.8] if side_z < 0.0 else [79.6, 81.6]
 			for sx in sx_list:
 				var gp := Vector3(sx, 0.0, Z_ATRIUM_MID + side_z * 4.15)
 				g_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.02, 0.88, 0.84)), gp))

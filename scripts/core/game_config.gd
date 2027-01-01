@@ -4,8 +4,8 @@ extends Node
 ##   Origin (0, 0, 0) = Guo Moruo Statue (郭沫若先生像)
 ##   +X = Campus East, +Z = Campus South (-Z = Campus North), +Y = Up (1 unit = 1 meter)
 
-const APP_VERSION := "4.2.0"
-const APP_VERSION_CODE := 40200
+const APP_VERSION := "4.3.0"
+const APP_VERSION_CODE := 40300
 
 # ---------------------------------------------------------------------------
 # 1:1 Metric Player & Physics Scale
@@ -162,8 +162,7 @@ static var BOMB_SKILL: Dictionary = {
 }
 
 # ---------------------------------------------------------------------------
-# Deployable Destructible Physical Wall Skill (F toggles Preview -> LMB Deploys)
-# Clean 3-mode snap: Vertical Wall / Horizontal Floor / Horizontal Ceiling (no tilted walls, no 3-wall cap!)
+# Deployable Destructible Physical Wall Skill (F toggles Preview -> RMB Vertical/Horizontal -> LMB Deploys)
 # Exact tuned dimensions matching 9 x 8 grid of 0.42m x 0.34m concrete blocks
 # ---------------------------------------------------------------------------
 static var BARRIER_SKILL: Dictionary = {
@@ -172,10 +171,9 @@ static var BARRIER_SKILL: Dictionary = {
 	"width": 3.78,
 	"height": 2.72,
 	"thickness": 0.34,
-	"forward_dist": 3.05,
+	"forward_dist": 3.15,
 	"far_dist": 4.55,
 	"min_clearance": 1.35,
-	"snap_horizontal_deg": 36.0,
 	"block_hp": 52.0,
 	"max_active_per_owner": 0,
 }
@@ -200,7 +198,7 @@ const SKILL_LOADOUT_CATALOG: Dictionary = {
 		"accent_color": Color(0.56, 0.78, 0.94, 1.0),
 		"unlocked": true,
 		"coming_soon": false,
-		"description": "全员标配 46m 编织钢索抓钩，飞楼跃顶与快速拉扯",
+		"description": "钢索抓钩",
 	},
 	"arcane_blast": {
 		"id": "arcane_blast",
@@ -217,7 +215,7 @@ const SKILL_LOADOUT_CATALOG: Dictionary = {
 		"accent_color": Color(0.84, 0.71, 0.43, 1.0),
 		"unlocked": true,
 		"coming_soon": false,
-		"description": "按 Q 进入聚能准备，左键发射高爆破墙法球，右键聚能瞄准",
+		"description": "左键发射 · 右键瞄准",
 	},
 	"barrier_wall": {
 		"id": "barrier_wall",
@@ -234,7 +232,7 @@ const SKILL_LOADOUT_CATALOG: Dictionary = {
 		"accent_color": Color(0.54, 0.78, 0.94, 1.0),
 		"unlocked": true,
 		"coming_soon": false,
-		"description": "按 F 进入透明投影预览，左键构筑竖直墙体、水平地板或天花板",
+		"description": "左键放置 · 右键竖直/水平",
 	},
 	"extensible_slot": {
 		"id": "extensible_slot",
