@@ -18,6 +18,10 @@ on:
         description: "Force Epic Official Relay (true/false)"
         required: false
         default: "false"
+      mac_runner:
+        description: "macOS runner label (e.g. macos-latest, macos-15-intel)"
+        required: false
+        default: "macos-latest"
 
 jobs:
   windows-live-e2e:
@@ -34,6 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
           LIVE_ROOM_CODE: ${{ inputs.room_code }}
+          FORCE_RELAYS: ${{ inputs.force_relays }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -46,8 +51,10 @@ jobs:
           $code = $env:LIVE_ROOM_CODE.Trim()
           $out = "win_e2e_out.txt"
           $err = "win_e2e_err.txt"
+          $argList = @("--headless", "--mute", "--", "--qa-script", $script, "--room-code", $code, "--nick", "WinClient_US", "--test-reverse-host")
+          if ($env:FORCE_RELAYS -eq "true") { $argList += "--force-relays" }
           $p = Start-Process -FilePath $exe `
-            -ArgumentList @("--headless", "--mute", "--", "--qa-script", $script, "--room-code", $code, "--nick", "WinClient_US", "--test-reverse-host") `
+            -ArgumentList $argList `
             -WorkingDirectory $wd -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
           $p.WaitForExit(130000) | Out-Null
           if (-not $p.HasExited) { $p.Kill(); throw "Windows E2E client timed out!" }
@@ -60,7 +67,7 @@ jobs:
 
   macos-live-e2e:
     if: ${{ inputs.target_os == 'macos' || inputs.target_os == 'both' }}
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac_runner || 'macos-latest' }}
     steps:
       - name: Checkout QA test script
         uses: actions/checkout@v4
