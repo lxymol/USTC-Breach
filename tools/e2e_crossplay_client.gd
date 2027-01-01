@@ -135,7 +135,12 @@ func run_qa(main_node: Node) -> void:
 				rc_f.relay_control = EOS.P2P.RelayControl.ForceRelays
 				var rc_r: int = int(EOS.P2P.P2PInterface.set_relay_control(rc_f))
 				print("[E2E_CLIENT] Set RelayControl.ForceRelays result=%s" % EOS.result_str(rc_r))
-			print("[E2E_CLIENT] get_relay_control=%s" % str(EOS.P2P.P2PInterface.get_relay_control(EOS.P2P.GetRelayControlOptions.new())))
+			var rc_now: Dictionary = EOS.P2P.P2PInterface.get_relay_control(EOS.P2P.GetRelayControlOptions.new())
+			print("[E2E_CLIENT] get_relay_control=%s" % str(rc_now))
+			_check("baked_in_force_relays_policy",
+				int(rc_now.get("relay_control", -1)) == int(EOS.P2P.RelayControl.ForceRelays),
+				{"relay_control": int(rc_now.get("relay_control", -1)), "override_flag": force_relays}
+			)
 			var c_nat: Dictionary = await EOS.wait(EOS.P2P.P2PInterface.query_nat_type(EOS.P2P.QueryNATTypeOptions.new()))
 			print("[E2E_CLIENT] query_nat_type=%s" % str(c_nat))
 	var jerr: int = int(nm.call("join_room", room_code, 7777, nick))
@@ -204,12 +209,8 @@ func run_qa(main_node: Node) -> void:
 	nm.call("leave_room", false, "client_e2e_done")
 	await _wait_seconds(1.0)
 
-	# 6. Optional Reverse-Direction Test: Verify this OS (e.g. macOS) can ALSO Host with ForceRelays & ENet LAN!
+	# 6. Optional Reverse-Direction Test: Verify this OS (e.g. macOS) can ALSO Host with baked-in ForceRelays & ENet LAN!
 	if test_reverse_host:
-		if Engine.has_singleton("IEOS"):
-			var rc_opts := EOS.P2P.SetRelayControlOptions.new()
-			rc_opts.relay_control = EOS.P2P.RelayControl.ForceRelays
-			EOS.P2P.P2PInterface.set_relay_control(rc_opts)
 		var rev_err: int = int(nm.call("host_room", {
 			"mode": "ffa",
 			"use_eos": true,

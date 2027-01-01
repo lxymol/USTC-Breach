@@ -84,6 +84,8 @@ func _ready() -> void:
 		menu_camera.far = 1100.0
 		add_child(menu_camera)
 
+	_ensure_macos_cjk_font()
+	_bind_eos_force_relay_guard()
 	_mount_subsystems()
 	_connect_signals()
 	_enter_title_menu_state(false)
@@ -100,8 +102,77 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_unbind_eos_force_relay_guard()
 	_disconnect_signals()
 	_clear_remote_players()
+
+
+func _ensure_macos_cjk_font() -> void:
+	if OS.get_name() != "macOS":
+		return
+	var al: Variant = get_node_or_null("/root/AssetLibrary")
+	if is_instance_valid(al) and al.has_method("get_cjk_font"):
+		var f: Variant = al.call("get_cjk_font")
+		if is_instance_valid(f) and f is SystemFont:
+			var sf := f as SystemFont
+			var names := PackedStringArray([
+				"PingFang SC",
+				"Hiragino Sans GB",
+				"STHeiti",
+				"Heiti SC",
+				"Noto Sans CJK SC",
+				"Helvetica Neue",
+				"Arial",
+			])
+			for existing in sf.font_names:
+				if not names.has(existing):
+					names.append(existing)
+			sf.font_names = names
+
+
+func _bind_eos_force_relay_guard() -> void:
+	# Ensures BOTH fresh v4.5.2 installs AND delta-patched v4.4.2-v4.5.1 installs
+	# (where NetworkManager autoload preloaded an earlier EosTransport script)
+	# symmetrically enforce EOS.P2P.RelayControl.ForceRelays BEFORE any EOS peer connects!
+	_enforce_eos_force_relays()
+	var nm := _net()
+	if not is_instance_valid(nm):
+		return
+	var et: Variant = nm.get("_eos_transport")
+	if is_instance_valid(et) and et is Object:
+		var et_obj := et as Object
+		_safe_connect(et_obj, "eos_logged_in", _on_eos_logged_in_enforce_relay)
+		_safe_connect(et_obj, "eos_status_changed", _on_eos_status_enforce_relay)
+
+
+func _unbind_eos_force_relay_guard() -> void:
+	var nm := _net()
+	if not is_instance_valid(nm):
+		return
+	var et: Variant = nm.get("_eos_transport")
+	if is_instance_valid(et) and et is Object:
+		var et_obj := et as Object
+		_safe_disconnect(et_obj, "eos_logged_in", _on_eos_logged_in_enforce_relay)
+		_safe_disconnect(et_obj, "eos_status_changed", _on_eos_status_enforce_relay)
+
+
+func _on_eos_logged_in_enforce_relay(_puid: String) -> void:
+	_enforce_eos_force_relays()
+
+
+func _on_eos_status_enforce_relay(st: String, _detail: String) -> void:
+	if st == "ready":
+		_enforce_eos_force_relays()
+
+
+func _enforce_eos_force_relays() -> void:
+	if not Engine.has_singleton("IEOS"):
+		return
+	if not EOS.Platform.PlatformInterface.is_created():
+		return
+	var rc_opts := EOS.P2P.SetRelayControlOptions.new()
+	rc_opts.relay_control = EOS.P2P.RelayControl.ForceRelays
+	EOS.P2P.P2PInterface.set_relay_control(rc_opts)
 
 
 func _net() -> Node:
