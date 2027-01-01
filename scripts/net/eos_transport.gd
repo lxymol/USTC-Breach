@@ -106,6 +106,8 @@ func is_available() -> bool:
 
 func get_unavailable_reason() -> String:
 	if not is_extension_loaded():
+		if OS.get_name() == "macOS":
+			return "未加载全球联机组件（请先完整解压 CampusFight.app 并双击 Fix_macOS_Launch.command 后运行）"
 		return "未加载全球联机组件（请先完整解压整个 ZIP 文件夹后再运行，切勿在压缩包内直接双击 exe）"
 	var verr := _validate_cached_credentials()
 	if verr != "":
@@ -306,18 +308,23 @@ func ensure_ready_async(_display_name: String = "CF_Player") -> Dictionary:
 
 func _login_anonymous_device_id(is_retry: bool) -> Dictionary:
 	var dev_opts := EOS.Connect.CreateDeviceIdOptions.new()
-	# Always use clean pure-ASCII device_model so localized Windows OEM names never fail EOS_InvalidParameters
-	dev_opts.device_model = "Windows PC"
+	# Always use clean pure-ASCII device_model so localized OS OEM names never fail EOS_InvalidParameters
+	dev_opts.device_model = "macOS Mac" if OS.get_name() == "macOS" else "Windows PC"
 	var dev_ret: Dictionary = await EOS.wait(EOS.Connect.ConnectInterface.create_device_id(dev_opts))
 	var dev_res: int = int(dev_ret.get("result_code", -1))
 	if not (EOS.is_success(dev_res) or dev_res == EOS.Result.DuplicateNotAllowed):
 		var cstr := EOS.result_str(dev_res)
 		_log_diag("create_device_id failed: %s (%d)" % [cstr, dev_res])
+		var can_reset_create := (not is_retry) and (
+			dev_res == EOS.Result.UnexpectedError
+			or dev_res == EOS.Result.InvalidAuth
+			or dev_res == EOS.Result.InvalidCredentials
+		)
 		return {
 			"ok": false,
 			"puid": "",
 			"code_str": cstr,
-			"retry_with_fresh_device": false,
+			"retry_with_fresh_device": can_reset_create,
 			"error": _friendly_eos_error("设备初始化失败", dev_res),
 		}
 
@@ -358,6 +365,7 @@ func _login_anonymous_device_id(is_retry: bool) -> Dictionary:
 			or login_res == EOS.Result.NotFound
 			or login_res == EOS.Result.ConnectExternalTokenValidationFailed
 			or login_res == EOS.Result.InvalidCredentials
+			or login_res == EOS.Result.UnexpectedError
 		)
 		return {
 			"ok": false,

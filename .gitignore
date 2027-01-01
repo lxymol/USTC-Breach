@@ -6,6 +6,7 @@
 # Local engine binary & reference repos (not committed to git)
 tools/godot/
 vendor_ref/
+addons/epic-online-services-godot/bin/macos/
 
 # Exported desktop builds, delta staging, QA outputs & runtime logs
 build/

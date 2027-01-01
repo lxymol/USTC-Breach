@@ -1,22 +1,27 @@
-# Campus Fight (`v4.5.0`)
+# Campus Fight (`v4.5.1`)
 
-A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (Forward+ Direct3D 12 + Jolt Physics + Epic Online Services)**.
+A Windows & macOS cross-platform destructible 3D tactical FPS built with **Godot 4.8-stable (Forward+ D3D12 / Apple Metal + Jolt Physics + Epic Online Services)** — **支持 Windows 与 macOS 原生跨平台联机（全球联机 & 局域网联机互通）**。
 
 ---
 
 ## 下载与自动更新（模块化分包 · 解压即玩 · 后续增量自动更新）
 
-### 1. 下载便携安装包（Windows 10/11 x64）
-- **国内校园网高速镜像直链（无代理直连）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.5.0/CampusFight_Win64.zip
-- **GitHub 官方直链**：
-  https://github.com/lxymol/USTC-Breach/releases/latest/download/CampusFight_Win64.zip
-- **Release 页面**：
+### 1. 下载便携安装包（Windows x64 / macOS 通用版 Apple Silicon + Intel）
+- **Windows（国内校园网高速镜像直链）**：
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.5.1/CampusFight_Win64.zip
+- **macOS 通用版 M1/M2/M3/M4 & Intel（国内校园网高速镜像直链）**：
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.5.1/CampusFight_macOS.zip
+- **GitHub Release 全部版本页面**：
   https://github.com/lxymol/USTC-Breach/releases/latest
 
-> **首次运行提示**：
+> **Windows 首次运行提示**：
 > 1. 请先右键 ZIP 选择 **「全部解压缩」** 到独立文件夹，**切勿在压缩包预览窗口内直接双击 exe**。
-> 2. 双击 **`CampusFight\CampusFight.exe`** 即可运行。若 Windows 弹出蓝色「Windows 已保护你的电脑」提示（独立游戏未购商业数字签名时的正常提示），点击 **「更多信息」→「仍要运行」** 即可（也可先运行目录内 `Fix_Multiplayer_Firewall.bat` 一键解除下载标记并放行防火墙）。
+> 2. 双击 **`CampusFight\CampusFight.exe`** 即可运行。若弹出蓝色「Windows 已保护你的电脑」，点击 **「更多信息」→「仍要运行」** 即可（也可先运行目录内 `Fix_Multiplayer_Firewall.bat` 一键解除下载标记并放行防火墙）。
+>
+> **macOS 首次运行提示（支持 M 系列芯片与 Intel Mac）**：
+> 1. 双击解压 `CampusFight_macOS.zip`，得到 `CampusFight.app` 与 `Fix_macOS_Launch.command`。
+> 2. 由于独立开源游戏未购商业 Apple Developer 签名，首次打开请**双击运行 `Fix_macOS_Launch.command`**（或在终端执行 `xattr -dr com.apple.quarantine CampusFight.app`）一键解除系统隔离并启动；之后直接双击 `CampusFight.app`（或拖入「应用程序」文件夹）即可游玩。
+> 3. 若首次进入全球联机时 macOS 弹出「钥匙串访问」提示，点击 **「始终允许」** 即可保存匿名联机 ID。
 
 ### 2. 模块化多文件结构（为后续高画质与地图拓展留足空间）
 ```text
@@ -39,7 +44,7 @@ CampusFight/
 
 ---
 
-## 联机模式（全球联机 & 局域网联机）
+## 联机模式（Windows ↔ macOS 跨平台互通 · 全球联机 & 局域网联机）
 
 - **全球联机（默认）**：内置免账号、免配置全球中继，跨校跨城市直接连通。
   1. 房主点击 **「创建房间」** → 选择 **「全球联机」** → 创建后点击 **「复制房间号」** 发给好友；

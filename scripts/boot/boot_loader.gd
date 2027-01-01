@@ -22,13 +22,28 @@ func _ready() -> void:
 	get_tree().change_scene_to_file.call_deferred(NEXT_SCENE)
 
 
+func _resolve_packs_dir() -> String:
+	var exe_dir := OS.get_executable_path().get_base_dir()
+	var candidates: Array[String] = [
+		exe_dir.path_join(PACKS_SUBDIR),
+		# macOS .app bundle: CampusFight.app/Contents/MacOS/../Resources/packs
+		exe_dir.path_join("../Resources").path_join(PACKS_SUBDIR).simplify_path(),
+		# macOS sibling fallback next to CampusFight.app
+		exe_dir.path_join("../../..").path_join(PACKS_SUBDIR).simplify_path(),
+	]
+	for cand in candidates:
+		if DirAccess.dir_exists_absolute(cand):
+			return cand
+	return ""
+
+
 func _mount_modular_packs() -> void:
-	# Editor / source runs read directly from res://; exported builds auto-mount <exe_dir>/packs/*.pck.
+	# Editor / source runs read directly from res://; exported builds auto-mount packs/*.pck
+	# from <exe_dir>/packs (Windows) or CampusFight.app/Contents/Resources/packs (macOS).
 	if OS.has_feature("editor"):
 		return
-	var exe_dir := OS.get_executable_path().get_base_dir()
-	var packs_dir := exe_dir.path_join(PACKS_SUBDIR)
-	if not DirAccess.dir_exists_absolute(packs_dir):
+	var packs_dir := _resolve_packs_dir()
+	if packs_dir == "":
 		return
 	var dir := DirAccess.open(packs_dir)
 	if dir == null:

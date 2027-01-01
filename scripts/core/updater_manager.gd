@@ -273,6 +273,10 @@ func _on_manifest_request_completed(result: int, response_code: int, _headers: P
 		patch_dict["url"] = _resolve_url(_active_manifest_url, str(patch_dict.get("filename", "")))
 
 	var raw_exe: Variant = manifest.get("full_exe", {})
+	if OS.get_name() == "macOS":
+		var raw_mac: Variant = manifest.get("full_macos", {})
+		if raw_mac is Dictionary and str((raw_mac as Dictionary).get("url", "")).strip_edges() != "":
+			raw_exe = raw_mac
 	var exe_dict: Dictionary = (raw_exe as Dictionary).duplicate(true) if raw_exe is Dictionary else {}
 	if exe_dict.has("url") and str(exe_dict.get("url", "")) != "":
 		exe_dict["url"] = _resolve_url(_active_manifest_url, str(exe_dict.get("url", "")))
@@ -471,7 +475,7 @@ func _on_patch_download_completed(result: int, response_code: int, _headers: Pac
 # ---------------------------------------------------------------------------
 func apply_and_relaunch() -> void:
 	var launch_args := PackedStringArray()
-	if OS.has_feature("standalone"):
+	if not OS.has_feature("editor"):
 		launch_args.append_array(OS.get_cmdline_user_args())
 	else:
 		launch_args.append("--path")
