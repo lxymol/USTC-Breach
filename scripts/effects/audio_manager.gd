@@ -63,6 +63,9 @@ const ALIASES: Dictionary = {
 	"arcane_equip": "magic_equip",
 	"skill_magic_on": "magic_equip",
 	"magic_hum": "magic_channel_loop",
+	"barrier_equip": "wall_equip",
+	"barrier_deploy": "wall_deploy",
+	"wall_spawn": "wall_deploy",
 	"bomb_explode": "explosion",
 	"blast": "explosion",
 	"detonate": "explosion",
@@ -114,6 +117,7 @@ const FORCE_2D_IDS: Dictionary = {
 	"kill_confirm": true,
 	"skill_toggle": true,
 	"magic_equip": true,
+	"wall_equip": true,
 	"empty_click": true,
 }
 
@@ -163,7 +167,7 @@ func _process(delta: float) -> void:
 			_magic_channel_player.volume_db = -80.0
 		else:
 			var m_pitch := 1.24 if _magic_channel_aiming else 1.0
-			var m_db := -10.5 if _magic_channel_aiming else -16.5
+			var m_db := -2.5 if _magic_channel_aiming else -6.0
 			_magic_channel_player.pitch_scale = lerpf(_magic_channel_player.pitch_scale, m_pitch, clampf(delta * 8.0, 0.0, 1.0))
 			_magic_channel_player.volume_db = lerpf(_magic_channel_player.volume_db, m_db, clampf(delta * 8.0, 0.0, 1.0))
 
@@ -308,7 +312,7 @@ func start_magic_channel(aiming: bool = false) -> void:
 	if not _magic_channel_active:
 		_magic_channel_active = true
 		_magic_channel_player.pitch_scale = 1.20 if aiming else 1.0
-		_magic_channel_player.volume_db = -11.5 if aiming else -16.5
+		_magic_channel_player.volume_db = -2.5 if aiming else -6.0
 		_magic_channel_player.play()
 
 
@@ -412,7 +416,7 @@ func _on_bomb_detonated(pos: Vector3, _normal: Vector3, _radius: float, _shooter
 
 
 func _on_bomb_launched(origin: Vector3, _direction: Vector3, _shooter: Variant) -> void:
-	play_sfx("magic_cast", origin, 1.2, 1.0)
+	play_sfx("magic_cast", origin, 3.0, 1.0)
 
 
 func _on_blocks_destroyed(_bid: String, count: int, center: Vector3, material_type: String) -> void:
@@ -463,11 +467,11 @@ func _on_hit_marker(is_headshot: bool, is_kill: bool, _damage: float) -> void:
 
 func _on_skill_toggled(is_equipped: bool) -> void:
 	if is_equipped:
-		play_sfx("magic_equip", Vector3.ZERO, -2.5, 1.0, true)
+		play_sfx("magic_equip", Vector3.ZERO, 3.5, 1.0, true)
 		start_magic_channel(false)
 	else:
 		stop_magic_channel()
-		play_sfx("skill_toggle", Vector3.ZERO, -4.5, 0.88, true)
+		play_sfx("skill_toggle", Vector3.ZERO, -3.5, 0.88, true)
 
 
 func _on_magic_channel_changed(active: bool, aiming: bool) -> void:
@@ -554,7 +558,7 @@ func _build_player_pools() -> void:
 	_magic_channel_player = AudioStreamPlayer.new()
 	_magic_channel_player.name = "MagicChannelLoop"
 	_magic_channel_player.stream = _samples.get("magic_channel_loop") as AudioStreamWAV
-	_magic_channel_player.volume_db = -16.5
+	_magic_channel_player.volume_db = -6.0
 	add_child(_magic_channel_player)
 
 
@@ -598,6 +602,8 @@ func _build_all_samples() -> void:
 	_samples["magic_equip"] = _synth_magic_equip()
 	_samples["magic_channel_loop"] = _synth_magic_channel_loop()
 	_samples["magic_cast"] = _synth_magic_cast()
+	_samples["wall_equip"] = _synth_wall_equip()
+	_samples["wall_deploy"] = _synth_wall_deploy()
 	_samples["explosion"] = _synth_explosion()
 	_samples["brick_crumble"] = _synth_brick_crumble()
 	_samples["building_collapse"] = _synth_building_collapse()
@@ -904,27 +910,36 @@ func _synth_grapple_vault() -> AudioStreamWAV:
 	return _pack_pcm16(buf)
 
 
-## Ethereal crystalline harmonic chord chime + warm arcane swell when entering Q Magic State
+## Bold, resonant arcane charge-up surge + rich harmonic chord + plasma crackle when entering Q Bomb Ready State
 func _synth_magic_equip() -> AudioStreamWAV:
-	var dur := 0.46
+	var dur := 0.54
 	var n := int(dur * MIX_RATE)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 511
+	var lp := 0.0
+	var sweep_phase := 0.0
 	for i in range(n):
 		var t := float(i) / float(MIX_RATE)
-		var swell := clampf(t / 0.045, 0.0, 1.0) * exp(-t * 5.2)
-		var warm := (sin(TAU * 146.83 * t) * 0.42 + sin(TAU * 293.66 * t) * 0.28) * swell
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.24)
+		var f_sweep := lerpf(92.0, 210.0, clampf(t / 0.26, 0.0, 1.0))
+		sweep_phase += TAU * f_sweep / float(MIX_RATE)
+		var swell := clampf(t / 0.032, 0.0, 1.0) * exp(-t * 4.0)
+		var bass_charge := (sin(sweep_phase) * 0.62 + sin(sweep_phase * 2.0) * 0.36) * swell
 		var chime := (
-			sin(TAU * 587.33 * t) * 0.36 * exp(-t * 7.5)
-			+ sin(TAU * 880.0 * t) * 0.32 * exp(-maxf(t - 0.025, 0.0) * 8.2) * (1.0 if t >= 0.025 else 0.0)
-			+ sin(TAU * 1174.66 * t) * 0.26 * exp(-maxf(t - 0.055, 0.0) * 9.0) * (1.0 if t >= 0.055 else 0.0)
-			+ sin(TAU * 1760.0 * t) * 0.16 * exp(-maxf(t - 0.080, 0.0) * 11.0) * (1.0 if t >= 0.080 else 0.0)
+			sin(TAU * 587.33 * t) * 0.44 * exp(-t * 6.2)
+			+ sin(TAU * 880.0 * t) * 0.40 * exp(-maxf(t - 0.022, 0.0) * 6.8) * (1.0 if t >= 0.022 else 0.0)
+			+ sin(TAU * 1174.66 * t) * 0.34 * exp(-maxf(t - 0.050, 0.0) * 7.5) * (1.0 if t >= 0.050 else 0.0)
+			+ sin(TAU * 1760.0 * t) * 0.24 * exp(-maxf(t - 0.075, 0.0) * 9.0) * (1.0 if t >= 0.075 else 0.0)
 		)
-		buf[i] = tanh((warm + chime) * 1.25) * 0.80
+		var plasma_hiss := (wn - lp) * clampf(t / 0.04, 0.0, 1.0) * exp(-t * 7.5) * 0.38
+		buf[i] = tanh((bass_charge + chime + plasma_hiss) * 1.48) * 0.94
 	return _pack_pcm16(buf)
 
 
-## Subtle click-free seamless ambient quantum-arcane channeling hum (1.20s periodic loop)
+## Full-bodied click-free seamless ambient quantum-arcane channeling hum (1.20s periodic loop)
 func _synth_magic_channel_loop() -> AudioStreamWAV:
 	var dur := 1.20
 	var n := int(dur * MIX_RATE)
@@ -942,17 +957,18 @@ func _synth_magic_channel_loop() -> AudioStreamWAV:
 	for i in range(n):
 		var t := float(i) / float(MIX_RATE)
 		var wn := _rng_noise(rng)
-		lp = lerpf(lp, wn, 0.14)
+		lp = lerpf(lp, wn, 0.16)
 		lp2 = lerpf(lp2, lp, 0.06)
-		var pulse := 0.78 + 0.22 * sin(TAU * f_lfo * t)
+		var pulse := 0.76 + 0.24 * sin(TAU * f_lfo * t)
 		var pad := (
-			sin(TAU * f_base * t) * 0.36
-			+ sin(TAU * f_fifth * t) * 0.24
-			+ sin(TAU * f_base * 2.0 * t) * 0.18
+			sin(TAU * f_base * t) * 0.46
+			+ sin(TAU * f_fifth * t) * 0.32
+			+ sin(TAU * f_base * 2.0 * t) * 0.26
+			+ sin(TAU * f_base * 3.0 * t) * 0.14
 		) * pulse
-		var crystal := (sin(TAU * f_shimmer * t) * 0.11 + sin(TAU * 990.0 * t) * 0.07) * (0.65 + 0.35 * sin(TAU * 5.0 * t))
-		var air := (lp - lp2) * 0.22 * pulse
-		buf[i] = clampf((pad + crystal + air) * 0.65, -1.0, 1.0)
+		var crystal := (sin(TAU * f_shimmer * t) * 0.18 + sin(TAU * 990.0 * t) * 0.12) * (0.62 + 0.38 * sin(TAU * 5.0 * t))
+		var air := (lp - lp2) * 0.34 * pulse
+		buf[i] = tanh((pad + crystal + air) * 1.15) * 0.88
 	var xf := mini(480, n / 8)
 	for k in range(xf):
 		var w := float(k) / float(xf)
@@ -962,6 +978,48 @@ func _synth_magic_channel_loop() -> AudioStreamWAV:
 	wav.loop_begin = 0
 	wav.loop_end = n
 	return wav
+
+
+## Crisp crystalline holo-prism lock chime when activating F Barrier Wall Preview
+func _synth_wall_equip() -> AudioStreamWAV:
+	var dur := 0.34
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var n1 := (sin(TAU * 523.25 * t) * 0.45 + sin(TAU * 1046.5 * t) * 0.30) * exp(-t * 11.0)
+		var n2 := (sin(TAU * 783.99 * t) * 0.42 + sin(TAU * 1567.98 * t) * 0.28) * exp(-maxf(t - 0.045, 0.0) * 10.5) * (1.0 if t >= 0.045 else 0.0)
+		var base := sin(TAU * 196.0 * t) * clampf(t / 0.025, 0.0, 1.0) * exp(-t * 9.0) * 0.38
+		buf[i] = tanh((n1 + n2 + base) * 1.35) * 0.86
+	return _pack_pcm16(buf)
+
+
+## Solid tectonic crystallization slam + crystalline reinforcement ring when deploying Barrier Wall
+func _synth_wall_deploy() -> AudioStreamWAV:
+	var dur := 0.56
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 519
+	var lp := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.18)
+		var freq := lerpf(135.0, 38.0, clampf(t / 0.22, 0.0, 1.0))
+		phase += TAU * freq / float(MIX_RATE)
+		var thud := sin(phase) * exp(-t * 7.8) * 1.05
+		var stone := (lp * 0.85 + wn * 0.45) * exp(-t * 12.0) * 0.72
+		var crystal := (
+			sin(TAU * 740.0 * t) * 0.36
+			+ sin(TAU * 1110.0 * t) * 0.30
+			+ sin(TAU * 1480.0 * t) * 0.22
+		) * clampf(t / 0.015, 0.0, 1.0) * exp(-t * 6.4)
+		buf[i] = tanh((thud + stone + crystal) * 1.48) * 0.92
+	return _pack_pcm16(buf)
 
 
 ## Punchy arcane energy pulse + crystalline plasma discharge + airy sonic whip on LMB cast

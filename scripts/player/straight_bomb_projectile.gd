@@ -19,6 +19,8 @@ static var _shared_halo_mat: StandardMaterial3D = null
 static var _shared_rune_quad: QuadMesh = null
 static var _shared_rune_mat_outer: ShaderMaterial = null
 static var _shared_rune_mat_inner: ShaderMaterial = null
+static var _shared_wake_mesh: CylinderMesh = null
+static var _shared_wake_mat: ShaderMaterial = null
 static var _shared_trail_pmat: ParticleProcessMaterial = null
 static var _shared_spark_mesh: SphereMesh = null
 
@@ -62,8 +64,8 @@ static func _prune_active_bombs() -> void:
 static func _ensure_shared_visuals() -> void:
 	if _shared_core_mesh == null:
 		_shared_core_mesh = SphereMesh.new()
-		_shared_core_mesh.radius = 0.145
-		_shared_core_mesh.height = 0.29
+		_shared_core_mesh.radius = 0.175
+		_shared_core_mesh.height = 0.35
 		_shared_core_mesh.radial_segments = 16
 		_shared_core_mesh.rings = 10
 
@@ -73,18 +75,19 @@ static func _ensure_shared_visuals() -> void:
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 
-uniform vec3 color_core : source_color = vec3(1.0, 0.92, 0.65);
-uniform vec3 color_plasma : source_color = vec3(0.24, 0.88, 1.0);
-uniform vec3 color_violet : source_color = vec3(0.56, 0.36, 1.0);
+uniform vec3 color_core : source_color = vec3(1.0, 0.96, 0.78);
+uniform vec3 color_plasma : source_color = vec3(0.22, 0.92, 1.0);
+uniform vec3 color_violet : source_color = vec3(0.62, 0.36, 1.0);
 
 void fragment() {
 	vec3 n = normalize(NORMAL);
 	vec3 v = normalize(VIEW);
-	float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.0);
-	float swirl = sin(UV.x * 18.8495 + TIME * 7.5 + sin(UV.y * 12.566 - TIME * 5.0) * 1.4) * 0.5 + 0.5;
-	vec3 col = mix(color_core, color_plasma, smoothstep(0.18, 0.72, fres + swirl * 0.35));
-	col = mix(col, color_violet, fres * 0.55);
-	ALBEDO = col * 2.8;
+	float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 1.85);
+	float swirl = sin(UV.x * 25.1327 + TIME * 9.5 + sin(UV.y * 15.708 - TIME * 6.5) * 1.6) * 0.5 + 0.5;
+	float pulse = 0.90 + 0.16 * sin(TIME * 22.0);
+	vec3 col = mix(color_core, color_plasma, smoothstep(0.14, 0.68, fres + swirl * 0.36));
+	col = mix(col, color_violet, fres * 0.58);
+	ALBEDO = col * (3.9 * pulse);
 }
 """
 		_shared_core_mat = ShaderMaterial.new()
@@ -92,8 +95,8 @@ void fragment() {
 
 	if _shared_halo_mesh == null:
 		_shared_halo_mesh = SphereMesh.new()
-		_shared_halo_mesh.radius = 0.22
-		_shared_halo_mesh.height = 0.44
+		_shared_halo_mesh.radius = 0.29
+		_shared_halo_mesh.height = 0.58
 		_shared_halo_mesh.radial_segments = 12
 		_shared_halo_mesh.rings = 8
 
@@ -103,14 +106,14 @@ void fragment() {
 		_shared_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_shared_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		_shared_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		_shared_halo_mat.albedo_color = Color(0.32, 0.84, 1.0, 0.26)
+		_shared_halo_mat.albedo_color = Color(0.32, 0.88, 1.0, 0.38)
 		_shared_halo_mat.emission_enabled = true
-		_shared_halo_mat.emission = Color(0.38, 0.82, 1.0)
-		_shared_halo_mat.emission_energy_multiplier = 2.4
+		_shared_halo_mat.emission = Color(0.42, 0.88, 1.0)
+		_shared_halo_mat.emission_energy_multiplier = 3.8
 
 	if _shared_rune_quad == null:
 		_shared_rune_quad = QuadMesh.new()
-		_shared_rune_quad.size = Vector2(0.76, 0.76)
+		_shared_rune_quad.size = Vector2(0.98, 0.98)
 
 	if _shared_rune_mat_outer == null:
 		var rune_shader := Shader.new()
@@ -118,44 +121,73 @@ void fragment() {
 shader_type spatial;
 render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
 
-uniform vec3 rune_color : source_color = vec3(0.32, 0.90, 1.0);
-uniform float spin_speed = 3.8;
-uniform float alpha_mult = 0.90;
+uniform vec3 rune_color : source_color = vec3(0.30, 0.92, 1.0);
+uniform float spin_speed = 4.4;
+uniform float alpha_mult = 0.95;
 
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float ang = atan(p.y, p.x) + TIME * spin_speed;
-	float ring1 = smoothstep(0.038, 0.010, abs(r - 0.84));
-	float ring2 = smoothstep(0.026, 0.008, abs(r - 0.64));
-	float ticks = step(0.55, sin(ang * 12.0)) * smoothstep(0.07, 0.01, abs(r - 0.74));
-	float hex = smoothstep(0.022, 0.006, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.55));
-	float mask = clamp(ring1 + ring2 * 0.8 + ticks * 0.85 + hex * 0.55, 0.0, 1.0);
-	mask *= smoothstep(1.0, 0.92, r);
-	ALBEDO = rune_color * 2.6;
+	float ring1 = smoothstep(0.042, 0.010, abs(r - 0.84));
+	float ring2 = smoothstep(0.030, 0.008, abs(r - 0.62));
+	float ticks = step(0.50, sin(ang * 12.0)) * smoothstep(0.08, 0.012, abs(r - 0.73));
+	float hex = smoothstep(0.026, 0.006, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.54));
+	float mask = clamp(ring1 + ring2 * 0.88 + ticks * 0.92 + hex * 0.68, 0.0, 1.0);
+	mask *= smoothstep(1.0, 0.90, r);
+	ALBEDO = rune_color * 3.8;
 	ALPHA = mask * alpha_mult;
 }
 """
 		_shared_rune_mat_outer = ShaderMaterial.new()
 		_shared_rune_mat_outer.shader = rune_shader
-		_shared_rune_mat_outer.set_shader_parameter("rune_color", Vector3(0.28, 0.90, 1.0))
-		_shared_rune_mat_outer.set_shader_parameter("spin_speed", 4.2)
+		_shared_rune_mat_outer.set_shader_parameter("rune_color", Vector3(0.28, 0.92, 1.0))
+		_shared_rune_mat_outer.set_shader_parameter("spin_speed", 4.8)
 
 		_shared_rune_mat_inner = ShaderMaterial.new()
 		_shared_rune_mat_inner.shader = rune_shader
-		_shared_rune_mat_inner.set_shader_parameter("rune_color", Vector3(1.0, 0.78, 0.30))
-		_shared_rune_mat_inner.set_shader_parameter("spin_speed", -5.8)
+		_shared_rune_mat_inner.set_shader_parameter("rune_color", Vector3(1.0, 0.80, 0.30))
+		_shared_rune_mat_inner.set_shader_parameter("spin_speed", -6.4)
+
+	if _shared_wake_mesh == null:
+		_shared_wake_mesh = CylinderMesh.new()
+		_shared_wake_mesh.top_radius = 0.015
+		_shared_wake_mesh.bottom_radius = 0.165
+		_shared_wake_mesh.height = 1.35
+		_shared_wake_mesh.radial_segments = 12
+		_shared_wake_mesh.rings = 1
+
+	if _shared_wake_mat == null:
+		var wake_shader := Shader.new()
+		wake_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+
+uniform vec3 wake_cyan : source_color = vec3(0.24, 0.90, 1.0);
+uniform vec3 wake_gold : source_color = vec3(1.0, 0.78, 0.30);
+
+void fragment() {
+	float along = UV.y;
+	float streak = sin(UV.x * 18.8495 - TIME * 18.0) * 0.35 + 0.65;
+	float fade = pow(clamp(along, 0.0, 1.0), 1.65) * smoothstep(1.0, 0.82, along);
+	vec3 col = mix(wake_cyan, wake_gold, along * 0.48);
+	ALBEDO = col * (3.2 * streak);
+	ALPHA = fade * 0.52 * streak;
+}
+"""
+		_shared_wake_mat = ShaderMaterial.new()
+		_shared_wake_mat.shader = wake_shader
 
 	if _shared_trail_pmat == null:
 		_shared_trail_pmat = ParticleProcessMaterial.new()
 		_shared_trail_pmat.direction = Vector3(0.0, 0.0, 1.0)
-		_shared_trail_pmat.spread = 22.0
-		_shared_trail_pmat.initial_velocity_min = 2.5
-		_shared_trail_pmat.initial_velocity_max = 6.5
-		_shared_trail_pmat.gravity = Vector3(0.0, 0.4, 0.0)
-		_shared_trail_pmat.scale_min = 0.028
-		_shared_trail_pmat.scale_max = 0.072
-		_shared_trail_pmat.color = Color(0.45, 0.90, 1.0, 0.95)
+		_shared_trail_pmat.spread = 26.0
+		_shared_trail_pmat.initial_velocity_min = 3.2
+		_shared_trail_pmat.initial_velocity_max = 8.5
+		_shared_trail_pmat.gravity = Vector3(0.0, 0.5, 0.0)
+		_shared_trail_pmat.scale_min = 0.036
+		_shared_trail_pmat.scale_max = 0.095
+		_shared_trail_pmat.color = Color(0.50, 0.94, 1.0, 0.98)
 
 	if _shared_spark_mesh == null:
 		_shared_spark_mesh = SphereMesh.new()
@@ -166,10 +198,10 @@ void fragment() {
 		var spark_mat := StandardMaterial3D.new()
 		spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		spark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		spark_mat.albedo_color = Color(0.60, 0.94, 1.0)
+		spark_mat.albedo_color = Color(0.75, 0.96, 1.0)
 		spark_mat.emission_enabled = true
-		spark_mat.emission = Color(0.35, 0.86, 1.0)
-		spark_mat.emission_energy_multiplier = 3.6
+		spark_mat.emission = Color(0.38, 0.90, 1.0)
+		spark_mat.emission_energy_multiplier = 5.2
 		_shared_spark_mesh.material = spark_mat
 
 
@@ -331,21 +363,31 @@ func _build_visuals() -> void:
 	_ring_inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_orb_pivot.add_child(_ring_inner)
 
+	# Tapered luminous arcane energy wake cone trailing behind the orb
+	var wake := MeshInstance3D.new()
+	wake.name = "ArcaneCometWake"
+	wake.mesh = _shared_wake_mesh
+	wake.material_override = _shared_wake_mat
+	wake.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	wake.position = Vector3(0.0, 0.0, 0.72)
+	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_orb_pivot.add_child(wake)
+
 	# Bounded dynamic arcane glow light
 	if owner_id == "player" or owner_id == _local_actor_id() or _active_bombs.size() <= 3:
 		_orb_light = OmniLight3D.new()
-		_orb_light.light_color = Color(0.36, 0.86, 1.0)
-		_orb_light.light_energy = 3.6
-		_orb_light.omni_range = 7.5
+		_orb_light.light_color = Color(0.38, 0.90, 1.0)
+		_orb_light.light_energy = 5.4
+		_orb_light.omni_range = 10.5
 		_orb_light.shadow_enabled = false
 		add_child(_orb_light)
 
-	# Shimmering arcane spark trail
+	# Dense shimmering arcane spark trail
 	_trail_particles = GPUParticles3D.new()
-	_trail_particles.amount = 24
-	_trail_particles.lifetime = 0.28
+	_trail_particles.amount = 42
+	_trail_particles.lifetime = 0.36
 	_trail_particles.local_coords = false
-	_trail_particles.position = Vector3(0.0, 0.0, 0.14)
+	_trail_particles.position = Vector3(0.0, 0.0, 0.16)
 	_trail_particles.process_material = _shared_trail_pmat
 	_trail_particles.draw_pass_1 = _shared_spark_mesh
 	add_child(_trail_particles)
@@ -379,7 +421,7 @@ func _physics_process(delta: float) -> void:
 		_ring_inner.rotation.z -= delta * 8.2
 		_ring_inner.rotation.y += delta * 4.6
 	if _orb_light != null and is_instance_valid(_orb_light):
-		_orb_light.light_energy = 3.4 + sin(_elapsed * 32.0) * 0.55
+		_orb_light.light_energy = 5.2 + sin(_elapsed * 32.0) * 0.95
 
 	# Pure straight-line flight: gravity stays 0.0!
 	if absf(gravity) > 0.0001:

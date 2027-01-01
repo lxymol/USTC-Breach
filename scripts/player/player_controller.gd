@@ -691,7 +691,7 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 				if weapon_manager.has_method("set_wall_preview_visual"):
 					weapon_manager.call("set_wall_preview_visual", bool(skill_manager.get("is_wall_equipped")))
 
-	# F -> TOGGLE BARRIER WALL READY / TILT-PREVIEW STATE ONLY! (LMB deploys at previewed angle!)
+	# F -> TOGGLE BARRIER WALL READY / PREVIEW STATE ONLY! (Always defaults Vertical; RMB switches Horizontal; LMB deploys!)
 	if Input.is_action_just_pressed("skill_wall"):
 		if skill_manager != null and skill_manager.has_method("toggle_wall_equip"):
 			var wall_now: bool = bool(skill_manager.call("toggle_wall_equip"))
@@ -699,6 +699,8 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 				weapon_manager.call("set_skill_equipped_visual", wall_now or bool(skill_manager.get("is_skill_equipped")))
 				if weapon_manager.has_method("set_wall_preview_visual"):
 					weapon_manager.call("set_wall_preview_visual", wall_now)
+				if weapon_manager.has_method("set_wall_horizontal_visual"):
+					weapon_manager.call("set_wall_horizontal_visual", bool(skill_manager.get("wall_is_horizontal")))
 
 	# 1 / 2 -> Weapon slots (also cleanly exit Q & F Skill Ready States!)
 	if Input.is_action_just_pressed("weapon_1"):

@@ -160,8 +160,8 @@ func _build_guo_moruo_plaza_surface_and_lawns() -> void:
 	for lr in lawn_rects:
 		var cx: float = lr.position.x + lr.size.x * 0.5
 		var cz: float = lr.position.y + lr.size.y * 0.5
-		# 0.55m dark charcoal-green granite retaining curb block + manicured July Grass004 meadow top (parented so zero floating turf!)
-		var curb_mi := _add_static_box(Vector3(cx, 0.275, cz), Vector3(lr.size.x, 0.55, lr.size.y), "concrete_dark", true)
+		# 0.55m permanent raised plaza grass lawn terrain (NOT destructible — large shrubs/trees on top ARE destructible!)
+		var curb_mi := _add_static_box(Vector3(cx, 0.275, cz), Vector3(lr.size.x, 0.55, lr.size.y), "concrete_dark", true, true)
 		var lawn_top := MeshInstance3D.new()
 		var lawn_bm := BoxMesh.new()
 		lawn_bm.size = Vector3(lr.size.x - 0.55, 0.05, lr.size.y - 0.55)
@@ -236,41 +236,73 @@ func _build_guo_moruo_plaza_surface_and_lawns() -> void:
 func _build_guo_moruo_statue() -> void:
 	var statue_scene: Node3D = _al.call("instantiate_scene", "ustc_guo_statue") if _al != null else null
 	if statue_scene != null:
+		var statue_pos := Vector3(0.0, 0.02, 0.0)
+		var statue_yaw: float = deg_to_rad(-0.26)
+		# Spatially slice monolithic GEO-guo-郭沫若像 (14m x 5.1m x 8m) into ~45 localized destructible parts:
+		#   - 2m x 2m granite terrace tiles (Y < 0.44m)
+		#   - 2x3x2 pedestal stone blocks (0.44m <= Y < 2.68m)
+		#   - 3 independent launchable bronze figure sections (lower robe/legs, torso/arms, head)
+		var src_mi: MeshInstance3D = null
+		var stack: Array[Node] = [statue_scene]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+				src_mi = cur as MeshInstance3D
+				break
+			for ch in cur.get_children():
+				stack.append(ch)
+
+		if src_mi != null and _destruction != null and _destruction.has_method("slice_mesh_instance_into_destructible_parts"):
+			var slice_root := Node3D.new()
+			slice_root.name = "USTCGuoMoruoStatueParts"
+			_decor_root.add_child(slice_root)
+			var classifier := func(c: Vector3) -> Dictionary:
+				if c.y < 0.44:
+					var gx: int = int(floor(c.x / 2.0))
+					var gz: int = int(floor(c.z / 2.0))
+					return {"key": "terrace_%d_%d" % [gx, gz], "mat_key": "granite_plaza", "hp": 66.0, "mass": 56.0, "launchable": false}
+				if c.y < 2.68:
+					var px: int = 0 if c.x < 0.0 else 1
+					var py: int = clampi(int(floor((c.y - 0.44) / 0.75)), 0, 2)
+					var pz: int = 0 if c.z < 0.0 else 1
+					return {"key": "ped_%d_%d_%d" % [px, py, pz], "mat_key": "granite_plaza", "hp": 76.0, "mass": 62.0, "launchable": false}
+				if c.y < 3.65:
+					return {"key": "bronze_lower", "mat_key": "bronze_statue", "hp": 80.0, "mass": 72.0, "launchable": true, "sfx_tag": "metal"}
+				if c.y < 4.42:
+					return {"key": "bronze_torso", "mat_key": "bronze_statue", "hp": 76.0, "mass": 64.0, "launchable": true, "sfx_tag": "metal"}
+				return {"key": "bronze_head", "mat_key": "bronze_statue", "hp": 64.0, "mass": 42.0, "launchable": true, "sfx_tag": "metal"}
+			var sliced_cnt: int = int(_destruction.call(
+				"slice_mesh_instance_into_destructible_parts",
+				PLAZA_ID,
+				src_mi,
+				statue_scene,
+				slice_root,
+				_static_root,
+				statue_pos,
+				statue_yaw,
+				classifier
+			))
+			if sliced_cnt > 0:
+				statue_scene.free()
+				return
+
 		statue_scene.name = "USTCGuoMoruoStatue"
-		statue_scene.position = Vector3(0.0, 0.02, 0.0)
-		statue_scene.rotation.y = deg_to_rad(-0.26)
+		statue_scene.position = statue_pos
+		statue_scene.rotation.y = statue_yaw
 		_decor_root.add_child(statue_scene)
 
-		# Clean Jolt StaticBody3D colliders matching exact AABB (14.0m x 5.1m x 8.0m): terrace + pedestal + bronze figure!
 		var sb := StaticBody3D.new()
 		sb.name = "GuoStatueCollider"
 		sb.collision_layer = GameConfigScript.LAYER_WORLD
 		sb.collision_mask = 0
-		sb.position = Vector3(0.0, 0.0, 0.0)
-		sb.rotation.y = deg_to_rad(-0.26)
-
-		var terrace_cs := CollisionShape3D.new()
-		var terrace_sh := BoxShape3D.new()
-		terrace_sh.size = Vector3(14.0, 0.36, 8.0)
-		terrace_cs.shape = terrace_sh
-		terrace_cs.position = Vector3(0.0, 0.18, 0.0)
-		sb.add_child(terrace_cs)
-
+		sb.position = Vector3.ZERO
+		sb.rotation.y = statue_yaw
 		var ped_cs := CollisionShape3D.new()
 		var ped_sh := BoxShape3D.new()
 		ped_sh.size = Vector3(2.45, 2.25, 2.05)
 		ped_cs.shape = ped_sh
 		ped_cs.position = Vector3(0.0, 1.48, 0.0)
 		sb.add_child(ped_cs)
-
-		var fig_cs := CollisionShape3D.new()
-		var fig_cap := CapsuleShape3D.new()
-		fig_cap.radius = 0.50
-		fig_cap.height = 2.55
-		fig_cs.shape = fig_cap
-		fig_cs.position = Vector3(0.0, 3.82, 0.0)
-		sb.add_child(fig_cs)
-
 		_static_root.add_child(sb)
 		if _destruction != null:
 			_destruction.register_destructible_prop(PLAZA_ID, sb, statue_scene, 110.0, "bronze_statue", Vector3(1.05, 1.05, 1.05), 85.0)
@@ -317,9 +349,9 @@ func _build_reflecting_basin_and_planters() -> void:
 
 
 func _build_maroon_planter(pos: Vector3, size: Vector3) -> void:
-	# Dark speckled granite base + maroon granite coping trim (turf/core parented to coping so zero floating mulch!)
-	_add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true)
-	var coping_mi := _add_static_box(Vector3(pos.x, size.y + 0.07, pos.z), Vector3(size.x + 0.18, 0.14, size.z + 0.18), "granite_maroon", true)
+	# Permanent grass/soil raised planter terrain bed (keep_static = true; all large shrubs/hedges on top ARE destructible!)
+	_add_static_box(Vector3(pos.x, size.y * 0.5, pos.z), size, "concrete_dark", true, true)
+	var coping_mi := _add_static_box(Vector3(pos.x, size.y + 0.07, pos.z), Vector3(size.x + 0.18, 0.14, size.z + 0.18), "granite_maroon", true, true)
 
 	# Textured AmbientCG grass/hedge base bed recessed cleanly inside the maroon granite coping
 	var turf_mat := (_al.call("get_material", "grass") as StandardMaterial3D).duplicate() as StandardMaterial3D
@@ -464,14 +496,32 @@ func _spawn_summer_shrub_multimesh(
 # ---------------------------------------------------------------------------
 func _build_flagpole_terrace() -> void:
 	var fc := Vector3(0.4, 0.0, 83.0)
-	# 6 concentric curved grey granite steps ascending cleanly Y = 0..1.02m!
-	for s in range(6):
-		var r: float = 8.5 - float(s) * 0.72
-		var sy: float = float(s) * 0.17 + 0.085
-		_add_static_cylinder(Vector3(fc.x, sy, fc.z), r, 0.17, "granite_plaza")
-
-	# Maroon granite podium crowning the flagpole terrace (Y = 1.02..1.52m)
-	_add_static_cylinder(Vector3(fc.x, 1.27, fc.z), 4.0, 0.50, "granite_maroon")
+	# 6 concentric curved grey granite step rings subdivided into localized radial stone wedges (Y = 0..1.02m)!
+	var ring_specs: Array[Array] = [
+		[7.78, 8.50, 0.0, 0.17, 24, "granite_plaza"],
+		[7.06, 7.78, 0.0, 0.34, 22, "granite_plaza"],
+		[6.34, 7.06, 0.0, 0.51, 20, "granite_plaza"],
+		[5.62, 6.34, 0.0, 0.68, 18, "granite_plaza"],
+		[4.90, 5.62, 0.0, 0.85, 16, "granite_plaza"],
+		[4.00, 4.90, 0.0, 1.02, 14, "granite_plaza"],
+		# Maroon granite podium crowning the flagpole terrace (Y = 0..1.52m, outer ring + center pie wedges!)
+		[2.00, 4.00, 0.0, 1.52, 12, "granite_maroon"],
+		[0.00, 2.00, 0.0, 1.52, 6,  "granite_maroon"],
+	]
+	for rs in ring_specs:
+		_destruction.register_circular_step_ring(
+			PLAZA_ID,
+			fc,
+			float(rs[0]),
+			float(rs[1]),
+			float(rs[2]),
+			float(rs[3]),
+			int(rs[4]),
+			str(rs[5]),
+			_static_root,
+			_static_root,
+			68.0
+		)
 
 	# 3 Tall Silver Flagpoles + Animated Wind-Rippling Flags!
 	var poles: Array[Dictionary] = [
@@ -572,19 +622,12 @@ func _build_ustc_1958_cafe() -> void:
 	# Register collapsible structural wing "cafe_1958" (6 balanced ground columns: 3 North + 3 South!)
 	_destruction.register_structural_wing("cafe_1958", CAFE_ID, Vector3(XM, 2.5, ZM), Vector3(W, 5.2, D), 0.50, Vector3(0.0, 0.0, 1.0))
 
-	# 1. Foundation Plinth & Warm Timber Café Floor (parented so zero floating wood sheet!) + Outdoor Wooden Patio Deck
-	var cafe_plinth := _add_static_box(Vector3(XM, FLOOR_Y * 0.5, ZM), Vector3(W, FLOOR_Y, D), "concrete_dark", true)
-	var cafe_fl := MeshInstance3D.new()
-	var cafe_fl_bm := BoxMesh.new()
-	cafe_fl_bm.size = Vector3(W - 0.4, 0.04, D - 0.4)
-	cafe_fl.mesh = cafe_fl_bm
-	cafe_fl.material_override = _al.call("get_material", "wood")
-	cafe_fl.position = Vector3(0.0, FLOOR_Y * 0.5 + 0.015, 0.0)
-	cafe_plinth.add_child(cafe_fl)
-	var cafe_deck := _add_static_box(Vector3(XM, 0.12, 11.2), Vector3(W + 0.6, 0.24, 5.2), "wood", true)
-	_add_sculpt_box(cafe_deck, Vector3(0.0, -0.05, 2.68), Vector3(W + 0.85, 0.14, 0.24), Vector3.ZERO, _al.call("get_material", "granite_plaza"))
-	_add_sculpt_box(cafe_deck, Vector3(-W * 0.5 - 0.36, -0.05, 0.0), Vector3(0.24, 0.14, 5.45), Vector3.ZERO, _al.call("get_material", "granite_plaza"))
-	_add_sculpt_box(cafe_deck, Vector3(W * 0.5 + 0.36, -0.05, 0.0), Vector3(0.24, 0.14, 5.45), Vector3.ZERO, _al.call("get_material", "granite_plaza"))
+	# 1. Fine-Grained Ground-Supported Timber Café Floor Plinth & Outdoor Wooden Patio Deck (0.85m tiles!)
+	_destruction.register_floor_slab(CAFE_ID, Vector3(XM, FLOOR_Y * 0.5, ZM), W, D, FLOOR_Y, "wood", 0.85, true)
+	_destruction.register_floor_slab(CAFE_ID, Vector3(XM, 0.12, 11.2), W + 0.6, 5.2, 0.24, "wood", 0.85, true)
+	_add_static_box(Vector3(XM, 0.07, 13.88), Vector3(W + 0.85, 0.14, 0.24), "granite_plaza", true)
+	_add_static_box(Vector3(XM - W * 0.5 - 0.36, 0.07, 11.2), Vector3(0.24, 0.14, 5.45), "granite_plaza", true)
+	_add_static_box(Vector3(XM + W * 0.5 + 0.36, 0.07, 11.2), Vector3(0.24, 0.14, 5.45), "granite_plaza", true)
 	# Smooth transition ramps onto wooden deck & East doorway
 	_add_cafe_step_ramp(Vector3(XM, 0.0, 14.5), Vector3(XM, 0.24, 13.75), 14.0)
 	_add_cafe_step_ramp(Vector3(-33.4, 0.0, 3.35), Vector3(X1, FLOOR_Y, 3.35), 3.6)
@@ -882,35 +925,41 @@ func _build_motto_stele_and_scientist_busts() -> void:
 
 
 func _build_scientist_bust(base_pos: Vector3, yaw: float, title: String, subtitle: String) -> void:
-	# 5m x 5m granite-bordered lawn pad (destructible)
+	# 5m x 5m granite-bordered lawn pad (auto-subdivided into fine 0.85m granite tiles!)
 	_add_static_box(base_pos + Vector3(0.0, 0.06, 0.0), Vector3(5.0, 0.12, 5.0), "granite_plaza", true)
 
-	# Unified launchable column + dark-bronze scientist bust + engraved plaque (ZERO floating heads!)
-	var monument_root := Node3D.new()
-	monument_root.name = "ScientistBust_%s" % title
-	monument_root.position = base_pos + Vector3(0.0, 0.12, 0.0)
-	monument_root.rotation.y = yaw
-	_decor_root.add_child(monument_root)
+	# 1. Independently destructible maroon granite pedestal column + plaque
+	var ped_root := Node3D.new()
+	ped_root.name = "ScientistPedestal_%s" % title
+	ped_root.position = base_pos + Vector3(0.0, 0.12, 0.0)
+	ped_root.rotation.y = yaw
+	_decor_root.add_child(ped_root)
+	_add_sculpt_box(ped_root, Vector3(0.0, 0.90, 0.0), Vector3(0.80, 1.80, 0.80), Vector3.ZERO, _al.call("get_material", "granite_maroon"))
+	var lbl: Node3D = _al.call("create_sign_node", title, subtitle, Vector2(0.72, 0.36), Color(0.22, 0.10, 0.10), Color(0.96, 0.86, 0.52))
+	lbl.position = Vector3(0.0, 1.23, 0.43)
+	ped_root.add_child(lbl)
+	var ped_body := _create_prop_body(base_pos + Vector3(0.0, 1.02, 0.0), Vector3(0.84, 1.80, 0.84), yaw)
+	_destruction.register_destructible_prop(PLAZA_ID, ped_body, ped_root, 58.0, "granite_maroon", Vector3(0.78, 0.82, 0.78), 52.0)
 
-	_add_sculpt_box(monument_root, Vector3(0.0, 0.90, 0.0), Vector3(0.80, 1.80, 0.80), Vector3.ZERO, _al.call("get_material", "granite_maroon"))
+	# 2. Independently launchable dark-bronze scientist bust atop the pedestal!
+	var bust_root := Node3D.new()
+	bust_root.name = "ScientistBust_%s" % title
+	bust_root.position = base_pos + Vector3(0.0, 1.92, 0.0)
+	bust_root.rotation.y = yaw
+	_decor_root.add_child(bust_root)
 	var bronze: StandardMaterial3D = _al.call("get_material", "bronze_statue")
-	_add_sculpt_box(monument_root, Vector3(0.0, 2.04, 0.0), Vector3(0.56, 0.44, 0.30), Vector3.ZERO, bronze)
-	_add_sculpt_cyl(monument_root, Vector3(0.0, 2.32, 0.0), 0.10, 0.12, 0.14, Vector3.ZERO, bronze)
+	_add_sculpt_box(bust_root, Vector3(0.0, 0.24, 0.0), Vector3(0.56, 0.44, 0.30), Vector3.ZERO, bronze)
+	_add_sculpt_cyl(bust_root, Vector3(0.0, 0.52, 0.0), 0.10, 0.12, 0.14, Vector3.ZERO, bronze)
 	var hd := MeshInstance3D.new()
 	var hs := SphereMesh.new()
 	hs.radius = 0.16
 	hs.height = 0.38
 	hd.mesh = hs
 	hd.material_override = bronze
-	hd.position = Vector3(0.0, 2.49, 0.02)
-	monument_root.add_child(hd)
-
-	var lbl: Node3D = _al.call("create_sign_node", title, subtitle, Vector2(0.72, 0.36), Color(0.22, 0.10, 0.10), Color(0.96, 0.86, 0.52))
-	lbl.position = Vector3(0.0, 1.23, 0.43)
-	monument_root.add_child(lbl)
-
-	var b_body := _create_prop_body(base_pos + Vector3(0.0, 1.48, 0.0), Vector3(0.84, 2.72, 0.84), yaw)
-	_destruction.register_launchable_prop(PLAZA_ID, b_body, monument_root, 55.0, "granite_maroon", Vector3(0.84, 2.72, 0.84), 52.0, Vector3(0.0, 1.36, 0.0), "brick_crumble")
+	hd.position = Vector3(0.0, 0.69, 0.02)
+	bust_root.add_child(hd)
+	var bust_body := _create_prop_body(base_pos + Vector3(0.0, 2.38, 0.0), Vector3(0.62, 0.90, 0.48), yaw)
+	_destruction.register_launchable_prop(PLAZA_ID, bust_body, bust_root, 36.0, "bronze_statue", Vector3(0.62, 0.90, 0.48), 32.0, Vector3(0.0, 0.45, 0.0), "metal")
 
 
 # ---------------------------------------------------------------------------
@@ -1163,32 +1212,21 @@ func _build_corridor_landmarks() -> void:
 	var wg_x: float = -205.38
 	var wg_z: float = 28.79
 
-	# Modern Stone-and-Glass Campus Guardhouse (门卫室) right inside the West Gate north curb — 100% DESTRUCTIBLE!
+	# Modern Stone-and-Glass Campus Guardhouse (门卫室) — Fine Panel-Subdivided Walls, Glass & Roof!
 	var gh_pos := Vector3(-198.2, 0.0, 19.6)
-	var gh_root := Node3D.new()
-	gh_root.name = "WestGateGuardhouse"
-	gh_root.position = gh_pos
-	_decor_root.add_child(gh_root)
-	_add_sculpt_box(gh_root, Vector3(0.0, 0.15, 0.0), Vector3(4.2, 0.30, 3.2), Vector3.ZERO, _al.call("get_material", "concrete_dark"))
-	_add_sculpt_box(gh_root, Vector3(0.0, 1.55, 0.0), Vector3(3.6, 2.50, 2.6), Vector3.ZERO, _al.call("get_material", "concrete"))
-	_add_sculpt_box(gh_root, Vector3(0.0, 1.72, 0.0), Vector3(3.68, 1.35, 2.68), Vector3.ZERO, _al.call("get_material", "glass_window"))
-	for mx in [-1.84, -0.62, 0.62, 1.84]:
-		_add_sculpt_box(gh_root, Vector3(mx, 1.72, 0.0), Vector3(0.07, 1.38, 2.74), Vector3.ZERO, _al.call("get_material", "mullion_black"))
-	for mz in [-1.34, 0.0, 1.34]:
-		_add_sculpt_box(gh_root, Vector3(0.0, 1.72, mz), Vector3(3.74, 1.38, 0.07), Vector3.ZERO, _al.call("get_material", "mullion_black"))
-	_add_sculpt_box(gh_root, Vector3(0.0, 2.86, 0.0), Vector3(4.45, 0.14, 3.45), Vector3.ZERO, _al.call("get_material", "concrete"))
-	_add_sculpt_box(gh_root, Vector3(0.0, 3.04, 0.0), Vector3(4.65, 0.24, 3.65), Vector3.ZERO, _al.call("get_material", "terracotta_tower"))
-	_add_sculpt_box(gh_root, Vector3(0.0, 3.22, 0.0), Vector3(3.8, 0.16, 2.8), Vector3.ZERO, _al.call("get_material", "terracotta_tower"))
-	_add_sculpt_box(gh_root, Vector3(-0.6, 1.25, -1.48), Vector3(0.76, 0.52, 0.30), Vector3.ZERO, _al.call("get_material", "mullion_white"))
-	_add_sculpt_box(gh_root, Vector3(-0.72, 1.25, -1.64), Vector3(0.36, 0.36, 0.02), Vector3.ZERO, _al.call("get_material", "concrete_dark"))
-	var beacon_mat := StandardMaterial3D.new()
-	beacon_mat.albedo_color = Color(0.18, 0.62, 1.0)
-	beacon_mat.emission_enabled = true
-	beacon_mat.emission = Color(0.22, 0.68, 1.0)
-	beacon_mat.emission_energy_multiplier = 2.2
-	_add_sculpt_cyl(gh_root, Vector3(1.1, 3.42, 0.6), 0.11, 0.14, 0.22, Vector3.ZERO, beacon_mat)
-	var gh_body := _create_prop_body(gh_pos + Vector3(0.0, 1.65, 0.0), Vector3(4.45, 3.30, 3.45), 0.0)
-	_destruction.register_destructible_prop(PLAZA_ID, gh_body, gh_root, 95.0, "concrete", Vector3(1.0, 0.9, 1.0), 75.0)
+	_destruction.register_floor_slab(PLAZA_ID, gh_pos + Vector3(0.0, 0.15, 0.0), 4.2, 3.2, 0.30, "concrete_dark", 0.72, true)
+	# 4 fine concrete knee-walls + shatterable upper glass panes!
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(0.0, 0.72, -1.30), Vector3(3.6, 0.84, 0.24), "concrete", 0.0, 0.48, 0.42, true, true)
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(0.0, 0.72, 1.30), Vector3(3.6, 0.84, 0.24), "concrete", 0.0, 0.48, 0.42, true, true)
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(-1.80, 0.72, 0.0), Vector3(2.6, 0.84, 0.24), "concrete", PI * 0.5, 0.48, 0.42, true, true)
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(1.80, 0.72, 0.0), Vector3(2.6, 0.84, 0.24), "concrete", PI * 0.5, 0.48, 0.42, true, true)
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(0.0, 1.94, -1.30), Vector3(3.5, 1.56, 0.10), "glass_window", 0.0, 0.58, 0.52, true, true)
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(0.0, 1.94, 1.30), Vector3(3.5, 1.56, 0.10), "glass_window", 0.0, 0.58, 0.52, true, true)
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(-1.80, 1.94, 0.0), Vector3(2.5, 1.56, 0.10), "glass_window", PI * 0.5, 0.58, 0.52, true, true)
+	_destruction.register_wall_box(PLAZA_ID, gh_pos + Vector3(1.80, 1.94, 0.0), Vector3(2.5, 1.56, 0.10), "glass_window", PI * 0.5, 0.58, 0.52, true, true)
+	# Fine destructible guardhouse roof overhang slabs
+	_destruction.register_floor_slab(PLAZA_ID, gh_pos + Vector3(0.0, 2.86, 0.0), 4.55, 3.55, 0.22, "terracotta_tower", 0.76, false)
+	_destruction.register_floor_slab(PLAZA_ID, gh_pos + Vector3(0.0, 3.08, 0.0), 3.85, 2.85, 0.20, "terracotta_tower", 0.76, false)
 
 	# Classic Red-and-White Striped Security Barrier Gate Arm (blastable dynamic physics!)
 	var bar_root := Node3D.new()
@@ -1250,7 +1288,7 @@ func _build_corridor_landmarks() -> void:
 ## Classic USTC East Campus Red-Brick Base + Concrete Coping + Dark Wrought-Iron Perimeter Fence Wall (Segmented 100% Destructible!)
 func _build_ustc_brick_iron_wall(center: Vector3, length: float, yaw_rad: float) -> void:
 	var b := Basis(Vector3.UP, yaw_rad)
-	var bays: int = maxi(2, int(round(length / 6.5)))
+	var bays: int = maxi(4, int(round(length / 2.6)))
 	var bay_len: float = length / float(bays)
 	var brick_mat: Material = _al.call("get_material", "red_brick")
 	var conc_mat: Material = _al.call("get_material", "concrete")
@@ -1275,11 +1313,12 @@ func _build_ustc_brick_iron_wall(center: Vector3, length: float, yaw_rad: float)
 		_destruction.register_destructible_prop(PLAZA_ID, seg_body, seg_root, 68.0, "red_brick", Vector3(0.95, 0.80, 0.48), 64.0)
 
 
-## Sculpted 3D "I ❤ 科大 · 1958" Landmark Monument on Stepped Granite Plinth + Circular Summer Flowerbed!
+## Sculpted 3D "I ❤ 科大 · 1958" Landmark Monument on Localized Stepped Granite Plinth + Independent Launchable Letters!
 func _build_ilove_ustc_3d_monument(center: Vector3, yaw_rad: float) -> void:
-	# 1. Stepped circular granite monument plinth (R=4.2m outer curb + R=3.2m raised podium!)
-	_add_static_cylinder(center + Vector3(0.0, 0.12, 0.0), 4.35, 0.24, "granite_maroon")
-	_add_static_cylinder(center + Vector3(0.0, 0.26, 0.0), 3.35, 0.34, "granite_plaza")
+	# 1. Stepped circular granite monument plinth subdivided into localized stone wedges!
+	_destruction.register_circular_step_ring(PLAZA_ID, center, 3.35, 4.35, 0.0, 0.24, 14, "granite_maroon", _static_root, _static_root, 64.0)
+	_destruction.register_circular_step_ring(PLAZA_ID, center, 1.65, 3.35, 0.0, 0.43, 12, "granite_plaza", _static_root, _static_root, 66.0)
+	_destruction.register_circular_step_ring(PLAZA_ID, center, 0.0,  1.65, 0.0, 0.43, 6,  "granite_plaza", _static_root, _static_root, 66.0)
 
 	# 2. Circular manicured summer flowerbed ring alternating emerald boxwood & burgundy 红花继木!
 	var ring_g: Array[Transform3D] = []
@@ -1295,13 +1334,8 @@ func _build_ilove_ustc_3d_monument(center: Vector3, yaw_rad: float) -> void:
 	_spawn_summer_shrub_multimesh("ILoveUSTCBoxwoodRing", "boxwood_sphere", ring_g, true, 145.0)
 	_spawn_summer_shrub_multimesh("ILoveUSTCLoropetalumRing", "loropetalum_hedge", ring_r, true, 145.0)
 
-	# 3. Sculpted 3D Monument Root (satin white marble letters "I" + "科 大" flanking glossy 3D crimson heart ❤!)
-	var mon := Node3D.new()
-	mon.name = "ILoveUSTC3DMonument"
-	mon.position = center + Vector3(0.0, 0.43, 0.0)
-	mon.rotation.y = yaw_rad
-	_decor_root.add_child(mon)
-
+	# 3. Materials for independent sculpted sections: Base Beam + "I" + "❤" + "科 大"!
+	var base_xf := Transform3D(Basis(Vector3.UP, yaw_rad), center + Vector3(0.0, 0.43, 0.0))
 	var white_enamel := StandardMaterial3D.new()
 	white_enamel.albedo_color = Color(0.96, 0.96, 0.95, 1.0)
 	white_enamel.roughness = 0.24
@@ -1314,43 +1348,6 @@ func _build_ilove_ustc_3d_monument(center: Vector3, yaw_rad: float) -> void:
 	crimson_heart.clearcoat = 0.72
 	var gold_mat: Material = _al.call("get_material", "gold_calligraphy")
 	var dark_stone: Material = _al.call("get_material", "concrete_dark")
-
-	# Dark granite engraved base beam ("USTC · 1958") tying the letters together
-	_add_sculpt_box(mon, Vector3(0.0, 0.24, 0.0), Vector3(5.6, 0.48, 0.68), Vector3.ZERO, dark_stone)
-	var base_plaque_f: Node3D = _al.call("create_sign_node", "USTC · 1958", "中国科学技术大学东区", Vector2(4.4, 0.36), Color(0.14, 0.15, 0.17), Color(0.98, 0.86, 0.48), Color(0.84, 0.74, 0.42))
-	base_plaque_f.position = Vector3(0.0, 0.24, 0.35)
-	mon.add_child(base_plaque_f)
-	var base_plaque_b: Node3D = _al.call("create_sign_node", "USTC · 1958", "红专并进 · 理实交融", Vector2(4.4, 0.36), Color(0.14, 0.15, 0.17), Color(0.98, 0.86, 0.48), Color(0.84, 0.74, 0.42))
-	base_plaque_b.position = Vector3(0.0, 0.24, -0.35)
-	base_plaque_b.rotation.y = PI
-	mon.add_child(base_plaque_b)
-
-	# 3D Sculpted "I" (left side X = -2.15)
-	_add_sculpt_box(mon, Vector3(-2.15, 1.50, 0.0), Vector3(0.38, 1.84, 0.38), Vector3.ZERO, white_enamel)
-	_add_sculpt_box(mon, Vector3(-2.15, 2.38, 0.0), Vector3(0.92, 0.24, 0.40), Vector3.ZERO, white_enamel)
-	_add_sculpt_box(mon, Vector3(-2.15, 0.62, 0.0), Vector3(0.92, 0.24, 0.40), Vector3.ZERO, white_enamel)
-
-	# 3D Sculpted Glossy Crimson Heart "❤" (center-left X = -0.68)
-	var hx: float = -0.68
-	var hy: float = 1.52
-	# Lower diamond core rotated 45° + twin plump rounded upper lobes!
-	_add_sculpt_box(mon, Vector3(hx, hy - 0.18, 0.0), Vector3(1.06, 1.06, 0.44), Vector3(0.0, 0.0, PI * 0.25), crimson_heart)
-	for lobe_s in [-1.0, 1.0]:
-		var lobe := MeshInstance3D.new()
-		var lm := CylinderMesh.new()
-		lm.top_radius = 0.54
-		lm.bottom_radius = 0.54
-		lm.height = 0.46
-		lm.radial_segments = 24
-		lobe.mesh = lm
-		lobe.material_override = crimson_heart
-		lobe.position = Vector3(hx + lobe_s * 0.38, hy + 0.24, 0.0)
-		lobe.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-		mon.add_child(lobe)
-	# Subtle golden "1958" accent band across bottom tip of heart
-	_add_sculpt_box(mon, Vector3(hx, 0.56, 0.0), Vector3(0.46, 0.14, 0.48), Vector3.ZERO, gold_mat)
-
-	# 3D Sculpted "科 大" Beveled Architectural Monolith Framing + Plinth Uplight + Raised Relief (right side X = +1.38)
 	var ustc_cobalt := StandardMaterial3D.new()
 	ustc_cobalt.albedo_color = Color(0.06, 0.32, 0.64, 1.0)
 	ustc_cobalt.roughness = 0.28
@@ -1361,20 +1358,80 @@ func _build_ilove_ustc_3d_monument(center: Vector3, yaw_rad: float) -> void:
 	plinth_glow.emission = Color(1.0, 0.90, 0.68)
 	plinth_glow.emission_energy_multiplier = 1.65
 
-	# Stepped beveled architectural monolith piers & cap framing the raised 3D "科 大" tablet
-	_add_sculpt_box(mon, Vector3(1.38, 1.52, 0.0), Vector3(2.58, 2.08, 0.36), Vector3.ZERO, white_enamel)
-	_add_sculpt_box(mon, Vector3(0.14, 1.52, 0.0), Vector3(0.20, 2.22, 0.48), Vector3.ZERO, ustc_cobalt)
-	_add_sculpt_box(mon, Vector3(2.62, 1.52, 0.0), Vector3(0.20, 2.22, 0.48), Vector3.ZERO, ustc_cobalt)
-	_add_sculpt_box(mon, Vector3(1.38, 2.58, 0.0), Vector3(2.74, 0.18, 0.52), Vector3.ZERO, white_enamel)
-	_add_sculpt_box(mon, Vector3(1.38, 2.70, 0.0), Vector3(2.50, 0.10, 0.42), Vector3.ZERO, gold_mat)
-	# Warm recessed uplight strip at plinth base
-	_add_sculpt_box(mon, Vector3(1.38, 0.50, 0.26), Vector3(2.26, 0.06, 0.08), Vector3.ZERO, plinth_glow)
-	_add_sculpt_box(mon, Vector3(1.38, 0.50, -0.26), Vector3(2.26, 0.06, 0.08), Vector3.ZERO, plinth_glow)
-	# Raised dual-sided architectural relief faceplates
+	# 3A. Fine-subdivided dark granite engraved base beam (5.6m -> 3 independent localized blocks!)
+	var base_segs: Array[Array] = [[-2.0, 1.6], [0.0, 2.4], [2.0, 1.6]]
+	for bi in range(base_segs.size()):
+		var bx_loc: float = float(base_segs[bi][0])
+		var bw_loc: float = float(base_segs[bi][1])
+		var b_root := Node3D.new()
+		b_root.name = "ILoveBaseSeg_%d" % bi
+		b_root.position = base_xf * Vector3(bx_loc, 0.24, 0.0)
+		b_root.rotation.y = yaw_rad
+		_decor_root.add_child(b_root)
+		_add_sculpt_box(b_root, Vector3.ZERO, Vector3(bw_loc, 0.48, 0.68), Vector3.ZERO, dark_stone)
+		if bi == 1:
+			var base_plaque_f: Node3D = _al.call("create_sign_node", "USTC · 1958", "中国科学技术大学东区", Vector2(2.3, 0.36), Color(0.14, 0.15, 0.17), Color(0.98, 0.86, 0.48), Color(0.84, 0.74, 0.42))
+			base_plaque_f.position = Vector3(0.0, 0.0, 0.35)
+			b_root.add_child(base_plaque_f)
+			var base_plaque_b: Node3D = _al.call("create_sign_node", "USTC · 1958", "红专并进 · 理实交融", Vector2(2.3, 0.36), Color(0.14, 0.15, 0.17), Color(0.98, 0.86, 0.48), Color(0.84, 0.74, 0.42))
+			base_plaque_b.position = Vector3(0.0, 0.0, -0.35)
+			base_plaque_b.rotation.y = PI
+			b_root.add_child(base_plaque_b)
+		var b_sb := _create_prop_body(b_root.position, Vector3(bw_loc, 0.48, 0.68), yaw_rad)
+		_destruction.register_destructible_prop(PLAZA_ID, b_sb, b_root, 58.0, "concrete_dark", Vector3(0.85, 0.48, 0.65), 48.0)
+
+	# 3B. Independent Launchable 3D "I" (left side X = -2.15)
+	var i_root := Node3D.new()
+	i_root.name = "ILovePart_I"
+	i_root.position = base_xf * Vector3(-2.15, 1.50, 0.0)
+	i_root.rotation.y = yaw_rad
+	_decor_root.add_child(i_root)
+	_add_sculpt_box(i_root, Vector3.ZERO, Vector3(0.38, 1.84, 0.38), Vector3.ZERO, white_enamel)
+	_add_sculpt_box(i_root, Vector3(0.0, 0.88, 0.0), Vector3(0.92, 0.24, 0.40), Vector3.ZERO, white_enamel)
+	_add_sculpt_box(i_root, Vector3(0.0, -0.88, 0.0), Vector3(0.92, 0.24, 0.40), Vector3.ZERO, white_enamel)
+	var i_sb := _create_prop_body(i_root.position, Vector3(0.94, 2.00, 0.44), yaw_rad)
+	_destruction.register_launchable_prop(PLAZA_ID, i_sb, i_root, 48.0, "marble_white", Vector3(0.94, 2.00, 0.44), 38.0, Vector3.ZERO, "brick_crumble")
+
+	# 3C. Independent Launchable Glossy Crimson Heart "❤" (center-left X = -0.68)
+	var h_root := Node3D.new()
+	h_root.name = "ILovePart_Heart"
+	h_root.position = base_xf * Vector3(-0.68, 1.52, 0.0)
+	h_root.rotation.y = yaw_rad
+	_decor_root.add_child(h_root)
+	_add_sculpt_box(h_root, Vector3(0.0, -0.18, 0.0), Vector3(1.06, 1.06, 0.44), Vector3(0.0, 0.0, PI * 0.25), crimson_heart)
+	for lobe_s in [-1.0, 1.0]:
+		var lobe := MeshInstance3D.new()
+		var lm := CylinderMesh.new()
+		lm.top_radius = 0.54
+		lm.bottom_radius = 0.54
+		lm.height = 0.46
+		lm.radial_segments = 24
+		lobe.mesh = lm
+		lobe.material_override = crimson_heart
+		lobe.position = Vector3(lobe_s * 0.38, 0.24, 0.0)
+		lobe.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		h_root.add_child(lobe)
+	_add_sculpt_box(h_root, Vector3(0.0, -0.96, 0.0), Vector3(0.46, 0.14, 0.48), Vector3.ZERO, gold_mat)
+	var h_sb := _create_prop_body(h_root.position, Vector3(1.80, 1.92, 0.50), yaw_rad)
+	_destruction.register_launchable_prop(PLAZA_ID, h_sb, h_root, 52.0, "marble_white", Vector3(1.80, 1.92, 0.50), 44.0, Vector3.ZERO, "brick_crumble")
+
+	# 3D. Independent Launchable 3D "科 大" Architectural Tablet (right side X = +1.38)
+	var k_root := Node3D.new()
+	k_root.name = "ILovePart_Keda"
+	k_root.position = base_xf * Vector3(1.38, 1.56, 0.0)
+	k_root.rotation.y = yaw_rad
+	_decor_root.add_child(k_root)
+	_add_sculpt_box(k_root, Vector3(0.0, -0.04, 0.0), Vector3(2.58, 2.08, 0.36), Vector3.ZERO, white_enamel)
+	_add_sculpt_box(k_root, Vector3(-1.24, -0.04, 0.0), Vector3(0.20, 2.22, 0.48), Vector3.ZERO, ustc_cobalt)
+	_add_sculpt_box(k_root, Vector3(1.24, -0.04, 0.0), Vector3(0.20, 2.22, 0.48), Vector3.ZERO, ustc_cobalt)
+	_add_sculpt_box(k_root, Vector3(0.0, 1.02, 0.0), Vector3(2.74, 0.18, 0.52), Vector3.ZERO, white_enamel)
+	_add_sculpt_box(k_root, Vector3(0.0, 1.14, 0.0), Vector3(2.50, 0.10, 0.42), Vector3.ZERO, gold_mat)
+	_add_sculpt_box(k_root, Vector3(0.0, -1.06, 0.26), Vector3(2.26, 0.06, 0.08), Vector3.ZERO, plinth_glow)
+	_add_sculpt_box(k_root, Vector3(0.0, -1.06, -0.26), Vector3(2.26, 0.06, 0.08), Vector3.ZERO, plinth_glow)
 	for face_dir in [1.0, -1.0]:
 		var z_off: float = face_dir * 0.22
 		var ry: float = 0.0 if face_dir > 0.0 else PI
-		_add_sculpt_box(mon, Vector3(1.38, 1.52, face_dir * 0.19), Vector3(2.24, 1.78, 0.06), Vector3.ZERO, white_enamel)
+		_add_sculpt_box(k_root, Vector3(0.0, -0.04, face_dir * 0.19), Vector3(2.24, 1.78, 0.06), Vector3.ZERO, white_enamel)
 		var keda_lbl := Label3D.new()
 		keda_lbl.font = _al.call("get_cjk_font")
 		keda_lbl.text = "科 大"
@@ -1383,9 +1440,9 @@ func _build_ilove_ustc_3d_monument(center: Vector3, yaw_rad: float) -> void:
 		keda_lbl.outline_size = 8
 		keda_lbl.font_size = 128
 		keda_lbl.pixel_size = 0.0072
-		keda_lbl.position = Vector3(1.38, 1.66, z_off + face_dir * 0.015)
+		keda_lbl.position = Vector3(0.0, 0.10, z_off + face_dir * 0.015)
 		keda_lbl.rotation.y = ry
-		mon.add_child(keda_lbl)
+		k_root.add_child(keda_lbl)
 		var sub_lbl := Label3D.new()
 		sub_lbl.font = _al.call("get_cjk_font")
 		sub_lbl.text = "U S T C"
@@ -1393,22 +1450,11 @@ func _build_ilove_ustc_3d_monument(center: Vector3, yaw_rad: float) -> void:
 		sub_lbl.outline_size = 4
 		sub_lbl.font_size = 54
 		sub_lbl.pixel_size = 0.0052
-		sub_lbl.position = Vector3(1.38, 0.94, z_off + face_dir * 0.015)
+		sub_lbl.position = Vector3(0.0, -0.62, z_off + face_dir * 0.015)
 		sub_lbl.rotation.y = ry
-		mon.add_child(sub_lbl)
-
-	# Solid launchable Jolt collider on monument body — 3D "I ❤ 科大" can be blasted apart & launched!
-	var mon_sb := StaticBody3D.new()
-	mon_sb.collision_mask = 0
-	mon_sb.position = center + Vector3(0.0, 1.55, 0.0)
-	mon_sb.rotation.y = yaw_rad
-	var mcs := CollisionShape3D.new()
-	var msh := BoxShape3D.new()
-	msh.size = Vector3(5.6, 2.25, 0.70)
-	mcs.shape = msh
-	mon_sb.add_child(mcs)
-	_static_root.add_child(mon_sb)
-	_destruction.register_launchable_prop(PLAZA_ID, mon_sb, mon, 72.0, "marble_white", Vector3(5.6, 2.25, 0.70), 68.0, Vector3(0.0, 1.12, 0.0), "brick_crumble")
+		k_root.add_child(sub_lbl)
+	var k_sb := _create_prop_body(k_root.position, Vector3(2.74, 2.28, 0.56), yaw_rad)
+	_destruction.register_launchable_prop(PLAZA_ID, k_sb, k_root, 62.0, "marble_white", Vector3(2.74, 2.28, 0.56), 54.0, Vector3.ZERO, "brick_crumble")
 
 
 ## GPU-instanced (MultiMeshInstance3D) USTC campus life micro-props:
@@ -2112,11 +2158,15 @@ func _set_ignore_occlusion_recursive(node: Variant) -> void:
 # ---------------------------------------------------------------------------
 # Geometry Helpers
 # ---------------------------------------------------------------------------
-func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
-	return _add_static_box_rotated(center, size, 0.0, mat_key, with_collider)
+func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool, keep_static: bool = false) -> Node3D:
+	return _add_static_box_rotated(center, size, 0.0, mat_key, with_collider, keep_static)
 
 
-func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_key: String, with_collider: bool) -> Node3D:
+func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_key: String, with_collider: bool, keep_static: bool = false) -> Node3D:
+	if not keep_static and with_collider and _destruction != null and _destruction.has_method("register_destructible_box_auto"):
+		var auto_pid: int = int(_destruction.call("register_destructible_box_auto", PLAZA_ID, center, size, yaw_rad, mat_key, 0.88, true))
+		if auto_pid >= 0:
+			return null
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
@@ -2138,7 +2188,7 @@ func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat
 		cs.shape = bsh
 		sb.add_child(cs)
 		_static_root.add_child(sb)
-		if _destruction != null:
+		if not keep_static and _destruction != null:
 			var hp_est: float = clampf(maxf(size.x, maxf(size.y, size.z)) * 12.0, 52.0, 115.0)
 			_destruction.register_destructible_prop(PLAZA_ID, sb, mi, hp_est, mat_key, Vector3(minf(size.x, 1.0), minf(size.y, 0.9), minf(size.z, 1.0)), 62.0)
 	return mi

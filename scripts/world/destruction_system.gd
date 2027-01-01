@@ -428,7 +428,8 @@ func register_wall_panel(
 	is_horizontal_slab: bool = false,
 	anchored_bottom: bool = true,
 	anchored_sides: bool = true,
-	openings: Array = []
+	openings: Array = [],
+	is_ground_supported: bool = false
 ) -> int:
 	if width < 0.25 or height < 0.25:
 		return -1
@@ -507,7 +508,7 @@ func register_wall_panel(
 	# Close hairline light-bleed grid gaps: opaque blocks sized 1.002x flush; glass exact 1.000x
 	var gap_w: float = 1.000 if is_glass else 1.002
 	var gap_h: float = 1.000 if is_glass else 1.002
-	var use_dual_slab_mat: bool = (is_horizontal_slab and material_key == "terrazzo")
+	var use_dual_slab_mat: bool = (is_horizontal_slab and not is_ground_supported and material_key == "terrazzo")
 	if use_dual_slab_mat:
 		mm.mesh = _build_dual_surface_slab_mesh(
 			Vector3(cell_w * gap_w, cell_h * gap_h, thickness),
@@ -572,6 +573,7 @@ func register_wall_panel(
 		"is_glass": is_glass,
 		"is_column": false,
 		"is_horizontal_slab": is_horizontal_slab,
+		"is_ground_supported": is_ground_supported,
 		"is_solid_intact": (active_count == cols * rows),
 		"anchored_bottom": anchored_bottom,
 		"anchored_sides": anchored_sides,
@@ -615,7 +617,8 @@ func register_wall_box(
 	block_h: float = 0.34,
 	anchored_bottom: bool = true,
 	anchored_sides: bool = true,
-	openings: Array = []
+	openings: Array = [],
+	is_ground_supported: bool = false
 ) -> int:
 	var b := Basis(Vector3.UP, yaw_rad)
 	var origin := center - b * Vector3(size.x * 0.5, size.y * 0.5, 0.0)
@@ -632,7 +635,8 @@ func register_wall_box(
 		false,
 		anchored_bottom,
 		anchored_sides,
-		openings
+		openings,
+		is_ground_supported
 	)
 
 
@@ -857,7 +861,8 @@ func register_floor_slab(
 	size_z: float,
 	thickness: float,
 	material_key: String = "terrazzo",
-	block_size: float = 0.65
+	block_size: float = 0.65,
+	is_ground_supported: bool = false
 ) -> int:
 	# Rotate panel basis so panel +X = world +X, panel +Y = world +Z, panel +Z = world -Y (normal vertical)
 	var b := Basis(Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0), Vector3(0.0, -1.0, 0.0))
@@ -875,8 +880,624 @@ func register_floor_slab(
 		true,
 		true,
 		true,
-		[]
+		[],
+		is_ground_supported
 	)
+
+
+## Rotated horizontal destructible slab / plinth / terrace / deck helper.
+func register_floor_slab_rotated(
+	building_id: String,
+	center: Vector3,
+	size_x: float,
+	size_z: float,
+	thickness: float,
+	yaw_rad: float = 0.0,
+	material_key: String = "terrazzo",
+	block_size: float = 0.85,
+	is_ground_supported: bool = false
+) -> int:
+	if absf(yaw_rad) < 0.0005:
+		return register_floor_slab(building_id, center, size_x, size_z, thickness, material_key, block_size, is_ground_supported)
+	var slab_b := Basis(Vector3.UP, yaw_rad) * Basis(Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0), Vector3(0.0, -1.0, 0.0))
+	var origin := center - slab_b * Vector3(size_x * 0.5, size_z * 0.5, 0.0)
+	return register_wall_panel(
+		building_id,
+		origin,
+		slab_b,
+		size_x,
+		size_z,
+		thickness,
+		material_key,
+		block_size,
+		block_size,
+		true,
+		true,
+		true,
+		[],
+		is_ground_supported
+	)
+
+
+## Automatically subdivides any large architectural box (>= 2.1m span) into fine GPU-instanced
+## floor tiles or masonry blocks so small hits ONLY carve localized areas (never deleting a huge box!).
+## Returns panel_idx >= 0 if subdivided, or -1 if compact enough for a single prop.
+func register_destructible_box_auto(
+	building_id: String,
+	center: Vector3,
+	size: Vector3,
+	yaw_rad: float,
+	material_key: String,
+	block_size: float = 0.88,
+	is_ground_supported: bool = false
+) -> int:
+	var max_h_span: float = maxf(size.x, size.z)
+	if max_h_span < 2.10:
+		return -1
+	var min_h_span: float = minf(size.x, size.z)
+	if size.y <= 1.50 and min_h_span >= 0.80:
+		var eff_bs: float = clampf(block_size, 0.65, 1.05)
+		return register_floor_slab_rotated(
+			building_id,
+			center,
+			size.x,
+			size.z,
+			size.y,
+			yaw_rad,
+			material_key,
+			eff_bs,
+			is_ground_supported
+		)
+	var wall_w: float = size.x if size.x >= size.z else size.z
+	var wall_t: float = size.z if size.x >= size.z else size.x
+	var wall_yaw: float = yaw_rad if size.x >= size.z else (yaw_rad + PI * 0.5)
+	var bw: float = clampf(block_size, 0.54, 0.92)
+	var bh: float = clampf(minf(size.y, 0.72), 0.34, 0.72)
+	var pid: int = register_wall_box(building_id, center, Vector3(wall_w, size.y, wall_t), material_key, wall_yaw, bw, bh, true, true, [])
+	if pid >= 0 and is_ground_supported:
+		_panels[pid]["is_ground_supported"] = true
+	return pid
+
+
+func _append_oriented_tri(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, outward_n: Vector3, uv0: Vector2, uv1: Vector2, uv2: Vector2) -> void:
+	var a := p0
+	var b := p1
+	var c := p2
+	var u0 := uv0
+	var u1 := uv1
+	var u2 := uv2
+	if (c - a).cross(b - a).dot(outward_n) < 0.0:
+		var tmp_v := b
+		b = c
+		c = tmp_v
+		var tmp_u := u1
+		u1 = u2
+		u2 = tmp_u
+	st.set_normal(outward_n); st.set_color(Color.WHITE); st.set_uv(u0); st.add_vertex(a)
+	st.set_normal(outward_n); st.set_color(Color.WHITE); st.set_uv(u1); st.add_vertex(b)
+	st.set_normal(outward_n); st.set_color(Color.WHITE); st.set_uv(u2); st.add_vertex(c)
+
+
+## Builds a locally destructible circular step annulus [r_inner, r_outer] spanning [y_bottom, y_top],
+## subdivided radially into seamless trapezoidal (or pie) stone wedges so hits chip ONLY the struck arc!
+func register_circular_step_ring(
+	building_id: String,
+	center_xz: Vector3,
+	r_inner: float,
+	r_outer: float,
+	y_bottom: float,
+	y_top: float,
+	seg_count: int,
+	material_key: String,
+	parent_visual: Node3D,
+	parent_static: Node3D,
+	hp: float = 68.0
+) -> int:
+	if r_outer <= r_inner + 0.05 or y_top <= y_bottom + 0.02 or seg_count < 3:
+		return 0
+	var al := _assets()
+	var mat: Material = al.call("get_material", material_key) if al != null else null
+	var is_pie: bool = r_inner <= 0.06
+	var h: float = y_top - y_bottom
+	var y_mid: float = (y_bottom + y_top) * 0.5
+	var created: int = 0
+
+	for k in range(seg_count):
+		var a0: float = TAU * float(k) / float(seg_count)
+		var a1: float = TAU * float(k + 1) / float(seg_count)
+		var a_mid: float = (a0 + a1) * 0.5
+		var r_mid: float = (r_outer * 0.55) if is_pie else ((r_inner + r_outer) * 0.5)
+		var w_center := Vector3(center_xz.x + cos(a_mid) * r_mid, y_mid, center_xz.z + sin(a_mid) * r_mid)
+
+		var o0_b := Vector3(center_xz.x + cos(a0) * r_outer, y_bottom, center_xz.z + sin(a0) * r_outer) - w_center
+		var o1_b := Vector3(center_xz.x + cos(a1) * r_outer, y_bottom, center_xz.z + sin(a1) * r_outer) - w_center
+		var o0_t := Vector3(center_xz.x + cos(a0) * r_outer, y_top, center_xz.z + sin(a0) * r_outer) - w_center
+		var o1_t := Vector3(center_xz.x + cos(a1) * r_outer, y_top, center_xz.z + sin(a1) * r_outer) - w_center
+
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var hull_pts := PackedVector3Array()
+		var out_n := Vector3(cos(a_mid), 0.0, sin(a_mid)).normalized()
+		var side0_n := Vector3(sin(a0), 0.0, -cos(a0)).normalized()
+		var side1_n := Vector3(-sin(a1), 0.0, cos(a1)).normalized()
+
+		if is_pie:
+			var c_b := Vector3(center_xz.x, y_bottom, center_xz.z) - w_center
+			var c_t := Vector3(center_xz.x, y_top, center_xz.z) - w_center
+			hull_pts.append_array([c_b, o0_b, o1_b, c_t, o0_t, o1_t])
+			_append_oriented_tri(st, c_t, o0_t, o1_t, Vector3.UP, Vector2(0.0, 0.0), Vector2(r_outer * 0.45, 0.0), Vector2(r_outer * 0.45, 0.45))
+			_append_oriented_tri(st, c_b, o1_b, o0_b, Vector3.DOWN, Vector2(0.0, 0.0), Vector2(r_outer * 0.45, 0.45), Vector2(r_outer * 0.45, 0.0))
+			_append_oriented_quad(st, o0_b, o1_b, o1_t, o0_t, out_n)
+			_append_oriented_quad(st, c_b, o0_b, o0_t, c_t, side0_n)
+			_append_oriented_quad(st, o1_b, c_b, c_t, o1_t, side1_n)
+		else:
+			var i0_b := Vector3(center_xz.x + cos(a0) * r_inner, y_bottom, center_xz.z + sin(a0) * r_inner) - w_center
+			var i1_b := Vector3(center_xz.x + cos(a1) * r_inner, y_bottom, center_xz.z + sin(a1) * r_inner) - w_center
+			var i0_t := Vector3(center_xz.x + cos(a0) * r_inner, y_top, center_xz.z + sin(a0) * r_inner) - w_center
+			var i1_t := Vector3(center_xz.x + cos(a1) * r_inner, y_top, center_xz.z + sin(a1) * r_inner) - w_center
+			hull_pts.append_array([i0_b, i1_b, o1_b, o0_b, i0_t, i1_t, o1_t, o0_t])
+			_append_oriented_quad(st, i0_t, o0_t, o1_t, i1_t, Vector3.UP)
+			_append_oriented_quad(st, i0_b, i1_b, o1_b, o0_b, Vector3.DOWN)
+			_append_oriented_quad(st, o0_b, o1_b, o1_t, o0_t, out_n)
+			_append_oriented_quad(st, i1_b, i0_b, i0_t, i1_t, -out_n)
+			_append_oriented_quad(st, i0_b, o0_b, o0_t, i0_t, side0_n)
+			_append_oriented_quad(st, o1_b, i1_b, i1_t, o1_t, side1_n)
+
+		var wedge_mesh: ArrayMesh = st.commit()
+		var mi := MeshInstance3D.new()
+		mi.name = "StepWedge_%d" % k
+		mi.mesh = wedge_mesh
+		if mat != null:
+			mi.material_override = mat
+		mi.position = w_center
+		parent_visual.add_child(mi)
+
+		var sb := StaticBody3D.new()
+		sb.collision_mask = 0
+		sb.position = w_center
+		var cs := CollisionShape3D.new()
+		var csh := ConvexPolygonShape3D.new()
+		csh.points = hull_pts
+		cs.shape = csh
+		sb.add_child(cs)
+		parent_static.add_child(sb)
+
+		var arc_w: float = clampf((a1 - a0) * r_outer, 0.55, 1.05)
+		var rad_d: float = clampf(r_outer - r_inner, 0.45, 1.05)
+		register_destructible_prop(building_id, sb, mi, hp, material_key, Vector3(arc_w, clampf(h, 0.22, 0.95), rad_d), 54.0)
+		created += 1
+	return created
+
+
+## Subdivides any interior or exterior staircase into fine localized destructible (segment x lane) chunks
+## while keeping seamless walkable sloped ramp colliders when intact and optional segmented launchable handrails!
+func register_destructible_stair_flight(
+	building_id: String,
+	p_start: Vector3,
+	p_end: Vector3,
+	width: float,
+	steps: int,
+	material_key: String,
+	parent_visual: Node3D,
+	parent_static: Node3D,
+	with_handrails: bool = false,
+	solid_underneath: bool = false,
+	seg_steps: int = 2,
+	lane_width: float = 1.45,
+	base_y_floor: float = 0.0,
+	add_nosings: bool = false
+) -> int:
+	var diff := p_end - p_start
+	var horiz_vec := Vector3(diff.x, 0.0, diff.z)
+	var horiz_len: float = horiz_vec.length()
+	if horiz_len < 0.05 or steps < 1 or width < 0.25:
+		return 0
+
+	var al := _assets()
+	var step_mat: Material = al.call("get_material", material_key) if al != null else null
+	var nosing_mat: Material = al.call("get_material", "concrete_dark") if (add_nosings and al != null) else null
+	var rail_mat: Material = al.call("get_material", "wood") if (with_handrails and al != null) else null
+
+	var fwd: Vector3 = horiz_vec / horiz_len
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var yaw: float = atan2(fwd.x, fwd.z)
+	var rise: float = p_end.y - p_start.y
+	var pitch: float = atan2(rise, horiz_len)
+	var tread_d: float = horiz_len / float(steps)
+	var riser_h: float = rise / float(steps)
+	var ramp_basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch)
+
+	var n_segs: int = maxi(2, int(round(float(steps) / float(maxi(1, seg_steps)))))
+	var n_lanes: int = maxi(1, int(round(width / maxf(0.65, lane_width))))
+	var lane_w: float = width / float(n_lanes)
+	var created: int = 0
+
+	for seg_idx in range(n_segs):
+		var s0: int = int(floor(float(seg_idx) * float(steps) / float(n_segs)))
+		var s1: int = int(floor(float(seg_idx + 1) * float(steps) / float(n_segs)))
+		if seg_idx == n_segs - 1:
+			s1 = steps
+		if s1 <= s0:
+			continue
+
+		var f0: float = float(s0) / float(steps)
+		var f1: float = float(s1) / float(steps)
+		var seg_start: Vector3 = p_start.lerp(p_end, f0)
+		var seg_end: Vector3 = p_start.lerp(p_end, f1)
+		var seg_len: float = seg_start.distance_to(seg_end)
+		var seg_mid_center: Vector3 = (seg_start + seg_end) * 0.5
+
+		for lane_idx in range(n_lanes):
+			var lat_off: float = -width * 0.5 + (float(lane_idx) + 0.5) * lane_w
+			var lane_shift: Vector3 = right * lat_off
+
+			var chunk_vis := Node3D.new()
+			chunk_vis.name = "StairChunk_%d_%d" % [seg_idx, lane_idx]
+			parent_visual.add_child(chunk_vis)
+
+			var chunk_sb := StaticBody3D.new()
+			chunk_sb.name = "StairChunkBody_%d_%d" % [seg_idx, lane_idx]
+			chunk_sb.collision_mask = 0
+			var sb_pos: Vector3 = seg_mid_center + lane_shift - Vector3(0.0, 0.10, 0.0)
+			chunk_sb.position = sb_pos
+
+			# Seamless tilted walk ramp collider aligned identically to continuous flight slope (ZERO snag!)
+			var ramp_cs := CollisionShape3D.new()
+			var ramp_bsh := BoxShape3D.new()
+			ramp_bsh.size = Vector3(lane_w + 0.02, 0.20, seg_len + 0.14)
+			ramp_cs.shape = ramp_bsh
+			ramp_cs.basis = ramp_basis
+			chunk_sb.add_child(ramp_cs)
+
+			for s in range(s0, s1):
+				var frac: float = (float(s) + 0.5) / float(steps)
+				var s_pos := p_start.lerp(p_end, frac) + lane_shift
+				var top_y: float = p_start.y + float(s + 1) * riser_h
+				var box_h: float = (top_y - base_y_floor) if solid_underneath else (absf(riser_h) * 1.15)
+				box_h = maxf(box_h, 0.08)
+				var box_cy: float = (base_y_floor + box_h * 0.5) if solid_underneath else (p_start.y + (float(s) + 0.5) * riser_h)
+
+				var step_mi := MeshInstance3D.new()
+				var sbm := BoxMesh.new()
+				sbm.size = Vector3(lane_w + 0.015, box_h, tread_d * 1.06)
+				step_mi.mesh = sbm
+				if step_mat != null:
+					step_mi.material_override = step_mat
+				step_mi.position = Vector3(s_pos.x, box_cy, s_pos.z)
+				step_mi.rotation.y = yaw
+				chunk_vis.add_child(step_mi)
+
+				if add_nosings and nosing_mat != null:
+					var nose_mi := MeshInstance3D.new()
+					var nbm := BoxMesh.new()
+					nbm.size = Vector3(lane_w + 0.015, 0.014, 0.05)
+					nose_mi.mesh = nbm
+					nose_mi.material_override = nosing_mat
+					nose_mi.position = Vector3(s_pos.x, top_y + 0.006, s_pos.z) - fwd * (tread_d * 0.44)
+					nose_mi.rotation.y = yaw
+					chunk_vis.add_child(nose_mi)
+
+				if solid_underneath:
+					var under_h: float = (p_start.y + float(s) * riser_h) - base_y_floor - 0.06
+					if under_h >= 0.12:
+						var core_cs := CollisionShape3D.new()
+						var core_bsh := BoxShape3D.new()
+						core_bsh.size = Vector3(lane_w, under_h, tread_d + 0.02)
+						core_cs.shape = core_bsh
+						core_cs.position = Vector3(s_pos.x, base_y_floor + under_h * 0.5, s_pos.z) - sb_pos
+						core_cs.rotation.y = yaw
+						chunk_sb.add_child(core_cs)
+
+			parent_static.add_child(chunk_sb)
+			register_destructible_prop(
+				building_id,
+				chunk_sb,
+				chunk_vis,
+				64.0,
+				material_key,
+				Vector3(clampf(lane_w * 0.65, 0.45, 0.90), clampf(absf(riser_h) * float(s1 - s0), 0.35, 0.85), clampf(seg_len * 0.65, 0.45, 0.90)),
+				50.0
+			)
+			created += 1
+
+		# Segmented launchable handrails along each flight segment
+		if with_handrails and rail_mat != null:
+			for side in [-1.0, 1.0]:
+				var rail_pos: Vector3 = seg_mid_center + right * (side * (width * 0.48)) + Vector3(0.0, 0.92, 0.0)
+				var rail_mi := MeshInstance3D.new()
+				var rbox := BoxMesh.new()
+				rbox.size = Vector3(0.08, 0.08, seg_len + 0.04)
+				rail_mi.mesh = rbox
+				rail_mi.material_override = rail_mat
+				rail_mi.position = rail_pos
+				rail_mi.basis = ramp_basis
+				parent_visual.add_child(rail_mi)
+
+				var rail_sb := StaticBody3D.new()
+				rail_sb.collision_mask = 0
+				rail_sb.position = rail_pos
+				rail_sb.basis = ramp_basis
+				var rcs := CollisionShape3D.new()
+				var rbsh := BoxShape3D.new()
+				rbsh.size = Vector3(0.14, 0.16, seg_len + 0.04)
+				rcs.shape = rbsh
+				rail_sb.add_child(rcs)
+				parent_static.add_child(rail_sb)
+				register_launchable_prop(building_id, rail_sb, rail_mi, 22.0, "wood", Vector3(0.16, 0.16, seg_len), 14.0, Vector3.ZERO, "wood")
+
+	return created
+
+
+## Spatially slices a monolithic imported MeshInstance3D (e.g. Guo Moruo Statue terrace + pedestal + bronze figure)
+## into localized independently destructible / launchable sub-meshes preserving original materials, normals & UVs!
+## Automatically subdivides oversized triangles (edge > max_edge_len) at their longest-edge midpoint first so
+## giant terrace/pedestal quads split into fine local tiles instead of monolithic blocks!
+func slice_mesh_instance_into_destructible_parts(
+	building_id: String,
+	src_mesh_inst: MeshInstance3D,
+	root_node: Node3D,
+	parent_visual: Node3D,
+	parent_static: Node3D,
+	world_pos: Vector3,
+	yaw_rad: float,
+	part_classifier: Callable,
+	max_edge_len: float = 1.55
+) -> int:
+	if not is_instance_valid(src_mesh_inst) or src_mesh_inst.mesh == null or not part_classifier.is_valid():
+		return 0
+	var src_mesh: Mesh = src_mesh_inst.mesh
+	var rel_xf := Transform3D.IDENTITY
+	var cur: Node = src_mesh_inst
+	while cur != null and cur != root_node:
+		if cur is Node3D:
+			rel_xf = (cur as Node3D).transform * rel_xf
+		cur = cur.get_parent()
+	var normal_xf: Basis = rel_xf.basis.inverse().transposed()
+	var world_xf := Transform3D(Basis(Vector3.UP, yaw_rad), world_pos)
+	var max_edge_sq: float = max_edge_len * max_edge_len
+
+	# Bucket triangles per (part_key -> surface_idx -> list of vertices)
+	var parts: Dictionary = {} # key -> {meta, min_p, max_p, surfaces: {s_idx: {mat, v, n, uv, uv2, col}}}
+	for s_idx in range(src_mesh.get_surface_count()):
+		var arrs: Array = src_mesh.surface_get_arrays(s_idx)
+		if arrs.size() <= Mesh.ARRAY_VERTEX:
+			continue
+		var raw_v: Variant = arrs[Mesh.ARRAY_VERTEX]
+		if not (raw_v is PackedVector3Array):
+			continue
+		var verts: PackedVector3Array = raw_v as PackedVector3Array
+		var raw_i: Variant = arrs[Mesh.ARRAY_INDEX] if arrs.size() > Mesh.ARRAY_INDEX else null
+		var indices: PackedInt32Array = raw_i as PackedInt32Array if raw_i is PackedInt32Array else PackedInt32Array()
+		var raw_n: Variant = arrs[Mesh.ARRAY_NORMAL] if arrs.size() > Mesh.ARRAY_NORMAL else null
+		var norms: PackedVector3Array = raw_n as PackedVector3Array if raw_n is PackedVector3Array else PackedVector3Array()
+		var raw_uv: Variant = arrs[Mesh.ARRAY_TEX_UV] if arrs.size() > Mesh.ARRAY_TEX_UV else null
+		var uvs: PackedVector2Array = raw_uv as PackedVector2Array if raw_uv is PackedVector2Array else PackedVector2Array()
+		var raw_uv2: Variant = arrs[Mesh.ARRAY_TEX_UV2] if arrs.size() > Mesh.ARRAY_TEX_UV2 else null
+		var uv2s: PackedVector2Array = raw_uv2 as PackedVector2Array if raw_uv2 is PackedVector2Array else PackedVector2Array()
+		var raw_c: Variant = arrs[Mesh.ARRAY_COLOR] if arrs.size() > Mesh.ARRAY_COLOR else null
+		var cols: PackedColorArray = raw_c as PackedColorArray if raw_c is PackedColorArray else PackedColorArray()
+
+		var has_n_src: bool = not norms.is_empty()
+		var has_uv_src: bool = not uvs.is_empty()
+		var has_uv2_src: bool = not uv2s.is_empty()
+		var has_col_src: bool = not cols.is_empty()
+
+		var orig_mat: Material = src_mesh_inst.get_surface_override_material(s_idx)
+		if orig_mat == null:
+			orig_mat = src_mesh.surface_get_material(s_idx)
+		if orig_mat == null:
+			orig_mat = src_mesh_inst.material_override
+
+		var total_v: int = indices.size() if not indices.is_empty() else verts.size()
+		var k: int = 0
+		var sub_stack: Array = []
+		while k + 2 < total_v:
+			var i0: int = indices[k] if not indices.is_empty() else k
+			var i1: int = indices[k + 1] if not indices.is_empty() else (k + 1)
+			var i2: int = indices[k + 2] if not indices.is_empty() else (k + 2)
+			k += 3
+			if i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
+				continue
+			var tv0: Vector3 = rel_xf * verts[i0]
+			var tv1: Vector3 = rel_xf * verts[i1]
+			var tv2: Vector3 = rel_xf * verts[i2]
+			var tn0: Vector3 = (normal_xf * norms[i0]).normalized() if has_n_src else Vector3.UP
+			var tn1: Vector3 = (normal_xf * norms[i1]).normalized() if has_n_src else Vector3.UP
+			var tn2: Vector3 = (normal_xf * norms[i2]).normalized() if has_n_src else Vector3.UP
+			var tu0: Vector2 = uvs[i0] if has_uv_src else Vector2.ZERO
+			var tu1: Vector2 = uvs[i1] if has_uv_src else Vector2.ZERO
+			var tu2: Vector2 = uvs[i2] if has_uv_src else Vector2.ZERO
+			var t20: Vector2 = uv2s[i0] if has_uv2_src else Vector2.ZERO
+			var t21: Vector2 = uv2s[i1] if has_uv2_src else Vector2.ZERO
+			var t22: Vector2 = uv2s[i2] if has_uv2_src else Vector2.ZERO
+			var tc0: Color = cols[i0] if has_col_src else Color.WHITE
+			var tc1: Color = cols[i1] if has_col_src else Color.WHITE
+			var tc2: Color = cols[i2] if has_col_src else Color.WHITE
+
+			# Iterative longest-edge midpoint subdivision for oversized terrace/pedestal triangles!
+			sub_stack.clear()
+			sub_stack.append([tv0, tv1, tv2, tn0, tn1, tn2, tu0, tu1, tu2, t20, t21, t22, tc0, tc1, tc2, 0])
+			while not sub_stack.is_empty():
+				var tri: Array = sub_stack.pop_back()
+				var v0: Vector3 = tri[0]; var v1: Vector3 = tri[1]; var v2: Vector3 = tri[2]
+				var depth: int = int(tri[15])
+				if max_edge_len > 0.1 and depth < 6:
+					var e01: float = v0.distance_squared_to(v1)
+					var e12: float = v1.distance_squared_to(v2)
+					var e20: float = v2.distance_squared_to(v0)
+					var longest: float = maxf(e01, maxf(e12, e20))
+					if longest > max_edge_sq:
+						var n0: Vector3 = tri[3]; var n1: Vector3 = tri[4]; var n2: Vector3 = tri[5]
+						var u0: Vector2 = tri[6]; var u1: Vector2 = tri[7]; var u2: Vector2 = tri[8]
+						var w0: Vector2 = tri[9]; var w1: Vector2 = tri[10]; var w2: Vector2 = tri[11]
+						var c0: Color = tri[12]; var c1: Color = tri[13]; var c2: Color = tri[14]
+						if e01 >= e12 and e01 >= e20:
+							var vm := (v0 + v1) * 0.5
+							var nm := (n0 + n1).normalized()
+							var um := (u0 + u1) * 0.5
+							var wm := (w0 + w1) * 0.5
+							var cm := c0.lerp(c1, 0.5)
+							sub_stack.append([v0, vm, v2, n0, nm, n2, u0, um, u2, w0, wm, w2, c0, cm, c2, depth + 1])
+							sub_stack.append([vm, v1, v2, nm, n1, n2, um, u1, u2, wm, w1, w2, cm, c1, c2, depth + 1])
+						elif e12 >= e20:
+							var vm := (v1 + v2) * 0.5
+							var nm := (n1 + n2).normalized()
+							var um := (u1 + u2) * 0.5
+							var wm := (w1 + w2) * 0.5
+							var cm := c1.lerp(c2, 0.5)
+							sub_stack.append([v0, v1, vm, n0, n1, nm, u0, u1, um, w0, w1, wm, c0, c1, cm, depth + 1])
+							sub_stack.append([v0, vm, v2, n0, nm, n2, u0, um, u2, w0, wm, w2, c0, cm, c2, depth + 1])
+						else:
+							var vm := (v2 + v0) * 0.5
+							var nm := (n2 + n0).normalized()
+							var um := (u2 + u0) * 0.5
+							var wm := (w2 + w0) * 0.5
+							var cm := c2.lerp(c0, 0.5)
+							sub_stack.append([v0, v1, vm, n0, n1, nm, u0, u1, um, w0, w1, wm, c0, c1, cm, depth + 1])
+							sub_stack.append([vm, v1, v2, nm, n1, n2, um, u1, u2, wm, w1, w2, cm, c1, c2, depth + 1])
+						continue
+
+				var cent: Vector3 = (v0 + v1 + v2) / 3.0
+				var meta_v: Variant = part_classifier.call(cent)
+				if not (meta_v is Dictionary):
+					continue
+				var meta: Dictionary = meta_v as Dictionary
+				var pkey: String = str(meta.get("key", ""))
+				if pkey == "":
+					continue
+
+				if not parts.has(pkey):
+					parts[pkey] = {
+						"meta": meta,
+						"min_p": v0,
+						"max_p": v0,
+						"surfaces": {},
+					}
+				var pd: Dictionary = parts[pkey]
+				var pmin: Vector3 = pd["min_p"] as Vector3
+				var pmax: Vector3 = pd["max_p"] as Vector3
+				pmin = Vector3(minf(pmin.x, minf(v0.x, minf(v1.x, v2.x))), minf(pmin.y, minf(v0.y, minf(v1.y, v2.y))), minf(pmin.z, minf(v0.z, minf(v1.z, v2.z))))
+				pmax = Vector3(maxf(pmax.x, maxf(v0.x, maxf(v1.x, v2.x))), maxf(pmax.y, maxf(v0.y, maxf(v1.y, v2.y))), maxf(pmax.z, maxf(v0.z, maxf(v1.z, v2.z))))
+				pd["min_p"] = pmin
+				pd["max_p"] = pmax
+
+				var surfs: Dictionary = pd["surfaces"] as Dictionary
+				if not surfs.has(s_idx):
+					surfs[s_idx] = {
+						"mat": orig_mat,
+						"v": PackedVector3Array(),
+						"n": PackedVector3Array(),
+						"uv": PackedVector2Array(),
+						"uv2": PackedVector2Array(),
+						"col": PackedColorArray(),
+						"has_n": has_n_src,
+						"has_uv": has_uv_src,
+						"has_uv2": has_uv2_src,
+						"has_col": has_col_src,
+					}
+				var sd: Dictionary = surfs[s_idx]
+				var pv: PackedVector3Array = sd["v"] as PackedVector3Array
+				pv.append(v0); pv.append(v1); pv.append(v2)
+				sd["v"] = pv
+				if has_n_src:
+					var pn: PackedVector3Array = sd["n"] as PackedVector3Array
+					pn.append(tri[3] as Vector3); pn.append(tri[4] as Vector3); pn.append(tri[5] as Vector3)
+					sd["n"] = pn
+				if has_uv_src:
+					var puv: PackedVector2Array = sd["uv"] as PackedVector2Array
+					puv.append(tri[6] as Vector2); puv.append(tri[7] as Vector2); puv.append(tri[8] as Vector2)
+					sd["uv"] = puv
+				if has_uv2_src:
+					var puv2: PackedVector2Array = sd["uv2"] as PackedVector2Array
+					puv2.append(tri[9] as Vector2); puv2.append(tri[10] as Vector2); puv2.append(tri[11] as Vector2)
+					sd["uv2"] = puv2
+				if has_col_src:
+					var pc: PackedColorArray = sd["col"] as PackedColorArray
+					pc.append(tri[12] as Color); pc.append(tri[13] as Color); pc.append(tri[14] as Color)
+					sd["col"] = pc
+
+	var created: int = 0
+	for pkey in parts.keys():
+		var pd: Dictionary = parts[pkey]
+		var meta: Dictionary = pd["meta"] as Dictionary
+		var pmin: Vector3 = pd["min_p"] as Vector3
+		var pmax: Vector3 = pd["max_p"] as Vector3
+		var p_size: Vector3 = pmax - pmin
+		if p_size.length() < 0.05:
+			continue
+		var p_center: Vector3 = (pmin + pmax) * 0.5
+		var part_mesh := ArrayMesh.new()
+		var surfs: Dictionary = pd["surfaces"] as Dictionary
+		for s_idx in surfs.keys():
+			var sd: Dictionary = surfs[s_idx]
+			var pv: PackedVector3Array = sd["v"] as PackedVector3Array
+			if pv.size() < 3:
+				continue
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var pn: PackedVector3Array = sd["n"] as PackedVector3Array
+			var puv: PackedVector2Array = sd["uv"] as PackedVector2Array
+			var puv2: PackedVector2Array = sd["uv2"] as PackedVector2Array
+			var pc: PackedColorArray = sd["col"] as PackedColorArray
+			var has_n: bool = bool(sd["has_n"]) and pn.size() == pv.size()
+			var has_uv: bool = bool(sd["has_uv"]) and puv.size() == pv.size()
+			var has_uv2: bool = bool(sd["has_uv2"]) and puv2.size() == pv.size()
+			var has_col: bool = bool(sd["has_col"]) and pc.size() == pv.size()
+			for vi in range(pv.size()):
+				if has_n:
+					st.set_normal(pn[vi])
+				if has_uv:
+					st.set_uv(puv[vi])
+				if has_uv2:
+					st.set_uv2(puv2[vi])
+				if has_col:
+					st.set_color(pc[vi])
+				st.add_vertex(pv[vi] - p_center)
+			if not has_n:
+				st.generate_normals()
+			var out_idx: int = part_mesh.get_surface_count()
+			st.commit(part_mesh)
+			var smat: Material = sd["mat"] as Material
+			if smat != null:
+				part_mesh.surface_set_material(out_idx, smat)
+
+		if part_mesh.get_surface_count() == 0:
+			continue
+
+		var part_world_pos: Vector3 = world_xf * p_center
+		var col_size := Vector3(maxf(p_size.x, 0.24), maxf(p_size.y, 0.22), maxf(p_size.z, 0.24))
+
+		var mi := MeshInstance3D.new()
+		mi.name = "SlicedPart_%s" % pkey
+		mi.mesh = part_mesh
+		mi.position = part_world_pos
+		mi.rotation.y = yaw_rad
+		parent_visual.add_child(mi)
+
+		var sb := StaticBody3D.new()
+		sb.name = "SlicedPartBody_%s" % pkey
+		sb.collision_mask = 0
+		sb.position = part_world_pos
+		sb.rotation.y = yaw_rad
+		var cs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = col_size
+		cs.shape = bsh
+		sb.add_child(cs)
+		parent_static.add_child(sb)
+
+		var mat_key: String = str(meta.get("mat_key", "granite_plaza"))
+		var hp: float = float(meta.get("hp", 72.0))
+		var mass: float = float(meta.get("mass", 58.0))
+		var is_launch: bool = bool(meta.get("launchable", false))
+		var sfx_tag: String = str(meta.get("sfx_tag", "brick_crumble"))
+		if is_launch:
+			register_launchable_prop(building_id, sb, mi, hp, mat_key, col_size, mass, Vector3.ZERO, sfx_tag)
+		else:
+			register_destructible_prop(building_id, sb, mi, hp, mat_key, Vector3(minf(col_size.x, 0.95), minf(col_size.y, 0.85), minf(col_size.z, 0.95)), mass)
+		created += 1
+
+	return created
 
 
 ## Registers a standalone destructible architectural prop / window frame / pillar / furniture piece.
@@ -3292,6 +3913,10 @@ func _check_panel_structural_support(
 	var is_slab: bool = bool(panel["is_horizontal_slab"])
 	var anchored_bottom: bool = bool(panel["anchored_bottom"])
 	var anchored_sides: bool = bool(panel["anchored_sides"])
+	# Ground-resting plinths/terraces/decks sit on solid earth -> ONLY directly struck tiles break!
+	if bool(panel.get("is_ground_supported", false)):
+		_check_attached_props_support(panel, attacker_id, attacker_name, attacker_node, silent_replay)
+		return 0
 	# Window-frame-mounted glass batches are supported by their window mullions; skip whole-wall BFS collapse.
 	if bool(panel["is_glass"]) and not anchored_bottom and not anchored_sides:
 		return 0
@@ -3304,7 +3929,9 @@ func _check_panel_structural_support(
 	var cell_rows: PackedInt32Array = panel["cell_rows"]
 	var total_cells: int = cell_alive.size()
 
-	var max_cost: int = 10 if is_slab else (6 if bool(panel["is_glass"]) else 13)
+	# Horizontal floor slabs stay supported everywhere connected to ANY slab edge (only severed floating islands fall!).
+	# Tall walls never collapse their intact upper courses from a single bottom brick chip.
+	var max_cost: int = 999998 if is_slab else (6 if bool(panel["is_glass"]) else maxi(13, rows + 2))
 
 	var dist_cost := PackedInt32Array()
 	dist_cost.resize(total_cells)

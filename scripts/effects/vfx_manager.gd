@@ -15,6 +15,7 @@ const MAX_BREACH_SLOTS: int = 6
 const MAX_COLLAPSE_SLOTS: int = 2
 const MAX_CRATER_SLOTS: int = 4
 const MAX_GRAPPLE_VFX_SLOTS: int = 2
+const MAX_WALL_DEPLOY_SLOTS: int = 2
 const MAX_TREE_SLOTS: int = 3
 const MAX_TRACER_SLOTS: int = 16
 const MAX_MUZZLE_SLOTS: int = 6
@@ -142,6 +143,7 @@ var _splinter_mesh: BoxMesh = null
 var _petal_mesh: QuadMesh = null
 var _ring_torus_mesh: TorusMesh = null
 var _rune_quad_mesh: QuadMesh = null
+var _wall_flash_box_mesh: BoxMesh = null
 var _tracer_mesh: CylinderMesh = null
 var _muzzle_quad_mesh: QuadMesh = null
 
@@ -175,6 +177,7 @@ var _mat_dust_asphalt: StandardMaterial3D = null
 var _mat_co2_puff: StandardMaterial3D = null
 var _mat_piton_sparks: StandardMaterial3D = null
 var _mat_arcane_motes: StandardMaterial3D = null
+var _mat_wall_shards: StandardMaterial3D = null
 var _mat_water: StandardMaterial3D = null
 var _mat_sakura_petal: StandardMaterial3D = null
 var _mat_green_leaf: StandardMaterial3D = null
@@ -202,6 +205,7 @@ var _pm_crater_dust: ParticleProcessMaterial = null
 var _pm_grapple_co2: ParticleProcessMaterial = null
 var _pm_grapple_anchor_sparks: ParticleProcessMaterial = null
 var _pm_grapple_anchor_dust: ParticleProcessMaterial = null
+var _pm_wall_deploy_shards: ParticleProcessMaterial = null
 var _pm_tree_petals: ParticleProcessMaterial = null
 var _pm_tree_splinters: ParticleProcessMaterial = null
 
@@ -233,6 +237,10 @@ var _crater_cursor: int = 0
 
 var _grapple_pool: Array[Dictionary] = []
 var _grapple_cursor: int = 0
+
+var _wall_deploy_pool: Array[Dictionary] = []
+var _wall_deploy_cursor: int = 0
+var _recent_wall_deploys: Array[Dictionary] = []
 
 var _tree_pool: Array[Dictionary] = []
 var _tree_cursor: int = 0
@@ -314,6 +322,8 @@ func _connect_events() -> void:
 		["bomb_launched", _on_bomb_launched],
 		["grapple_fired", _on_grapple_fired],
 		["grapple_released", _on_grapple_released],
+		["barrier_wall_vfx_requested", _on_barrier_wall_vfx_requested],
+		["barrier_wall_deployed", _on_barrier_wall_deployed],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["camera_shake_requested", _on_camera_shake_requested],
 	]
@@ -342,6 +352,8 @@ func _disconnect_events() -> void:
 		["bomb_launched", _on_bomb_launched],
 		["grapple_fired", _on_grapple_fired],
 		["grapple_released", _on_grapple_released],
+		["barrier_wall_vfx_requested", _on_barrier_wall_vfx_requested],
+		["barrier_wall_deployed", _on_barrier_wall_deployed],
 		["debris_crush_impact", _on_debris_crush_impact],
 		["camera_shake_requested", _on_camera_shake_requested],
 	]
@@ -469,6 +481,9 @@ func _init_shared_meshes_and_textures() -> void:
 	_rune_quad_mesh = QuadMesh.new()
 	_rune_quad_mesh.size = Vector2(2.0, 2.0)
 
+	_wall_flash_box_mesh = BoxMesh.new()
+	_wall_flash_box_mesh.size = Vector3(3.86, 2.80, 0.44)
+
 	_tracer_mesh = CylinderMesh.new()
 	_tracer_mesh.top_radius = 0.016
 	_tracer_mesh.bottom_radius = 0.022
@@ -519,7 +534,17 @@ func _init_shared_materials() -> void:
 	_mat_piton_sparks.emission_energy_multiplier = 6.2
 
 	_mat_arcane_motes = _make_soft_billboard_material(_soft_flash_tex, true, true)
-	_mat_arcane_motes.albedo_color = Color(2.4, 2.2, 2.8, 1.0)
+	_mat_arcane_motes.albedo_color = Color(2.8, 2.5, 3.2, 1.0)
+
+	_mat_wall_shards = StandardMaterial3D.new()
+	_mat_wall_shards.vertex_color_use_as_albedo = true
+	_mat_wall_shards.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_wall_shards.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_mat_wall_shards.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_wall_shards.emission_enabled = true
+	_mat_wall_shards.emission = Color(0.32, 0.90, 1.0)
+	_mat_wall_shards.emission_energy_multiplier = 4.2
+	_mat_wall_shards.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	_mat_water = _make_soft_billboard_material(_soft_smoke_tex, false, true)
 	_mat_water.albedo_color = Color(0.76, 0.92, 0.96, 0.85)
@@ -1157,6 +1182,29 @@ func _init_shared_process_materials() -> void:
 		[1.0, Color(0.58, 0.54, 0.50, 0.0)],
 	])
 
+	# 16. Barrier Wall Crystallization Shards (erupting cleanly along deployed wall surface)
+	_pm_wall_deploy_shards = ParticleProcessMaterial.new()
+	_pm_wall_deploy_shards.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	_pm_wall_deploy_shards.emission_box_extents = Vector3(1.85, 1.32, 0.22)
+	_pm_wall_deploy_shards.direction = Vector3.UP
+	_pm_wall_deploy_shards.spread = 88.0
+	_pm_wall_deploy_shards.initial_velocity_min = 2.4
+	_pm_wall_deploy_shards.initial_velocity_max = 6.8
+	_pm_wall_deploy_shards.gravity = Vector3(0.0, 2.8, 0.0)
+	_pm_wall_deploy_shards.damping_min = 3.2
+	_pm_wall_deploy_shards.damping_max = 5.4
+	_pm_wall_deploy_shards.angular_velocity_min = -260.0
+	_pm_wall_deploy_shards.angular_velocity_max = 260.0
+	_pm_wall_deploy_shards.scale_min = 0.48
+	_pm_wall_deploy_shards.scale_max = 1.25
+	_pm_wall_deploy_shards.scale_curve = _make_curve([Vector2(0.0, 0.35), Vector2(0.25, 1.25), Vector2(1.0, 0.0)])
+	_pm_wall_deploy_shards.color_ramp = _make_gradient([
+		[0.0, Color(0.85, 0.98, 1.0, 1.0)],
+		[0.40, Color(0.28, 0.88, 1.0, 0.92)],
+		[0.82, Color(0.22, 0.62, 1.0, 0.48)],
+		[1.0, Color(0.16, 0.40, 0.95, 0.0)],
+	])
+
 
 # ---------------------------------------------------------------------------
 # Pre-Allocated Fixed Pools Initialization (ZERO Runtime Allocations!)
@@ -1191,14 +1239,32 @@ func _init_all_pools() -> void:
 		ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		ring_mat.albedo_color = Color(0.42, 0.90, 1.0, 0.28)
+		ring_mat.albedo_color = Color(0.42, 0.92, 1.0, 0.46)
 		ring_mat.emission_enabled = true
-		ring_mat.emission = Color(0.48, 0.86, 1.0)
-		ring_mat.emission_energy_multiplier = 1.85
+		ring_mat.emission = Color(0.45, 0.90, 1.0)
+		ring_mat.emission_energy_multiplier = 3.4
 		ring.material_override = ring_mat
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ring.visible = false
 		add_child(ring)
+
+		var ring2 := MeshInstance3D.new()
+		ring2.name = "PoolExpRingCross_%d" % i
+		ring2.mesh = _ring_torus_mesh
+		var ring2_mat := StandardMaterial3D.new()
+		ring2_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring2_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		ring2_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		ring2_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring2_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		ring2_mat.albedo_color = Color(1.0, 0.78, 0.30, 0.42)
+		ring2_mat.emission_enabled = true
+		ring2_mat.emission = Color(1.0, 0.76, 0.26)
+		ring2_mat.emission_energy_multiplier = 3.2
+		ring2.material_override = ring2_mat
+		ring2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring2.visible = false
+		add_child(ring2)
 
 		var rune := MeshInstance3D.new()
 		rune.name = "PoolExpRune_%d" % i
@@ -1210,26 +1276,28 @@ func _init_all_pools() -> void:
 		rune_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		rune_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		rune_mat.albedo_texture = _arcane_ring_tex
-		rune_mat.albedo_color = Color(0.95, 0.88, 1.0, 0.65)
+		rune_mat.albedo_color = Color(0.95, 0.92, 1.0, 0.86)
 		rune_mat.emission_enabled = true
-		rune_mat.emission = Color(0.55, 0.88, 1.0)
-		rune_mat.emission_energy_multiplier = 2.6
+		rune_mat.emission = Color(0.55, 0.92, 1.0)
+		rune_mat.emission_energy_multiplier = 4.2
 		rune.material_override = rune_mat
 		rune.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		rune.visible = false
 		add_child(rune)
 
-		var p_fire := _create_pooled_particles("PoolExpFire_%d" % i, 22, 0.44, 0.92, _pm_fireball, _fire_quad_mesh, _mat_fireball)
-		var p_smoke := _create_pooled_particles("PoolExpSmoke_%d" % i, 36, 2.4, 0.84, _pm_explosion_smoke, _smoke_quad_mesh, _mat_smoke)
-		var p_sparks := _create_pooled_particles("PoolExpSparks_%d" % i, 56, 1.35, 0.95, _pm_explosion_sparks, _spark_particle_mesh, _mat_sparks)
-		var p_motes := _create_pooled_particles("PoolExpArcaneMotes_%d" % i, 26, 1.35, 0.86, _pm_arcane_motes, _fire_quad_mesh, _mat_arcane_motes)
-		var p_dust := _create_pooled_particles("PoolExpDust_%d" % i, 26, 1.75, 0.92, _pm_radial_dust, _smoke_quad_mesh, _mat_smoke)
+		var p_fire := _create_pooled_particles("PoolExpFire_%d" % i, 34, 0.50, 0.92, _pm_fireball, _fire_quad_mesh, _mat_fireball)
+		var p_smoke := _create_pooled_particles("PoolExpSmoke_%d" % i, 40, 2.5, 0.84, _pm_explosion_smoke, _smoke_quad_mesh, _mat_smoke)
+		var p_sparks := _create_pooled_particles("PoolExpSparks_%d" % i, 84, 1.45, 0.95, _pm_explosion_sparks, _spark_particle_mesh, _mat_sparks)
+		var p_motes := _create_pooled_particles("PoolExpArcaneMotes_%d" % i, 46, 1.50, 0.86, _pm_arcane_motes, _fire_quad_mesh, _mat_arcane_motes)
+		var p_dust := _create_pooled_particles("PoolExpDust_%d" % i, 30, 1.85, 0.92, _pm_radial_dust, _smoke_quad_mesh, _mat_smoke)
 
 		_explosion_pool.append({
 			"dome": dome,
 			"dome_mat": dome_mat,
 			"ring": ring,
 			"ring_mat": ring_mat,
+			"ring2": ring2,
+			"ring2_mat": ring2_mat,
 			"rune": rune,
 			"rune_mat": rune_mat,
 			"fireball": p_fire,
@@ -1239,12 +1307,12 @@ func _init_all_pools() -> void:
 			"dust": p_dust,
 			"active": false,
 			"elapsed": 0.0,
-			"duration": 0.28,
+			"duration": 0.34,
 			"dome_start_scale": 0.24,
-			"dome_end_scale": 2.4,
+			"dome_end_scale": 2.8,
 			"ring_start_scale": 0.30,
-			"ring_end_scale": 3.0,
-			"rune_end_scale": 4.2,
+			"ring_end_scale": 3.5,
+			"rune_end_scale": 4.8,
 		})
 
 	# 2. Impact Pools (strictly bounded, zero allocation)
@@ -1293,6 +1361,69 @@ func _init_all_pools() -> void:
 			"co2": _create_pooled_particles("PoolGrappleCO2_%d" % i, 16, 0.42, 0.94, _pm_grapple_co2, _smoke_quad_mesh, _mat_co2_puff),
 			"anchor_sparks": _create_pooled_particles("PoolGrappleSparks_%d" % i, 36, 0.72, 0.96, _pm_grapple_anchor_sparks, _spark_particle_mesh, _mat_piton_sparks),
 			"anchor_dust": _create_pooled_particles("PoolGrappleDust_%d" % i, 18, 1.15, 0.90, _pm_grapple_anchor_dust, _smoke_quad_mesh, _mat_dust_brick),
+		})
+
+	# 3e. Barrier Wall Crystallization Flash + Ring + Cyan Shards Pool (max 2)
+	var wall_shell_shader := Shader.new()
+	wall_shell_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+
+uniform vec3 glow_col : source_color = vec3(0.32, 0.94, 1.0);
+uniform float fade_alpha : hint_range(0.0, 1.0) = 0.85;
+uniform float progress : hint_range(0.0, 1.0) = 0.0;
+
+void fragment() {
+	vec2 g = fract(UV * vec2(10.0, 8.0));
+	float grid = clamp(step(g.x, 0.055) + step(0.945, g.x) + step(g.y, 0.055) + step(0.945, g.y), 0.0, 1.0);
+	float edge = clamp(step(UV.x, 0.04) + step(0.96, UV.x) + step(UV.y, 0.05) + step(0.95, UV.y), 0.0, 1.0);
+	float wave = smoothstep(0.18, 0.0, abs(UV.y - progress));
+	float mask = clamp(edge * 0.95 + grid * 0.38 + wave * 0.85 + 0.08, 0.0, 1.0);
+	ALBEDO = glow_col * (2.6 + wave * 2.2 + edge * 1.4);
+	ALPHA = mask * fade_alpha * 0.65;
+}
+"""
+	for i in range(MAX_WALL_DEPLOY_SLOTS):
+		var shell := MeshInstance3D.new()
+		shell.name = "PoolWallShell_%d" % i
+		shell.mesh = _wall_flash_box_mesh
+		var shell_mat := ShaderMaterial.new()
+		shell_mat.shader = wall_shell_shader
+		shell_mat.set_shader_parameter("fade_alpha", 0.9)
+		shell_mat.set_shader_parameter("progress", 0.0)
+		shell.material_override = shell_mat
+		shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shell.visible = false
+		add_child(shell)
+
+		var w_ring := MeshInstance3D.new()
+		w_ring.name = "PoolWallRing_%d" % i
+		w_ring.mesh = _ring_torus_mesh
+		var w_ring_mat := StandardMaterial3D.new()
+		w_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		w_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		w_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		w_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		w_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		w_ring_mat.albedo_color = Color(0.45, 0.95, 1.0, 0.52)
+		w_ring_mat.emission_enabled = true
+		w_ring_mat.emission = Color(0.42, 0.94, 1.0)
+		w_ring_mat.emission_energy_multiplier = 3.6
+		w_ring.material_override = w_ring_mat
+		w_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		w_ring.visible = false
+		add_child(w_ring)
+
+		var w_shards := _create_pooled_particles("PoolWallShards_%d" % i, 44, 0.85, 0.94, _pm_wall_deploy_shards, _glass_shard_mesh, _mat_wall_shards)
+		_wall_deploy_pool.append({
+			"shell": shell,
+			"shell_mat": shell_mat,
+			"ring": w_ring,
+			"ring_mat": w_ring_mat,
+			"shards": w_shards,
+			"active": false,
+			"elapsed": 0.0,
+			"duration": 0.42,
 		})
 
 	# 4. Tree Felled Pool (max 3)
@@ -1462,12 +1593,19 @@ func _stop_all_pooled_effects() -> void:
 		slot["active"] = false
 		(slot["dome"] as Node3D).visible = false
 		(slot["ring"] as Node3D).visible = false
+		if slot.has("ring2"):
+			(slot["ring2"] as Node3D).visible = false
 		(slot["rune"] as Node3D).visible = false
 		(slot["fireball"] as GPUParticles3D).emitting = false
 		(slot["smoke"] as GPUParticles3D).emitting = false
 		(slot["sparks"] as GPUParticles3D).emitting = false
 		(slot["arcane_motes"] as GPUParticles3D).emitting = false
 		(slot["dust"] as GPUParticles3D).emitting = false
+	for slot in _wall_deploy_pool:
+		slot["active"] = false
+		(slot["shell"] as Node3D).visible = false
+		(slot["ring"] as Node3D).visible = false
+		(slot["shards"] as GPUParticles3D).emitting = false
 	for slot in _collapse_pool:
 		(slot["storm"] as GPUParticles3D).emitting = false
 		(slot["surge"] as GPUParticles3D).emitting = false
@@ -1580,6 +1718,14 @@ func _on_grapple_released() -> void:
 	pass
 
 
+func _on_barrier_wall_vfx_requested(center: Vector3, yaw: float, pitch: float) -> void:
+	spawn_wall_deploy_vfx(center, yaw, pitch)
+
+
+func _on_barrier_wall_deployed(_actor_id: String, _wall_id: String, center: Vector3, _grounded: bool) -> void:
+	spawn_wall_deploy_vfx(center, 0.0, 0.0)
+
+
 func _on_debris_crush_impact(
 	_victim: Variant,
 	_debris: Variant,
@@ -1616,53 +1762,62 @@ func spawn_explosion(pos: Vector3, normal: Vector3 = Vector3.UP, radius: float =
 	var slot: Dictionary = _explosion_pool[_explosion_cursor]
 	_explosion_cursor = (_explosion_cursor + 1) % _explosion_pool.size()
 
-	# A. Pooled OmniLight3D flash (arcane cyan-gold flash decaying quickly over 0.24s)
+	# A. Pooled OmniLight3D flash (vivid arcane cyan-gold flash decaying cleanly over 0.32s)
 	_trigger_pooled_light(
 		pos + n * 0.5,
-		14.0 * scale_ratio,
-		r * 3.4,
-		0.24,
-		Color(0.84, 0.96, 1.0),
-		Color(1.0, 0.52, 0.18),
+		20.0 * scale_ratio,
+		r * 4.2,
+		0.32,
+		Color(0.84, 0.98, 1.0),
+		Color(1.0, 0.54, 0.16),
 		2
 	)
 
-	# B. Compact surgical plasma dome + arcane cyan shock ring + expanding geometric rune sigil
+	# B. Intense plasma dome + dual crossed arcane shock rings + expanding geometric rune sigil
 	var dome := slot["dome"] as MeshInstance3D
 	var dome_mat := slot["dome_mat"] as StandardMaterial3D
 	dome.global_position = pos + n * 0.08
 	dome.basis = z_basis
-	dome.scale = Vector3.ONE * 0.22
-	dome_mat.albedo_color = Color(1.0, 0.72, 0.28, 0.26)
-	dome_mat.emission_energy_multiplier = 1.65
+	dome.scale = Vector3.ONE * 0.24
+	dome_mat.albedo_color = Color(1.0, 0.78, 0.32, 0.42)
+	dome_mat.emission_energy_multiplier = 3.2
 	dome.visible = true
 
 	var ring := slot["ring"] as MeshInstance3D
 	var ring_mat := slot["ring_mat"] as StandardMaterial3D
 	ring.global_position = pos + n * 0.18
 	ring.basis = y_basis
-	ring.scale = Vector3(0.28, 0.16, 0.28)
-	ring_mat.albedo_color = Color(0.42, 0.90, 1.0, 0.28)
-	ring_mat.emission_energy_multiplier = 1.85
+	ring.scale = Vector3(0.32, 0.20, 0.32)
+	ring_mat.albedo_color = Color(0.42, 0.94, 1.0, 0.48)
+	ring_mat.emission_energy_multiplier = 3.6
 	ring.visible = true
+
+	var ring2 := slot["ring2"] as MeshInstance3D
+	var ring2_mat := slot["ring2_mat"] as StandardMaterial3D
+	ring2.global_position = pos + n * 0.18
+	ring2.basis = y_basis * Basis(Vector3.RIGHT, deg_to_rad(58.0)) * Basis(Vector3.UP, randf_range(0.0, TAU))
+	ring2.scale = Vector3(0.28, 0.18, 0.28)
+	ring2_mat.albedo_color = Color(1.0, 0.80, 0.32, 0.44)
+	ring2_mat.emission_energy_multiplier = 3.4
+	ring2.visible = true
 
 	var rune := slot["rune"] as MeshInstance3D
 	var rune_mat := slot["rune_mat"] as StandardMaterial3D
 	rune.global_position = pos + n * 0.14
 	rune.basis = z_basis
-	rune.scale = Vector3.ONE * 0.35
-	rune_mat.albedo_color = Color(0.95, 0.88, 1.0, 0.68)
-	rune_mat.emission_energy_multiplier = 2.6
+	rune.scale = Vector3.ONE * 0.42
+	rune_mat.albedo_color = Color(0.95, 0.92, 1.0, 0.88)
+	rune_mat.emission_energy_multiplier = 4.4
 	rune.visible = true
 
 	slot["active"] = true
 	slot["elapsed"] = 0.0
-	slot["duration"] = 0.28
-	slot["dome_start_scale"] = 0.22
-	slot["dome_end_scale"] = r * 0.60
-	slot["ring_start_scale"] = 0.28
-	slot["ring_end_scale"] = r * 0.82
-	slot["rune_end_scale"] = r * 1.08
+	slot["duration"] = 0.36
+	slot["dome_start_scale"] = 0.24
+	slot["dome_end_scale"] = r * 0.72
+	slot["ring_start_scale"] = 0.32
+	slot["ring_end_scale"] = r * 0.98
+	slot["rune_end_scale"] = r * 1.28
 
 	# C. 5 Reusable GPUParticles3D layers (fireball, charcoal smoke, embers, arcane motes, radial dust)
 	var sv := Vector3.ONE * scale_ratio
@@ -1894,6 +2049,50 @@ func spawn_grapple_anchor_vfx(anchor_pos: Vector3, normal: Vector3 = Vector3.UP)
 	_trigger_distance_shake(anchor_pos, 0.16, 0.22, 48.0)
 
 
+## Pooled Barrier Wall Crystallization Surge (holo shell flash + expanding cyan ring + shards + OmniLight!)
+func spawn_wall_deploy_vfx(center: Vector3, yaw: float = 0.0, pitch: float = 0.0) -> void:
+	if _wall_deploy_pool.is_empty():
+		return
+	if _is_duplicate_event(_recent_wall_deploys, center, 0.8, 0.14):
+		return
+	var wall_basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	var slot: Dictionary = _wall_deploy_pool[_wall_deploy_cursor]
+	_wall_deploy_cursor = (_wall_deploy_cursor + 1) % _wall_deploy_pool.size()
+
+	var shell := slot["shell"] as MeshInstance3D
+	var shell_mat := slot["shell_mat"] as ShaderMaterial
+	shell.global_position = center
+	shell.basis = wall_basis
+	shell.scale = Vector3(0.88, 0.88, 0.88)
+	shell_mat.set_shader_parameter("fade_alpha", 0.95)
+	shell_mat.set_shader_parameter("progress", 0.0)
+	shell.visible = true
+
+	var w_ring := slot["ring"] as MeshInstance3D
+	var w_ring_mat := slot["ring_mat"] as StandardMaterial3D
+	w_ring.global_position = center
+	w_ring.basis = wall_basis * Basis(Vector3.RIGHT, PI * 0.5)
+	w_ring.scale = Vector3(0.45, 0.24, 0.45)
+	w_ring_mat.albedo_color = Color(0.45, 0.96, 1.0, 0.56)
+	w_ring_mat.emission_energy_multiplier = 3.8
+	w_ring.visible = true
+
+	slot["active"] = true
+	slot["elapsed"] = 0.0
+	slot["duration"] = 0.42
+
+	_fire_gpu_particles(slot["shards"] as GPUParticles3D, center, wall_basis, Vector3.ONE)
+	_trigger_pooled_light(
+		center,
+		11.5,
+		10.0,
+		0.28,
+		Color(0.42, 0.96, 1.0),
+		Color(0.18, 0.52, 1.0),
+		2
+	)
+
+
 # ---------------------------------------------------------------------------
 # 4. Pooled Tree Felled VFX (Wood Splinters + Sakura Petals / Green Leaves)
 # ---------------------------------------------------------------------------
@@ -2086,35 +2285,69 @@ func _update_pooled_animations(delta: float) -> void:
 		var dome_mat := slot["dome_mat"] as StandardMaterial3D
 		var ring := slot["ring"] as Node3D
 		var ring_mat := slot["ring_mat"] as StandardMaterial3D
+		var ring2 := slot["ring2"] as Node3D
+		var ring2_mat := slot["ring2_mat"] as StandardMaterial3D
 		var rune := slot["rune"] as Node3D
 		var rune_mat := slot["rune_mat"] as StandardMaterial3D
 		if t >= 1.0:
 			slot["active"] = false
 			dome.visible = false
 			ring.visible = false
+			ring2.visible = false
 			rune.visible = false
 		else:
-			var t_fast := clampf(t / 0.62, 0.0, 1.0)
+			var t_fast := clampf(t / 0.65, 0.0, 1.0)
 			if t_fast >= 1.0:
 				dome.visible = false
 			else:
 				var s_ease := 1.0 - pow(1.0 - t_fast, 3.0)
 				var sc := lerpf(float(slot["dome_start_scale"]), float(slot["dome_end_scale"]), s_ease)
 				dome.scale = Vector3(sc, sc, sc * 0.85)
-				dome_mat.albedo_color.a = clampf(pow(1.0 - t_fast, 1.8) * 0.26, 0.0, 0.28)
-				dome_mat.emission_energy_multiplier = 1.65 * pow(1.0 - t_fast, 2.0)
+				dome_mat.albedo_color.a = clampf(pow(1.0 - t_fast, 1.65) * 0.42, 0.0, 0.45)
+				dome_mat.emission_energy_multiplier = 3.2 * pow(1.0 - t_fast, 1.85)
 
-			var r_ease := 1.0 - pow(1.0 - t, 2.6)
+			var r_ease := 1.0 - pow(1.0 - t, 2.5)
 			var r_sc := lerpf(float(slot["ring_start_scale"]), float(slot["ring_end_scale"]), r_ease)
-			ring.scale = Vector3(r_sc, 0.14 * (1.0 - t * 0.6), r_sc)
-			ring_mat.albedo_color.a = clampf(pow(1.0 - t, 1.7) * 0.28, 0.0, 0.30)
-			ring_mat.emission_energy_multiplier = 1.85 * pow(1.0 - t, 1.8)
+			ring.scale = Vector3(r_sc, 0.18 * (1.0 - t * 0.55), r_sc)
+			ring_mat.albedo_color.a = clampf(pow(1.0 - t, 1.55) * 0.48, 0.0, 0.50)
+			ring_mat.emission_energy_multiplier = 3.6 * pow(1.0 - t, 1.65)
 
-			var rune_sc := lerpf(0.35, float(slot.get("rune_end_scale", 4.0)), 1.0 - pow(1.0 - t, 2.4))
+			var r2_sc := lerpf(float(slot["ring_start_scale"]) * 0.85, float(slot["ring_end_scale"]) * 1.12, r_ease)
+			ring2.scale = Vector3(r2_sc, 0.16 * (1.0 - t * 0.55), r2_sc)
+			ring2_mat.albedo_color.a = clampf(pow(1.0 - t, 1.6) * 0.44, 0.0, 0.46)
+			ring2_mat.emission_energy_multiplier = 3.4 * pow(1.0 - t, 1.7)
+
+			var rune_sc := lerpf(0.42, float(slot.get("rune_end_scale", 4.6)), 1.0 - pow(1.0 - t, 2.3))
 			rune.scale = Vector3.ONE * rune_sc
-			rune.rotate_object_local(Vector3.BACK, delta * 2.8)
-			rune_mat.albedo_color.a = clampf(pow(1.0 - t, 1.4) * 0.68, 0.0, 0.72)
-			rune_mat.emission_energy_multiplier = 2.6 * pow(1.0 - t, 1.6)
+			rune.rotate_object_local(Vector3.BACK, delta * 3.4)
+			rune_mat.albedo_color.a = clampf(pow(1.0 - t, 1.35) * 0.88, 0.0, 0.90)
+			rune_mat.emission_energy_multiplier = 4.4 * pow(1.0 - t, 1.5)
+
+	# 1b. Barrier wall crystallization surges
+	for slot in _wall_deploy_pool:
+		if not bool(slot["active"]):
+			continue
+		slot["elapsed"] = float(slot["elapsed"]) + delta
+		var t := clampf(float(slot["elapsed"]) / float(slot["duration"]), 0.0, 1.0)
+		var shell := slot["shell"] as Node3D
+		var shell_mat := slot["shell_mat"] as ShaderMaterial
+		var w_ring := slot["ring"] as Node3D
+		var w_ring_mat := slot["ring_mat"] as StandardMaterial3D
+		if t >= 1.0:
+			slot["active"] = false
+			shell.visible = false
+			w_ring.visible = false
+		else:
+			var ease_out := 1.0 - pow(1.0 - t, 2.6)
+			var s_sc := lerpf(0.88, 1.08, ease_out)
+			shell.scale = Vector3(s_sc, s_sc, lerpf(0.90, 1.18, ease_out))
+			shell_mat.set_shader_parameter("fade_alpha", clampf(pow(1.0 - t, 1.45), 0.0, 1.0))
+			shell_mat.set_shader_parameter("progress", ease_out)
+
+			var wr_sc := lerpf(0.45, 3.25, ease_out)
+			w_ring.scale = Vector3(wr_sc, 0.22 * (1.0 - t * 0.5), wr_sc)
+			w_ring_mat.albedo_color.a = clampf(pow(1.0 - t, 1.5) * 0.56, 0.0, 0.58)
+			w_ring_mat.emission_energy_multiplier = 3.8 * pow(1.0 - t, 1.65)
 
 	# 2. Dynamic OmniLight3Ds
 	for slot in _light_pool:
@@ -2379,6 +2612,8 @@ func _prune_dedup_caches() -> void:
 		_recent_collapses.pop_front()
 	while not _recent_impacts.is_empty() and now - float(_recent_impacts[0]["t"]) > 0.25:
 		_recent_impacts.pop_front()
+	while not _recent_wall_deploys.is_empty() and now - float(_recent_wall_deploys[0]["t"]) > 0.30:
+		_recent_wall_deploys.pop_front()
 
 
 func _basis_y_aligned(up_dir: Vector3) -> Basis:

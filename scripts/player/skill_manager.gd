@@ -114,20 +114,22 @@ func _build_wall_preview_rig() -> void:
 	var holo_shader := Shader.new()
 	holo_shader.code = """
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
 
-uniform vec3 holo_color : source_color = vec3(0.46, 0.84, 0.98);
-uniform float holo_alpha : hint_range(0.0, 1.0) = 0.055;
+uniform vec3 holo_color : source_color = vec3(0.32, 0.86, 1.0);
+uniform float holo_alpha : hint_range(0.0, 1.0) = 0.042;
 
 void fragment() {
 	vec2 g = fract(UV * vec2(9.0, 8.0));
 	float grid_x = step(g.x, 0.024) + step(0.976, g.x);
 	float grid_y = step(g.y, 0.024) + step(0.976, g.y);
 	float grid = clamp(grid_x + grid_y, 0.0, 1.0);
-	float edge = clamp(step(UV.x, 0.018) + step(0.982, UV.x) + step(UV.y, 0.022) + step(0.978, UV.y), 0.0, 1.0);
-	vec3 col = holo_color * (0.95 + edge * 0.65 + grid * 0.25);
+	float edge = clamp(step(UV.x, 0.022) + step(0.978, UV.x) + step(UV.y, 0.026) + step(0.974, UV.y), 0.0, 1.0);
+	float scan = smoothstep(0.08, 0.0, abs(fract(UV.y - TIME * 0.65) - 0.5)) * 0.65;
+	float pulse = 0.88 + 0.12 * sin(TIME * 5.2);
+	vec3 col = holo_color * (1.20 + edge * 1.15 + grid * 0.35 + scan * 0.90) * pulse;
 	ALBEDO = col;
-	ALPHA = clamp(holo_alpha + grid * 0.055 + edge * 0.24, 0.02, 0.30);
+	ALPHA = clamp(holo_alpha + grid * 0.045 + scan * 0.085 + edge * 0.34, 0.02, 0.42);
 }
 """
 	_wall_preview_mat = ShaderMaterial.new()
@@ -325,7 +327,7 @@ func set_skill_equipped(equipped: bool) -> bool:
 			"sfx_requested",
 			"magic_equip" if is_skill_equipped else "skill_toggle",
 			_player.global_position if is_instance_valid(_player) else Vector3.ZERO,
-			-2.5,
+			3.5 if is_skill_equipped else -3.5,
 			1.02 if is_skill_equipped else 0.88
 		)
 		ev.emit_signal("qa_event_logged", "skill_equip_toggled", {
@@ -349,6 +351,12 @@ func set_wall_equipped(equipped: bool) -> bool:
 	is_wall_equipped = equipped
 	_wall_auto_unequip_timer = -1.0
 
+	# ALWAYS reset Barrier Wall orientation to Vertical ("竖直") on every fresh activation — NEVER remember prior Horizontal!
+	if is_wall_equipped:
+		wall_is_horizontal = false
+		if _weapon_manager != null and _weapon_manager.has_method("set_wall_horizontal_visual"):
+			_weapon_manager.call("set_wall_horizontal_visual", false)
+
 	if not is_wall_equipped and _wall_preview_root != null:
 		_wall_preview_root.visible = false
 
@@ -360,10 +368,10 @@ func set_wall_equipped(equipped: bool) -> bool:
 			ev.emit_signal("barrier_preview_updated", false, "", 0.0, 0.0)
 		ev.emit_signal(
 			"sfx_requested",
-			"skill_toggle",
+			"wall_equip" if is_wall_equipped else "skill_toggle",
 			_player.global_position if is_instance_valid(_player) else Vector3.ZERO,
-			-3.0,
-			1.12 if is_wall_equipped else 0.86
+			0.5 if is_wall_equipped else -3.5,
+			1.04 if is_wall_equipped else 0.86
 		)
 	_emit_barrier_charges_update(true)
 	return is_wall_equipped
@@ -378,14 +386,16 @@ func set_wall_horizontal(horizontal: bool) -> bool:
 	if wall_is_horizontal == horizontal:
 		return wall_is_horizontal
 	wall_is_horizontal = horizontal
+	if _weapon_manager != null and _weapon_manager.has_method("set_wall_horizontal_visual"):
+		_weapon_manager.call("set_wall_horizontal_visual", wall_is_horizontal)
 	var ev := _events()
 	if ev != null:
 		ev.emit_signal(
 			"sfx_requested",
 			"skill_toggle",
 			_player.global_position if is_instance_valid(_player) else Vector3.ZERO,
-			-4.0,
-			1.24 if wall_is_horizontal else 0.94
+			-3.0,
+			1.26 if wall_is_horizontal else 0.94
 		)
 		ev.emit_signal("qa_event_logged", "barrier_orientation_toggled", {
 			"horizontal": wall_is_horizontal,
@@ -475,8 +485,8 @@ func try_launch_bomb(cam: Camera3D, cast_origin_world_pos: Vector3) -> bool:
 		ev.emit_signal("bomb_launched", spawn_origin, straight_dir, _player)
 	_emit_charges_update(true)
 	if ev != null:
-		ev.emit_signal("camera_shake_requested", 0.24, 0.16, spawn_origin)
-		ev.emit_signal("sfx_requested", "magic_cast", spawn_origin, 1.5, randf_range(0.95, 1.06))
+		ev.emit_signal("camera_shake_requested", 0.28, 0.18, spawn_origin)
+		ev.emit_signal("sfx_requested", "magic_cast", spawn_origin, 3.0, randf_range(0.95, 1.06))
 		ev.emit_signal("qa_event_logged", "bomb_launched", {
 			"origin": spawn_origin,
 			"dir": straight_dir,
@@ -683,8 +693,8 @@ func _update_wall_preview(cam: Camera3D, far_mode: bool, is_alive: bool) -> void
 
 	if _wall_preview_mat != null:
 		var has_charge: bool = barrier_charges > 0
-		_wall_preview_mat.set_shader_parameter("holo_color", Vector3(0.46, 0.84, 0.98) if has_charge else Vector3(0.92, 0.30, 0.30))
-		_wall_preview_mat.set_shader_parameter("holo_alpha", 0.055 if has_charge else 0.065)
+		_wall_preview_mat.set_shader_parameter("holo_color", Vector3(0.32, 0.88, 1.0) if has_charge else Vector3(0.96, 0.28, 0.28))
+		_wall_preview_mat.set_shader_parameter("holo_alpha", 0.042 if has_charge else 0.060)
 
 	var ev := _events()
 	if ev != null and ev.has_signal("barrier_preview_updated"):
@@ -755,12 +765,14 @@ func try_deploy_wall(cam: Camera3D = null, far_mode: bool = false) -> Dictionary
 
 	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
 	if ev != null:
+		if ev.has_signal("barrier_wall_vfx_requested"):
+			ev.emit_signal("barrier_wall_vfx_requested", center, wall_yaw, wall_pitch)
 		if ev.has_signal("barrier_wall_deployed"):
 			ev.emit_signal("barrier_wall_deployed", owner_id, wall_id, center, grounded)
-		ev.emit_signal("impact_vfx_requested", center - Vector3(0.0, wall_height * 0.25 * absf(cos(wall_pitch)), 0.0), Vector3.UP, "concrete", 1.15)
-		ev.emit_signal("sfx_requested", "impact_concrete", center, -1.0, 0.85)
-		ev.emit_signal("sfx_requested", "magic_equip", center, -3.5, 1.15)
-		ev.emit_signal("camera_shake_requested", 0.14, 0.12, center)
+		ev.emit_signal("impact_vfx_requested", center - Vector3(0.0, wall_height * 0.25 * absf(cos(wall_pitch)), 0.0), Vector3.UP, "concrete", 1.28)
+		ev.emit_signal("sfx_requested", "wall_deploy", center, 2.5, randf_range(0.96, 1.06))
+		ev.emit_signal("sfx_requested", "impact_concrete", center, -0.5, 0.85)
+		ev.emit_signal("camera_shake_requested", 0.18, 0.16, center)
 		ev.emit_signal("qa_event_logged", "barrier_wall_deployed", {
 			"wall_id": wall_id,
 			"center": center,

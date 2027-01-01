@@ -88,6 +88,7 @@ func _build_forecourt_and_topiary() -> void:
 	dome.scale = Vector3(1.0, 0.56, 1.0)
 	mound_root.add_child(dome)
 	var mound_sb := StaticBody3D.new()
+	mound_sb.collision_layer = GameConfigScript.LAYER_WORLD
 	mound_sb.collision_mask = 0
 	mound_sb.position = Vector3(tpos.x, 0.65, tpos.z)
 	var m_cs := CollisionShape3D.new()
@@ -97,7 +98,7 @@ func _build_forecourt_and_topiary() -> void:
 	m_cs.shape = m_csh
 	mound_sb.add_child(m_cs)
 	_static_root.add_child(mound_sb)
-	_destruction.register_destructible_prop(BUILDING_ID, mound_sb, mound_root, 72.0, "granite_maroon", Vector3(1.0, 0.75, 1.0), 65.0)
+	# Grass lawn mound stays permanent terrain (LAYER_WORLD); surrounding boxwood & loropetalum shrubs stay destructible!
 
 	# Sculpted summer boxwood globes & burgundy 红花继木 collar around the circular topiary mound + library entrance steps!
 	# Replaces 4x 156k-tri shrub_01 instances with ultra-clean multi-surface summer botanicals!
@@ -170,13 +171,10 @@ func _build_forecourt_and_topiary() -> void:
 # Plinth, Multi-Floor Slabs (1F-4F) & Roofs (West/East 3F + Central 4F)
 # ---------------------------------------------------------------------------
 func _build_old_library_slabs_and_plinth() -> void:
-	# Foundation Plinth + 1F Terrazzo floors (parented so zero floating terrazzo sheets!)
-	var p_c := _add_static_box(Vector3(2.1, BASE_Y * 0.5, 138.25), Vector3(34.2, BASE_Y, 24.5), "concrete", true)
-	_add_child_box(p_c, Vector3(0.0, BASE_Y * 0.5 + 0.02, 0.0), Vector3(33.4, 0.05, 23.7), "terrazzo")
-	var p_w := _add_static_box(Vector3(-35.4, BASE_Y * 0.5, 132.5), Vector3(40.8, BASE_Y, 26.0), "concrete", true)
-	_add_child_box(p_w, Vector3(0.0, BASE_Y * 0.5 + 0.02, 0.0), Vector3(40.0, 0.05, 25.2), "terrazzo")
-	var p_e := _add_static_box(Vector3(40.35, BASE_Y * 0.5, 132.5), Vector3(42.3, BASE_Y, 26.0), "concrete", true)
-	_add_child_box(p_e, Vector3(0.0, BASE_Y * 0.5 + 0.02, 0.0), Vector3(41.5, 0.05, 25.2), "terrazzo")
+	# Foundation Plinth + 1F Terrazzo floors — fine ground-supported terrazzo tile slabs (0.95m)!
+	_destruction.register_floor_slab(BUILDING_ID, Vector3(2.1, BASE_Y * 0.5, 138.25), 34.2, 24.5, BASE_Y, "terrazzo", 0.95, true)
+	_destruction.register_floor_slab(BUILDING_ID, Vector3(-35.4, BASE_Y * 0.5, 132.5), 40.8, 26.0, BASE_Y, "terrazzo", 0.95, true)
+	_destruction.register_floor_slab(BUILDING_ID, Vector3(40.35, BASE_Y * 0.5, 132.5), 42.3, 26.0, BASE_Y, "terrazzo", 0.95, true)
 
 	var slab_t: float = 0.28
 	for f in range(1, 5):
@@ -563,23 +561,22 @@ func _build_old_library_entrance_and_stairs() -> void:
 
 
 func _build_stair_flight(p_start: Vector3, p_end: Vector3, width: float) -> void:
-	var ramp_sb := _add_stair_ramp(p_start, p_end, width, false)
-	var flight_root := Node3D.new()
-	flight_root.name = "LibraryStairFlight"
-	_decor_root.add_child(flight_root)
-	var steps: int = 10
-	var horiz := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
-	var yaw: float = atan2(horiz.x, horiz.z)
-	var tread_d: float = horiz.length() / float(steps)
-	var riser_h: float = (p_end.y - p_start.y) / float(steps)
-	for i in range(steps):
-		var frac: float = (float(i) + 0.5) / float(steps)
-		var pos := p_start.lerp(p_end, frac)
-		pos.y = p_start.y + (float(i) + 0.5) * riser_h
-		var step_mi := _add_child_box(flight_root, pos, Vector3(width, riser_h * 1.15, tread_d * 1.06), "terrazzo")
-		step_mi.rotation.y = yaw
-	if ramp_sb != null:
-		_destruction.register_destructible_prop(BUILDING_ID, ramp_sb, flight_root, 75.0, "terrazzo", Vector3(0.95, 0.65, 0.95), 62.0)
+	_destruction.register_destructible_stair_flight(
+		BUILDING_ID,
+		p_start,
+		p_end,
+		width,
+		10,
+		"terrazzo",
+		_decor_root,
+		_static_root,
+		false,
+		false,
+		2,
+		1.70,
+		0.0,
+		false
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -819,11 +816,15 @@ func _add_collider_box(body: StaticBody3D, local_pos: Vector3, size: Vector3) ->
 	body.add_child(cs)
 
 
-func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
-	return _add_static_box_rotated(center, size, 0.0, mat_key, with_collider)
+func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool, keep_static: bool = false) -> Node3D:
+	return _add_static_box_rotated(center, size, 0.0, mat_key, with_collider, keep_static)
 
 
-func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_key: String, with_collider: bool) -> Node3D:
+func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_key: String, with_collider: bool, keep_static: bool = false) -> Node3D:
+	if not keep_static and with_collider and _destruction != null and _destruction.has_method("register_destructible_box_auto"):
+		var auto_pid: int = int(_destruction.call("register_destructible_box_auto", BUILDING_ID, center, size, yaw_rad, mat_key, 0.85, center.y <= 0.65))
+		if auto_pid >= 0:
+			return null
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
@@ -835,6 +836,7 @@ func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat
 
 	if with_collider:
 		var sb := StaticBody3D.new()
+		sb.collision_layer = GameConfigScript.LAYER_WORLD
 		sb.collision_mask = 0
 		sb.position = center
 		sb.rotation.y = yaw_rad
@@ -844,7 +846,7 @@ func _add_static_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat
 		cs.shape = bsh
 		sb.add_child(cs)
 		_static_root.add_child(sb)
-		if _destruction != null:
+		if not keep_static and _destruction != null:
 			var hp_est: float = clampf(maxf(size.x, maxf(size.y, size.z)) * 10.0, 56.0, 115.0)
 			_destruction.register_destructible_prop(BUILDING_ID, sb, mi, hp_est, mat_key, Vector3(minf(size.x, 1.0), minf(size.y, 0.9), minf(size.z, 1.0)), 62.0)
 	return mi

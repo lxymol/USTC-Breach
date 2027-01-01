@@ -1,4 +1,4 @@
-# Campus Fight (`v4.4.1`)
+# Campus Fight (`v4.4.2`)
 
 A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (Forward+ Direct3D 12 + Jolt Physics + Epic Online Services)**.
 
@@ -8,7 +8,7 @@ A Windows 64-bit destructible 3D tactical FPS built with **Godot 4.8-stable (For
 
 ### 1. 下载便携安装包（Windows 10/11 x64）
 - **国内校园网高速镜像直链（无代理直连）**：
-  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.4.1/CampusFight_Win64.zip
+  https://gh-proxy.com/https://github.com/lxymol/USTC-Breach/releases/download/v4.4.2/CampusFight_Win64.zip
 - **GitHub 官方直链**：
   https://github.com/lxymol/USTC-Breach/releases/latest/download/CampusFight_Win64.zip
 - **Release 页面**：

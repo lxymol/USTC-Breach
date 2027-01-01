@@ -76,21 +76,18 @@ func build(destruction: DestructionSystemScript) -> void:
 # 1. Foundation Plinth (split cleanly at Z[63.6..67.8] for ground-level Breezeway Tunnel!)
 # ---------------------------------------------------------------------------
 func _build_foundation_plinth_and_breezeway() -> void:
-	# North Plinth: Z[49.9..63.6] (terrazzo parented so zero floating sheet!)
+	# North Plinth: Z[49.9..63.6] — fine ground-supported terrazzo tiles (0.92m)!
 	var n_len: float = Z_BREEZE_N - Z_MIN # 13.7m
 	var n_cz: float = (Z_MIN + Z_BREEZE_N) * 0.5 # 56.75
-	var n_plinth := _add_static_box(Vector3(X_MID, BASE_Y * 0.5, n_cz), Vector3(WIDTH_X, BASE_Y, n_len), "concrete_dark", true)
-	_add_child_box(n_plinth, Vector3(0.0, BASE_Y * 0.5 + 0.02, 0.0), Vector3(WIDTH_X - 0.6, 0.05, n_len - 0.5), "terrazzo")
+	_destruction.register_floor_slab(BUILDING_ID, Vector3(X_MID, BASE_Y * 0.5, n_cz), WIDTH_X, n_len, BASE_Y, "terrazzo", 0.92, true)
 
 	# Central + South Plinth: Z[67.8..98.9]
 	var s_len: float = Z_MAX - Z_BREEZE_S # 31.1m
 	var s_cz: float = (Z_BREEZE_S + Z_MAX) * 0.5 # 83.35
-	var s_plinth := _add_static_box(Vector3(X_MID, BASE_Y * 0.5, s_cz), Vector3(WIDTH_X, BASE_Y, s_len), "concrete_dark", true)
-	_add_child_box(s_plinth, Vector3(0.0, BASE_Y * 0.5 + 0.02, 0.0), Vector3(WIDTH_X - 0.6, 0.05, s_len - 0.5), "terrazzo")
+	_destruction.register_floor_slab(BUILDING_ID, Vector3(X_MID, BASE_Y * 0.5, s_cz), WIDTH_X, s_len, BASE_Y, "terrazzo", 0.92, true)
 
 	# Projecting Atrium 1F Floor Extension: X[86.6..88.5], Z[68.2..77.8]
-	var a_plinth := _add_static_box(Vector3((X_PROJ + X_MIN) * 0.5, BASE_Y * 0.5, Z_ATRIUM_MID), Vector3(X_MIN - X_PROJ, BASE_Y, Z_ATRIUM_S - Z_ATRIUM_N), "concrete_dark", true)
-	_add_child_box(a_plinth, Vector3(0.0, BASE_Y * 0.5 + 0.02, 0.0), Vector3(X_MIN - X_PROJ - 0.2, 0.05, Z_ATRIUM_S - Z_ATRIUM_N - 0.4), "terrazzo")
+	_destruction.register_floor_slab(BUILDING_ID, Vector3((X_PROJ + X_MIN) * 0.5, BASE_Y * 0.5, Z_ATRIUM_MID), X_MIN - X_PROJ, Z_ATRIUM_S - Z_ATRIUM_N, BASE_Y, "terrazzo", 0.85, true)
 
 	# Ground-Floor Pass-Through Breezeway Paved Walkway (Z[63.6..67.8], X[84.0..107.6], Y=0.05m)
 	var b_mid_z: float = (Z_BREEZE_N + Z_BREEZE_S) * 0.5 # 65.7
@@ -429,105 +426,77 @@ func _build_grand_staircase_and_internal_stairs() -> void:
 	# Paved Granite Forecourt Apron connecting 天使路 sidewalk to foot of Grand Staircase
 	_add_static_box(Vector3((x_apron_w + x_foot) * 0.5, 0.03, Z_ATRIUM_MID), Vector3(x_foot - x_apron_w + 0.4, 0.06, stair_w + 1.0), "granite_plaza", true)
 
-	# Elevated 2nd-Floor Broad Entrance Landing Terrace (X[84.8..86.8], Z[69.7..76.3], Y=4.30m) — 100% DESTRUCTIBLE!
-	var land_mi := _add_static_box(Vector3(85.8, f2_y * 0.5, Z_ATRIUM_MID), Vector3(2.0, f2_y, stair_w + 0.6), "concrete", true)
-	_add_child_box(land_mi, Vector3(0.0, f2_y * 0.5 + 0.02, 0.0), Vector3(2.1, 0.05, stair_w + 0.7), "granite_plaza")
+	# Elevated 2nd-Floor Broad Entrance Landing Terrace (X[84.8..86.8], Z[69.7..76.3], Y=4.30m) — Fine Masonry Sub-Blocks!
+	_destruction.register_wall_box(BUILDING_ID, Vector3(85.8, f2_y * 0.5, Z_ATRIUM_MID), Vector3(stair_w + 0.6, f2_y, 2.0), "granite_plaza", PI * 0.5, 0.85, 0.72, true, true, [], true)
 
-	# 18 Solid Physical Granite Steps split into 3 DESTRUCTIBLE ascending segments (steps 0..5, 6..11, 12..17)!
-	# Each segment keeps a smooth tilted walk ramp + strictly recessed solid step cores underneath (ZERO snag, 100% blastable!)
-	var steps: int = 18
+	# 18 Solid Physical Granite Steps subdivided into 6 ascending segments x 4 lateral lanes (24 localized chunks, smooth walkability!)
 	var run_len: float = x_top - x_foot
-	var tread: float = run_len / float(steps)
-	var pitch_rad: float = atan2(f2_y - 0.02, run_len + 0.20)
-	for seg_idx in range(3):
-		var s0: int = seg_idx * 6
-		var s1: int = s0 + 6
-		var seg_root := Node3D.new()
-		seg_root.name = "SGYGrandStairSeg_%d" % seg_idx
-		_decor_root.add_child(seg_root)
+	_destruction.register_destructible_stair_flight(
+		BUILDING_ID,
+		Vector3(x_foot, 0.06, Z_ATRIUM_MID),
+		Vector3(x_top, f2_y, Z_ATRIUM_MID),
+		stair_w,
+		18,
+		"granite_plaza",
+		_decor_root,
+		_static_root,
+		false,
+		true,
+		3,
+		1.50,
+		0.0,
+		true
+	)
 
-		var seg_sb := StaticBody3D.new()
-		seg_sb.name = "SGYGrandStairBody_%d" % seg_idx
-		seg_sb.collision_mask = 0
-		var seg_x0: float = x_foot + float(s0) * tread - (0.10 if seg_idx == 0 else 0.0)
-		var seg_x1: float = x_foot + float(s1) * tread + (0.10 if seg_idx == 2 else 0.0)
-		var seg_y0: float = 0.06 + (f2_y - 0.02) * (float(s0) / float(steps))
-		var seg_y1: float = 0.06 + (f2_y - 0.02) * (float(s1) / float(steps))
-		var seg_mid := Vector3((seg_x0 + seg_x1) * 0.5, (seg_y0 + seg_y1) * 0.5, Z_ATRIUM_MID)
-		seg_sb.position = seg_mid
-
-		# Segment smooth ramp collider
-		var seg_span: float = Vector2(seg_x1 - seg_x0, seg_y1 - seg_y0).length()
-		var ramp_cs := CollisionShape3D.new()
-		var ramp_bsh := BoxShape3D.new()
-		ramp_bsh.size = Vector3(seg_span + 0.14, 0.20, stair_w)
-		ramp_cs.shape = ramp_bsh
-		ramp_cs.position = Vector3(0.0, -0.10, 0.0)
-		ramp_cs.rotation.z = pitch_rad
-		seg_sb.add_child(ramp_cs)
-
-		for s in range(s0, s1):
-			var sh: float = f2_y * (float(s + 1) / float(steps))
-			var sx: float = x_foot + (float(s) + 0.5) * tread
-			_add_child_box(seg_root, Vector3(sx, sh * 0.5, Z_ATRIUM_MID), Vector3(tread + 0.03, sh, stair_w), "granite_plaza")
-			_add_child_box(seg_root, Vector3(sx - tread * 0.44, sh + 0.006, Z_ATRIUM_MID), Vector3(0.05, 0.014, stair_w + 0.02), "concrete_dark")
-			var lower_h: float = f2_y * (float(s) / float(steps)) - 0.06
-			if lower_h >= 0.10:
-				var core_cs := CollisionShape3D.new()
-				var core_bsh := BoxShape3D.new()
-				core_bsh.size = Vector3(tread + 0.04, lower_h, stair_w)
-				core_cs.shape = core_bsh
-				core_cs.position = Vector3(sx - seg_mid.x, lower_h * 0.5 - seg_mid.y, 0.0)
-				seg_sb.add_child(core_cs)
-
-		_static_root.add_child(seg_sb)
-		_destruction.register_destructible_prop(BUILDING_ID, seg_sb, seg_root, 78.0, "granite_plaza", Vector3(1.0, 0.72, 1.0), 70.0)
-
-	# Flanking Physical Destructible Concrete Cheek Walls + Launchable Stainless-Steel Handrails on Both Sides!
+	# Flanking Segmented Physical Destructible Concrete Cheek Walls (3 segments per side) + Launchable Handrails!
 	var steel_mat: Material = _al.call("get_material", "steel_silver")
 	for side_z in [-1.0, 1.0]:
 		var cz: float = Z_ATRIUM_MID + side_z * (stair_w * 0.5 + 0.16)
 		var cheek_len: float = Vector2(run_len, f2_y).length()
 		var cheek_pitch: float = atan2(f2_y, run_len)
-		var cheek_center := Vector3((x_foot + x_top) * 0.5, f2_y * 0.5 + 0.18, cz)
-		var cheek_size := Vector3(cheek_len + 0.25, 0.72, 0.26)
-		# Sloped concrete cheek wall (solid + destructible!)
-		var cheek_mi := MeshInstance3D.new()
-		var cheek_bm := BoxMesh.new()
-		cheek_bm.size = cheek_size
-		cheek_mi.mesh = cheek_bm
-		cheek_mi.material_override = _al.call("get_material", "concrete")
-		cheek_mi.position = cheek_center
-		cheek_mi.rotation.z = cheek_pitch
-		_decor_root.add_child(cheek_mi)
-		var cheek_body := StaticBody3D.new()
-		cheek_body.collision_mask = 0
-		cheek_body.position = cheek_center
-		cheek_body.rotation.z = cheek_pitch
-		_add_collider_box(cheek_body, Vector3.ZERO, cheek_size)
-		_static_root.add_child(cheek_body)
-		_destruction.register_destructible_prop(BUILDING_ID, cheek_body, cheek_mi, 68.0, "concrete", Vector3(1.1, 0.65, 0.30), 65.0)
+		var seg_cnt: int = 3
+		var sub_len: float = cheek_len / float(seg_cnt)
+		for ci in range(seg_cnt):
+			var frac: float = (float(ci) + 0.5) / float(seg_cnt)
+			var cx_s: float = lerpf(x_foot, x_top, frac)
+			var cy_s: float = lerpf(0.0, f2_y, frac)
+			var cheek_center := Vector3(cx_s, cy_s + 0.18, cz)
+			var cheek_size := Vector3(sub_len + 0.08, 0.72, 0.26)
+			var cheek_mi := MeshInstance3D.new()
+			var cheek_bm := BoxMesh.new()
+			cheek_bm.size = cheek_size
+			cheek_mi.mesh = cheek_bm
+			cheek_mi.material_override = _al.call("get_material", "concrete")
+			cheek_mi.position = cheek_center
+			cheek_mi.rotation.z = cheek_pitch
+			_decor_root.add_child(cheek_mi)
+			var cheek_body := StaticBody3D.new()
+			cheek_body.collision_mask = 0
+			cheek_body.position = cheek_center
+			cheek_body.rotation.z = cheek_pitch
+			_add_collider_box(cheek_body, Vector3.ZERO, cheek_size)
+			_static_root.add_child(cheek_body)
+			_destruction.register_destructible_prop(BUILDING_ID, cheek_body, cheek_mi, 56.0, "concrete", Vector3(0.95, 0.60, 0.28), 46.0)
 
-		# Ascending stainless steel handrail assembly (solid + blastable Jolt RigidBody3D!)
-		var rail_root := Node3D.new()
-		rail_root.position = Vector3((x_foot + x_top) * 0.5, f2_y * 0.5 + 0.83, cz)
-		rail_root.rotation.z = cheek_pitch
-		_decor_root.add_child(rail_root)
-		for rh_off in [0.15, -0.15]:
-			var rail_mi := MeshInstance3D.new()
-			var rail_bm := BoxMesh.new()
-			rail_bm.size = Vector3(cheek_len + 0.3, 0.05, 0.05)
-			rail_mi.mesh = rail_bm
-			rail_mi.material_override = steel_mat
-			rail_mi.position = Vector3(0.0, rh_off, 0.0)
-			rail_root.add_child(rail_mi)
-		var rail_body := StaticBody3D.new()
-		rail_body.collision_mask = 0
-		rail_body.position = rail_root.position
-		rail_body.rotation.z = cheek_pitch
-		_add_collider_box(rail_body, Vector3.ZERO, Vector3(cheek_len + 0.3, 0.38, 0.14))
-		_static_root.add_child(rail_body)
-		_destruction.register_launchable_prop(BUILDING_ID, rail_body, rail_root, 32.0, "steel_silver", Vector3(cheek_len * 0.45, 0.36, 0.16), 28.0, Vector3.ZERO, "metal")
+			var rail_root := Node3D.new()
+			rail_root.position = Vector3(cx_s, cy_s + 0.83, cz)
+			rail_root.rotation.z = cheek_pitch
+			_decor_root.add_child(rail_root)
+			for rh_off in [0.15, -0.15]:
+				var rail_mi := MeshInstance3D.new()
+				var rail_bm := BoxMesh.new()
+				rail_bm.size = Vector3(sub_len + 0.10, 0.05, 0.05)
+				rail_mi.mesh = rail_bm
+				rail_mi.material_override = steel_mat
+				rail_mi.position = Vector3(0.0, rh_off, 0.0)
+				rail_root.add_child(rail_mi)
+			var rail_body := StaticBody3D.new()
+			rail_body.collision_mask = 0
+			rail_body.position = rail_root.position
+			rail_body.rotation.z = cheek_pitch
+			_add_collider_box(rail_body, Vector3.ZERO, Vector3(sub_len + 0.10, 0.38, 0.14))
+			_static_root.add_child(rail_body)
+			_destruction.register_launchable_prop(BUILDING_ID, rail_body, rail_root, 26.0, "steel_silver", Vector3(sub_len * 0.75, 0.36, 0.16), 20.0, Vector3.ZERO, "metal")
 
 		# Upper terrace guard railing at X[84.8..86.6] (solid + blastable!)
 		var guard_root := Node3D.new()
@@ -577,23 +546,22 @@ func _build_grand_staircase_and_internal_stairs() -> void:
 
 
 func _build_stair_flight(p_start: Vector3, p_end: Vector3, width: float) -> void:
-	var ramp_sb := _add_stair_ramp(p_start, p_end, width, false)
-	var flight_root := Node3D.new()
-	flight_root.name = "SGYStairFlight"
-	_decor_root.add_child(flight_root)
-	var steps: int = 10
-	var horiz := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
-	var yaw: float = atan2(horiz.x, horiz.z)
-	var tread_d: float = horiz.length() / float(steps)
-	var riser_h: float = (p_end.y - p_start.y) / float(steps)
-	for i in range(steps):
-		var frac: float = (float(i) + 0.5) / float(steps)
-		var pos := p_start.lerp(p_end, frac)
-		pos.y = p_start.y + (float(i) + 0.5) * riser_h
-		var step_mi := _add_child_box(flight_root, pos, Vector3(width, riser_h * 1.15, tread_d * 1.06), "terrazzo")
-		step_mi.rotation.y = yaw
-	if ramp_sb != null:
-		_destruction.register_destructible_prop(BUILDING_ID, ramp_sb, flight_root, 75.0, "terrazzo", Vector3(0.95, 0.65, 0.95), 62.0)
+	_destruction.register_destructible_stair_flight(
+		BUILDING_ID,
+		p_start,
+		p_end,
+		width,
+		10,
+		"terrazzo",
+		_decor_root,
+		_static_root,
+		false,
+		false,
+		2,
+		1.60,
+		0.0,
+		false
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -844,7 +812,11 @@ func _add_destructible_trim_belt(wing_id: String, floor_idx: int, center: Vector
 			_destruction.register_wing_panel(wing_id, pid, false, floor_idx)
 
 
-func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> MeshInstance3D:
+func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool, keep_static: bool = false) -> Node3D:
+	if not keep_static and with_collider and _destruction != null and _destruction.has_method("register_destructible_box_auto"):
+		var auto_pid: int = int(_destruction.call("register_destructible_box_auto", BUILDING_ID, center, size, 0.0, mat_key, 0.85, center.y <= 0.65))
+		if auto_pid >= 0:
+			return null
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
@@ -854,6 +826,7 @@ func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_colli
 	_static_root.add_child(mi)
 	if with_collider:
 		var sb := StaticBody3D.new()
+		sb.collision_layer = GameConfigScript.LAYER_WORLD
 		sb.collision_mask = 0
 		sb.position = center
 		var cs := CollisionShape3D.new()
@@ -862,7 +835,7 @@ func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_colli
 		cs.shape = bsh
 		sb.add_child(cs)
 		_static_root.add_child(sb)
-		if _destruction != null:
+		if not keep_static and _destruction != null:
 			var hp_est: float = clampf(maxf(size.x, maxf(size.y, size.z)) * 10.0, 56.0, 110.0)
 			_destruction.register_destructible_prop(BUILDING_ID, sb, mi, hp_est, mat_key, Vector3(minf(size.x, 1.0), minf(size.y, 0.9), minf(size.z, 1.0)), 60.0)
 	return mi

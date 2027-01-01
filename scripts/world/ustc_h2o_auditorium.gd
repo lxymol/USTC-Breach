@@ -387,23 +387,28 @@ func _build_west_cantilevered_auditorium() -> void:
 # Smooth Grey Concrete + 10 Granite Steps + Full-Height Black-Mullion Glass Curtain Wall!
 # ---------------------------------------------------------------------------
 func _build_east_lobby_and_curtain_wall() -> void:
-	# Lobby floor plinth (Y = -1.15..1.25m, terrazzo parented so zero floating sheet!)
-	var lobby_plinth := _add_static_box(Vector3(113.5, (LOBBY_Y + POND_FLOOR_Y) * 0.5, 21.8), Vector3(14.6, LOBBY_Y - POND_FLOOR_Y, 29.0), "concrete", true)
-	_add_child_box(lobby_plinth, Vector3(0.0, (LOBBY_Y - POND_FLOOR_Y) * 0.5 + 0.02, 0.0), Vector3(14.0, 0.05, 28.4), "terrazzo")
+	# Lobby floor plinth (Y = -1.15..1.25m) — fine ground-supported terrazzo tile slab (0.95m)!
+	_destruction.register_floor_slab(BUILDING_ID, Vector3(113.5, (LOBBY_Y + POND_FLOOR_Y) * 0.5, 21.8), 14.6, 29.0, LOBBY_Y - POND_FLOOR_Y, "terrazzo", 0.95, true)
 
-	# Symmetrical Wide Flights of 10 Grey Granite Steps ascending to Lobby Deck (Y=1.25) — 100% DESTRUCTIBLE!
+	# Symmetrical Wide Flights of 10 Fine-Subdivided Grey Granite Steps ascending to Lobby Deck (Y=1.25)!
 	for entry_z in [9.8, 32.0]:
 		var step_w: float = 3.8 if entry_z < 20.0 else 4.4
-		var entry_steps_root := Node3D.new()
-		entry_steps_root.name = "H2OLobbyEntrySteps"
-		_decor_root.add_child(entry_steps_root)
-		for s in range(10):
-			var sh: float = DECK_Y + (LOBBY_Y - DECK_Y) * (float(s + 1) / 10.0)
-			var sx: float = 103.5 + float(s) * 0.32
-			_add_child_box(entry_steps_root, Vector3(sx, sh * 0.5, entry_z), Vector3(0.34, sh, step_w), "granite_plaza")
-		var entry_sb := _add_stair_ramp(Vector3(103.2, DECK_Y, entry_z), Vector3(106.5, LOBBY_Y, entry_z), step_w, false)
-		if entry_sb != null:
-			_destruction.register_destructible_prop(BUILDING_ID, entry_sb, entry_steps_root, 72.0, "granite_plaza", Vector3(0.95, 0.65, 0.95), 58.0)
+		_destruction.register_destructible_stair_flight(
+			BUILDING_ID,
+			Vector3(103.2, DECK_Y, entry_z),
+			Vector3(106.5, LOBBY_Y, entry_z),
+			step_w,
+			10,
+			"granite_plaza",
+			_decor_root,
+			_static_root,
+			false,
+			true,
+			2,
+			1.45,
+			0.0,
+			false
+		)
 
 	var lobby_h: float = LOBBY_ROOF_Y - LOBBY_Y # 8.25m
 	var lobby_cy: float = LOBBY_Y + lobby_h * 0.5
@@ -526,22 +531,22 @@ func _build_auditorium_interior_and_roof_stairs() -> void:
 
 
 func _build_destructible_stair_flight(p_start: Vector3, p_end: Vector3, width: float, steps: int) -> void:
-	var ramp_sb := _add_stair_ramp(p_start, p_end, width, false)
-	var flight_root := Node3D.new()
-	flight_root.name = "H2OStairFlight"
-	_decor_root.add_child(flight_root)
-	var horiz := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
-	var yaw: float = atan2(horiz.x, horiz.z)
-	var tread_d: float = horiz.length() / float(steps)
-	var riser_h: float = (p_end.y - p_start.y) / float(steps)
-	for i in range(steps):
-		var frac: float = (float(i) + 0.5) / float(steps)
-		var pos := p_start.lerp(p_end, frac)
-		pos.y = p_start.y + (float(i) + 0.5) * riser_h
-		var step_mi := _add_child_box(flight_root, pos, Vector3(width, riser_h * 1.15, tread_d * 1.06), "concrete")
-		step_mi.rotation.y = yaw
-	if ramp_sb != null:
-		_destruction.register_destructible_prop(BUILDING_ID, ramp_sb, flight_root, 74.0, "concrete", Vector3(0.95, 0.65, 0.95), 62.0)
+	_destruction.register_destructible_stair_flight(
+		BUILDING_ID,
+		p_start,
+		p_end,
+		width,
+		steps,
+		"concrete",
+		_decor_root,
+		_static_root,
+		false,
+		false,
+		2,
+		1.40,
+		0.0,
+		false
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -646,6 +651,10 @@ func _add_wing_box(wing_id: String, floor_idx: int, center: Vector3, size: Vecto
 
 
 func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool, keep_static: bool = false) -> Node3D:
+	if not keep_static and with_collider and _destruction != null and _destruction.has_method("register_destructible_box_auto"):
+		var auto_pid: int = int(_destruction.call("register_destructible_box_auto", BUILDING_ID, center, size, 0.0, mat_key, 0.88, center.y <= LOBBY_Y + 1.8))
+		if auto_pid >= 0:
+			return null
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size

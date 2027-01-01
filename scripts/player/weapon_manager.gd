@@ -4,7 +4,7 @@ extends Node3D
 ## and Distinct Per-Skill Hand Gestures:
 ##   - Slot 1: QBZ-191 Tactical Rifle (tactical-carbine.lite.glb + suppressor, foregrip, PEQ laser, curved-arch reflex)
 ##   - Slot 2: CS/LR4 Precision Sniper Rifle (marksman-rifle.lite.glb + fluted barrel, muzzle brake, 34mm scope, bipod)
-##   - Q Arcane Blast: Right cupped arcane claw cradling floating orb + Left 2-finger 剑指 seal + force-push cast
+##   - Q Arcane Blast: Symmetric cupped arcane palms cradling glowing plasma orb cleanly BETWEEN both hands + twin-palm force-push cast
 ##   - F Barrier Wall: Flat architectural blade palms (Vertical) <-> 90° downward levitation palms (Horizontal) + cyan holo frame
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
@@ -65,11 +65,13 @@ var _muzzle_star: MeshInstance3D = null
 # Arcane / Quantum Floating Magic Orb Rig (active ONLY in Q Magic State!)
 var _magic_orb_pivot: Node3D = null
 var _magic_core_mesh: MeshInstance3D = null
+var _magic_aura_mesh: MeshInstance3D = null
 var _magic_ring_outer: MeshInstance3D = null
 var _magic_ring_inner: MeshInstance3D = null
 var _magic_motes: Array[MeshInstance3D] = []
 var _magic_finger_light: OmniLight3D = null
 var _magic_core_mat: ShaderMaterial = null
+var _magic_aura_mat: StandardMaterial3D = null
 var _magic_ring_outer_mat: ShaderMaterial = null
 var _magic_ring_inner_mat: ShaderMaterial = null
 var _magic_time: float = 0.0
@@ -77,6 +79,7 @@ var _magic_time: float = 0.0
 # Cyan Holographic Architectural Framing Rig (active ONLY in F Barrier Wall Mode!)
 var _wall_holo_pivot: Node3D = null
 var _wall_holo_mat: StandardMaterial3D = null
+var _wall_holo_sheet_mat: ShaderMaterial = null
 var _wall_holo_light: OmniLight3D = null
 
 # Real FPS Arms Skeleton3D + 2-Bone IK Cache
@@ -88,44 +91,44 @@ var _finger_bones: Array[Dictionary] = []
 # Weapon-specific hip/ADS/sprint local poses relative to FPS Camera.
 const WEAPON_POSES: Dictionary = {
 	"rifle": {
-		"hip_pos": Vector3(0.20, -0.220, -0.42),
-		"hip_rot": Vector3(0.0, 0.0, 0.0),
+		"hip_pos": Vector3(0.245, -0.355, -0.45), # AAA tactical lower-right framing (VALORANT/CS2 — optic below horizon!)
+		"hip_rot": Vector3(-0.026, 0.038, -0.020),
 		"ads_pos": Vector3(0.0, -0.2622, -0.34), # 0.285 * 0.92 = 0.2622m -> razor-clear unobstructed reflex window!
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
-		"sprint_pos": Vector3(0.14, -0.29, -0.38),
-		"sprint_rot": Vector3(-0.30, 0.52, -0.24),
+		"sprint_pos": Vector3(0.18, -0.40, -0.41),
+		"sprint_rot": Vector3(-0.28, 0.50, -0.22),
 		"scale": 0.92,
 		"muzzle": Vector3(0.0, 0.203, -0.63),
-		"grip_r": Vector3(0.024, 0.068, 0.138),
-		"grip_l": Vector3(-0.032, 0.098, -0.232),
+		"grip_r": Vector3(0.018, 0.016, 0.188), # Snugly seated on pistol grip — zero receiver clip & zero gap!
+		"grip_l": Vector3(-0.022, 0.094, -0.260), # Snugly cups angled foregrip from underneath-left (clean in ADS too!)
 		"optic_base_y": 0.240,
 		"optic_dot_y": 0.285,
 		"optic_z": 0.02,
 	},
 	"sniper": {
-		"hip_pos": Vector3(0.21, -0.220, -0.44),
-		"hip_rot": Vector3(0.0, 0.0, 0.0),
+		"hip_pos": Vector3(0.260, -0.365, -0.47), # AAA tactical lower-right framing (scope cleanly below center line!)
+		"hip_rot": Vector3(-0.026, 0.042, -0.020),
 		"ads_pos": Vector3(0.0, -0.2650, -0.24), # 0.288 * 0.92 = 0.26496m -> aligned straight into CNC 34mm scope!
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
-		"sprint_pos": Vector3(0.15, -0.29, -0.39),
-		"sprint_rot": Vector3(-0.26, 0.50, -0.22),
+		"sprint_pos": Vector3(0.19, -0.405, -0.42),
+		"sprint_rot": Vector3(-0.25, 0.48, -0.20),
 		"scale": 0.92,
 		"muzzle": Vector3(0.0, 0.204, -0.77),
-		"grip_r": Vector3(0.024, 0.070, 0.142),
-		"grip_l": Vector3(-0.032, 0.105, -0.220),
+		"grip_r": Vector3(0.018, 0.018, 0.215),
+		"grip_l": Vector3(-0.006, 0.116, -0.255),
 	},
-	# Q Magic / F Barrier State: pure hands + distinct per-skill gestures!
+	# Q Magic / F Barrier State: AAA lower-framing (Q orb floats centered BETWEEN both cupped hands; center 70%+ wide open!)
 	"magic": {
 		"hip_pos": Vector3(0.0, 0.0, 0.0),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
 		"ads_pos": Vector3(0.0, 0.0, 0.0),
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
 		"sprint_pos": Vector3(0.0, -0.04, 0.02),
-		"sprint_rot": Vector3(-0.06, 0.0, 0.0),
+		"sprint_rot": Vector3(-0.05, 0.0, 0.0),
 		"scale": 1.0,
-		"muzzle": Vector3(0.08, -0.09, -0.45),
-		"grip_r": Vector3(0.18, -0.14, -0.37),
-		"grip_l": Vector3(-0.22, -0.22, -0.35),
+		"muzzle": Vector3(0.0, -0.220, -0.52),
+		"grip_r": Vector3(0.225, -0.295, -0.415),
+		"grip_l": Vector3(-0.225, -0.295, -0.415),
 	},
 }
 
@@ -456,29 +459,31 @@ func _build_magic_slot() -> void:
 
 	_magic_orb_pivot = Node3D.new()
 	_magic_orb_pivot.name = "ArcaneHandOrbPivot"
-	_magic_orb_pivot.position = Vector3(0.0, -0.135, -0.46)
+	_magic_orb_pivot.position = Vector3(0.245, -0.165, -0.50)
 	slot_root.add_child(_magic_orb_pivot)
 
-	# 1. Swirling translucent Golden-Cyan / Quantum-Violet Plasma Energy Core
+	# 1. Swirling incandescent Golden-White / Quantum-Cyan / Violet Plasma Energy Core
 	var core_shader := Shader.new()
 	core_shader.code = """
 shader_type spatial;
 render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
 
-uniform vec3 color_core : source_color = vec3(1.0, 0.90, 0.56);
-uniform vec3 color_cyan : source_color = vec3(0.24, 0.90, 1.0);
-uniform vec3 color_violet : source_color = vec3(0.56, 0.34, 1.0);
-uniform float power : hint_range(0.0, 2.0) = 1.0;
+uniform vec3 color_core : source_color = vec3(1.0, 0.94, 0.68);
+uniform vec3 color_cyan : source_color = vec3(0.24, 0.92, 1.0);
+uniform vec3 color_violet : source_color = vec3(0.64, 0.36, 1.0);
+uniform float power : hint_range(0.0, 3.0) = 1.25;
 
 void fragment() {
 	vec3 n = normalize(NORMAL);
 	vec3 v = normalize(VIEW);
-	float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 1.8);
-	float wave = sin(UV.x * 18.8495 + TIME * 6.0 + sin(UV.y * 12.566 - TIME * 4.5) * 1.5) * 0.5 + 0.5;
-	vec3 col = mix(color_core, color_cyan, smoothstep(0.15, 0.72, fres + wave * 0.38));
+	float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 1.65);
+	float wave = sin(UV.x * 22.0 + TIME * 7.5 + sin(UV.y * 15.0 - TIME * 5.2) * 1.8) * 0.5 + 0.5;
+	float arc = smoothstep(0.76, 0.97, sin(UV.x * 36.0 - TIME * 12.0 + UV.y * 18.0));
+	vec3 col = mix(color_core, color_cyan, smoothstep(0.14, 0.68, fres + wave * 0.40));
 	col = mix(col, color_violet, fres * 0.55);
-	ALBEDO = col * (1.8 * power);
-	ALPHA = clamp((0.55 + fres * 0.45) * power, 0.0, 0.92);
+	col += vec3(1.0, 0.95, 0.80) * arc * 0.9;
+	ALBEDO = col * (2.35 * power);
+	ALPHA = clamp((0.68 + fres * 0.32) * power, 0.0, 0.96);
 }
 """
 	_magic_core_mat = ShaderMaterial.new()
@@ -487,8 +492,8 @@ void fragment() {
 	_magic_core_mesh = MeshInstance3D.new()
 	_magic_core_mesh.name = "HoloGlass" # Marked translucent so ADS opaque-obstruction check ignores it!
 	var cm := SphereMesh.new()
-	cm.radius = 0.042
-	cm.height = 0.084
+	cm.radius = 0.036
+	cm.height = 0.072
 	cm.radial_segments = 18
 	cm.rings = 10
 	_magic_core_mesh.mesh = cm
@@ -496,42 +501,64 @@ void fragment() {
 	_magic_core_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magic_orb_pivot.add_child(_magic_core_mesh)
 
-	# 2. Dual Counter-Rotating Translucent Geometric Arcane Rune Rings
+	# 1b. Soft glowing plasma corona halo shell around the core
+	_magic_aura_mat = StandardMaterial3D.new()
+	_magic_aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_magic_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_magic_aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_magic_aura_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_magic_aura_mat.albedo_color = Color(0.32, 0.86, 1.0, 0.24)
+	_magic_aura_mat.emission_enabled = true
+	_magic_aura_mat.emission = Color(0.36, 0.88, 1.0)
+	_magic_aura_mat.emission_energy_multiplier = 2.8
+	_magic_aura_mesh = MeshInstance3D.new()
+	_magic_aura_mesh.name = "HoloGlass"
+	var am := SphereMesh.new()
+	am.radius = 0.056
+	am.height = 0.112
+	am.radial_segments = 14
+	am.rings = 8
+	_magic_aura_mesh.mesh = am
+	_magic_aura_mesh.material_override = _magic_aura_mat
+	_magic_aura_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_magic_orb_pivot.add_child(_magic_aura_mesh)
+
+	# 2. Dual Counter-Rotating Translucent Geometric Arcane Rune Rings (sized cleanly clear of palm!)
 	var rune_shader := Shader.new()
 	rune_shader.code = """
 shader_type spatial;
 render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
 
 uniform vec3 rune_color : source_color = vec3(0.28, 0.92, 1.0);
-uniform float spin_speed = 2.6;
-uniform float alpha_mult = 0.85;
+uniform float spin_speed = 2.8;
+uniform float alpha_mult = 0.92;
 
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float ang = atan(p.y, p.x) + TIME * spin_speed;
-	float r_out = smoothstep(0.032, 0.008, abs(r - 0.88));
-	float r_in = smoothstep(0.024, 0.007, abs(r - 0.66));
-	float ticks = step(0.45, sin(ang * 16.0)) * smoothstep(0.065, 0.012, abs(r - 0.77));
-	float star = smoothstep(0.022, 0.006, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.57));
-	float mask = clamp(r_out + r_in * 0.8 + ticks * 0.9 + star * 0.6, 0.0, 1.0);
+	float r_out = smoothstep(0.036, 0.008, abs(r - 0.88));
+	float r_in = smoothstep(0.028, 0.007, abs(r - 0.64));
+	float ticks = step(0.42, sin(ang * 16.0)) * smoothstep(0.072, 0.012, abs(r - 0.76));
+	float star = smoothstep(0.024, 0.006, abs(r * cos(mod(ang, 1.0471975) - 0.5235987) - 0.55));
+	float mask = clamp(r_out + r_in * 0.85 + ticks * 0.95 + star * 0.68, 0.0, 1.0);
 	mask *= smoothstep(1.0, 0.92, r);
-	ALBEDO = rune_color * 2.4;
+	ALBEDO = rune_color * 3.1;
 	ALPHA = mask * alpha_mult;
 }
 """
 	_magic_ring_outer_mat = ShaderMaterial.new()
 	_magic_ring_outer_mat.shader = rune_shader
-	_magic_ring_outer_mat.set_shader_parameter("rune_color", Vector3(0.26, 0.90, 1.0))
-	_magic_ring_outer_mat.set_shader_parameter("spin_speed", 2.4)
+	_magic_ring_outer_mat.set_shader_parameter("rune_color", Vector3(0.26, 0.92, 1.0))
+	_magic_ring_outer_mat.set_shader_parameter("spin_speed", 2.8)
 
 	_magic_ring_inner_mat = ShaderMaterial.new()
 	_magic_ring_inner_mat.shader = rune_shader
-	_magic_ring_inner_mat.set_shader_parameter("rune_color", Vector3(1.0, 0.80, 0.34))
-	_magic_ring_inner_mat.set_shader_parameter("spin_speed", -3.6)
+	_magic_ring_inner_mat.set_shader_parameter("rune_color", Vector3(1.0, 0.82, 0.34))
+	_magic_ring_inner_mat.set_shader_parameter("spin_speed", -4.2)
 
 	var ring_q1 := QuadMesh.new()
-	ring_q1.size = Vector2(0.22, 0.22)
+	ring_q1.size = Vector2(0.185, 0.185)
 	_magic_ring_outer = MeshInstance3D.new()
 	_magic_ring_outer.name = "HoloGlass"
 	_magic_ring_outer.mesh = ring_q1
@@ -540,7 +567,7 @@ void fragment() {
 	_magic_orb_pivot.add_child(_magic_ring_outer)
 
 	var ring_q2 := QuadMesh.new()
-	ring_q2.size = Vector2(0.16, 0.16)
+	ring_q2.size = Vector2(0.135, 0.135)
 	_magic_ring_inner = MeshInstance3D.new()
 	_magic_ring_inner.name = "HoloGlass"
 	_magic_ring_inner.mesh = ring_q2
@@ -549,29 +576,29 @@ void fragment() {
 	_magic_ring_inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_magic_orb_pivot.add_child(_magic_ring_inner)
 
-	# 3. 6 Orbiting Arcane Energy Motes (zero runtime allocations!)
+	# 3. 8 Orbiting High-Luminance Arcane Energy Motes (zero runtime allocations!)
 	_magic_motes.clear()
 	var mote_mesh := SphereMesh.new()
-	mote_mesh.radius = 0.007
-	mote_mesh.height = 0.014
+	mote_mesh.radius = 0.0068
+	mote_mesh.height = 0.0136
 	mote_mesh.radial_segments = 6
 	mote_mesh.rings = 4
 	var mote_mat_cyan := StandardMaterial3D.new()
 	mote_mat_cyan.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mote_mat_cyan.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mote_mat_cyan.albedo_color = Color(0.45, 0.94, 1.0)
+	mote_mat_cyan.albedo_color = Color(0.50, 0.96, 1.0)
 	mote_mat_cyan.emission_enabled = true
-	mote_mat_cyan.emission = Color(0.32, 0.90, 1.0)
-	mote_mat_cyan.emission_energy_multiplier = 4.0
+	mote_mat_cyan.emission = Color(0.32, 0.92, 1.0)
+	mote_mat_cyan.emission_energy_multiplier = 5.2
 	var mote_mat_gold := StandardMaterial3D.new()
 	mote_mat_gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mote_mat_gold.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mote_mat_gold.albedo_color = Color(1.0, 0.84, 0.36)
+	mote_mat_gold.albedo_color = Color(1.0, 0.88, 0.42)
 	mote_mat_gold.emission_enabled = true
-	mote_mat_gold.emission = Color(1.0, 0.76, 0.24)
-	mote_mat_gold.emission_energy_multiplier = 4.0
+	mote_mat_gold.emission = Color(1.0, 0.78, 0.26)
+	mote_mat_gold.emission_energy_multiplier = 5.2
 
-	for i in range(6):
+	for i in range(8):
 		var mote := MeshInstance3D.new()
 		mote.name = "HoloGlass"
 		mote.mesh = mote_mesh
@@ -580,12 +607,12 @@ void fragment() {
 		_magic_orb_pivot.add_child(mote)
 		_magic_motes.append(mote)
 
-	# 4. Subtle warm cyan-gold glow light illuminating the gloved casting fingers
+	# 4. Warm cyan-gold dynamic glow light illuminating the gloved casting hand & nearby walls
 	_magic_finger_light = OmniLight3D.new()
 	_magic_finger_light.name = "MagicFingerGlow"
-	_magic_finger_light.light_color = Color(0.42, 0.86, 1.0)
-	_magic_finger_light.light_energy = 1.6
-	_magic_finger_light.omni_range = 1.4
+	_magic_finger_light.light_color = Color(0.45, 0.88, 1.0)
+	_magic_finger_light.light_energy = 2.6
+	_magic_finger_light.omni_range = 2.2
 	_magic_finger_light.shadow_enabled = false
 	_magic_orb_pivot.add_child(_magic_finger_light)
 
@@ -604,10 +631,10 @@ void fragment() {
 	gl.position = WEAPON_POSES["magic"]["grip_l"]
 	slot_root.add_child(gl)
 
-	# 5. Cyan Holographic Architectural Framing Rig (visible ONLY in F Barrier Wall Mode!)
+	# 5. Cyan Holographic Architectural Emitter Rig (compact & tucked low-center, clear of BOTH palms!)
 	_wall_holo_pivot = Node3D.new()
 	_wall_holo_pivot.name = "BarrierHandHoloPivot"
-	_wall_holo_pivot.position = Vector3(0.0, -0.15, -0.42)
+	_wall_holo_pivot.position = Vector3(0.0, -0.235, -0.51)
 	_wall_holo_pivot.visible = false
 	slot_root.add_child(_wall_holo_pivot)
 
@@ -616,16 +643,21 @@ void fragment() {
 	_wall_holo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_wall_holo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_wall_holo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_wall_holo_mat.albedo_color = Color(0.32, 0.88, 1.0, 0.72)
+	_wall_holo_mat.albedo_color = Color(0.36, 0.92, 1.0, 0.84)
 	_wall_holo_mat.emission_enabled = true
-	_wall_holo_mat.emission = Color(0.28, 0.86, 1.0)
-	_wall_holo_mat.emission_energy_multiplier = 2.4
+	_wall_holo_mat.emission = Color(0.30, 0.90, 1.0)
+	_wall_holo_mat.emission_energy_multiplier = 3.2
 
-	var fw: float = 0.155
-	var fh: float = 0.105
-	var bar_t: float = 0.0042
-	var seg_l: float = 0.036
-	# 4 crisp architectural corner brackets framing the projected slab between palms
+	var fw: float = 0.128
+	var fh: float = 0.084
+	var bar_t: float = 0.0038
+	var seg_l: float = 0.032
+	# 4 crisp architectural corner brackets + glowing holo corner nodes
+	var node_sphere := SphereMesh.new()
+	node_sphere.radius = 0.0052
+	node_sphere.height = 0.0104
+	node_sphere.radial_segments = 6
+	node_sphere.rings = 4
 	for sx: float in [-1.0, 1.0]:
 		for sy: float in [-1.0, 1.0]:
 			var hb := MeshInstance3D.new()
@@ -648,29 +680,46 @@ void fragment() {
 			vb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_wall_holo_pivot.add_child(vb)
 
-	# Delicate interior blueprint crosshair line
-	var hline := MeshInstance3D.new()
-	hline.name = "HoloGlass"
-	var hlm := BoxMesh.new()
-	hlm.size = Vector3(fw * 0.72, 0.0022, 0.0022)
-	hline.mesh = hlm
-	hline.material_override = _wall_holo_mat
-	hline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_wall_holo_pivot.add_child(hline)
+			var cn := MeshInstance3D.new()
+			cn.name = "HoloGlass"
+			cn.mesh = node_sphere
+			cn.position = Vector3(sx * (fw * 0.5), sy * (fh * 0.5), 0.0)
+			cn.material_override = _wall_holo_mat
+			cn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_wall_holo_pivot.add_child(cn)
 
-	var vline := MeshInstance3D.new()
-	vline.name = "HoloGlass"
-	var vlm := BoxMesh.new()
-	vlm.size = Vector3(0.0022, fh * 0.68, 0.0022)
-	vline.mesh = vlm
-	vline.material_override = _wall_holo_mat
-	vline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_wall_holo_pivot.add_child(vline)
+	# Translucent animated scanline lattice sheet inside the miniature holo-emitter
+	var sheet_shader := Shader.new()
+	sheet_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never;
+
+uniform vec3 holo_col : source_color = vec3(0.32, 0.90, 1.0);
+uniform float power = 1.0;
+
+void fragment() {
+	vec2 g = fract(UV * vec2(6.0, 4.0));
+	float grid = clamp(step(g.x, 0.06) + step(0.94, g.x) + step(g.y, 0.07) + step(0.93, g.y), 0.0, 1.0);
+	float scan = smoothstep(0.08, 0.0, abs(fract(UV.y - TIME * 1.35) - 0.5));
+	ALBEDO = holo_col * (2.2 + scan * 1.8) * power;
+	ALPHA = clamp((0.10 + grid * 0.28 + scan * 0.34) * power, 0.0, 0.65);
+}
+"""
+	_wall_holo_sheet_mat = ShaderMaterial.new()
+	_wall_holo_sheet_mat.shader = sheet_shader
+	var sheet_mi := MeshInstance3D.new()
+	sheet_mi.name = "HoloGlass"
+	var sm := QuadMesh.new()
+	sm.size = Vector2(fw * 0.92, fh * 0.90)
+	sheet_mi.mesh = sm
+	sheet_mi.material_override = _wall_holo_sheet_mat
+	sheet_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wall_holo_pivot.add_child(sheet_mi)
 
 	_wall_holo_light = OmniLight3D.new()
-	_wall_holo_light.light_color = Color(0.32, 0.86, 1.0)
-	_wall_holo_light.light_energy = 1.15
-	_wall_holo_light.omni_range = 1.1
+	_wall_holo_light.light_color = Color(0.32, 0.90, 1.0)
+	_wall_holo_light.light_energy = 1.8
+	_wall_holo_light.omni_range = 1.8
 	_wall_holo_light.shadow_enabled = false
 	_wall_holo_pivot.add_child(_wall_holo_light)
 
@@ -811,9 +860,9 @@ func _solve_arms_ik() -> void:
 		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, pole_l, roll_l)
 	elif _is_skill_equipped:
 		# Distinct Arcane Blast Gesture:
-		# Right hand cupped upward cradling the golden plasma orb; Left hand angled inward in 2-finger 剑指 seal!
-		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(4.4, -2.8, 0.25), Vector3(0.68, 0.72, 0.10))
-		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-3.8, -3.4, 0.35), Vector3(-0.35, 0.92, -0.15))
+		# BOTH gloved palms cupped symmetrically inward/upward cradling the glowing plasma orb cleanly BETWEEN them!
+		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(4.2, -3.0, 0.28), Vector3(0.58, 0.81, 0.08))
+		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-4.2, -3.0, 0.28), Vector3(-0.58, 0.81, 0.08))
 	else:
 		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(3.6, -3.1, 0.4), Vector3(0.18, 1.0, 0.0))
 		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-3.6, -3.1, 0.4), Vector3(-0.48, 0.88, 0.0))
@@ -961,7 +1010,8 @@ func set_skill_equipped_visual(equipped: bool) -> void:
 	if equipped and is_reloading:
 		is_reloading = false
 		_reload_timer = 0.0
-	_equip_anim = 0.62
+	_equip_anim = 0.52
+	_snap_holder_for_clean_draw()
 	_apply_active_weapon_visibility()
 	_emit_weapon_and_ammo()
 
@@ -974,6 +1024,17 @@ func set_wall_preview_visual(active: bool) -> void:
 		_magic_orb_pivot.visible = (_is_skill_equipped and not _is_wall_preview)
 	if is_instance_valid(_wall_holo_pivot):
 		_wall_holo_pivot.visible = (_is_skill_equipped and _is_wall_preview)
+
+
+func _snap_holder_for_clean_draw() -> void:
+	# Prevent diagonal sweep clipping between firearm hip_pos and magic (0,0,0) when toggling skills!
+	if _weapon_holder == null:
+		return
+	var key: String = get_active_visual_key()
+	var pose: Dictionary = WEAPON_POSES.get(key, WEAPON_POSES["rifle"])
+	var base_p: Vector3 = pose["hip_pos"]
+	_weapon_holder.position = base_p + Vector3(0.0, -0.14 if _is_skill_equipped else -0.20, 0.0)
+	_weapon_holder.rotation = pose["hip_rot"] + Vector3(-0.18 if _is_skill_equipped else -0.40, 0.0, 0.0)
 
 
 func set_wall_horizontal_visual(horizontal: bool) -> void:
@@ -993,7 +1054,8 @@ func switch_weapon(weapon_id: String) -> bool:
 	is_reloading = false
 	_reload_timer = 0.0
 	_fire_cooldown = 0.0
-	_equip_anim = 0.78
+	_equip_anim = 0.68
+	_snap_holder_for_clean_draw()
 	_apply_active_weapon_visibility()
 	_emit_weapon_and_ammo()
 	var ev := _events()
@@ -1285,13 +1347,13 @@ func update_viewmodel(
 		tgt_r = {"thumb": 0.22, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.04}
 		tgt_l = {"thumb": 0.22, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.04}
 	elif _cast_thrust_anim > 0.18:
-		# Arcane Cast LMB Thrust: right palm snaps wide open in force-push!
+		# Arcane Cast LMB Thrust: BOTH palms snap wide open in twin-hand energy release!
 		tgt_r = {"thumb": 0.02, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.02}
-		tgt_l = {"thumb": 0.80, "index": 0.04, "middle": 0.05, "ring": 0.96, "pinky": 0.98}
+		tgt_l = {"thumb": 0.02, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.02}
 	else:
-		# Q Arcane Blast Channeling: Right cupped arcane claw cradling orb + Left 2-finger mystic 剑指 seal!
-		tgt_r = {"thumb": 0.28, "index": 0.36, "middle": 0.42, "ring": 0.50, "pinky": 0.56}
-		tgt_l = {"thumb": 0.82, "index": 0.04, "middle": 0.05, "ring": 0.96, "pinky": 0.98}
+		# Q Arcane Blast Channeling: BOTH hands symmetrically cupped cradling the floating plasma orb between them!
+		tgt_r = {"thumb": 0.26, "index": 0.34, "middle": 0.40, "ring": 0.46, "pinky": 0.52}
+		tgt_l = {"thumb": 0.26, "index": 0.34, "middle": 0.40, "ring": 0.46, "pinky": 0.52}
 
 	var f_lerp: float = clampf(16.0 * delta, 0.0, 1.0)
 	var finger_dirty: bool = false
@@ -1361,6 +1423,15 @@ func update_viewmodel(
 	_weapon_holder.position = _weapon_holder.position.lerp(final_pos, t)
 	_weapon_holder.rotation = _weapon_holder.rotation.lerp(final_rot, t)
 
+	# Drop shoulder/arm pivot smoothly to match lower AAA tactical hip pose, rising cleanly in ADS!
+	if _arms_root != null:
+		var gun_arm_pos: Vector3 = Vector3(0.02, -0.305, 0.04) if _is_ads else Vector3(0.03, -0.405, 0.01)
+		var arm_tgt_pos: Vector3 = Vector3(0.0, -0.390, 0.17) if _is_skill_equipped else gun_arm_pos
+		var arm_tgt_sc: Vector3 = Vector3.ONE * (0.120 if _is_skill_equipped else 0.126)
+		var arm_t: float = clampf(14.0 * delta, 0.0, 1.0)
+		_arms_root.position = _arms_root.position.lerp(arm_tgt_pos, arm_t)
+		_arms_root.scale = _arms_root.scale.lerp(arm_tgt_sc, arm_t)
+
 	if _is_skill_equipped:
 		_update_magic_stance_and_orb(delta, skill_charges)
 
@@ -1375,14 +1446,14 @@ func update_viewmodel(
 	_solve_arms_ik()
 
 
-## Animates the floating Arcane Plasma Orb / Cyan Architectural Holo-Frame & distinct per-skill hand gestures!
+## Animates the floating Arcane Plasma Orb / Cyan Architectural Holo-Frame & AAA peripheral hand gestures!
 func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 	var has_charge: bool = skill_charges > 0
-	var hover: float = sin(_magic_time * 2.8) * 0.008
+	var hover: float = sin(_magic_time * 3.0) * 0.008
 	var thrust: float = sin(clampf(_cast_thrust_anim, 0.0, 1.0) * PI)
 	var hb: float = clampf(_wall_horiz_blend, 0.0, 1.0)
 
-	# Dynamically position left & right IK hand anchors per skill mode!
+	# Dynamically position left & right IK hand anchors in clean lower peripheral corners (ZERO center obstruction!)
 	var gr_raw: Variant = _grip_r_markers.get("magic", null)
 	var gl_raw: Variant = _grip_l_markers.get("magic", null)
 	if is_instance_valid(gr_raw) and gr_raw is Marker3D and is_instance_valid(gl_raw) and gl_raw is Marker3D:
@@ -1391,52 +1462,55 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		var tgt_r: Vector3
 		var tgt_l: Vector3
 		if _is_wall_preview:
-			# F Barrier Wall Gesture:
-			# Vertical: both vertical flat blade-hands framing left/right of the upright cyan holo-frame!
-			# Horizontal: both hands smoothly lower & spread into flat horizontal levitation palms!
-			var vert_r := Vector3(0.24, -0.155 + hover * 0.35, -0.37)
-			var vert_l := Vector3(-0.24, -0.155 - hover * 0.35, -0.37)
-			var horiz_r := Vector3(0.22, -0.195 + hover * 0.45, -0.40)
-			var horiz_l := Vector3(-0.22, -0.195 + hover * 0.45, -0.40)
+			# F Barrier Wall Gesture (VALORANT Sage / Overwatch Mei lower-corner framing):
+			# Vertical: crisp blade hands framed wide at bottom-left / bottom-right (clear of center holo-emitter!)
+			# Horizontal: palms rotate 90° downward-facing in lower corners!
+			var vert_r := Vector3(0.325, -0.265 + hover * 0.35, -0.375)
+			var vert_l := Vector3(-0.325, -0.265 - hover * 0.35, -0.375)
+			var horiz_r := Vector3(0.310, -0.300 + hover * 0.45, -0.395)
+			var horiz_l := Vector3(-0.310, -0.300 + hover * 0.45, -0.395)
 			tgt_r = vert_r.lerp(horiz_r, hb)
 			tgt_l = vert_l.lerp(horiz_l, hb)
-			# Crisp symmetric two-hand outward push on LMB Wall Deploy!
-			tgt_r += Vector3(0.06 * thrust, 0.02 * thrust, -0.13 * thrust)
-			tgt_l += Vector3(-0.06 * thrust, 0.02 * thrust, -0.13 * thrust)
+			# Crisp symmetric outward push on LMB Wall Deploy
+			tgt_r += Vector3(0.05 * thrust, 0.03 * thrust, -0.11 * thrust)
+			tgt_l += Vector3(-0.05 * thrust, 0.03 * thrust, -0.11 * thrust)
 		elif _is_ads:
-			# Q Arcane Focus Aim: Right hand raised cupping orb out to side, Left 剑指 seal lifted to channel!
-			tgt_r = Vector3(0.25, -0.18 + hover * 0.5, -0.39)
-			tgt_l = Vector3(-0.24, -0.17 - hover * 0.5, -0.41)
-			tgt_r += Vector3(-0.06 * thrust, 0.05 * thrust, -0.18 * thrust)
-			tgt_l += Vector3(0.02 * thrust, 0.02 * thrust, -0.04 * thrust)
+			# Q Arcane Focus Aim: lift slightly for 52° narrow FOV so orb & hands sit cleanly ABOVE the Q/F HUD dock!
+			tgt_r = Vector3(0.220, -0.215 + hover * 0.4, -0.44)
+			tgt_l = Vector3(-0.220, -0.215 - hover * 0.4, -0.44)
+			tgt_r += Vector3(-0.04 * thrust, 0.05 * thrust, -0.14 * thrust)
+			tgt_l += Vector3(0.04 * thrust, 0.05 * thrust, -0.14 * thrust)
 		else:
-			# Q Arcane Blast Asymmetric Spellcaster Stance:
-			# Right cupped hand lifted forward-up cradling orb; Left 剑指 mystic seal poised lower-left!
-			tgt_r = Vector3(0.175, -0.145 + hover, -0.37)
-			tgt_l = Vector3(-0.225, -0.225 - hover * 0.6, -0.34)
-			tgt_r += Vector3(-0.07 * thrust, 0.06 * thrust, -0.18 * thrust)
-			tgt_l += Vector3(0.03 * thrust, 0.02 * thrust, -0.04 * thrust)
+			# Q Arcane Blast Symmetric Spellcaster Stance:
+			# Both gloved palms cupped symmetrically around the floating plasma orb centered between them!
+			tgt_r = Vector3(0.235, -0.300 + hover * 0.5, -0.415)
+			tgt_l = Vector3(-0.235, -0.300 - hover * 0.5, -0.415)
+			tgt_r += Vector3(-0.05 * thrust, 0.055 * thrust, -0.14 * thrust)
+			tgt_l += Vector3(0.05 * thrust, 0.055 * thrust, -0.14 * thrust)
 		var lerp_t: float = clampf(16.0 * delta, 0.0, 1.0)
 		gr.position = gr.position.lerp(tgt_r, lerp_t)
 		gl.position = gl.position.lerp(tgt_l, lerp_t)
 
-	# Update Cyan Architectural Holo-Frame when F Barrier Wall Preview is active
+	# Update Cyan Architectural Holo-Emitter when F Barrier Wall Preview is active (tucked cleanly low-center!)
 	if is_instance_valid(_wall_holo_pivot):
 		_wall_holo_pivot.visible = _is_wall_preview
 		if _is_wall_preview:
-			var holo_pos: Vector3 = Vector3(0.0, -0.15 + hover * 0.4, -0.42).lerp(Vector3(0.0, -0.18 + hover * 0.4, -0.45), hb)
+			var holo_pos: Vector3 = Vector3(0.0, -0.235 + hover * 0.4, -0.51).lerp(Vector3(0.0, -0.252 + hover * 0.4, -0.53), hb)
 			holo_pos.z -= 0.08 * thrust
 			_wall_holo_pivot.position = _wall_holo_pivot.position.lerp(holo_pos, clampf(15.0 * delta, 0.0, 1.0))
-			var target_holo_rot := Vector3(deg_to_rad(72.0) * hb, sin(_magic_time * 1.4) * 0.05, 0.0)
+			var target_holo_rot := Vector3(deg_to_rad(76.0) * hb, sin(_magic_time * 1.6) * 0.05, 0.0)
 			_wall_holo_pivot.rotation = _wall_holo_pivot.rotation.lerp(target_holo_rot, clampf(16.0 * delta, 0.0, 1.0))
-			var h_sc: float = (0.95 if has_charge else 0.55) * (1.0 + thrust * 0.22)
+			var h_sc: float = (0.96 if has_charge else 0.56) * (1.0 + thrust * 0.28)
 			_wall_holo_pivot.scale = _wall_holo_pivot.scale.lerp(Vector3.ONE * h_sc, clampf(14.0 * delta, 0.0, 1.0))
 			if _wall_holo_mat != null:
-				var c_col: Color = Color(0.32, 0.88, 1.0, 0.72) if has_charge else Color(0.95, 0.30, 0.30, 0.55)
+				var c_col: Color = Color(0.36, 0.92, 1.0, 0.84) if has_charge else Color(0.95, 0.30, 0.30, 0.55)
 				_wall_holo_mat.albedo_color = c_col
 				_wall_holo_mat.emission = Color(c_col.r, c_col.g, c_col.b)
+			if _wall_holo_sheet_mat != null:
+				_wall_holo_sheet_mat.set_shader_parameter("holo_col", Vector3(0.32, 0.90, 1.0) if has_charge else Vector3(0.95, 0.30, 0.30))
+				_wall_holo_sheet_mat.set_shader_parameter("power", (1.15 if has_charge else 0.35) + thrust * 0.9)
 			if is_instance_valid(_wall_holo_light):
-				_wall_holo_light.light_energy = (1.25 if has_charge else 0.35) + thrust * 3.0
+				_wall_holo_light.light_energy = (1.85 if has_charge else 0.40) + thrust * 3.8
 
 	if _magic_orb_pivot == null or not is_instance_valid(_magic_orb_pivot):
 		return
@@ -1445,25 +1519,26 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		return
 	_magic_orb_pivot.visible = true
 
-	# Float orb cradled cleanly above Right hand in hip stance, centered below reticle in RMB Focus Aim!
-	var orb_target: Vector3 = Vector3(0.0, -0.160 + hover * 0.6, -0.48) if _is_ads else Vector3(0.095, -0.095 + hover, -0.44)
-	orb_target.z -= 0.10 * thrust
+	# Float orb cleanly CENTERED BETWEEN BOTH cupped hands in lower-center (above Q/F HUD dock in both hip & 52° aim!)
+	var orb_target: Vector3 = Vector3(0.0, -0.145 + hover * 0.4, -0.54) if _is_ads else Vector3(0.0, -0.215 + hover, -0.52)
+	orb_target.z -= 0.14 * thrust
 	_magic_orb_pivot.position = _magic_orb_pivot.position.lerp(orb_target, clampf(14.0 * delta, 0.0, 1.0))
 
-	var base_scale: float = (0.76 if _is_ads else 1.0) if has_charge else 0.42
-	var pulse_scale: float = base_scale * (1.0 + sin(_magic_time * 5.2) * 0.06 + thrust * 0.25)
+	var base_scale: float = (0.78 if _is_ads else 0.96) if has_charge else 0.42
+	var pulse_scale: float = base_scale * (1.0 + sin(_magic_time * 5.8) * 0.07 + thrust * 0.32)
 	_magic_orb_pivot.scale = _magic_orb_pivot.scale.lerp(Vector3.ONE * pulse_scale, clampf(15.0 * delta, 0.0, 1.0))
 
-	# Dual counter-rotating translucent arcane rune rings with 3D precession
-	var spin_mult: float = 1.9 if _is_ads else 1.0
+	# Dual counter-rotating translucent arcane rune rings with crisp 3D precession
+	var spin_mult: float = 2.1 if _is_ads else 1.15
 	if _magic_ring_outer != null:
-		_magic_ring_outer.rotation.z += delta * 2.2 * spin_mult
-		_magic_ring_outer.rotation.x = sin(_magic_time * 1.9) * 0.24
+		_magic_ring_outer.rotation.z += delta * 2.6 * spin_mult
+		_magic_ring_outer.rotation.x = sin(_magic_time * 2.1) * 0.26
 	if _magic_ring_inner != null:
-		_magic_ring_inner.rotation.z -= delta * 3.1 * spin_mult
-		_magic_ring_inner.rotation.y += delta * 1.6 * spin_mult
+		_magic_ring_inner.rotation.z -= delta * 3.6 * spin_mult
+		_magic_ring_inner.rotation.y += delta * 1.9 * spin_mult
 
-	# 6 Orbiting Energy Motes on 3 tilted orbital rings
+	# 8 Orbiting Energy Motes on 3 tilted orbital rings (tight radius so zero hand clip!)
+	var m_cnt: int = maxi(1, _magic_motes.size())
 	for i in range(_magic_motes.size()):
 		var raw_m: Variant = _magic_motes[i]
 		if not is_instance_valid(raw_m) or not (raw_m is MeshInstance3D):
@@ -1471,24 +1546,27 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		var m := raw_m as MeshInstance3D
 		m.visible = has_charge
 		if has_charge:
-			var ang: float = _magic_time * (2.8 + float(i % 3) * 0.65) * spin_mult + float(i) * (TAU / 6.0)
-			var rad: float = 0.088 + float(i % 2) * 0.022
-			var tilt: float = float(i % 3 - 1) * 0.55
+			var ang: float = _magic_time * (3.2 + float(i % 3) * 0.72) * spin_mult + float(i) * (TAU / float(m_cnt))
+			var rad: float = 0.072 + float(i % 2) * 0.018
+			var tilt: float = float(i % 3 - 1) * 0.58
 			m.position = Vector3(
 				cos(ang) * rad,
 				sin(ang) * rad * cos(tilt),
 				sin(ang) * rad * sin(tilt)
 			)
 
-	var power_val: float = (1.35 if _is_ads else 1.05) if has_charge else 0.32
+	var power_val: float = (1.65 if _is_ads else 1.32) if has_charge else 0.32
 	if _magic_core_mat != null:
-		_magic_core_mat.set_shader_parameter("power", power_val + thrust * 0.8)
+		_magic_core_mat.set_shader_parameter("power", power_val + thrust * 1.0)
+	if _magic_aura_mat != null:
+		_magic_aura_mat.albedo_color = Color(0.32, 0.88, 1.0, (0.30 if _is_ads else 0.22) if has_charge else 0.08)
+		_magic_aura_mat.emission_energy_multiplier = (3.6 if _is_ads else 2.6) + thrust * 3.5
 	if _magic_ring_outer_mat != null:
-		_magic_ring_outer_mat.set_shader_parameter("alpha_mult", (0.92 if _is_ads else 0.78) if has_charge else 0.25)
+		_magic_ring_outer_mat.set_shader_parameter("alpha_mult", (0.96 if _is_ads else 0.84) if has_charge else 0.25)
 	if _magic_ring_inner_mat != null:
-		_magic_ring_inner_mat.set_shader_parameter("alpha_mult", (0.92 if _is_ads else 0.75) if has_charge else 0.20)
+		_magic_ring_inner_mat.set_shader_parameter("alpha_mult", (0.96 if _is_ads else 0.82) if has_charge else 0.20)
 	if _magic_finger_light != null:
-		var target_energy: float = ((2.2 if _is_ads else 1.55) if has_charge else 0.35) + thrust * 4.5
+		var target_energy: float = ((3.6 if _is_ads else 2.4) if has_charge else 0.40) + thrust * 6.0
 		_magic_finger_light.light_energy = lerpf(_magic_finger_light.light_energy, target_energy, clampf(14.0 * delta, 0.0, 1.0))
 
 

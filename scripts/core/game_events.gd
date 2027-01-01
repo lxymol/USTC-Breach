@@ -53,6 +53,7 @@ signal bomb_detonated(position: Vector3, normal: Vector3, radius: float, shooter
 signal barrier_equip_toggled(is_equipped: bool)
 signal barrier_preview_updated(active: bool, mode_label: String, pitch_deg: float, distance: float)
 signal barrier_wall_deployed(actor_id: String, wall_id: String, center: Vector3, grounded: bool)
+signal barrier_wall_vfx_requested(center: Vector3, yaw: float, pitch: float)
 signal barrier_charges_changed(charges: int, max_charges: int, cooldown_remaining: float)
 
 # ---------------------------------------------------------------------------
