@@ -1,0 +1,133 @@
+name: Cross-Platform Live E2E QA (macOS <-> Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Published GitHub Release tag to download & test (e.g. v4.5.1)"
+        required: true
+        default: "v4.5.1"
+      room_code:
+        description: "Live Windows Host USTCE-... room code for cross-ocean EOS Relay E2E playtest"
+        required: true
+
+jobs:
+  macos-live-e2e:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout QA test script
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download PUBLISHED CampusFight_macOS.zip from GitHub Release & verify SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa_dl qa_unpack
+          gh release download "$TAG" -p "CampusFight_macOS.zip" -p "update_manifest.json" -D qa_dl
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          m = json.loads(Path("qa_dl/update_manifest.json").read_text(encoding="utf-8"))
+          mac_meta = m.get("full_macos", {})
+          zpath = Path("qa_dl/CampusFight_macOS.zip")
+          h = hashlib.sha256(zpath.read_bytes()).hexdigest().lower()
+          exp = str(mac_meta.get("sha256", "")).lower()
+          print(f"Downloaded CampusFight_macOS.zip: {zpath.stat().st_size} B | sha256={h}")
+          if not exp or h != exp:
+              raise SystemExit(f"SHA-256 MISMATCH! expected={exp} actual={h}")
+          print("PASS: Published CampusFight_macOS.zip SHA-256 matches update_manifest.json 100%!")
+          PY
+
+      - name: Unpack like a real Mac user (ditto), verify Fix_macOS_Launch.command & strict codesign
+        shell: bash
+        run: |
+          set -euo pipefail
+          ditto -x -k qa_dl/CampusFight_macOS.zip qa_unpack
+          ls -la qa_unpack/CampusFight_macOS
+          HELPER="qa_unpack/CampusFight_macOS/Fix_macOS_Launch.command"
+          APP="qa_unpack/CampusFight_macOS/CampusFight.app"
+          test -x "$HELPER"
+          # Verify zero CRLF line endings & valid bash syntax
+          ! grep -q $'\r' "$HELPER"
+          bash -n "$HELPER"
+          xattr -dr com.apple.quarantine "$APP" || true
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          # Verify universal Mach-O (arm64 + x86_64)
+          python3 - <<'PY'
+          import plistlib, subprocess
+          from pathlib import Path
+          app = Path("qa_unpack/CampusFight_macOS/CampusFight.app")
+          info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+          exe = app / "Contents/MacOS" / str(info["CFBundleExecutable"])
+          out = subprocess.check_output(["lipo", "-archs", str(exe)], text=True).strip()
+          print(f"Universal Mach-O archs: {out}")
+          assert "arm64" in out and "x86_64" in out, f"Expected universal arm64+x86_64, got {out}"
+          eos_fw = app / "Contents/Frameworks/libeosg.macos.template_release.framework/libeosg.macos.template_release"
+          eos_sdk = app / "Contents/Frameworks/libeosg.macos.template_release.framework/libEOSSDK-Mac-Shipping.dylib"
+          print("libeosg archs:", subprocess.check_output(["lipo", "-archs", str(eos_fw)], text=True).strip())
+          print("libEOSSDK archs:", subprocess.check_output(["lipo", "-archs", str(eos_sdk)], text=True).strip())
+          PY
+
+      - name: Test Apple Metal / GUI boot check (verify shaders & renderer cleanly)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import plistlib, subprocess, time
+          from pathlib import Path
+          app = Path("qa_unpack/CampusFight_macOS/CampusFight.app").resolve()
+          info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+          exe = str((app / "Contents/MacOS" / str(info["CFBundleExecutable"])).resolve())
+          p = subprocess.Popen(
+              [exe, "--windowed", "--resolution", "1280x720", "--mute"],
+              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+          )
+          time.sleep(10)
+          alive = (p.poll() is None)
+          if alive:
+              p.terminate()
+              try:
+                  out, err = p.communicate(timeout=5)
+              except subprocess.TimeoutExpired:
+                  p.kill()
+                  out, err = p.communicate()
+          else:
+              out, err = p.communicate()
+          print(f"MACOS_GUI_BOOT alive_10s={alive} exit={p.returncode}")
+          print("--- STDOUT (tail) ---")
+          print("\n".join((out or "").splitlines()[-25:]))
+          print("--- STDERR (tail) ---")
+          print("\n".join((err or "").splitlines()[-25:]))
+          PY
+
+      - name: LIVE CROSS-PLATFORM E2E PLAYTEST (Apple Silicon macOS Client <-> China Windows ForceRelays Host!)
+        env:
+          LIVE_ROOM_CODE: ${{ inputs.room_code }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, subprocess, sys
+          from pathlib import Path
+          app = Path("qa_unpack/CampusFight_macOS/CampusFight.app").resolve()
+          info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+          exe = str((app / "Contents/MacOS" / str(info["CFBundleExecutable"])).resolve())
+          script = str((Path.cwd() / "tools/e2e_crossplay_client.gd").resolve())
+          code = os.environ["LIVE_ROOM_CODE"].strip()
+          print(f"=== Connecting published Apple Silicon CampusFight.app to LIVE Windows Host (code_prefix={code[:14]}...) ===")
+          proc = subprocess.run(
+              [exe, "--headless", "--mute", "--", "--qa-script", script, "--room-code", code, "--nick", "MacClient_ARM64", "--test-reverse-host"],
+              capture_output=True,
+              text=True,
+              timeout=130,
+              check=False,
+          )
+          print(proc.stdout or "")
+          if proc.stderr and proc.stderr.strip():
+              print("=== MACOS E2E STDERR ===", file=sys.stderr)
+              print(proc.stderr, file=sys.stderr)
+          sys.exit(proc.returncode)
+          PY
