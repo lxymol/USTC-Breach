@@ -16,7 +16,8 @@ const _GameConfig := preload("res://scripts/core/game_config.gd")
 const StraightBombScript := preload("res://scripts/player/straight_bomb_projectile.gd")
 
 const SIGHT_MAX_RANGE: float = 160.0
-const AUTO_UNEQUIP_DELAY: float = 0.28
+const AUTO_UNEQUIP_DELAY: float = 0.20
+const AUTO_UNEQUIP_DELAY_WALL: float = 0.16
 const SHOT_INTERVAL: float = 0.42
 
 var is_skill_equipped: bool = false
@@ -278,19 +279,19 @@ func update_skill(delta: float, cam: Camera3D, is_ads: bool, is_alive: bool) -> 
 		else:
 			_emit_barrier_charges_update(false)
 
-	# Smooth auto-return to firearm after spending the last charge
+	# Always auto-return smoothly to the active firearm after EVERY skill cast!
 	if _auto_unequip_timer > 0.0:
 		_auto_unequip_timer -= delta
 		if _auto_unequip_timer <= 0.0:
 			_auto_unequip_timer = -1.0
-			if is_skill_equipped and charges <= 0:
+			if is_skill_equipped:
 				set_skill_equipped(false)
 
 	if _wall_auto_unequip_timer > 0.0:
 		_wall_auto_unequip_timer -= delta
 		if _wall_auto_unequip_timer <= 0.0:
 			_wall_auto_unequip_timer = -1.0
-			if is_wall_equipped and barrier_charges <= 0:
+			if is_wall_equipped:
 				set_wall_equipped(false)
 
 	_emit_channel_state(is_skill_equipped and is_alive, is_skill_equipped and is_alive and is_ads)
@@ -488,9 +489,8 @@ func try_launch_bomb(cam: Camera3D, cast_origin_world_pos: Vector3) -> bool:
 	elif _weapon_manager != null and _weapon_manager.has_method("trigger_launcher_recoil"):
 		_weapon_manager.call("trigger_launcher_recoil")
 
-	# Auto-return smoothly if 0 charges remain; stay channeling if 2nd charge is ready!
-	if charges <= 0:
-		_auto_unequip_timer = AUTO_UNEQUIP_DELAY
+	# Always auto-return smoothly back to firearm after EVERY cast!
+	_auto_unequip_timer = AUTO_UNEQUIP_DELAY
 
 	return true
 
@@ -750,8 +750,8 @@ func try_deploy_wall(cam: Camera3D = null, far_mode: bool = false) -> Dictionary
 	if _weapon_manager != null and _weapon_manager.has_method("trigger_magic_cast_thrust"):
 		_weapon_manager.call("trigger_magic_cast_thrust")
 
-	if is_wall_equipped and barrier_charges <= 0:
-		_wall_auto_unequip_timer = AUTO_UNEQUIP_DELAY
+	if is_wall_equipped:
+		_wall_auto_unequip_timer = AUTO_UNEQUIP_DELAY_WALL
 
 	var wall_height: float = float(_GameConfig.BARRIER_SKILL.get("height", 2.72))
 	if ev != null:

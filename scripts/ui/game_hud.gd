@@ -123,9 +123,11 @@ class ShowcaseGearCard extends Button:
 				draw_arc(ic, 8.5, 0.0, TAU, 8, Color(gcol.r, gcol.g, gcol.b, 0.45), 1.2, true)
 				draw_line(ic + Vector2(-5.0, 0.0), ic + Vector2(5.0, 0.0), gcol, 1.8, true)
 				draw_line(ic + Vector2(0.0, -5.0), ic + Vector2(0.0, 5.0), gcol, 1.8, true)
-			"shotgun":
-				draw_rect(Rect2(ic.x - 11.0, ic.y - 2.5, 18.0, 4.0), gcol, true)
-				draw_rect(Rect2(ic.x + 4.0, ic.y - 1.0, 8.0, 5.0), gcol, true)
+			"sniper", "shotgun":
+				# Sleek scoped sniper rifle micro icon
+				draw_rect(Rect2(ic.x - 13.0, ic.y - 1.4, 24.0, 2.8), gcol, true)
+				draw_rect(Rect2(ic.x - 4.0, ic.y - 5.2, 11.0, 2.4), gcol, true)
+				draw_rect(Rect2(ic.x + 6.0, ic.y - 0.5, 6.0, 4.5), gcol, true)
 			_:
 				draw_rect(Rect2(ic.x - 11.0, ic.y - 2.5, 20.0, 3.8), gcol, true)
 				draw_rect(Rect2(ic.x - 2.0, ic.y + 1.0, 3.5, 6.5), gcol, true)
@@ -469,13 +471,19 @@ class PvZWeaponGauge extends Control:
 			draw_rect(Rect2(ic.x - 10.0, ic.y - 6.0, 20.0, 4.5), icon_col, true)
 			draw_rect(Rect2(ic.x - 10.0, ic.y + 0.5, 9.0, 4.5), icon_col, true)
 			draw_rect(Rect2(ic.x + 1.0, ic.y + 0.5, 9.0, 4.5), icon_col, true)
-		elif weapon_id == "shotgun":
+		elif weapon_id == "sniper" or weapon_id == "shotgun":
+			# Crisp precision scoped sniper rifle vector silhouette
 			_Kit.Poly.safe_fill(self, PackedVector2Array([
-				ic + Vector2(-28.0, -2.0), ic + Vector2(11.0, -2.0), ic + Vector2(25.0, 2.0),
-				ic + Vector2(25.0, 6.5), ic + Vector2(12.0, 4.0), ic + Vector2(4.0, 2.2),
-				ic + Vector2(-10.0, 2.2), ic + Vector2(-10.0, 3.5), ic + Vector2(-21.0, 3.5),
-				ic + Vector2(-21.0, 0.8), ic + Vector2(-28.0, 0.8),
+				ic + Vector2(-34.0, -1.2), ic + Vector2(14.0, -1.2), ic + Vector2(26.0, 0.5),
+				ic + Vector2(26.0, 5.8), ic + Vector2(14.0, 4.2), ic + Vector2(8.0, 2.4),
+				ic + Vector2(4.0, 8.0), ic + Vector2(0.5, 7.6), ic + Vector2(2.5, 2.4),
+				ic + Vector2(-14.0, 2.4), ic + Vector2(-14.0, 0.8), ic + Vector2(-34.0, 0.8),
 			]), icon_col)
+			# Mounted sniper scope tube & lens bell
+			draw_rect(Rect2(ic.x - 12.0, ic.y - 5.8, 17.0, 2.6), icon_col, true)
+			draw_rect(Rect2(ic.x - 15.0, ic.y - 6.4, 3.8, 3.8), icon_col, true)
+			draw_line(ic + Vector2(-8.0, -3.2), ic + Vector2(-8.0, -1.2), icon_col, 1.4, true)
+			draw_line(ic + Vector2(1.0, -3.2), ic + Vector2(1.0, -1.2), icon_col, 1.4, true)
 		else:
 			_Kit.Poly.safe_fill(self, PackedVector2Array([
 				ic + Vector2(-27.0, -1.6), ic + Vector2(17.0, -1.6), ic + Vector2(24.0, -3.2),
@@ -515,6 +523,8 @@ class TacticalReticleLayer extends Control:
 	var cjk_font: Font = null
 	var spread_px: float = 0.0
 	var is_ads: bool = false
+	var active_weapon_id: String = "rifle"
+	var sniper_scope_blend: float = 0.0
 	var is_skill_mode: bool = false
 	var is_wall_mode: bool = false
 	var wall_mode_label: String = "竖直墙"
@@ -581,10 +591,72 @@ class TacticalReticleLayer extends Control:
 			_draw_skill_crosshair(c)
 		elif is_wall_mode:
 			_draw_wall_crosshair(c)
+		elif sniper_scope_blend > 0.06:
+			_draw_sniper_scope_overlay(c, sniper_scope_blend)
 		else:
 			_draw_weapon_crosshair(c)
 		_draw_grapple_diamond(c)
 		_draw_hitmarker(c)
+
+	func _draw_sniper_scope_overlay(c: Vector2, alpha_t: float) -> void:
+		var a: float = clampf(alpha_t, 0.0, 1.0)
+		var r: float = minf(size.x, size.y) * 0.435
+		if r < 60.0:
+			return
+		# 1. Crisp circular optical blackout surround (outer frame bands + polygon ring for zero leak!)
+		var mask_col := Color(0.014, 0.016, 0.022, 0.96 * a)
+		var segs: int = 64
+		var far_r: float = c.length() + 40.0
+		for i in range(segs):
+			var a0: float = float(i) / float(segs) * TAU
+			var a1: float = float(i + 1) / float(segs) * TAU
+			var p_in0 := c + Vector2(cos(a0), sin(a0)) * r
+			var p_in1 := c + Vector2(cos(a1), sin(a1)) * r
+			var p_out0 := c + Vector2(cos(a0), sin(a0)) * far_r
+			var p_out1 := c + Vector2(cos(a1), sin(a1)) * far_r
+			_Kit.Poly.safe_fill(self, PackedVector2Array([p_in0, p_out0, p_out1, p_in1]), mask_col)
+
+		# Subtle optical edge vignette & precision machined housing ring
+		draw_arc(c, r - 3.5, 0.0, TAU, 64, Color(0.02, 0.03, 0.04, 0.45 * a), 7.0, true)
+		draw_arc(c, r, 0.0, TAU, 64, Color(0.18, 0.21, 0.26, 0.90 * a), 2.4, true)
+		draw_arc(c, r + 2.5, 0.0, TAU, 64, Color(0.04, 0.05, 0.07, 0.95 * a), 3.0, true)
+
+		# 2. Precision Black Duplex Posts + Ultra-Fine Hairline Mil-Dot Stadia
+		var heavy_col := Color(0.03, 0.035, 0.045, 0.94 * a)
+		var fine_col := Color(0.05, 0.06, 0.08, 0.88 * a)
+		var fine_hi := Color(0.88, 0.92, 0.96, 0.34 * a)
+		var post_start: float = r * 0.46
+		# Thick outer duplex posts (Left, Right, Bottom)
+		draw_line(c + Vector2(-r, 0.0), c + Vector2(-post_start, 0.0), heavy_col, 3.6, true)
+		draw_line(c + Vector2(post_start, 0.0), c + Vector2(r, 0.0), heavy_col, 3.6, true)
+		draw_line(c + Vector2(0.0, post_start), c + Vector2(0.0, r), heavy_col, 3.6, true)
+		# Razor-thin full-span optical crosshair hairs with subtle light edge so visible on dark shadows too
+		draw_line(c + Vector2(-post_start, 0.0), c + Vector2(post_start, 0.0), fine_hi, 2.0, true)
+		draw_line(c + Vector2(-post_start, 0.0), c + Vector2(post_start, 0.0), fine_col, 1.1, true)
+		draw_line(c + Vector2(0.0, -r * 0.92), c + Vector2(0.0, post_start), fine_hi, 2.0, true)
+		draw_line(c + Vector2(0.0, -r * 0.92), c + Vector2(0.0, post_start), fine_col, 1.1, true)
+
+		# Mil-Dot calibrated windage & bullet-drop stadia ticks
+		var step: float = r * 0.085
+		for k in range(1, 5):
+			var d: float = float(k) * step
+			var tw: float = 4.2 if (k % 2 == 0) else 2.6
+			# Horizontal windage marks
+			draw_line(c + Vector2(-d, -tw), c + Vector2(-d, tw), fine_col, 1.2, true)
+			draw_line(c + Vector2(d, -tw), c + Vector2(d, tw), fine_col, 1.2, true)
+			# Vertical elevation/holdover marks (wider descending ladder on lower stadia)
+			draw_line(c + Vector2(-tw, -d), c + Vector2(tw, -d), fine_col, 1.2, true)
+			var b_tw: float = 3.5 + float(k) * 2.2
+			draw_line(c + Vector2(-b_tw, d), c + Vector2(b_tw, d), fine_col, 1.3, true)
+
+		# Illuminated 2px ruby-red precision center dot
+		draw_circle(c, 2.6, Color(0.95, 0.14, 0.16, 0.35 * a))
+		draw_circle(c, 1.5, Color(1.0, 0.24, 0.22, 0.98 * a))
+
+		# Minimalist magnification readout tucked cleanly at lower-right inner edge
+		if cjk_font != null and a > 0.45:
+			var mag_pos := c + Vector2(r * 0.46, r * 0.60)
+			draw_string(cjk_font, mag_pos, "4.0×", HORIZONTAL_ALIGNMENT_LEFT, 56.0, 11, Color(0.86, 0.90, 0.96, 0.72 * a))
 
 	func _draw_grapple_speedlines(c: Vector2) -> void:
 		var max_r := c.length()
@@ -1153,7 +1225,7 @@ func select_menu_tab(tab_key: String) -> void:
 
 
 func set_hero_preview_mode(mode: String) -> void:
-	var normalized := mode if mode in ["rifle", "shotgun", "magic", "grapple"] else "rifle"
+	var normalized := mode if mode in ["rifle", "sniper", "magic", "grapple"] else ("sniper" if mode == "shotgun" else "rifle")
 	_active_preview_mode = normalized
 	for k in _loadout_weapon_cards.keys():
 		var c := _loadout_weapon_cards[k] as ShowcaseGearCard
@@ -1168,11 +1240,11 @@ func set_hero_preview_mode(mode: String) -> void:
 	if _loadout_preview_hint != null:
 		match normalized:
 			"rifle":
-				_loadout_preview_hint.text = "装备详情: QBZ-191 突击步枪 · 均衡中远程压制"
-			"shotgun":
-				_loadout_preview_hint.text = "装备详情: 半自动战术霰弹枪 · 近战高爆破门"
+				_loadout_preview_hint.text = "装备详情: QBZ-191 战术步枪 · 无限弹药 · 消音器+全息镜"
+			"sniper":
+				_loadout_preview_hint.text = "装备详情: CS/LR4 战术狙击枪 · 无限弹药 · 4× 密位高倍狙击镜"
 			"magic":
-				_loadout_preview_hint.text = "装备详情: 量子奥术爆破 · 双手聚能3.8m外科破墙"
+				_loadout_preview_hint.text = "装备详情: 量子奥术爆破 · 双手聚能 · 施放后自动切枪"
 			"grapple":
 				_loadout_preview_hint.text = "装备详情: 立体钢索抓钩 · 46m高速飞楼机动"
 	menu_hero_preview_changed.emit(normalized)
@@ -1375,6 +1447,10 @@ func update_hud_telemetry(data: Dictionary) -> void:
 	if _reticle != null:
 		_reticle.player_pos = p_pos
 		_reticle.player_yaw = p_yaw
+		if data.has("weapon_id"):
+			_reticle.active_weapon_id = str(data["weapon_id"])
+		if data.has("sniper_scope_blend"):
+			_reticle.sniper_scope_blend = clampf(float(data["sniper_scope_blend"]), 0.0, 1.0)
 		if data.has("skill_range"):
 			_reticle.skill_range_m = float(data["skill_range"])
 		if data.has("grapple_locked"):
@@ -1920,7 +1996,7 @@ func _on_magic_channel_changed(active: bool, aiming: bool) -> void:
 
 func _on_weapon_fired_spread(shooter: Variant, weapon_id: String, _m: Vector3, _h: Vector3, _n: Vector3, _s: String) -> void:
 	if is_instance_valid(shooter) and shooter is Node and (shooter as Node).is_in_group("player"):
-		add_crosshair_spread(11.0 if weapon_id == "shotgun" else 4.2)
+		add_crosshair_spread(12.0 if weapon_id == "sniper" else 4.2)
 
 
 func _on_actor_damaged(victim: Variant, amount: float, hit_pos: Vector3, source: Variant, weapon_id: String, is_headshot: bool) -> void:
@@ -2550,8 +2626,8 @@ func _build_main_menu() -> void:
 	_loadout_view.add_child(w_row)
 
 	for wd: Array in [
-		["rifle", "QBZ-191 步枪", "[1] 突击步枪", "rifle"],
-		["shotgun", "战术霰弹枪", "[2] 半自动霰弹", "shotgun"],
+		["rifle", "QBZ-191 战术步枪", "[1] 消音全息 · 无限弹药", "rifle"],
+		["sniper", "CS/LR4 战术狙击枪", "[2] 4× 密位镜 · 无限弹药", "sniper"],
 	]:
 		var wcard := ShowcaseGearCard.new()
 		wcard.title_text = str(wd[1])
@@ -3007,11 +3083,11 @@ func _build_combat_hud() -> void:
 	w_meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	br_box.add_child(w_meta)
 
-	_weapon_name_label = _Kit.make_shadow_label("QBZ-191 突击步枪", 12, _Kit.COL_IVORY)
+	_weapon_name_label = _Kit.make_shadow_label("QBZ-191 战术步枪", 12, _Kit.COL_IVORY)
 	w_meta.add_child(_weapon_name_label)
 
 	_slot_1_label = _Kit.make_shadow_label("1 步枪", 11, _Kit.COL_GOLD_BRIGHT)
-	_slot_2_label = _Kit.make_shadow_label("2 霰弹", 11, _Kit.COL_IVORY_MUTED)
+	_slot_2_label = _Kit.make_shadow_label("2 狙击", 11, _Kit.COL_IVORY_MUTED)
 	_slot_q_label = _Kit.make_shadow_label("Q 奥术", 11, _Kit.COL_IVORY_MUTED)
 	w_meta.add_child(_slot_1_label)
 	w_meta.add_child(_slot_2_label)
@@ -3652,13 +3728,21 @@ func _refresh_weapon_display() -> void:
 	else:
 		_weapon_name_label.text = _active_weapon_name
 		_weapon_name_label.add_theme_color_override("font_color", Color(0.92, 0.94, 0.98, 0.86))
-		_ammo_mag_label.text = str(_mag_ammo)
-		is_empty = _mag_ammo <= 0
-		is_low = _mag_ammo <= maxi(2, _mag_max / 5)
-		var mag_col := _Kit.COL_CRIMSON if is_empty else (_Kit.COL_AMBER if is_low else _Kit.COL_TEXT_PRIMARY)
-		_ammo_mag_label.add_theme_color_override("font_color", mag_col)
-		_ammo_res_label.text = "/ %d" % _reserve_ammo
-		ratio = float(_mag_ammo) / float(maxi(1, _mag_max))
+		if _reserve_ammo < 0:
+			_ammo_mag_label.text = "∞"
+			_ammo_mag_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
+			_ammo_res_label.text = "无限弹药"
+			ratio = 1.0
+			is_low = false
+			is_empty = false
+		else:
+			_ammo_mag_label.text = str(_mag_ammo)
+			is_empty = _mag_ammo <= 0
+			is_low = _mag_ammo <= maxi(2, _mag_max / 5)
+			var mag_col := _Kit.COL_CRIMSON if is_empty else (_Kit.COL_AMBER if is_low else _Kit.COL_TEXT_PRIMARY)
+			_ammo_mag_label.add_theme_color_override("font_color", mag_col)
+			_ammo_res_label.text = "/ %d" % _reserve_ammo
+			ratio = float(_mag_ammo) / float(maxi(1, _mag_max))
 
 	if _weapon_gauge != null:
 		_weapon_gauge.set_state(_active_weapon_id, ratio, _is_skill_equipped, is_low, is_empty, _is_wall_equipped)
@@ -3668,8 +3752,8 @@ func _refresh_weapon_display() -> void:
 		_slot_1_label.text = "%s 步枪" % k_w1
 		_slot_1_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY if a1 else Color(0.76, 0.80, 0.86, 0.42))
 	if _slot_2_label != null:
-		var a2 := (not _is_skill_equipped) and (not _is_wall_equipped) and _active_weapon_id == "shotgun"
-		_slot_2_label.text = "%s 霰弹" % k_w2
+		var a2 := (not _is_skill_equipped) and (not _is_wall_equipped) and _active_weapon_id == "sniper"
+		_slot_2_label.text = "%s 狙击" % k_w2
 		_slot_2_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY if a2 else Color(0.76, 0.80, 0.86, 0.42))
 	if _slot_q_label != null:
 		if _is_wall_equipped:
@@ -4070,8 +4154,8 @@ func _format_weapon_tag(weapon_label: String, is_crush: bool) -> String:
 		return "碎块砸杀"
 	if w.contains("bomb") or w.contains("rocket") or w.contains("launcher") or w.contains("arcane") or w.contains("magic") or w.contains("爆破") or w.contains("奥术"):
 		return "奥术爆破"
-	if w.contains("shotgun") or w.contains("霰弹") or w.contains("m870"):
-		return "霰弹枪"
+	if w.contains("sniper") or w.contains("狙击") or w.contains("cs/lr4") or w.contains("shotgun") or w.contains("霰弹") or w.contains("m870"):
+		return "狙击枪"
 	if w.contains("rifle") or w.contains("步枪") or w.contains("qbz"):
 		return "步枪"
 	return weapon_label if weapon_label != "" else "步枪"

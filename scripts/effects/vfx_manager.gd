@@ -1560,7 +1560,7 @@ func _on_weapon_fired(
 	spawn_muzzle_and_tracer(weapon_id, muzzle_pos, hit_pos, is_player_shot)
 	if hit_surface != "" and hit_pos != Vector3.ZERO and hit_pos.distance_squared_to(muzzle_pos) > 0.04:
 		var n := hit_normal.normalized() if hit_normal.length_squared() > 0.001 else Vector3.UP
-		spawn_impact(hit_pos, n, hit_surface, 0.85 if weapon_id == "shotgun" else 1.0, is_player_shot)
+		spawn_impact(hit_pos, n, hit_surface, 1.28 if weapon_id == "sniper" else 1.0, is_player_shot)
 
 
 func _on_bomb_launched(origin: Vector3, direction: Vector3, _shooter: Variant) -> void:
@@ -1928,12 +1928,13 @@ func spawn_muzzle_and_tracer(
 	if muzzle_pos == Vector3.ZERO:
 		return
 	var dir := (hit_pos - muzzle_pos).normalized() if hit_pos != Vector3.ZERO and hit_pos.distance_squared_to(muzzle_pos) > 0.04 else Vector3.FORWARD
-	var is_shotgun := weapon_id.to_lower().contains("shotgun")
-	var flash_scale := 1.40 if is_shotgun else 0.92
-	var flash_col := Color(1.0, 0.76, 0.34) if is_shotgun else Color(1.0, 0.86, 0.48)
+	var w_low := weapon_id.to_lower()
+	var is_heavy := w_low.contains("sniper") or w_low.contains("shotgun")
+	var flash_scale := 1.48 if is_heavy else 0.92
+	var flash_col := Color(1.0, 0.92, 0.58) if w_low.contains("sniper") else Color(1.0, 0.86, 0.48)
 	spawn_muzzle_flash(muzzle_pos, dir, flash_scale, flash_col, is_player_shot)
 	if hit_pos != Vector3.ZERO and hit_pos.distance_to(muzzle_pos) > 0.5:
-		spawn_bullet_tracer(muzzle_pos, hit_pos, is_shotgun)
+		spawn_bullet_tracer(muzzle_pos, hit_pos, is_heavy)
 
 
 func spawn_muzzle_flash(
@@ -1973,7 +1974,7 @@ func spawn_muzzle_flash(
 		)
 
 
-func spawn_bullet_tracer(start_pos: Vector3, end_pos: Vector3, is_shotgun: bool = false) -> void:
+func spawn_bullet_tracer(start_pos: Vector3, end_pos: Vector3, is_heavy: bool = false) -> void:
 	if _tracer_pool.is_empty():
 		return
 	var diff := end_pos - start_pos
@@ -1981,24 +1982,24 @@ func spawn_bullet_tracer(start_pos: Vector3, end_pos: Vector3, is_shotgun: bool 
 	if total_len < 0.4:
 		return
 	var dir := diff / total_len
-	var beam_len := clampf(total_len * 0.35, 1.2, 6.5)
+	var beam_len := clampf(total_len * (0.48 if is_heavy else 0.35), 1.8 if is_heavy else 1.2, 11.5 if is_heavy else 6.5)
 
 	var slot: Dictionary = _tracer_pool[_tracer_cursor]
 	_tracer_cursor = (_tracer_cursor + 1) % _tracer_pool.size()
 	var mi := slot["node"] as MeshInstance3D
 	var mat := slot["mat"] as StandardMaterial3D
-	var col := Color(1.0, 0.68, 0.26, 0.92) if is_shotgun else Color(1.0, 0.92, 0.56, 0.90)
+	var col := Color(1.0, 0.96, 0.78, 0.96) if is_heavy else Color(1.0, 0.92, 0.56, 0.90)
 	mat.albedo_color = col
 	mat.emission = Color(col.r, col.g, col.b)
 	mi.basis = _basis_y_aligned(dir)
-	mi.scale = Vector3(1.15 if is_shotgun else 0.85, beam_len, 1.15 if is_shotgun else 0.85)
+	mi.scale = Vector3(1.30 if is_heavy else 0.85, beam_len, 1.30 if is_heavy else 0.85)
 	var sp := start_pos + dir * (beam_len * 0.5)
 	mi.global_position = sp
 	mi.visible = true
 
 	slot["active"] = true
 	slot["elapsed"] = 0.0
-	slot["duration"] = clampf(total_len / 240.0, 0.045, 0.11)
+	slot["duration"] = clampf(total_len / (260.0 if is_heavy else 240.0), 0.065 if is_heavy else 0.045, 0.16 if is_heavy else 0.11)
 	slot["start_pos"] = sp
 	slot["end_pos"] = end_pos - dir * minf(beam_len * 0.35, total_len * 0.45)
 

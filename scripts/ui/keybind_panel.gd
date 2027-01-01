@@ -23,8 +23,8 @@ const FALLBACK_ACTIONS: Array[Dictionary] = [
 	{"action": "fire", "label_zh": "开火 / 释放技能", "category": "战斗"},
 	{"action": "aim", "label_zh": "瞄准 / 墙体方向", "category": "战斗"},
 	{"action": "reload", "label_zh": "换弹", "category": "战斗"},
-	{"action": "weapon_1", "label_zh": "主武器 · 步枪", "category": "武器"},
-	{"action": "weapon_2", "label_zh": "副武器 · 霰弹枪", "category": "武器"},
+	{"action": "weapon_1", "label_zh": "主武器 · 战术步枪", "category": "武器"},
+	{"action": "weapon_2", "label_zh": "副武器 · 战术狙击枪", "category": "武器"},
 	{"action": "camera_toggle", "label_zh": "切换视角", "category": "界面"},
 	{"action": "scoreboard", "label_zh": "战绩面板", "category": "界面"},
 ]

@@ -54,8 +54,8 @@ func build(destruction: DestructionSystemScript) -> void:
 # Dark-Teal Reflecting Pond (Animated Water Shader) + Stone Entry Bridges (5-Bar Railings)
 # ---------------------------------------------------------------------------
 func _build_reflecting_pond_and_bridges() -> void:
-	# Solid pond basin floor so players knocked into water never fall out of world + subtle perimeter escape steps
-	_add_static_box(Vector3(102.5, POND_FLOOR_Y - 0.15, 22.0), Vector3(42.5, 0.30, 36.5), "concrete_dark", true)
+	# Solid pond basin safety floor (keep_static=true so players knocked into water never fall into infinite void!)
+	_add_static_box(Vector3(102.5, POND_FLOOR_Y - 0.15, 22.0), Vector3(42.5, 0.30, 36.5), "concrete_dark", true, true)
 
 	# Perimeter dark granite pond retaining curbs + weathered waterline stain band
 	_add_static_box(Vector3(81.5, -0.45, 22.0), Vector3(0.6, 1.35, 36.4), "concrete_dark", true)
@@ -96,22 +96,25 @@ func _build_reflecting_pond_and_bridges() -> void:
 	water_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_decor_root.add_child(water_mi)
 
-	# Wide Stone Entry Bridges connecting 天使路 (X=+79.0) across the pond to Auditorium Deck (X=+89.5)
-	# Symmetrically aligned at Z=+9.8 (North entry clear of cantilever!) and Z=+32.0 (South entry)!
+	# Wide Fine-Destructible Stone Entry Bridges connecting 天使路 (X=+79.0) across the pond to Auditorium Deck (X=+89.5)!
 	for bz in [9.8, 32.0]:
-		_add_static_box(Vector3(84.2, DECK_Y - 0.16, bz), Vector3(11.0, 0.32, 4.6), "granite_plaza", true)
-		# Bridge piers dipping into the pond
-		_add_static_box(Vector3(84.0, -0.55, bz - 1.8), Vector3(0.55, 1.4, 0.55), "concrete", false)
-		_add_static_box(Vector3(84.0, -0.55, bz + 1.8), Vector3(0.55, 1.4, 0.55), "concrete", false)
-		# Gentle transition ramp from 天使路 sidewalk onto bridge deck
+		var br_pid: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(84.2, DECK_Y - 0.16, bz), 11.0, 4.6, 0.32, "granite_plaza", 0.85)
+		if br_pid >= 0:
+			_destruction.set_panel_block_hp(br_pid, 64.0)
+		# Destructible bridge piers dipping into the pond
+		_add_static_box(Vector3(84.0, -0.55, bz - 1.8), Vector3(0.55, 1.4, 0.55), "concrete", true)
+		_add_static_box(Vector3(84.0, -0.55, bz + 1.8), Vector3(0.55, 1.4, 0.55), "concrete", true)
+		# Gentle transition ramp from 天使路 sidewalk onto bridge deck (destructible!)
 		_add_stair_ramp(Vector3(77.8, 0.0, bz), Vector3(79.0, DECK_Y, bz), 4.6)
-		# Iconic 5-Bar Stainless-Steel Railings (H=1.05m) along North & South bridge edges!
+		# Iconic 5-Bar Stainless-Steel Railings (H=1.05m) — 100% LAUNCHABLE!
 		_add_five_bar_railing(Vector3(79.0, DECK_Y, bz - 2.2), Vector3(88.6, DECK_Y, bz - 2.2))
 		_add_five_bar_railing(Vector3(79.0, DECK_Y, bz + 2.2), Vector3(88.6, DECK_Y, bz + 2.2))
 
-	# West, North & South Waterside Promenade Terrace Deck (Z[+7.5..+34.5]) wrapping cleanly outside the cantilever!
-	_add_static_box(Vector3(97.5, DECK_Y - 0.16, 21.0), Vector3(19.5, 0.32, 27.0), "granite_plaza", true)
-	# Waterside railings along open deck edges between bridges
+	# West, North & South Waterside Promenade Terrace Deck (Z[+7.5..+34.5]) — Fine-Destructible Granite Slab!
+	var deck_pid: int = _destruction.register_floor_slab(BUILDING_ID, Vector3(97.5, DECK_Y - 0.16, 21.0), 19.5, 27.0, 0.32, "granite_plaza", 0.90)
+	if deck_pid >= 0:
+		_destruction.set_panel_block_hp(deck_pid, 68.0)
+	# Waterside railings along open deck edges between bridges (100% LAUNCHABLE!)
 	_add_five_bar_railing(Vector3(87.9, DECK_Y, 12.2), Vector3(87.9, DECK_Y, 29.6))
 	_add_five_bar_railing(Vector3(87.9, DECK_Y, 7.6), Vector3(106.5, DECK_Y, 7.6))
 	_add_five_bar_railing(Vector3(87.9, DECK_Y, 34.4), Vector3(106.5, DECK_Y, 34.4))
@@ -210,6 +213,12 @@ func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
 	var yaw: float = atan2(diff.x, diff.z)
 	var steel: StandardMaterial3D = _al.call("get_material", "steel_silver")
 
+	var rail_root := Node3D.new()
+	rail_root.name = "H2OFiveBarRailing"
+	rail_root.position = mid
+	rail_root.rotation.y = yaw
+	_decor_root.add_child(rail_root)
+
 	# 5 Horizontal stainless-steel bars (H = 0.25, 0.45, 0.65, 0.85, 1.05m)
 	for b_idx in range(5):
 		var bar_y: float = 0.24 + float(b_idx) * 0.20
@@ -218,32 +227,29 @@ func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
 		bm.size = Vector3(0.035 if b_idx < 4 else 0.06, 0.035 if b_idx < 4 else 0.055, length)
 		mi.mesh = bm
 		mi.material_override = steel
-		mi.position = mid + Vector3(0.0, bar_y, 0.0)
-		mi.rotation.y = yaw
-		_decor_root.add_child(mi)
+		mi.position = Vector3(0.0, bar_y, 0.0)
+		rail_root.add_child(mi)
 
 	# Vertical stanchion posts + welded flange baseplates every ~2.2m & top corner miter endcaps
 	var posts: int = maxi(2, int(ceil(length / 2.2)) + 1)
 	for i in range(posts):
 		var frac: float = float(i) / float(posts - 1)
-		var pos := p_start.lerp(p_end, frac)
+		var lz: float = (frac - 0.5) * length
 		var pmi := MeshInstance3D.new()
 		var pm := BoxMesh.new()
 		pm.size = Vector3(0.055, 1.05, 0.055)
 		pmi.mesh = pm
 		pmi.material_override = steel
-		pmi.position = pos + Vector3(0.0, 0.525, 0.0)
-		pmi.rotation.y = yaw
-		_decor_root.add_child(pmi)
+		pmi.position = Vector3(0.0, 0.525, lz)
+		rail_root.add_child(pmi)
 
 		var base_mi := MeshInstance3D.new()
 		var b_bm := BoxMesh.new()
 		b_bm.size = Vector3(0.13, 0.022, 0.13)
 		base_mi.mesh = b_bm
 		base_mi.material_override = steel
-		base_mi.position = pos + Vector3(0.0, 0.011, 0.0)
-		base_mi.rotation.y = yaw
-		_decor_root.add_child(base_mi)
+		base_mi.position = Vector3(0.0, 0.011, lz)
+		rail_root.add_child(base_mi)
 
 		if i == 0 or i == posts - 1:
 			var cap_mi := MeshInstance3D.new()
@@ -251,9 +257,11 @@ func _add_five_bar_railing(p_start: Vector3, p_end: Vector3) -> void:
 			cap_bm.size = Vector3(0.075, 0.07, 0.075)
 			cap_mi.mesh = cap_bm
 			cap_mi.material_override = steel
-			cap_mi.position = pos + Vector3(0.0, 1.045, 0.0)
-			cap_mi.rotation.y = yaw
-			_decor_root.add_child(cap_mi)
+			cap_mi.position = Vector3(0.0, 1.045, lz)
+			rail_root.add_child(cap_mi)
+
+	var rail_body := _create_prop_body(mid + Vector3(0.0, 0.54, 0.0), Vector3(0.14, 1.08, length), yaw)
+	_destruction.register_launchable_prop(BUILDING_ID, rail_body, rail_root, 28.0, "steel_silver", Vector3(0.18, 1.08, minf(length, 5.5)), 26.0, Vector3(0.0, 0.54, 0.0), "metal")
 
 
 static func create_animated_water_material(deep_col: Color, shallow_col: Color) -> ShaderMaterial:
@@ -379,20 +387,23 @@ func _build_west_cantilevered_auditorium() -> void:
 # Smooth Grey Concrete + 10 Granite Steps + Full-Height Black-Mullion Glass Curtain Wall!
 # ---------------------------------------------------------------------------
 func _build_east_lobby_and_curtain_wall() -> void:
-	# Lobby floor plinth (Y = -1.15..1.25m)
-	_add_static_box(Vector3(113.5, (LOBBY_Y + POND_FLOOR_Y) * 0.5, 21.8), Vector3(14.6, LOBBY_Y - POND_FLOOR_Y, 29.0), "concrete", true)
-	_add_static_box(Vector3(113.5, LOBBY_Y + 0.02, 21.8), Vector3(14.0, 0.05, 28.4), "terrazzo", false)
+	# Lobby floor plinth (Y = -1.15..1.25m, terrazzo parented so zero floating sheet!)
+	var lobby_plinth := _add_static_box(Vector3(113.5, (LOBBY_Y + POND_FLOOR_Y) * 0.5, 21.8), Vector3(14.6, LOBBY_Y - POND_FLOOR_Y, 29.0), "concrete", true)
+	_add_child_box(lobby_plinth, Vector3(0.0, (LOBBY_Y - POND_FLOOR_Y) * 0.5 + 0.02, 0.0), Vector3(14.0, 0.05, 28.4), "terrazzo")
 
-	# Symmetrical Wide Flights of 10 Grey Granite Steps ascending to Lobby Deck (Y=1.25):
-	#   - North Entry at Z=+9.8 (100% clear of cantilever Z>=12.2 & plinth Z>=14.6 -> full 8.25m open headroom!)
-	#   - South Entry at Z=+32.0 (100% clear of cantilever Z<=31.0!)
+	# Symmetrical Wide Flights of 10 Grey Granite Steps ascending to Lobby Deck (Y=1.25) — 100% DESTRUCTIBLE!
 	for entry_z in [9.8, 32.0]:
 		var step_w: float = 3.8 if entry_z < 20.0 else 4.4
+		var entry_steps_root := Node3D.new()
+		entry_steps_root.name = "H2OLobbyEntrySteps"
+		_decor_root.add_child(entry_steps_root)
 		for s in range(10):
 			var sh: float = DECK_Y + (LOBBY_Y - DECK_Y) * (float(s + 1) / 10.0)
 			var sx: float = 103.5 + float(s) * 0.32
-			_add_decor_box_rotated(Vector3(sx, sh * 0.5, entry_z), Vector3(0.34, sh, step_w), 0.0, "granite_plaza")
-		_add_stair_ramp(Vector3(103.2, DECK_Y, entry_z), Vector3(106.5, LOBBY_Y, entry_z), step_w)
+			_add_child_box(entry_steps_root, Vector3(sx, sh * 0.5, entry_z), Vector3(0.34, sh, step_w), "granite_plaza")
+		var entry_sb := _add_stair_ramp(Vector3(103.2, DECK_Y, entry_z), Vector3(106.5, LOBBY_Y, entry_z), step_w, false)
+		if entry_sb != null:
+			_destruction.register_destructible_prop(BUILDING_ID, entry_sb, entry_steps_root, 72.0, "granite_plaza", Vector3(0.95, 0.65, 0.95), 58.0)
 
 	var lobby_h: float = LOBBY_ROOF_Y - LOBBY_Y # 8.25m
 	var lobby_cy: float = LOBBY_Y + lobby_h * 0.5
@@ -507,20 +518,18 @@ func _build_auditorium_interior_and_roof_stairs() -> void:
 	var div_openings: Array = [Rect2(1.0, 0.0, 2.6, 2.8), Rect2(14.8, 0.0, 2.6, 2.8)]
 	_destruction.register_wall_box(BUILDING_ID, Vector3(106.4, LOBBY_Y + 3.6, 21.6), Vector3(18.4, 7.2, 0.28), "plaster_cream", -PI * 0.5, 0.62, 0.50, true, true, div_openings)
 
-	# Smooth Interior Concrete Staircase in Lobby ascending to Lobby Roof (Y=9.5m) -> Main Roof (Y=11.5m)!
-	# Flight 1: Lobby (115.6, 1.25, 21.0) -> Mid-landing (115.6, 5.4, 11.2)
+	# Smooth Interior Concrete Staircase in Lobby ascending to Lobby Roof (Y=9.5m) -> Main Roof (Y=11.5m) — 100% DESTRUCTIBLE!
 	_add_static_box(Vector3(117.2, 5.3, 9.6), Vector3(6.2, 0.24, 3.2), "concrete", true)
-	_add_stair_ramp(Vector3(115.5, LOBBY_Y, 21.2), Vector3(115.5, 5.4, 11.2), 2.8)
-	_add_visual_steps(Vector3(115.5, LOBBY_Y, 21.2), Vector3(115.5, 5.4, 11.2), 2.8, 16)
-	# Flight 2: Mid-landing (118.6, 5.4, 11.2) -> Lobby Roof (118.6, 9.5, 21.7, flush with Lobby Roof Slab!)
-	_add_stair_ramp(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.7), 2.8)
-	_add_visual_steps(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.7), 2.8, 16)
-	# Exterior Roof Bridge Stair: Lobby Roof (109.5, 9.5, 21.6) -> Main Cantilevered Roof (106.0, 11.5, 21.6)!
-	_add_stair_ramp(Vector3(110.2, LOBBY_ROOF_Y, 21.6), Vector3(106.2, MAIN_ROOF_Y, 21.6), 3.4)
-	_add_visual_steps(Vector3(110.2, LOBBY_ROOF_Y, 21.6), Vector3(106.2, MAIN_ROOF_Y, 21.6), 3.4, 8)
+	_build_destructible_stair_flight(Vector3(115.5, LOBBY_Y, 21.2), Vector3(115.5, 5.4, 11.2), 2.8, 16)
+	_build_destructible_stair_flight(Vector3(118.6, 5.4, 11.2), Vector3(118.6, LOBBY_ROOF_Y, 21.7), 2.8, 16)
+	_build_destructible_stair_flight(Vector3(110.2, LOBBY_ROOF_Y, 21.6), Vector3(106.2, MAIN_ROOF_Y, 21.6), 3.4, 8)
 
 
-func _add_visual_steps(p_start: Vector3, p_end: Vector3, width: float, steps: int) -> void:
+func _build_destructible_stair_flight(p_start: Vector3, p_end: Vector3, width: float, steps: int) -> void:
+	var ramp_sb := _add_stair_ramp(p_start, p_end, width, false)
+	var flight_root := Node3D.new()
+	flight_root.name = "H2OStairFlight"
+	_decor_root.add_child(flight_root)
 	var horiz := Vector3(p_end.x - p_start.x, 0.0, p_end.z - p_start.z)
 	var yaw: float = atan2(horiz.x, horiz.z)
 	var tread_d: float = horiz.length() / float(steps)
@@ -529,7 +538,10 @@ func _add_visual_steps(p_start: Vector3, p_end: Vector3, width: float, steps: in
 		var frac: float = (float(i) + 0.5) / float(steps)
 		var pos := p_start.lerp(p_end, frac)
 		pos.y = p_start.y + (float(i) + 0.5) * riser_h
-		_add_decor_box_rotated(pos, Vector3(width, riser_h * 1.15, tread_d * 1.06), yaw, "concrete")
+		var step_mi := _add_child_box(flight_root, pos, Vector3(width, riser_h * 1.15, tread_d * 1.06), "concrete")
+		step_mi.rotation.y = yaw
+	if ramp_sb != null:
+		_destruction.register_destructible_prop(BUILDING_ID, ramp_sb, flight_root, 74.0, "concrete", Vector3(0.95, 0.65, 0.95), 62.0)
 
 
 # ---------------------------------------------------------------------------
@@ -633,7 +645,7 @@ func _add_wing_box(wing_id: String, floor_idx: int, center: Vector3, size: Vecto
 		_destruction.register_wing_static_node(wing_id, mi, sb, floor_idx)
 
 
-func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool) -> Node3D:
+func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_collider: bool, keep_static: bool = false) -> Node3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
@@ -653,6 +665,9 @@ func _add_static_box(center: Vector3, size: Vector3, mat_key: String, with_colli
 		cs.shape = bsh
 		sb.add_child(cs)
 		_static_root.add_child(sb)
+		if not keep_static and _destruction != null:
+			var hp_est: float = clampf(maxf(size.x, maxf(size.y, size.z)) * 10.0, 56.0, 115.0)
+			_destruction.register_destructible_prop(BUILDING_ID, sb, mi, hp_est, mat_key, Vector3(minf(size.x, 1.0), minf(size.y, 0.9), minf(size.z, 1.0)), 62.0)
 	return mi
 
 
@@ -668,17 +683,17 @@ func _add_decor_box_rotated(center: Vector3, size: Vector3, yaw_rad: float, mat_
 	return mi
 
 
-func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float) -> void:
+func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float, register_standalone: bool = true) -> StaticBody3D:
 	var diff := p_end - p_start
 	var horiz_len: float = Vector2(diff.x, diff.z).length()
 	if horiz_len < 0.05:
-		return
+		return null
 	var ramp_len: float = diff.length()
 	var yaw: float = atan2(diff.x, diff.z)
 	var pitch: float = atan2(diff.y, horiz_len)
 
 	var sb := StaticBody3D.new()
-	sb.collision_layer = GameConfigScript.LAYER_WORLD
+	sb.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
 	sb.collision_mask = 0
 	sb.position = (p_start + p_end) * 0.5 - Vector3(0.0, 0.10, 0.0)
 	sb.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -pitch)
@@ -688,3 +703,6 @@ func _add_stair_ramp(p_start: Vector3, p_end: Vector3, width: float) -> void:
 	cs.shape = bsh
 	sb.add_child(cs)
 	_static_root.add_child(sb)
+	if register_standalone and _destruction != null:
+		_destruction.register_destructible_prop(BUILDING_ID, sb, null, 58.0, "granite_plaza", Vector3(0.9, 0.28, 0.9), 42.0)
+	return sb

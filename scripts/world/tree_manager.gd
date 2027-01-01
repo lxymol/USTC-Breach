@@ -199,29 +199,71 @@ func _populate_authentic_ustc_trees() -> void:
 	_place_tree("cedar_lib_west", "cedar", Vector3(-15.0, 0.0, 114.0), Vector3(1.08, 1.16, 1.08), false, true, false, 0.4)
 	_place_tree("cedar_lib_east", "cedar", Vector3(17.0, 0.0, 114.0), Vector3(1.08, 1.16, 1.08), false, true, false, 2.1)
 
-	# Tight exclusion zones for our 4 enterable hero buildings, H2O Pond water, 1958 Café, and plaza monuments!
+	# Track every placed tree XZ coordinate for strict >= 2.8m trunk-to-trunk spacing (zero double-spawned / clipping trunks!)
+	var placed_tree_pts: Array[Vector2] = [Vector2(-15.0, 114.0), Vector2(17.0, 114.0)]
+
+	# Complete exclusion zones for all 4 hero buildings (+1.6m wall clearance), imported corridor buildings, H2O Pond,
+	# 1958 Café, plaza monuments, scientist busts, planters, pergolas, guardhouse, and portals!
 	var excl_rects: Array[Rect2] = [
-		Rect2(-62.5, -78.8, 126.0, 20.6),  # 一教 Main Spine
-		Rect2(-17.0, -59.2, 34.6, 11.0),   # 一教 South Portico & Steps
-		Rect2(-62.5, -59.2, 22.2, 36.6),   # 一教 West Wing & Pavilion
-		Rect2(41.5, -59.2, 21.8, 37.6),    # 一教 East Wing & Pavilion
-		Rect2(-56.8, 118.0, 119.4, 34.2),  # 老图书馆
-		Rect2(81.8, 3.8, 41.8, 36.4),      # 水上报告厅 + Pond water
-		Rect2(87.2, 49.0, 18.8, 51.0),     # 少年班学院 Main Footprint
-		Rect2(77.2, 66.5, 11.5, 12.8),     # 少年班学院 Grand Granite Staircase & Apron
-		Rect2(-55.4, -2.8, 22.0, 16.8),    # 1958 咖啡馆 + wooden patio
-		Rect2(-10.6, -7.6, 21.2, 12.8),    # 郭沫若像 terrace
-		Rect2(-3.2, 10.2, 6.4, 20.2),      # 倒影水池
-		Rect2(-8.8, 73.8, 18.4, 18.4),     # 国旗台 terrace
-		Rect2(-17.5, 111.5, 5.0, 5.0),     # Avoid duplicating West Library Cedar
-		Rect2(14.5, 111.5, 5.0, 5.0),      # Avoid duplicating East Library Cedar
+		Rect2(-63.2, -80.2, 127.4, 22.0),  # 一教 Main Spine (+2.4m north buffer!)
+		Rect2(-17.4, -59.6, 35.4, 11.6),   # 一教 South Portico & Steps
+		Rect2(-63.2, -59.6, 23.0, 37.4),   # 一教 West Wing & Pavilion
+		Rect2(41.0, -59.6, 22.8, 38.4),    # 一教 East Wing & Pavilion
+		Rect2(-57.4, 117.6, 120.6, 35.0),  # 老图书馆
+		Rect2(-58.0, 150.5, 124.0, 38.0),  # 新图书馆 6F Crown
+		Rect2(81.0, 3.2, 43.2, 37.6),      # 水上报告厅 + Pond water
+		Rect2(86.2, 48.6, 20.2, 51.8),     # 少年班学院 Main Footprint
+		Rect2(76.8, 66.2, 12.2, 13.4),     # 少年班学院 Grand Granite Staircase & Apron
+		Rect2(104.2, 46.2, 81.0, 65.5),    # 第二教学楼 (shifted east +3.8m)
+		Rect2(18.0, -231.5, 72.5, 44.5),   # 专家楼 (FullUSTC_bldg_270537516)
+		Rect2(35.6, -169.8, 14.2, 13.0),   # 一鉴亭 Pavilion Island
+		Rect2(-55.6, -3.2, 22.4, 17.6),    # 1958 咖啡馆 + wooden patio
+		Rect2(-10.8, -7.8, 21.6, 13.2),    # 郭沫若像 terrace
+		Rect2(-3.4, 9.8, 6.8, 21.0),       # 倒影水池
+		Rect2(-3.6, 37.6, 6.8, 21.4),      # 中轴北花坛
+		Rect2(-6.8, 63.6, 14.6, 9.0),      # 中轴南花坛
+		Rect2(-9.2, 73.4, 19.2, 19.2),     # 国旗台 terrace
+		Rect2(-4.4, 107.0, 9.8, 9.8),      # 老图书馆北门圆形花坛
+		Rect2(-17.8, 111.2, 5.6, 5.6),     # Avoid duplicating West Library Cedar
+		Rect2(14.2, 111.2, 5.6, 5.6),      # Avoid duplicating East Library Cedar
 		Rect2(-10.0, -18.0, 20.0, 10.0),   # Central 勤奋路 portico vista
-		Rect2(-61.8, 45.2, 7.6, 5.6),      # West Lawn Rest Pergola
-		Rect2(55.2, 42.2, 7.6, 5.6),       # East Lawn Rest Pergola
-		Rect2(48.8, 8.8, 6.2, 4.6),        # 校风纪念碑
-		Rect2(-192.5, 40.0, 9.0, 9.0),     # 3D I❤科大 monument pad
-		Rect2(-212.0, 21.0, 14.0, 16.0),   # West Gate portal clearance
-		Rect2(-12.0, -248.0, 22.0, 14.0),  # Old North Gate portal clearance
+		Rect2(-62.2, 44.8, 8.4, 6.4),      # West Lawn Rest Pergola
+		Rect2(54.8, 41.8, 8.4, 6.4),       # East Lawn Rest Pergola
+		Rect2(47.8, 7.0, 8.4, 8.0),        # 校风纪念碑
+		Rect2(-53.4, 32.2, 7.0, 7.0),      # 华罗庚像 pad
+		Rect2(-52.7, 63.4, 7.0, 7.0),      # 郭永怀像 pad
+		Rect2(50.2, 57.6, 7.0, 7.0),       # 钱临照像 pad
+		Rect2(-47.0, 19.5, 10.0, 3.0),     # West-North Garden Wall
+		Rect2(39.0, 19.5, 10.0, 3.0),      # East-North Garden Wall
+		Rect2(-47.0, 48.5, 10.0, 3.0),     # West-South Garden Wall
+		Rect2(39.0, 48.5, 10.0, 3.0),      # East-South Garden Wall
+		Rect2(-202.0, 16.8, 7.4, 5.8),     # West Gate Guardhouse
+		Rect2(-193.2, 39.2, 10.4, 10.4),   # 3D I❤科大 monument pad
+		Rect2(-212.5, 20.5, 15.0, 17.0),   # West Gate portal clearance
+		Rect2(-12.5, -248.5, 23.0, 15.0),  # Old North Gate portal clearance
+	]
+
+	# Key streetscape prop positions (lamps, benches, signs, signposts, lanterns) to keep >= 2.2m clear of tree trunks!
+	var prop_excl_pts: Array[Vector2] = [
+		Vector2(70.5, 12.0), Vector2(70.5, 62.0), Vector2(18.0, -7.2), Vector2(-22.0, 88.5), Vector2(-72.2, 28.5),
+		Vector2(68.5, -6.5), Vector2(-26.5, 16.0), Vector2(32.5, 87.5),
+		Vector2(-27.0, -4.5), Vector2(29.0, -4.5), Vector2(-29.2, 48.0), Vector2(35.0, 48.0), Vector2(-64.0, 74.0), Vector2(64.0, 74.0),
+		Vector2(-5.0, -108.0), Vector2(5.0, -214.0), Vector2(5.1, -154.0),
+		Vector2(-164.0, 39.2), Vector2(-104.0, 49.4), Vector2(-174.5, 49.8), Vector2(-136.0, 37.6),
+		# Cherry Ave lamps & benches
+		Vector2(-4.85, -106.0), Vector2(4.85, -106.0), Vector2(-4.85, -134.0), Vector2(4.85, -134.0),
+		Vector2(-4.85, -162.0), Vector2(4.85, -162.0), Vector2(-4.85, -190.0), Vector2(4.85, -190.0),
+		Vector2(-4.85, -218.0), Vector2(4.85, -218.0),
+		Vector2(-4.95, -120.0), Vector2(4.95, -148.0), Vector2(-4.95, -176.0), Vector2(4.95, -204.0),
+		# 中直路 lamps & benches
+		Vector2(-162.0, 39.0), Vector2(-162.0, 49.4), Vector2(-142.0, 39.0), Vector2(-142.0, 49.4),
+		Vector2(-122.0, 39.0), Vector2(-122.0, 49.4), Vector2(-102.0, 39.0), Vector2(-102.0, 49.4),
+		Vector2(-84.0, 39.0), Vector2(-84.0, 49.4),
+		Vector2(-152.0, 38.8), Vector2(-132.0, 49.6), Vector2(-112.0, 38.8), Vector2(-92.0, 49.6),
+		# Glasses Lake stone benches & lanterns
+		Vector2(12.2, -174.0), Vector2(24.0, -186.2), Vector2(16.0, -118.2), Vector2(-12.2, -168.0), Vector2(-22.0, -109.5),
+		Vector2(11.5, -177.5), Vector2(30.0, -187.0), Vector2(66.2, -160.0), Vector2(66.2, -138.0),
+		Vector2(11.5, -122.0), Vector2(-11.5, -173.5), Vector2(-11.5, -118.0),
 	]
 	var raised_plaza_lawns: Array[Rect2] = [
 		Rect2(-67.0, 15.0, 36.0, 12.0), Rect2(-67.0, 33.0, 36.0, 29.0), Rect2(-67.0, 68.0, 36.0, 20.0),
@@ -253,9 +295,11 @@ func _populate_authentic_ustc_trees() -> void:
 		# Outer-campus memory diet: cull ~1,200+ far unseen trees outside L-shaped corridor + 18m rim!
 		if not _is_in_summer_corridor(tx, tz, 18.0):
 			continue
-		if _tree_pt_excluded(tx, tz, excl_rects):
+		if _tree_pt_excluded(tx, tz, excl_rects) or _is_in_glasses_lake_water(tx, tz):
 			continue
 		if _is_on_road_lane(tx, tz):
+			continue
+		if _is_near_points(tx, tz, prop_excl_pts, 2.2) or _is_near_points(tx, tz, placed_tree_pts, 2.8):
 			continue
 
 		var proto: int = clampi(int(td.get("p", 3)), 0, 10)
@@ -270,17 +314,18 @@ func _populate_authentic_ustc_trees() -> void:
 			sx = clampf(sx * 1.04, 0.88, 1.24)
 			sy = clampf(sy * 1.04, 0.90, 1.22)
 
-		var base_y: float = 0.0
-		if _tree_pt_in_rects(tx, tz, raised_plaza_lawns):
-			base_y = 0.55
-		elif _tree_pt_in_rects(tx, tz, yj_forecourt_lawns):
-			base_y = 0.38
+		# Snap curb-straddling trunks cleanly inside raised lawn (Y=0.55) or outside curb (Y=0.0) so ZERO trunks slice granite curbs!
+		var resolved_p: Vector3 = _resolve_tree_lawn_curb_pos(tx, tz, raised_plaza_lawns, yj_forecourt_lawns)
+		tx = resolved_p.x
+		var base_y: float = resolved_p.y
+		tz = resolved_p.z
 
 		var in_combat_core: bool = (tx >= -78.0 and tx <= 122.0 and tz >= -82.0 and tz <= 146.0)
 		# Keep the Water Auditorium South bridge crosswalk (Z=32.0) 100% clear of overhanging roadside branches!
 		if absf(tx - 69.25) < 1.5 and absf(tz - 34.0) < 2.0:
 			tz = 37.8
 			ry += 1.25
+		placed_tree_pts.append(Vector2(tx, tz))
 		if in_combat_core and destructible_placed < destructible_cap:
 			_place_tree("ustc_m_%03d" % idx, species, Vector3(tx, base_y, tz), Vector3(sx, sy, sx), false, true, false, ry)
 			destructible_placed += 1
@@ -288,33 +333,44 @@ func _populate_authentic_ustc_trees() -> void:
 			var basis := Basis(Vector3.UP, ry).scaled(Vector3(sx, sy, sx))
 			(species_xforms[species] as Array).append(Transform3D(basis, Vector3(tx, base_y, tz)))
 
-	# Curated Corridor Guarantees:
-	# 1. Lush weeping willows draping along Glasses Lake DRY shoreline banks framing crimson 一鉴亭!
+	# Curated Corridor Guarantees (all verified against excl_rects, lake water, props & >= 2.8m trunk spacing!):
+	# 1. Lush weeping willows strictly on verified dry shoreline banks framing Glasses Lake & crimson 一鉴亭!
 	var willow_spots: Array[Vector3] = [
-		Vector3(-12.0, 0.0, -176.0), Vector3(14.5, 0.0, -176.5), Vector3(28.0, 0.0, -177.0),
-		Vector3(58.5, 0.0, -166.0), Vector3(59.5, 0.0, -148.0), Vector3(44.0, 0.0, -124.0),
-		Vector3(16.0, 0.0, -122.0), Vector3(-16.0, 0.0, -124.0), Vector3(42.0, 0.0, -178.5),
+		Vector3(-12.5, 0.0, -177.5), Vector3(14.5, 0.0, -178.5), Vector3(28.0, 0.0, -188.0),
+		Vector3(66.8, 0.0, -166.0), Vector3(66.8, 0.0, -144.0), Vector3(54.0, 0.0, -114.0),
+		Vector3(17.0, 0.0, -115.0), Vector3(-14.5, 0.0, -112.0), Vector3(46.0, 0.0, -188.5),
 	]
 	for wi in range(willow_spots.size()):
 		var wp: Vector3 = willow_spots[wi]
+		if _tree_pt_excluded(wp.x, wp.z, excl_rects) or _is_in_glasses_lake_water(wp.x, wp.z):
+			continue
+		if _is_near_points(wp.x, wp.z, prop_excl_pts, 2.2) or _is_near_points(wp.x, wp.z, placed_tree_pts, 2.8):
+			continue
+		placed_tree_pts.append(Vector2(wp.x, wp.z))
 		var wb := Basis(Vector3.UP, float(wi) * 1.15).scaled(Vector3.ONE * _rng.randf_range(0.95, 1.22))
 		(species_xforms["willow"] as Array).append(Transform3D(wb, wp))
 
-	# 2. Towering summer French Sycamores (法国梧桐) & Camphors shading 中直路 (West Gate -> Plaza)!
+	# 2. Towering summer French Sycamores (法国梧桐) & Camphors shading 中直路 (set cleanly outside curb lamps/benches!)
 	for zx_i in range(7):
 		var bx: float = -168.0 + float(zx_i) * 14.0
 		for side in [-1.0, 1.0]:
-			var bz: float = 44.2 + side * 6.4
+			var bz: float = 44.2 + side * 7.4
+			if _tree_pt_excluded(bx, bz, excl_rects) or _is_near_points(bx, bz, prop_excl_pts, 2.2) or _is_near_points(bx, bz, placed_tree_pts, 2.8):
+				continue
+			placed_tree_pts.append(Vector2(bx, bz))
 			var sp_k: String = "platanus" if (zx_i % 2 == 0) else "camphor"
 			var sc: float = _rng.randf_range(0.96, 1.18)
 			var bb := Basis(Vector3.UP, float(zx_i) * 1.7 + side).scaled(Vector3(sc, sc * 1.04, sc))
 			(species_xforms[sp_k] as Array).append(Transform3D(bb, Vector3(bx, 0.0, bz)))
 
-	# 3. Lush summer-emerald Cherry Avenue (樱花大道) arching from 一教 North toward 老北门!
+	# 3. Lush summer-emerald Cherry Avenue (樱花大道) arching from 一教 North toward 老北门 (strictly spaced from manifest trees & props!)
 	for ci in range(9):
 		var cz: float = -98.0 - float(ci) * 15.0
 		for side in [-1.0, 1.0]:
-			var cx: float = side * 6.8
+			var cx: float = side * 7.15
+			if _tree_pt_excluded(cx, cz, excl_rects) or _is_in_glasses_lake_water(cx, cz) or _is_near_points(cx, cz, prop_excl_pts, 2.2) or _is_near_points(cx, cz, placed_tree_pts, 2.8):
+				continue
+			placed_tree_pts.append(Vector2(cx, cz))
 			var sc: float = _rng.randf_range(0.95, 1.15)
 			var cb := Basis(Vector3.UP, float(ci) * 1.4 + side).scaled(Vector3(sc, sc, sc))
 			(species_xforms["cherry_summer"] as Array).append(Transform3D(cb, Vector3(cx, 0.0, cz)))
@@ -536,12 +592,12 @@ func _build_glasses_lake_summer_lotus() -> void:
 	var bloom_xforms: Array[Transform3D] = []
 	var lrng := RandomNumberGenerator.new()
 	lrng.seed = 19580715
-	# Curated water cluster centers across East & West basins of Glasses Lake (water surface Y = +0.12m!)
+	# Curated water cluster centers verified strictly INSIDE East & West water basins of Glasses Lake (water Y = +0.145m!)
 	var cluster_centers: Array[Vector2] = [
 		Vector2(28.5, -155.0), Vector2(35.0, -148.0), Vector2(48.0, -151.0),
-		Vector2(26.0, -164.0), Vector2(33.5, -169.5), Vector2(51.5, -163.0),
-		Vector2(43.0, -145.0), Vector2(21.0, -156.0), Vector2(-18.0, -158.0),
-		Vector2(-26.0, -148.0), Vector2(-14.0, -142.0),
+		Vector2(26.0, -164.0), Vector2(36.0, -176.0), Vector2(54.5, -156.0),
+		Vector2(43.0, -145.0), Vector2(22.0, -152.0), Vector2(-42.0, -146.0),
+		Vector2(-36.0, -134.0), Vector2(-48.0, -140.0),
 	]
 	for cc in cluster_centers:
 		for k in range(8):
@@ -766,6 +822,67 @@ func _tree_pt_in_rects(x: float, z: float, rects: Array[Rect2]) -> bool:
 		if r.has_point(p):
 			return true
 	return false
+
+
+func _is_near_points(x: float, z: float, pts: Array[Vector2], min_dist: float) -> bool:
+	var min_sq: float = min_dist * min_dist
+	for p in pts:
+		var dx: float = x - p.x
+		var dz: float = z - p.y
+		if dx * dx + dz * dz < min_sq:
+			return true
+	return false
+
+
+func _is_in_glasses_lake_water(x: float, z: float) -> bool:
+	# Exact organic East & West water basins of Glasses Lake (verified against GlassesLakeAnimatedWater triangles + 1.4m dry bank buffer!)
+	if z < -187.0 or z > -109.5:
+		return false
+	# East Basin oval: center (38.5, -151.0), rx=26.5, rz=35.5
+	var edx: float = (x - 38.5) / 26.8
+	var edz: float = (z - (-151.0)) / 35.8
+	if edx * edx + edz * edz <= 1.0:
+		return true
+	# West Basin oval: center (-39.5, -141.0), rx=23.5, rz=31.0
+	var wdx: float = (x - (-39.5)) / 23.8
+	var wdz: float = (z - (-141.0)) / 31.2
+	if wdx * wdx + wdz * wdz <= 1.0:
+		return true
+	return false
+
+
+func _resolve_tree_lawn_curb_pos(tx: float, tz: float, raised_plaza_lawns: Array[Rect2], yj_forecourt_lawns: Array[Rect2]) -> Vector3:
+	# Prevents trunks from straddling a 0.55m/0.38m retaining curb edge: snap cleanly inside on lawn top or cleanly outside onto flat ground!
+	for lr in raised_plaza_lawns:
+		if lr.grow(-0.65).has_point(Vector2(tx, tz)):
+			return Vector3(tx, 0.55, tz)
+		if lr.grow(0.85).has_point(Vector2(tx, tz)):
+			var dx_l: float = absf(tx - lr.position.x)
+			var dx_r: float = absf(tx - lr.end.x)
+			var dz_t: float = absf(tz - lr.position.y)
+			var dz_b: float = absf(tz - lr.end.y)
+			var m: float = minf(minf(dx_l, dx_r), minf(dz_t, dz_b))
+			var nx: float = tx
+			var nz: float = tz
+			if lr.has_point(Vector2(tx, tz)):
+				if m == dx_l: nx = lr.position.x + 0.90
+				elif m == dx_r: nx = lr.end.x - 0.90
+				elif m == dz_t: nz = lr.position.y + 0.90
+				else: nz = lr.end.y - 0.90
+				return Vector3(nx, 0.55, nz)
+			else:
+				if m == dx_l: nx = lr.position.x - 0.95
+				elif m == dx_r: nx = lr.end.x + 0.95
+				elif m == dz_t: nz = lr.position.y - 0.95
+				else: nz = lr.end.y + 0.95
+				return Vector3(nx, 0.0, nz)
+	for ylr in yj_forecourt_lawns:
+		if ylr.grow(-0.55).has_point(Vector2(tx, tz)):
+			return Vector3(tx, 0.38, tz)
+		if ylr.grow(0.75).has_point(Vector2(tx, tz)):
+			if ylr.has_point(Vector2(tx, tz)):
+				return Vector3(clampf(tx, ylr.position.x + 0.75, ylr.end.x - 0.75), 0.38, clampf(tz, ylr.position.y + 0.75, ylr.end.y - 0.75))
+	return Vector3(tx, 0.0, tz)
 
 
 func _is_on_road_lane(x: float, z: float) -> bool:

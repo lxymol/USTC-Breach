@@ -1723,8 +1723,10 @@ static func _weapon_id_to_label(weapon_id: String, is_debris_crush: bool) -> Str
 	match weapon_id:
 		"rifle":
 			return "步枪"
+		"sniper":
+			return "狙击"
 		"shotgun":
-			return "霰弹"
+			return "狙击"
 		"bomb", "demolition_bomb", "rocket":
 			return "💥 直线爆破"
 		"fall":

@@ -915,6 +915,7 @@ func register_destructible_prop(
 		var attached: Array[int] = spanel["attached_props"]
 		attached.append(body_iid)
 
+	var world_aabb: AABB = _compute_body_world_aabb(body, chunk_size)
 	_props[body_iid] = {
 		"id": pid,
 		"building_id": building_id,
@@ -925,7 +926,8 @@ func register_destructible_prop(
 		"alive": true,
 		"material_key": material_key,
 		"surface_tag": _get_material_surface_tag(material_key),
-		"chunk_size": chunk_size,
+		"chunk_size": Vector3(minf(chunk_size.x, 1.05), minf(chunk_size.y, 1.05), minf(chunk_size.z, 1.05)),
+		"world_aabb": world_aabb,
 		"mass": mass,
 		"support_panel_id": support_panel_id,
 		"ring_cells": ring_cells,
@@ -937,6 +939,40 @@ func register_destructible_prop(
 	_prop_id_to_body_iid[pid] = body_iid
 	_total_block_count += 1
 	return pid
+
+
+func _compute_body_world_aabb(body: StaticBody3D, fallback_size: Vector3) -> AABB:
+	var body_xf: Transform3D = body.global_transform if body.is_inside_tree() else body.transform
+	var has_any: bool = false
+	var total := AABB()
+	for ch in body.get_children():
+		if ch is CollisionShape3D:
+			var cs := ch as CollisionShape3D
+			if cs.shape == null:
+				continue
+			var local_sz := Vector3.ONE
+			if cs.shape is BoxShape3D:
+				local_sz = (cs.shape as BoxShape3D).size
+			elif cs.shape is CylinderShape3D:
+				var cyl := cs.shape as CylinderShape3D
+				local_sz = Vector3(cyl.radius * 2.0, cyl.height, cyl.radius * 2.0)
+			elif cs.shape is CapsuleShape3D:
+				var cap := cs.shape as CapsuleShape3D
+				local_sz = Vector3(cap.radius * 2.0, cap.height, cap.radius * 2.0)
+			elif cs.shape is SphereShape3D:
+				var sph := cs.shape as SphereShape3D
+				local_sz = Vector3.ONE * (sph.radius * 2.0)
+			var local_aabb := AABB(-local_sz * 0.5, local_sz)
+			var shape_world_aabb: AABB = (body_xf * cs.transform) * local_aabb
+			if not has_any:
+				total = shape_world_aabb
+				has_any = true
+			else:
+				total = total.merge(shape_world_aabb)
+	if has_any:
+		return total
+	var fs := Vector3(maxf(fallback_size.x, 0.4), maxf(fallback_size.y, 0.4), maxf(fallback_size.z, 0.4))
+	return AABB(body_xf.origin - fs * 0.5, fs)
 
 
 ## Registers an intact campus streetscape / courtyard prop (road sign, directional signpost,
@@ -1380,29 +1416,119 @@ func register_structural_column(
 	return pid
 
 
-## Registers a surrounding static USTC campus building so gunfire & blasts spawn localized concrete/brick
-## spall chunks, dust bursts & impact audio (zero dead non-reactive buildings across the campus!).
+## Registers a surrounding USTC campus landmark / building so gunfire & blasts emit masonry spall
+## AND when visual_node is provided, the landmark takes cumulative HP damage and genuinely collapses into rubble!
 func register_reactive_building(
 	body: Variant,
 	building_name: String,
 	world_aabb: AABB,
-	material_key: String = "concrete"
+	material_key: String = "concrete",
+	visual_node: Variant = null,
+	max_hp: float = -1.0
 ) -> void:
 	if not is_instance_valid(body) or not (body is StaticBody3D):
 		return
 	var sb := body as StaticBody3D
 	var surface_tag: String = _get_material_surface_tag(material_key)
+	var safe_vis: Node3D = _safe_node3d(visual_node)
+	var can_collapse: bool = safe_vis != null
+	if can_collapse:
+		sb.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
+	var eff_hp: float = max_hp
+	if eff_hp <= 0.0:
+		var span: float = maxf(world_aabb.size.x, maxf(world_aabb.size.y, world_aabb.size.z))
+		eff_hp = clampf(span * 8.5, 130.0, 360.0)
+	var rb_idx: int = _reactive_buildings.size()
 	sb.set_meta("campus_building_surface", surface_tag)
 	sb.set_meta("campus_building_mat", material_key)
 	sb.set_meta("campus_building_name", building_name)
+	sb.set_meta("reactive_bldg_idx", rb_idx)
 	_reactive_buildings.append({
+		"idx": rb_idx,
 		"name": building_name,
+		"body": sb,
+		"visual": safe_vis,
+		"can_collapse": can_collapse,
+		"alive": true,
+		"hp": eff_hp,
+		"max_hp": eff_hp,
+		"orig_layer": sb.collision_layer,
 		"aabb": world_aabb,
 		"center": world_aabb.get_center(),
 		"radius": world_aabb.size.length() * 0.5,
 		"mat_key": material_key,
 		"surface_tag": surface_tag,
 	})
+	if can_collapse:
+		_total_block_count += 12
+
+
+func _damage_reactive_building(
+	rb_info: Dictionary,
+	damage: float,
+	hit_pos: Vector3,
+	hit_dir: Vector3,
+	attacker_id: String,
+	attacker_name: String,
+	attacker_node: Variant,
+	silent_replay: bool = false
+) -> Dictionary:
+	if not bool(rb_info.get("alive", true)):
+		return {"hit": false, "destroyed": 0}
+	var m_key: String = str(rb_info.get("mat_key", "concrete"))
+	var s_tag: String = str(rb_info.get("surface_tag", "concrete"))
+	var b_name: String = str(rb_info.get("name", "campus_landmark"))
+	var safe_att: Node3D = _safe_node3d(attacker_node)
+	var rng := _get_rng()
+	var ge := _events()
+
+	var can_collapse: bool = bool(rb_info.get("can_collapse", false))
+	if can_collapse:
+		rb_info["hp"] = float(rb_info["hp"]) - damage
+	var collapsed_now: bool = can_collapse and float(rb_info["hp"]) <= 0.0
+
+	if not collapsed_now:
+		if not silent_replay:
+			var out_n: Vector3 = -hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector3.UP
+			var spall_vel := (out_n + Vector3(rng.randf_range(-0.4, 0.4), rng.randf_range(0.2, 0.6), rng.randf_range(-0.4, 0.4))).normalized() * rng.randf_range(2.8, 6.2)
+			var spall_sz := Vector3(rng.randf_range(0.18, 0.30), rng.randf_range(0.16, 0.26), rng.randf_range(0.14, 0.24))
+			spawn_debris_chunk(hit_pos + out_n * 0.14, spall_sz, m_key, 12.0, spall_vel, Vector3(rng.randf_range(-7, 7), rng.randf_range(-7, 7), rng.randf_range(-7, 7)), attacker_id, attacker_name, safe_att)
+			if ge != null:
+				ge.impact_vfx_requested.emit(hit_pos, out_n, s_tag, 1.1)
+				ge.sfx_requested.emit("brick_crumble", hit_pos, -4.0, rng.randf_range(0.92, 1.16))
+		return {"hit": true, "destroyed": 0, "surface": s_tag, "spall": true}
+
+	# Full Landmark Collapse!
+	rb_info["alive"] = false
+	_destroyed_block_count += 12
+	var sb := _safe_staticbody(rb_info.get("body", null))
+	var vis := _safe_node3d(rb_info.get("visual", null))
+	if sb != null:
+		sb.collision_layer = 0
+	if vis != null:
+		vis.visible = false
+
+	if not silent_replay:
+		var aabb: AABB = rb_info["aabb"] as AABB
+		var center: Vector3 = aabb.get_center()
+		var chunk_cnt: int = mini(8, maxi(4, int(aabb.size.length() * 0.25)))
+		for _i in range(chunk_cnt):
+			var cpos := Vector3(
+				rng.randf_range(aabb.position.x + 0.4, maxf(aabb.position.x + 0.5, aabb.end.x - 0.4)),
+				rng.randf_range(aabb.position.y + 0.6, maxf(aabb.position.y + 1.0, aabb.end.y * 0.72)),
+				rng.randf_range(aabb.position.z + 0.4, maxf(aabb.position.z + 0.5, aabb.end.z - 0.4))
+			)
+			var out_v := (cpos - center)
+			out_v.y = 0.0
+			out_v = out_v.normalized() if out_v.length_squared() > 0.01 else Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)).normalized()
+			var vel := out_v * rng.randf_range(4.5, 11.0) + Vector3(0.0, rng.randf_range(3.0, 8.5), 0.0)
+			var sz := Vector3(rng.randf_range(0.55, 1.05), rng.randf_range(0.45, 0.90), rng.randf_range(0.45, 0.95))
+			spawn_debris_chunk(cpos, sz, m_key, rng.randf_range(36.0, 68.0), vel, Vector3(rng.randf_range(-5, 5), rng.randf_range(-5, 5), rng.randf_range(-5, 5)), attacker_id, attacker_name, safe_att)
+		if ge != null:
+			ge.blocks_destroyed.emit(b_name, 12, center, s_tag)
+			ge.building_collapsed.emit(b_name, b_name, center, 1.15)
+			ge.camera_shake_requested.emit(0.42, 0.45, center)
+	return {"hit": true, "destroyed": 12, "surface": s_tag, "collapsed": true}
 
 
 ## Helper to set a panel's custom cell HP (e.g. horizontal floor trim belts = 50 HP so blasts breach cleanly!)
@@ -2041,23 +2167,21 @@ func damage_collider(
 				return {"hit": true, "destroyed": 1 if felled else 0, "surface": "wood", "tree_felled": felled}
 		return {"hit": false, "destroyed": 0}
 
-	# 1B. Check reactive surrounding USTC-East.glb campus building facade -> emit localized masonry spall chip!
+	# 1B. Check reactive/collapsible USTC campus landmark building -> spall & full destruction when HP <= 0!
 	if collider is Node and (collider as Node).has_meta("campus_building_surface"):
-		var s_tag: String = str((collider as Node).get_meta("campus_building_surface"))
-		var m_key: String = str((collider as Node).get_meta("campus_building_mat"))
-		var out_n: Vector3 = -hit_dir.normalized() if hit_dir.length_squared() > 0.001 else Vector3.UP
-		var spall_vel := (out_n + Vector3(_rng.randf_range(-0.4, 0.4), _rng.randf_range(0.2, 0.6), _rng.randf_range(-0.4, 0.4))).normalized() * _rng.randf_range(2.8, 6.2)
-		var spall_sz := Vector3(_rng.randf_range(0.18, 0.30), _rng.randf_range(0.16, 0.26), _rng.randf_range(0.14, 0.24))
-		spawn_debris_chunk(hit_pos + out_n * 0.14, spall_sz, m_key, 12.0, spall_vel, Vector3(_rng.randf_range(-7, 7), _rng.randf_range(-7, 7), _rng.randf_range(-7, 7)), attacker_id, attacker_name, safe_att)
-		var ge_s := _events()
-		if ge_s != null:
-			ge_s.impact_vfx_requested.emit(hit_pos, out_n, s_tag, 1.1)
-			ge_s.sfx_requested.emit("brick_crumble", hit_pos, -4.0, _rng.randf_range(0.92, 1.16))
-		if _is_multiplayer():
-			var nm_r := _net()
-			if nm_r != null and nm_r.has_method("broadcast_block_chip"):
-				nm_r.call("broadcast_block_chip", "reactive:%s" % m_key, 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
-		return {"hit": true, "destroyed": 0, "surface": s_tag, "spall": true}
+		var rb_idx: int = int((collider as Node).get_meta("reactive_bldg_idx", -1))
+		if rb_idx >= 0 and rb_idx < _reactive_buildings.size():
+			var rb_info: Dictionary = _reactive_buildings[rb_idx]
+			var r_res: Dictionary = _damage_reactive_building(rb_info, damage, hit_pos, hit_dir, attacker_id, attacker_name, safe_att, false)
+			if _is_multiplayer():
+				var nm_r := _net()
+				if nm_r != null and nm_r.has_method("broadcast_block_chip"):
+					if bool(r_res.get("collapsed", false)):
+						nm_r.call("broadcast_block_chip", "rbldg:%d" % rb_idx, 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
+					else:
+						nm_r.call("broadcast_block_chip", "reactive:%s" % str(rb_info["mat_key"]), 0, 0, hit_pos, hit_dir, attacker_id, attacker_name, source)
+			return r_res
+		return {"hit": false, "destroyed": 0}
 
 	# 1C. Check batched launchable micro-props (bollards, waste bins, campus bicycles)
 	if collider is Node and (collider as Node).has_meta("batched_prop_gid"):
@@ -2145,8 +2269,8 @@ func damage_collider(
 		# Glass panes sympathetically shatter immediate adjacent glass cells for realistic window bursts!
 		if bool(panel["is_glass"]) and damage >= 10.0:
 			destroyed_count += _shatter_neighbor_glass(panel, cell_idx, hit_dir, attacker_id, attacker_name, safe_att, false)
-		# Shotgun / heavy caliber splash chips 20% damage to immediate neighbors for organic chipped peepholes
-		elif source == "shotgun" or damage >= 48.0:
+		# Sniper / heavy caliber splash chips 32% damage to immediate neighbors for organic chipped peepholes
+		elif source == "sniper" or source == "shotgun" or damage >= 48.0:
 			_chip_neighbor_cells(panel, cell_idx, damage * 0.32)
 
 		_check_panel_structural_support(panel, cell_wpos, attacker_id, attacker_name, safe_att, false)
@@ -2198,6 +2322,17 @@ func apply_network_block_chip(
 			ge_s.impact_vfx_requested.emit(hit_pos, out_n, s_tag, 1.1)
 			ge_s.sfx_requested.emit("brick_crumble", hit_pos, -4.0, _rng.randf_range(0.92, 1.16))
 		return {"hit": true, "destroyed": 0, "spall": true}
+
+	# Case A2: Collapsible campus landmark ("rbldg:<idx>")
+	if panel_id.begins_with("rbldg:"):
+		var ridx_str: String = panel_id.substr(6)
+		if ridx_str.is_valid_int():
+			var ridx: int = ridx_str.to_int()
+			if ridx >= 0 and ridx < _reactive_buildings.size():
+				var rbi: Dictionary = _reactive_buildings[ridx]
+				if bool(rbi.get("alive", true)):
+					return _damage_reactive_building(rbi, float(rbi.get("hp", 200.0)) + 50.0, hit_pos, hit_dir, attacker_id, attacker_name, null, silent_replay)
+		return {"hit": false, "destroyed": 0}
 
 	# Case B: Deterministic standalone destructible prop (window frame, parasol, chalkboard, AC unit)
 	if panel_id.begins_with("prop:"):
@@ -2273,7 +2408,7 @@ func apply_network_block_chip(
 	var destroyed_count: int = 1
 	if bool(panel["is_glass"]):
 		destroyed_count += _shatter_neighbor_glass(panel, cell_idx, hit_dir, attacker_id, attacker_name, null, silent_replay)
-	elif source == "shotgun":
+	elif source == "sniper" or source == "shotgun":
 		_chip_neighbor_cells(panel, cell_idx, 12.0)
 
 	_check_panel_structural_support(panel, cell_wpos, attacker_id, attacker_name, null, silent_replay)
@@ -2600,7 +2735,8 @@ func apply_explosion(
 		affected_buildings[b_id] = int(affected_buildings.get(b_id, 0)) + panel_destroyed_cells.size()
 		total_collapsed += _check_panel_structural_support(panel, center, attacker_id, attacker_name, safe_source, eff_silent)
 
-	# 2. Damage standalone destructible & launchable streetscape props inside blast radius!
+	# 2. Damage standalone destructible & launchable streetscape/structural props inside blast radius!
+	# Uses exact closest-point AABB distance so tall flagpoles, wide stairs, & statues register blasts cleanly!
 	var launched_props_budget: int = 0 if eff_silent else MAX_LAUNCHED_PROPS_PER_EXPLOSION
 	for pid_key in _props.keys():
 		var prop: Dictionary = _props[pid_key]
@@ -2611,22 +2747,35 @@ func apply_explosion(
 			continue
 		var ppos: Vector3 = body.global_position
 		var is_launch: bool = bool(prop.get("is_launchable", false))
-		var csize: Vector3 = prop["chunk_size"]
-		var half_ext: float = maxf(csize.x, maxf(csize.y, csize.z)) * 0.65
-		var eff_dist: float = maxf(0.0, ppos.distance_to(center) - half_ext)
-		var blast_reach: float = (radius + 2.2) if is_launch else (radius * 1.15)
+		var eff_dist: float = 0.0
+		var closest_pt: Vector3 = ppos
+		if prop.has("world_aabb"):
+			var wa: AABB = prop["world_aabb"] as AABB
+			closest_pt = Vector3(
+				clampf(center.x, wa.position.x, wa.end.x),
+				clampf(center.y, wa.position.y, wa.end.y),
+				clampf(center.z, wa.position.z, wa.end.z)
+			)
+			eff_dist = center.distance_to(closest_pt)
+		else:
+			var csize: Vector3 = prop["chunk_size"]
+			var half_ext: float = maxf(csize.x, maxf(csize.y, csize.z)) * 0.65
+			eff_dist = maxf(0.0, ppos.distance_to(center) - half_ext)
+		var blast_reach: float = (radius + 2.2) if is_launch else (radius * 1.18)
 		if eff_dist > blast_reach:
 			continue
-		var falloff: float = clampf(1.0 - eff_dist / blast_reach, 0.22 if is_launch else 0.15, 1.0)
-		var out_dir: Vector3 = (ppos - center)
+		var falloff: float = clampf(1.0 - eff_dist / blast_reach, 0.25 if is_launch else 0.18, 1.0)
+		var out_dir: Vector3 = (closest_pt - center)
 		out_dir = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3.UP
 		var prop_chunk_cap: int = 0
 		if not eff_silent:
 			if is_launch:
 				prop_chunk_cap = 1 if launched_props_budget > 0 else 0
 			else:
-				prop_chunk_cap = mini(1, explosion_debris_budget)
-		var res := _damage_prop(prop, max_damage * falloff, ppos, out_dir, attacker_id, attacker_name, safe_source, prop_chunk_cap, true, eff_silent, center, radius)
+				var wa_sz: float = (prop["world_aabb"] as AABB).size.length() if prop.has("world_aabb") else 1.0
+				var want_chunks: int = 3 if wa_sz > 6.0 else (2 if wa_sz > 3.0 else 1)
+				prop_chunk_cap = mini(want_chunks, explosion_debris_budget)
+		var res := _damage_prop(prop, max_damage * falloff, closest_pt, out_dir, attacker_id, attacker_name, safe_source, prop_chunk_cap, true, eff_silent, center, radius)
 		if int(res.get("destroyed", 0)) > 0:
 			total_destroyed += int(res.get("destroyed", 0))
 			if is_launch:
@@ -2741,27 +2890,33 @@ func apply_explosion(
 	if is_instance_valid(tree_manager) and tree_manager.has_method("apply_explosion"):
 		trees_felled = int(tree_manager.apply_explosion(center, radius, max_damage, attacker_id, attacker_name, safe_source, from_network or _is_multiplayer(), eff_silent))
 
-	# 5. Reactive facade concrete/brick spall bursts on surrounding USTC-East.glb buildings (skipped on silent_replay!)
-	if not eff_silent:
-		var spall_budget: int = mini(6, maxi(4, explosion_debris_budget))
-		var ge_r := _events()
-		for rb_info in _reactive_buildings:
-			if spall_budget <= 0:
-				break
-			var r_aabb: AABB = rb_info["aabb"] as AABB
-			var expanded := r_aabb.grow(radius + 1.4)
-			if not expanded.has_point(center):
-				continue
-			var closest := Vector3(
-				clampf(center.x, r_aabb.position.x, r_aabb.end.x),
-				clampf(center.y, r_aabb.position.y, r_aabb.end.y),
-				clampf(center.z, r_aabb.position.z, r_aabb.end.z)
-			)
-			var out_n: Vector3 = center - closest
-			out_n = out_n.normalized() if out_n.length_squared() > 0.001 else Vector3.UP
+	# 5. Damage & collapse surrounding USTC campus landmarks inside blast radius (runs in silent_replay too so late-joiners see collapsed gates!)
+	var spall_budget: int = 0 if eff_silent else mini(6, maxi(4, explosion_debris_budget))
+	var ge_r := _events()
+	for rb_info in _reactive_buildings:
+		if not bool(rb_info.get("alive", true)):
+			continue
+		var r_aabb: AABB = rb_info["aabb"] as AABB
+		var expanded := r_aabb.grow(radius + 1.4)
+		if not expanded.has_point(center):
+			continue
+		var closest := Vector3(
+			clampf(center.x, r_aabb.position.x, r_aabb.end.x),
+			clampf(center.y, r_aabb.position.y, r_aabb.end.y),
+			clampf(center.z, r_aabb.position.z, r_aabb.end.z)
+		)
+		var dist_rb: float = center.distance_to(closest)
+		var out_n: Vector3 = center - closest
+		out_n = out_n.normalized() if out_n.length_squared() > 0.001 else Vector3.UP
+		var falloff_rb: float = clampf(1.0 - dist_rb / (radius + 1.6), 0.25, 1.0)
+		var rb_res: Dictionary = _damage_reactive_building(rb_info, max_damage * falloff_rb, closest, -out_n, attacker_id, attacker_name, safe_source, eff_silent)
+		if int(rb_res.get("destroyed", 0)) > 0:
+			total_destroyed += int(rb_res.get("destroyed", 0))
+			continue
+		if not eff_silent and spall_budget > 0:
 			var mat_k: String = str(rb_info["mat_key"])
 			var s_tag: String = str(rb_info["surface_tag"])
-			var chunks_here: int = mini(4, spall_budget)
+			var chunks_here: int = mini(3, spall_budget)
 			spall_budget -= chunks_here
 			for _sc in range(chunks_here):
 				var jitter := Vector3(rng.randf_range(-1.1, 1.1), rng.randf_range(-0.6, 1.1), rng.randf_range(-1.1, 1.1))
@@ -3969,6 +4124,17 @@ func reset() -> void:
 			body.collision_layer = GameConfigScript.LAYER_DESTRUCTIBLE
 		if visual != null:
 			visual.visible = true
+
+	# Restore all collapsible campus landmark buildings
+	for rb_info in _reactive_buildings:
+		rb_info["alive"] = true
+		rb_info["hp"] = float(rb_info.get("max_hp", 200.0))
+		var r_body: StaticBody3D = _safe_staticbody(rb_info.get("body", null))
+		var r_vis: Node3D = _safe_node3d(rb_info.get("visual", null))
+		if r_body != null:
+			r_body.collision_layer = int(rb_info.get("orig_layer", GameConfigScript.LAYER_DESTRUCTIBLE))
+		if r_vis != null:
+			r_vis.visible = true
 
 	# Restore all GPU-instanced batched launchable micro-props (bollards, waste bins, campus bicycles!)
 	for grp in _batched_groups:

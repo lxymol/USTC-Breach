@@ -1,14 +1,14 @@
 class_name WeaponManager
 extends Node3D
-## High-Craft 1st-Person Viewmodel, Posed 2-Bone IK Arms, Sleek Contoured Reflex Optics,
-## and Arcane/Quantum Magic Channeling Stance Manager.
-##   - Slot 1: weapon_rifle (classic-assault-rifle.lite.glb) + sleek low-profile contoured open reflex sight
-##   - Slot 2: weapon_shotgun (bullpup-shotgun.lite.glb) + sleek low-profile contoured open reflex sight
-##   - Q Magic State: Holsters gun -> raises BOTH 2-Bone IK gloved hands in Arcane Channeling Stance
-##     around a floating swirling Plasma Orb + Dual Counter-Rotating Rune Rings + Orbiting Motes!
-##     (ZERO bazooka / metal weapon in Skill State!)
+## High-Craft 1st-Person Viewmodel, Posed 2-Bone IK Arms, Tactical Rifle & Precision Sniper,
+## and Distinct Per-Skill Hand Gestures:
+##   - Slot 1: QBZ-191 Tactical Rifle (tactical-carbine.lite.glb + suppressor, foregrip, PEQ laser, curved-arch reflex)
+##   - Slot 2: CS/LR4 Precision Sniper Rifle (marksman-rifle.lite.glb + fluted barrel, muzzle brake, 34mm scope, bipod)
+##   - Q Arcane Blast: Right cupped arcane claw cradling floating orb + Left 2-finger 剑指 seal + force-push cast
+##   - F Barrier Wall: Flat architectural blade palms (Vertical) <-> 90° downward levitation palms (Horizontal) + cyan holo frame
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
+const _WeaponMeshFactory := preload("res://scripts/player/weapon_mesh_factory.gd")
 
 const SWAY_AMOUNT: float = 0.0022
 const SWAY_MAX: float = 0.032
@@ -20,6 +20,9 @@ const RECOIL_RECOVER_SPEED: float = 11.0
 var current_weapon_id: String = "rifle"
 var _is_skill_equipped: bool = false
 var _is_wall_preview: bool = false
+var _is_wall_horizontal: bool = false
+var _wall_horiz_blend: float = 0.0
+var _sniper_scope_blend: float = 0.0
 var _is_ads: bool = false
 var _is_sprinting: bool = false
 var _is_tps_hidden: bool = false
@@ -31,8 +34,9 @@ var _reload_timer: float = 0.0
 var _fire_cooldown: float = 0.0
 var _equip_anim: float = 0.0
 var _muzzle_flash_timer: float = 0.0
-var _cast_thrust_anim: float = 0.0 # Forward palm-thrust impulse on LMB Magic Cast!
-var _finger_curl_current: float = 1.0 # 1.0 = gripping firearm, 0.12 = open-palm magic channel
+var _cast_thrust_anim: float = 0.0 # Forward palm-thrust impulse on LMB Skill Cast!
+var _finger_curls_r: Dictionary = {"thumb": 1.0, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
+var _finger_curls_l: Dictionary = {"thumb": 1.0, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
 
 # Procedural motion state
 var _sway_offset: Vector2 = Vector2.ZERO
@@ -51,7 +55,7 @@ var _destruction_damage_cb: Callable = Callable()
 # Viewmodel hierarchy
 var _viewmodel_root: Node3D = null
 var _weapon_holder: Node3D = null
-var _weapon_nodes: Dictionary = {} # "rifle" / "shotgun" / "magic" -> Node3D
+var _weapon_nodes: Dictionary = {} # "rifle" / "sniper" / "magic" -> Node3D
 var _muzzle_markers: Dictionary = {}
 var _grip_r_markers: Dictionary = {}
 var _grip_l_markers: Dictionary = {}
@@ -70,6 +74,11 @@ var _magic_ring_outer_mat: ShaderMaterial = null
 var _magic_ring_inner_mat: ShaderMaterial = null
 var _magic_time: float = 0.0
 
+# Cyan Holographic Architectural Framing Rig (active ONLY in F Barrier Wall Mode!)
+var _wall_holo_pivot: Node3D = null
+var _wall_holo_mat: StandardMaterial3D = null
+var _wall_holo_light: OmniLight3D = null
+
 # Real FPS Arms Skeleton3D + 2-Bone IK Cache
 var _arms_root: Node3D = null
 var _arms_skel: Skeleton3D = null
@@ -77,52 +86,46 @@ var _ik_bones: Dictionary = {}
 var _finger_bones: Array[Dictionary] = []
 
 # Weapon-specific hip/ADS/sprint local poses relative to FPS Camera.
-# Rifle & Shotgun mount a sleek, low-profile curved-arch open reflex sight (ZERO tall square box!);
-# ads_pos.y aligns camera center ray (0,0,-Z) dead-center through the panoramic curved window,
-# 3.0–6.3cm CLEAR ABOVE receiver, front sight post, barrel, and hands!
 const WEAPON_POSES: Dictionary = {
 	"rifle": {
-		"hip_pos": Vector3(0.20, -0.245, -0.44),
+		"hip_pos": Vector3(0.20, -0.220, -0.42),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
-		"ads_pos": Vector3(0.0, -0.296, -0.36),
+		"ads_pos": Vector3(0.0, -0.2622, -0.34), # 0.285 * 0.92 = 0.2622m -> razor-clear unobstructed reflex window!
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
-		"sprint_pos": Vector3(0.14, -0.32, -0.38),
+		"sprint_pos": Vector3(0.14, -0.29, -0.38),
 		"sprint_rot": Vector3(-0.30, 0.52, -0.24),
-		"scale": 0.85,
-		"muzzle": Vector3(0.0, 0.23, -0.49),
-		"grip_r": Vector3(0.025, 0.055, 0.16),
-		"grip_l": Vector3(-0.035, 0.115, -0.04),
-		"optic_base_y": 0.291,
-		"optic_dot_y": 0.3482, # 0.3482 * 0.85 = 0.2960m -> exact 0.000m dead-center!
-		"optic_z": 0.05,
+		"scale": 0.92,
+		"muzzle": Vector3(0.0, 0.203, -0.63),
+		"grip_r": Vector3(0.024, 0.068, 0.138),
+		"grip_l": Vector3(-0.032, 0.098, -0.232),
+		"optic_base_y": 0.240,
+		"optic_dot_y": 0.285,
+		"optic_z": 0.02,
 	},
-	"shotgun": {
-		"hip_pos": Vector3(0.21, -0.175, -0.44),
+	"sniper": {
+		"hip_pos": Vector3(0.21, -0.220, -0.44),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
-		"ads_pos": Vector3(0.0, -0.208, -0.35),
+		"ads_pos": Vector3(0.0, -0.2650, -0.24), # 0.288 * 0.92 = 0.26496m -> aligned straight into CNC 34mm scope!
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
-		"sprint_pos": Vector3(0.15, -0.25, -0.37),
-		"sprint_rot": Vector3(-0.28, 0.48, -0.22),
-		"scale": 0.88,
-		"muzzle": Vector3(0.0, 0.16, -0.49),
-		"grip_r": Vector3(0.025, 0.045, 0.21),
-		"grip_l": Vector3(-0.035, 0.085, -0.05),
-		"optic_base_y": 0.184,
-		"optic_dot_y": 0.2364, # 0.2364 * 0.88 = 0.2080m -> exact 0.000m dead-center!
-		"optic_z": 0.05,
+		"sprint_pos": Vector3(0.15, -0.29, -0.39),
+		"sprint_rot": Vector3(-0.26, 0.50, -0.22),
+		"scale": 0.92,
+		"muzzle": Vector3(0.0, 0.204, -0.77),
+		"grip_r": Vector3(0.024, 0.070, 0.142),
+		"grip_l": Vector3(-0.032, 0.105, -0.220),
 	},
-	# Q Magic Channeling State: pure hands + floating orb + rune rings (ZERO weapon mesh!)
+	# Q Magic / F Barrier State: pure hands + distinct per-skill gestures!
 	"magic": {
 		"hip_pos": Vector3(0.0, 0.0, 0.0),
 		"hip_rot": Vector3(0.0, 0.0, 0.0),
 		"ads_pos": Vector3(0.0, 0.0, 0.0),
 		"ads_rot": Vector3(0.0, 0.0, 0.0),
-		"sprint_pos": Vector3(0.0, -0.05, 0.02),
-		"sprint_rot": Vector3(-0.08, 0.0, 0.0),
+		"sprint_pos": Vector3(0.0, -0.04, 0.02),
+		"sprint_rot": Vector3(-0.06, 0.0, 0.0),
 		"scale": 1.0,
-		"muzzle": Vector3(0.0, -0.135, -0.46),
-		"grip_r": Vector3(0.22, -0.20, -0.33),
-		"grip_l": Vector3(-0.21, -0.19, -0.35),
+		"muzzle": Vector3(0.08, -0.09, -0.45),
+		"grip_r": Vector3(0.18, -0.14, -0.37),
+		"grip_l": Vector3(-0.22, -0.22, -0.35),
 	},
 }
 
@@ -180,6 +183,9 @@ func reset_weapons() -> void:
 	_cast_thrust_anim = 0.0
 	_is_skill_equipped = false
 	_is_wall_preview = false
+	_is_wall_horizontal = false
+	_wall_horiz_blend = 0.0
+	_sniper_scope_blend = 0.0
 	current_weapon_id = "rifle"
 	_equip_anim = 0.35
 	_apply_active_weapon_visibility()
@@ -198,8 +204,8 @@ func _build_viewmodel() -> void:
 	_weapon_holder.name = "WeaponHolder"
 	_viewmodel_root.add_child(_weapon_holder)
 
-	_build_weapon_slot("rifle", "weapon_rifle")
-	_build_weapon_slot("shotgun", "weapon_semi_shotgun")
+	_build_weapon_slot("rifle", "weapon_tactical_carbine")
+	_build_weapon_slot("sniper", "weapon_marksman_rifle")
 	_build_magic_slot()
 
 	# Muzzle flash star & point light attached dynamically to active firearm muzzle
@@ -236,7 +242,7 @@ func _build_viewmodel() -> void:
 	_build_fps_arms()
 
 
-func _build_weapon_slot(slot_key: String, scene_key: String) -> void:
+func _build_weapon_slot(slot_key: String, _scene_key: String) -> void:
 	var pose: Dictionary = WEAPON_POSES[slot_key]
 	var slot_root := Node3D.new()
 	slot_root.name = "Weapon_%s" % slot_key
@@ -244,30 +250,22 @@ func _build_weapon_slot(slot_key: String, scene_key: String) -> void:
 	slot_root.scale = Vector3.ONE * s
 	_weapon_holder.add_child(slot_root)
 
-	var assets := _assets()
+	# Build crisp hard-surface CNC-machined 3D firearm geometry (zero melted scan artifacts!)
 	var model: Node3D = null
-	if assets != null and assets.has_method("instantiate_scene"):
-		model = assets.call("instantiate_scene", scene_key) as Node3D
-	if model != null:
-		model.rotation.y = PI
-		_disable_shadows_recursive(model)
-		slot_root.add_child(model)
+	if slot_key == "sniper":
+		model = _WeaponMeshFactory.build_precision_sniper(false)
 	else:
-		var box := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.08, 0.18, 0.78)
-		box.mesh = bm
-		box.position = Vector3(0.0, 0.14, 0.0)
-		box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		slot_root.add_child(box)
+		model = _WeaponMeshFactory.build_tactical_rifle(false)
+	if model != null:
+		slot_root.add_child(model)
 
-	# Mount sleek, low-profile contoured curved-arch reflex optic (replaces clunky square box!)
+	# Mount sleek, low-profile contoured curved-arch reflex optic on flat-top Picatinny rail
 	if pose.has("optic_dot_y"):
 		_build_sleek_reflex_sight(
 			slot_root,
 			float(pose["optic_base_y"]),
 			float(pose["optic_dot_y"]),
-			float(pose.get("optic_z", 0.05))
+			float(pose.get("optic_z", 0.02))
 		)
 
 	var muz := Marker3D.new()
@@ -327,35 +325,23 @@ func _build_sleek_reflex_sight(slot_root: Node3D, base_y: float, dot_y: float, z
 	var rim_thick: float = 0.0036
 	var rim_depth: float = 0.024
 
-	# 1. Slim contoured Picatinny base rail clamp (tapered low-profile housing, ZERO clunky box!)
-	var base_h: float = maxf(0.010, deck_y - base_y)
+	# 1. Ultra-low-profile Picatinny rail clamp strictly BELOW deck_y (NEVER projects into ADS sight picture!)
+	var base_h: float = clampf(deck_y - base_y, 0.008, 0.026)
 	var base_mi := MeshInstance3D.new()
 	base_mi.name = "OpticRailBase"
 	var base_mesh := BoxMesh.new()
-	base_mesh.size = Vector3(0.032, base_h, 0.082)
+	base_mesh.size = Vector3(0.030, base_h, 0.052)
 	base_mi.mesh = base_mesh
-	base_mi.position = Vector3(0.0, base_y + base_h * 0.5, z_pos + 0.008)
+	base_mi.position = Vector3(0.0, deck_y - 0.0055 - base_h * 0.5, z_pos)
 	base_mi.material_override = _optic_body_mat
 	base_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	optic.add_child(base_mi)
 
-	# Tapered angled emitter hood behind the base (real RMR/C-MORE emitter housing profile!)
-	var emitter := MeshInstance3D.new()
-	emitter.name = "OpticEmitterHood"
-	var em_mesh := BoxMesh.new()
-	em_mesh.size = Vector3(0.026, base_h * 0.72, 0.034)
-	emitter.mesh = em_mesh
-	emitter.position = Vector3(0.0, deck_y - base_h * 0.25, z_pos + 0.044)
-	emitter.rotation.x = deg_to_rad(-18.0)
-	emitter.material_override = _optic_body_mat
-	emitter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	optic.add_child(emitter)
-
-	# Sleek curved cradle deck beneath the lens
+	# Sleek curved cradle deck beneath the lens (flush with zero rearward obstruction!)
 	var deck := MeshInstance3D.new()
 	deck.name = "OpticDeck"
 	var deck_mesh := BoxMesh.new()
-	deck_mesh.size = Vector3(arch_rx * 2.0 + rim_thick * 2.0, 0.0055, rim_depth * 1.45)
+	deck_mesh.size = Vector3(arch_rx * 2.0 + rim_thick * 2.0, 0.0055, rim_depth * 1.35)
 	deck.mesh = deck_mesh
 	deck.position = Vector3(0.0, deck_y - 0.0025, z_pos)
 	deck.material_override = _optic_body_mat
@@ -618,6 +604,76 @@ void fragment() {
 	gl.position = WEAPON_POSES["magic"]["grip_l"]
 	slot_root.add_child(gl)
 
+	# 5. Cyan Holographic Architectural Framing Rig (visible ONLY in F Barrier Wall Mode!)
+	_wall_holo_pivot = Node3D.new()
+	_wall_holo_pivot.name = "BarrierHandHoloPivot"
+	_wall_holo_pivot.position = Vector3(0.0, -0.15, -0.42)
+	_wall_holo_pivot.visible = false
+	slot_root.add_child(_wall_holo_pivot)
+
+	_wall_holo_mat = StandardMaterial3D.new()
+	_wall_holo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wall_holo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wall_holo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_wall_holo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_wall_holo_mat.albedo_color = Color(0.32, 0.88, 1.0, 0.72)
+	_wall_holo_mat.emission_enabled = true
+	_wall_holo_mat.emission = Color(0.28, 0.86, 1.0)
+	_wall_holo_mat.emission_energy_multiplier = 2.4
+
+	var fw: float = 0.155
+	var fh: float = 0.105
+	var bar_t: float = 0.0042
+	var seg_l: float = 0.036
+	# 4 crisp architectural corner brackets framing the projected slab between palms
+	for sx: float in [-1.0, 1.0]:
+		for sy: float in [-1.0, 1.0]:
+			var hb := MeshInstance3D.new()
+			hb.name = "HoloGlass"
+			var hbm := BoxMesh.new()
+			hbm.size = Vector3(seg_l, bar_t, bar_t)
+			hb.mesh = hbm
+			hb.position = Vector3(sx * (fw * 0.5 - seg_l * 0.5), sy * (fh * 0.5), 0.0)
+			hb.material_override = _wall_holo_mat
+			hb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_wall_holo_pivot.add_child(hb)
+
+			var vb := MeshInstance3D.new()
+			vb.name = "HoloGlass"
+			var vbm := BoxMesh.new()
+			vbm.size = Vector3(bar_t, seg_l, bar_t)
+			vb.mesh = vbm
+			vb.position = Vector3(sx * (fw * 0.5), sy * (fh * 0.5 - seg_l * 0.5), 0.0)
+			vb.material_override = _wall_holo_mat
+			vb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_wall_holo_pivot.add_child(vb)
+
+	# Delicate interior blueprint crosshair line
+	var hline := MeshInstance3D.new()
+	hline.name = "HoloGlass"
+	var hlm := BoxMesh.new()
+	hlm.size = Vector3(fw * 0.72, 0.0022, 0.0022)
+	hline.mesh = hlm
+	hline.material_override = _wall_holo_mat
+	hline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wall_holo_pivot.add_child(hline)
+
+	var vline := MeshInstance3D.new()
+	vline.name = "HoloGlass"
+	var vlm := BoxMesh.new()
+	vlm.size = Vector3(0.0022, fh * 0.68, 0.0022)
+	vline.mesh = vlm
+	vline.material_override = _wall_holo_mat
+	vline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wall_holo_pivot.add_child(vline)
+
+	_wall_holo_light = OmniLight3D.new()
+	_wall_holo_light.light_color = Color(0.32, 0.86, 1.0)
+	_wall_holo_light.light_energy = 1.15
+	_wall_holo_light.omni_range = 1.1
+	_wall_holo_light.shadow_enabled = false
+	_wall_holo_pivot.add_child(_wall_holo_light)
+
 	_weapon_nodes["magic"] = slot_root
 	_muzzle_markers["magic"] = muz
 	_grip_r_markers["magic"] = gr
@@ -639,16 +695,16 @@ func _build_fps_arms() -> void:
 	_arms_root.add_child(arms)
 
 	var tac_mat := StandardMaterial3D.new()
-	tac_mat.albedo_color = Color(0.13, 0.18, 0.26, 1.0)
-	tac_mat.roughness = 0.64
-	tac_mat.metallic = 0.10
+	tac_mat.albedo_color = Color(0.11, 0.14, 0.20, 1.0)
+	tac_mat.roughness = 0.54
+	tac_mat.metallic = 0.18
 	_style_arms_recursive(arms, tac_mat)
 
 	_arms_skel = _find_skeleton(arms)
 	if _arms_skel != null:
 		_cache_ik_bones()
 		_cache_finger_bones()
-		_apply_finger_curl(1.0)
+		_apply_per_finger_pose()
 
 
 func _style_arms_recursive(node: Node, mat: Material) -> void:
@@ -695,18 +751,37 @@ func _cache_finger_bones() -> void:
 		var bname: String = _arms_skel.get_bone_name(i)
 		if bname.begins_with("finger_"):
 			var rest_rot: Quaternion = _arms_skel.get_bone_rest(i).basis.get_rotation_quaternion()
-			var max_curl: float = deg_to_rad(34.0) if "thumb" not in bname else deg_to_rad(22.0)
-			var sign_dir: float = -1.0 if bname.ends_with(".r") else 1.0
-			_finger_bones.append({"idx": i, "rest": rest_rot, "max_curl": max_curl, "sign": sign_dir})
+			var kind: String = "index"
+			if "thumb" in bname:
+				kind = "thumb"
+			elif "middle" in bname:
+				kind = "middle"
+			elif "ring" in bname:
+				kind = "ring"
+			elif "pinky" in bname:
+				kind = "pinky"
+			var max_curl: float = deg_to_rad(24.0) if kind == "thumb" else deg_to_rad(38.0)
+			var is_right: bool = bname.ends_with(".r")
+			var sign_dir: float = -1.0 if is_right else 1.0
+			_finger_bones.append({
+				"idx": i,
+				"rest": rest_rot,
+				"max_curl": max_curl,
+				"sign": sign_dir,
+				"kind": kind,
+				"side": "r" if is_right else "l",
+			})
 
 
-func _apply_finger_curl(curl_01: float) -> void:
+func _apply_per_finger_pose() -> void:
 	if _arms_skel == null:
 		return
-	var c: float = clampf(curl_01, 0.0, 1.0)
 	for fb in _finger_bones:
 		var idx: int = int(fb["idx"])
 		var rest_rot: Quaternion = fb["rest"]
+		var kind: String = str(fb["kind"])
+		var is_right: bool = str(fb["side"]) == "r"
+		var c: float = clampf(float((_finger_curls_r if is_right else _finger_curls_l).get(kind, 1.0)), 0.0, 1.0)
 		var ang: float = float(fb["max_curl"]) * c * float(fb["sign"])
 		_arms_skel.set_bone_pose_rotation(idx, rest_rot * Quaternion(Vector3.FORWARD, ang))
 
@@ -723,10 +798,22 @@ func _solve_arms_ik() -> void:
 	var target_r: Vector3 = _arms_skel.to_local((raw_gr as Marker3D).global_position)
 	var target_l: Vector3 = _arms_skel.to_local((raw_gl as Marker3D).global_position)
 
-	if _is_skill_equipped:
-		# Arcane open-palm stance: palms face gently inward/upward cradling the floating magic orb!
-		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(4.2, -3.2, 0.3), Vector3(0.45, 0.90, 0.0))
-		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-4.2, -3.2, 0.3), Vector3(-0.55, 0.84, 0.0))
+	if _is_skill_equipped and _is_wall_preview:
+		# Distinct Barrier Wall Gesture:
+		# Vertical (_wall_horiz_blend = 0): vertical flat blade palms facing inward!
+		# Horizontal (_wall_horiz_blend = 1): palms rotate 90° to flat horizontal levitation facing downward!
+		var hb: float = clampf(_wall_horiz_blend, 0.0, 1.0)
+		var roll_r: Vector3 = Vector3(0.08, 0.99, 0.0).lerp(Vector3(0.96, 0.22, 0.0), hb).normalized()
+		var roll_l: Vector3 = Vector3(-0.08, 0.99, 0.0).lerp(Vector3(-0.96, 0.22, 0.0), hb).normalized()
+		var pole_r: Vector3 = Vector3(4.6, -2.6, 0.2).lerp(Vector3(5.2, -1.5, 0.1), hb)
+		var pole_l: Vector3 = Vector3(-4.6, -2.6, 0.2).lerp(Vector3(-5.2, -1.5, 0.1), hb)
+		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, pole_r, roll_r)
+		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, pole_l, roll_l)
+	elif _is_skill_equipped:
+		# Distinct Arcane Blast Gesture:
+		# Right hand cupped upward cradling the golden plasma orb; Left hand angled inward in 2-finger 剑指 seal!
+		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(4.4, -2.8, 0.25), Vector3(0.68, 0.72, 0.10))
+		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-3.8, -3.4, 0.35), Vector3(-0.35, 0.92, -0.15))
 	else:
 		_solve_two_bone_arm("bicep.r", "forearm.r", "wrist.r", target_r, Vector3(3.6, -3.1, 0.4), Vector3(0.18, 1.0, 0.0))
 		_solve_two_bone_arm("bicep.l", "forearm.l", "wrist.l", target_l, Vector3(-3.6, -3.1, 0.4), Vector3(-0.48, 0.88, 0.0))
@@ -815,7 +902,15 @@ func get_active_visual_key() -> String:
 
 
 func get_weapon_index() -> int:
-	return 1 if current_weapon_id == "shotgun" else 0
+	return 1 if current_weapon_id == "sniper" else 0
+
+
+func get_sniper_scope_blend() -> float:
+	return _sniper_scope_blend
+
+
+func is_sniper_scoped() -> bool:
+	return _sniper_scope_blend > 0.62
 
 
 func get_current_weapon_config() -> Dictionary:
@@ -877,16 +972,24 @@ func set_wall_preview_visual(active: bool) -> void:
 	_is_wall_preview = active
 	if is_instance_valid(_magic_orb_pivot):
 		_magic_orb_pivot.visible = (_is_skill_equipped and not _is_wall_preview)
+	if is_instance_valid(_wall_holo_pivot):
+		_wall_holo_pivot.visible = (_is_skill_equipped and _is_wall_preview)
+
+
+func set_wall_horizontal_visual(horizontal: bool) -> void:
+	_is_wall_horizontal = horizontal
 
 
 func switch_weapon(weapon_id: String) -> bool:
-	if not _GameConfig.WEAPONS.has(weapon_id):
+	var canonical_id: String = "sniper" if weapon_id == "shotgun" else weapon_id
+	if not _GameConfig.WEAPONS.has(canonical_id):
 		return false
-	if current_weapon_id == weapon_id and not _is_skill_equipped:
+	if current_weapon_id == canonical_id and not _is_skill_equipped:
 		return false
-	current_weapon_id = weapon_id
+	current_weapon_id = canonical_id
 	_is_skill_equipped = false
 	_is_wall_preview = false
+	_sniper_scope_blend = 0.0
 	is_reloading = false
 	_reload_timer = 0.0
 	_fire_cooldown = 0.0
@@ -915,6 +1018,8 @@ func start_reload() -> bool:
 		return false
 	var cfg := get_current_weapon_config()
 	var st: Dictionary = _ammo_state.get(current_weapon_id, {"mag": 0, "reserve": 0})
+	if bool(cfg.get("infinite_ammo", false)) or int(st["reserve"]) < 0:
+		return false
 	var mag_size: int = int(cfg.get("mag_size", 30))
 	if int(st["mag"]) >= mag_size or int(st["reserve"]) <= 0:
 		return false
@@ -967,14 +1072,20 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 
 	var ev := _events()
 	var st: Dictionary = _ammo_state[current_weapon_id]
-	if int(st["mag"]) <= 0:
-		if int(st["reserve"]) > 0:
-			start_reload()
-		elif is_just_pressed and ev != null:
-			ev.emit_signal("sfx_requested", "empty_click", _player.global_position, -5.0, 1.0)
-		return false
+	var is_infinite: bool = bool(cfg.get("infinite_ammo", false)) or int(st["reserve"]) < 0
+	var is_sniper: bool = (current_weapon_id == "sniper")
+	if not is_infinite:
+		if int(st["mag"]) <= 0:
+			if int(st["reserve"]) > 0:
+				start_reload()
+			elif is_just_pressed and ev != null:
+				ev.emit_signal("sfx_requested", "empty_click", _player.global_position, -5.0, 1.0)
+			return false
+		st["mag"] = int(st["mag"]) - 1
+	else:
+		st["mag"] = int(cfg.get("mag_size", 30))
+		st["reserve"] = -1
 
-	st["mag"] = int(st["mag"]) - 1
 	var rpm: float = maxf(30.0, float(cfg.get("rpm", 600.0)))
 	_fire_cooldown = 60.0 / rpm
 
@@ -1044,7 +1155,7 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 			var is_hs: bool = bool(victim_info["is_headshot"])
 			if victim != _player and not _is_friendly(victim):
 				var dmg: float = base_dmg * (hs_mult if is_hs else 1.0)
-				var impulse_vec: Vector3 = ray_dir * (3.2 if current_weapon_id == "shotgun" else 1.4)
+				var impulse_vec: Vector3 = ray_dir * (3.6 if is_sniper else 1.4)
 				var was_alive: bool = not victim.has_method("is_alive") or bool(victim.call("is_alive"))
 				if is_mp:
 					# Multiplayer: Host is authoritative for HP/kills; route via NetworkManager.request_damage!
@@ -1077,10 +1188,10 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 	var rec_pitch: float = float(cfg.get("recoil_pitch", 1.35)) * (0.72 if is_ads else 1.0)
 	var rec_yaw: float = float(cfg.get("recoil_yaw", 0.42)) * (0.65 if is_ads else 1.0)
 	var vm_ads_mult: float = 0.52 if is_ads else 1.0
-	var kick_z: float = (0.095 if current_weapon_id == "shotgun" else 0.042) * (0.75 if is_ads else 1.0)
+	var kick_z: float = (0.105 if is_sniper else 0.042) * (0.75 if is_ads else 1.0)
 	_recoil_pos_target += Vector3(0.0, 0.006 * vm_ads_mult, kick_z)
 	_recoil_rot_target += Vector3(
-		deg_to_rad((6.5 if current_weapon_id == "shotgun" else 2.2) * vm_ads_mult),
+		deg_to_rad((6.8 if is_sniper else 2.2) * vm_ads_mult),
 		randf_range(-0.010, 0.010) * vm_ads_mult,
 		randf_range(-0.020, 0.020) * vm_ads_mult
 	)
@@ -1088,27 +1199,27 @@ func try_fire(cam: Camera3D, is_ads: bool, move_speed_horiz: float, is_just_pres
 		_camera_recoil_cb.call(rec_pitch, rec_yaw)
 
 	_trigger_muzzle_flash(
-		0.055 if current_weapon_id == "shotgun" else 0.038,
-		Color(1.0, 0.78, 0.36),
-		7.0 if current_weapon_id == "shotgun" else 4.8
+		0.055 if is_sniper else 0.038,
+		Color(1.0, 0.90, 0.54) if is_sniper else Color(1.0, 0.78, 0.36),
+		7.2 if is_sniper else 4.8
 	)
 	if ev != null:
 		ev.emit_signal(
 			"sfx_requested",
-			"shotgun_fire" if current_weapon_id == "shotgun" else "rifle_fire",
+			"sniper_fire" if is_sniper else "rifle_fire",
 			muzzle_world,
-			1.0 if current_weapon_id == "shotgun" else -0.5,
-			randf_range(0.95, 1.05)
+			1.5 if is_sniper else -0.5,
+			randf_range(0.96, 1.04)
 		)
 		ev.emit_signal(
 			"camera_shake_requested",
-			0.24 if current_weapon_id == "shotgun" else 0.075,
-			0.14 if current_weapon_id == "shotgun" else 0.07,
+			0.26 if is_sniper else 0.075,
+			0.16 if is_sniper else 0.07,
 			muzzle_world
 		)
 
 	_emit_ammo_only()
-	if int(st["mag"]) <= 0 and int(st["reserve"]) > 0:
+	if not is_infinite and int(st["mag"]) <= 0 and int(st["reserve"]) > 0:
 		start_reload()
 	return true
 
@@ -1147,11 +1258,52 @@ func update_viewmodel(
 			if _muzzle_star != null:
 				_muzzle_star.visible = false
 
-	# Smooth finger pose: clenched around firearm vs graceful open-palm magic channeling!
-	var target_curl: float = 0.04 if (_is_skill_equipped and _cast_thrust_anim > 0.2) else (0.14 if _is_skill_equipped else 1.0)
-	if absf(_finger_curl_current - target_curl) > 0.005:
-		_finger_curl_current = lerpf(_finger_curl_current, target_curl, clampf(14.0 * delta, 0.0, 1.0))
-		_apply_finger_curl(_finger_curl_current)
+	# Smooth sniper scope transition & hide 3D viewmodel when looking straight through high-mag Mil-Dot scope!
+	var wants_scope: bool = (not _is_skill_equipped) and (not _is_wall_preview) and (not is_reloading) and (current_weapon_id == "sniper") and _is_ads and (not _is_tps_hidden)
+	var scope_target: float = 1.0 if wants_scope else 0.0
+	_sniper_scope_blend = lerpf(_sniper_scope_blend, scope_target, clampf((14.0 if wants_scope else 18.0) * delta, 0.0, 1.0))
+	if absf(_sniper_scope_blend - scope_target) < 0.004:
+		_sniper_scope_blend = scope_target
+	var hide_for_scope: bool = (_sniper_scope_blend > 0.62)
+	if _weapon_holder != null:
+		_weapon_holder.visible = not hide_for_scope
+	if _arms_root != null:
+		_arms_root.visible = not hide_for_scope
+
+	# Smooth vertical <-> horizontal gesture blend for Barrier Wall
+	var h_tgt: float = 1.0 if (_is_wall_preview and _is_wall_horizontal) else 0.0
+	_wall_horiz_blend = lerpf(_wall_horiz_blend, h_tgt, clampf(15.0 * delta, 0.0, 1.0))
+
+	# Distinct per-finger gesture pose targets for Firearm Grip / Q Arcane Blast / F Barrier Wall!
+	var tgt_r: Dictionary
+	var tgt_l: Dictionary
+	if not _is_skill_equipped:
+		tgt_r = {"thumb": 1.0, "index": 0.92, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
+		tgt_l = {"thumb": 0.95, "index": 1.0, "middle": 1.0, "ring": 1.0, "pinky": 1.0}
+	elif _is_wall_preview:
+		# Barrier Wall: Flat straight architectural blade hands (both palms crisp & rigid!)
+		tgt_r = {"thumb": 0.22, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.04}
+		tgt_l = {"thumb": 0.22, "index": 0.02, "middle": 0.02, "ring": 0.02, "pinky": 0.04}
+	elif _cast_thrust_anim > 0.18:
+		# Arcane Cast LMB Thrust: right palm snaps wide open in force-push!
+		tgt_r = {"thumb": 0.02, "index": 0.0, "middle": 0.0, "ring": 0.0, "pinky": 0.02}
+		tgt_l = {"thumb": 0.80, "index": 0.04, "middle": 0.05, "ring": 0.96, "pinky": 0.98}
+	else:
+		# Q Arcane Blast Channeling: Right cupped arcane claw cradling orb + Left 2-finger mystic 剑指 seal!
+		tgt_r = {"thumb": 0.28, "index": 0.36, "middle": 0.42, "ring": 0.50, "pinky": 0.56}
+		tgt_l = {"thumb": 0.82, "index": 0.04, "middle": 0.05, "ring": 0.96, "pinky": 0.98}
+
+	var f_lerp: float = clampf(16.0 * delta, 0.0, 1.0)
+	var finger_dirty: bool = false
+	for fk in ["thumb", "index", "middle", "ring", "pinky"]:
+		var nr: float = lerpf(float(_finger_curls_r[fk]), float(tgt_r[fk]), f_lerp)
+		var nl: float = lerpf(float(_finger_curls_l[fk]), float(tgt_l[fk]), f_lerp)
+		if absf(nr - float(_finger_curls_r[fk])) > 0.002 or absf(nl - float(_finger_curls_l[fk])) > 0.002:
+			finger_dirty = true
+		_finger_curls_r[fk] = nr
+		_finger_curls_l[fk] = nl
+	if finger_dirty:
+		_apply_per_finger_pose()
 
 	if _weapon_holder == null:
 		return
@@ -1223,14 +1375,14 @@ func update_viewmodel(
 	_solve_arms_ik()
 
 
-## Animates the floating Arcane Plasma Orb, dual counter-rotating rune rings, orbiting motes,
-## focus-aim wide hand parting, and forward palm-thrust cast impulse!
+## Animates the floating Arcane Plasma Orb / Cyan Architectural Holo-Frame & distinct per-skill hand gestures!
 func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 	var has_charge: bool = skill_charges > 0
-	var hover: float = sin(_magic_time * 2.8) * 0.009
+	var hover: float = sin(_magic_time * 2.8) * 0.008
 	var thrust: float = sin(clampf(_cast_thrust_anim, 0.0, 1.0) * PI)
+	var hb: float = clampf(_wall_horiz_blend, 0.0, 1.0)
 
-	# Dynamically position left & right IK hand anchors for Arcane Channeling / Focus Aim / Palm Thrust!
+	# Dynamically position left & right IK hand anchors per skill mode!
 	var gr_raw: Variant = _grip_r_markers.get("magic", null)
 	var gl_raw: Variant = _grip_l_markers.get("magic", null)
 	if is_instance_valid(gr_raw) and gr_raw is Marker3D and is_instance_valid(gl_raw) and gl_raw is Marker3D:
@@ -1239,23 +1391,52 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		var tgt_r: Vector3
 		var tgt_l: Vector3
 		if _is_wall_preview:
-			# Architectural Barrier Preview Stance: calm, wide open palms keeping center holographic preview spotless!
-			tgt_r = Vector3(0.30, -0.25 + hover * 0.4, -0.35)
-			tgt_l = Vector3(-0.30, -0.24 - hover * 0.4, -0.36)
+			# F Barrier Wall Gesture:
+			# Vertical: both vertical flat blade-hands framing left/right of the upright cyan holo-frame!
+			# Horizontal: both hands smoothly lower & spread into flat horizontal levitation palms!
+			var vert_r := Vector3(0.24, -0.155 + hover * 0.35, -0.37)
+			var vert_l := Vector3(-0.24, -0.155 - hover * 0.35, -0.37)
+			var horiz_r := Vector3(0.22, -0.195 + hover * 0.45, -0.40)
+			var horiz_l := Vector3(-0.22, -0.195 + hover * 0.45, -0.40)
+			tgt_r = vert_r.lerp(horiz_r, hb)
+			tgt_l = vert_l.lerp(horiz_l, hb)
+			# Crisp symmetric two-hand outward push on LMB Wall Deploy!
+			tgt_r += Vector3(0.06 * thrust, 0.02 * thrust, -0.13 * thrust)
+			tgt_l += Vector3(-0.06 * thrust, 0.02 * thrust, -0.13 * thrust)
 		elif _is_ads:
-			# Precision Focus Aim: part both hands smoothly to sides & lower slightly -> 100% clear sightline!
-			tgt_r = Vector3(0.29, -0.23 + hover * 0.5, -0.37)
-			tgt_l = Vector3(-0.29, -0.22 - hover * 0.5, -0.38)
+			# Q Arcane Focus Aim: Right hand raised cupping orb out to side, Left 剑指 seal lifted to channel!
+			tgt_r = Vector3(0.25, -0.18 + hover * 0.5, -0.39)
+			tgt_l = Vector3(-0.24, -0.17 - hover * 0.5, -0.41)
+			tgt_r += Vector3(-0.06 * thrust, 0.05 * thrust, -0.18 * thrust)
+			tgt_l += Vector3(0.02 * thrust, 0.02 * thrust, -0.04 * thrust)
 		else:
-			# Arcane Channeling Stance: left palm raised forward-left, right hand poised to thrust!
-			tgt_r = Vector3(0.23, -0.20 + hover, -0.33)
-			tgt_l = Vector3(-0.22, -0.18 - hover, -0.36)
-		# Crisp forward palm-thrust lunge on LMB Cast!
-		tgt_r += Vector3(-0.05 * thrust, 0.05 * thrust, -0.16 * thrust)
-		tgt_l += Vector3(0.03 * thrust, 0.02 * thrust, -0.05 * thrust)
+			# Q Arcane Blast Asymmetric Spellcaster Stance:
+			# Right cupped hand lifted forward-up cradling orb; Left 剑指 mystic seal poised lower-left!
+			tgt_r = Vector3(0.175, -0.145 + hover, -0.37)
+			tgt_l = Vector3(-0.225, -0.225 - hover * 0.6, -0.34)
+			tgt_r += Vector3(-0.07 * thrust, 0.06 * thrust, -0.18 * thrust)
+			tgt_l += Vector3(0.03 * thrust, 0.02 * thrust, -0.04 * thrust)
 		var lerp_t: float = clampf(16.0 * delta, 0.0, 1.0)
 		gr.position = gr.position.lerp(tgt_r, lerp_t)
 		gl.position = gl.position.lerp(tgt_l, lerp_t)
+
+	# Update Cyan Architectural Holo-Frame when F Barrier Wall Preview is active
+	if is_instance_valid(_wall_holo_pivot):
+		_wall_holo_pivot.visible = _is_wall_preview
+		if _is_wall_preview:
+			var holo_pos: Vector3 = Vector3(0.0, -0.15 + hover * 0.4, -0.42).lerp(Vector3(0.0, -0.18 + hover * 0.4, -0.45), hb)
+			holo_pos.z -= 0.08 * thrust
+			_wall_holo_pivot.position = _wall_holo_pivot.position.lerp(holo_pos, clampf(15.0 * delta, 0.0, 1.0))
+			var target_holo_rot := Vector3(deg_to_rad(72.0) * hb, sin(_magic_time * 1.4) * 0.05, 0.0)
+			_wall_holo_pivot.rotation = _wall_holo_pivot.rotation.lerp(target_holo_rot, clampf(16.0 * delta, 0.0, 1.0))
+			var h_sc: float = (0.95 if has_charge else 0.55) * (1.0 + thrust * 0.22)
+			_wall_holo_pivot.scale = _wall_holo_pivot.scale.lerp(Vector3.ONE * h_sc, clampf(14.0 * delta, 0.0, 1.0))
+			if _wall_holo_mat != null:
+				var c_col: Color = Color(0.32, 0.88, 1.0, 0.72) if has_charge else Color(0.95, 0.30, 0.30, 0.55)
+				_wall_holo_mat.albedo_color = c_col
+				_wall_holo_mat.emission = Color(c_col.r, c_col.g, c_col.b)
+			if is_instance_valid(_wall_holo_light):
+				_wall_holo_light.light_energy = (1.25 if has_charge else 0.35) + thrust * 3.0
 
 	if _magic_orb_pivot == null or not is_instance_valid(_magic_orb_pivot):
 		return
@@ -1264,9 +1445,9 @@ func _update_magic_stance_and_orb(delta: float, skill_charges: int) -> void:
 		return
 	_magic_orb_pivot.visible = true
 
-	# Float orb cleanly below screen center (lowered slightly during Focus Aim so center reticle is spotless!)
-	var orb_target: Vector3 = Vector3(0.0, -0.165 + hover * 0.6, -0.48) if _is_ads else Vector3(0.0, -0.125 + hover, -0.46)
-	orb_target.z -= 0.09 * thrust
+	# Float orb cradled cleanly above Right hand in hip stance, centered below reticle in RMB Focus Aim!
+	var orb_target: Vector3 = Vector3(0.0, -0.160 + hover * 0.6, -0.48) if _is_ads else Vector3(0.095, -0.095 + hover, -0.44)
+	orb_target.z -= 0.10 * thrust
 	_magic_orb_pivot.position = _magic_orb_pivot.position.lerp(orb_target, clampf(14.0 * delta, 0.0, 1.0))
 
 	var base_scale: float = (0.76 if _is_ads else 1.0) if has_charge else 0.42
@@ -1349,6 +1530,8 @@ func _apply_active_weapon_visibility() -> void:
 			(raw_wn as Node3D).visible = (k == active_key)
 	if is_instance_valid(_magic_orb_pivot):
 		_magic_orb_pivot.visible = (_is_skill_equipped and not _is_wall_preview)
+	if is_instance_valid(_wall_holo_pivot):
+		_wall_holo_pivot.visible = (_is_skill_equipped and _is_wall_preview)
 
 
 func _emit_weapon_and_ammo() -> void:
@@ -1424,11 +1607,11 @@ func _apply_world_hit(
 		return
 	var ev := _events()
 	if ev != null:
-		ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, surface, 0.85 if current_weapon_id == "shotgun" else 1.0)
+		ev.emit_signal("impact_vfx_requested", hit_pos, hit_normal, surface, 1.25 if current_weapon_id == "sniper" else 1.0)
 
 	if collider is RigidBody3D:
 		var rb := collider as RigidBody3D
-		rb.apply_impulse(ray_dir * (9.5 if current_weapon_id == "shotgun" else 5.5), hit_pos - rb.global_position)
+		rb.apply_impulse(ray_dir * (11.5 if current_weapon_id == "sniper" else 5.5), hit_pos - rb.global_position)
 		return
 
 	var can_damage_world: bool = false

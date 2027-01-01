@@ -4,8 +4,8 @@ extends Node
 ##   Origin (0, 0, 0) = Guo Moruo Statue (郭沫若先生像)
 ##   +X = Campus East, +Z = Campus South (-Z = Campus North), +Y = Up (1 unit = 1 meter)
 
-const APP_VERSION := "4.3.0"
-const APP_VERSION_CODE := 40300
+const APP_VERSION := "4.4.0"
+const APP_VERSION_CODE := 40400
 
 # ---------------------------------------------------------------------------
 # 1:1 Metric Player & Physics Scale
@@ -68,7 +68,7 @@ static var ADS_SENSITIVITY_MULT: float = 0.48
 const TUNING_JSON_PATH: String = "res://data/gameplay_tuning.json"
 
 # ---------------------------------------------------------------------------
-# Weapons Configuration (Slot 1 = Assault Rifle, Slot 2 = Tactical Shotgun)
+# Weapons Configuration (Slot 1 = Tactical Assault Rifle, Slot 2 = Precision Sniper Rifle)
 # Stored as mutable static dicts reloaded from res://data/gameplay_tuning.json
 # after boot.tscn mounts a delta .pck so balance/zoom updates NEVER need a full .exe!
 # ---------------------------------------------------------------------------
@@ -76,46 +76,50 @@ static var WEAPONS: Dictionary = {
 	"rifle": {
 		"id": "rifle",
 		"slot": 1,
-		"display_name": "QBZ-191 突击步枪",
-		"short_name": "突击步枪",
-		"scene_key": "weapon_rifle",
+		"display_name": "QBZ-191 战术步枪",
+		"short_name": "战术步枪",
+		"scene_key": "weapon_tactical_carbine",
 		"damage": 28.0,
 		"headshot_mult": 2.1,
 		"rpm": 660.0,
 		"mag_size": 30,
-		"reserve_max": 150,
-		"reload_time": 1.85,
+		"reserve_max": -1,
+		"infinite_ammo": true,
+		"reload_time": 1.65,
 		"pellets": 1,
-		"spread_hip": 0.018,
-		"spread_ads": 0.0028,
-		"recoil_pitch": 1.35,
-		"recoil_yaw": 0.42,
-		"wall_damage": 22.0,
-		"range": 180.0,
+		"spread_hip": 0.016,
+		"spread_ads": 0.0022,
+		"recoil_pitch": 1.25,
+		"recoil_yaw": 0.38,
+		"wall_damage": 24.0,
+		"range": 195.0,
 		"automatic": true,
-		"ads_fov": 40.0,
+		"ads_fov": 38.0,
+		"has_sniper_scope": false,
 	},
-	"shotgun": {
-		"id": "shotgun",
+	"sniper": {
+		"id": "sniper",
 		"slot": 2,
-		"display_name": "M870 战术霰弹枪",
-		"short_name": "战术霰弹",
-		"scene_key": "weapon_shotgun",
-		"damage": 17.0,
-		"headshot_mult": 1.65,
-		"rpm": 88.0,
-		"mag_size": 8,
-		"reserve_max": 40,
-		"reload_time": 2.25,
-		"pellets": 8,
-		"spread_hip": 0.068,
-		"spread_ads": 0.038,
-		"recoil_pitch": 3.8,
-		"recoil_yaw": 1.1,
-		"wall_damage": 58.0,
-		"range": 62.0,
+		"display_name": "CS/LR4 战术狙击枪",
+		"short_name": "战术狙击",
+		"scene_key": "weapon_marksman_rifle",
+		"damage": 88.0,
+		"headshot_mult": 2.4,
+		"rpm": 54.0,
+		"mag_size": 5,
+		"reserve_max": -1,
+		"infinite_ammo": true,
+		"reload_time": 2.10,
+		"pellets": 1,
+		"spread_hip": 0.042,
+		"spread_ads": 0.0002,
+		"recoil_pitch": 4.2,
+		"recoil_yaw": 0.65,
+		"wall_damage": 92.0,
+		"range": 340.0,
 		"automatic": false,
-		"ads_fov": 48.0,
+		"ads_fov": 18.0,
+		"has_sniper_scope": true,
 	},
 }
 
@@ -554,4 +558,5 @@ func get_difficulty_profile(diff_key: String = "") -> Dictionary:
 
 
 func get_weapon_config(weapon_id: String) -> Dictionary:
-	return WEAPONS.get(weapon_id, WEAPONS["rifle"])
+	var key := "sniper" if weapon_id == "shotgun" else weapon_id
+	return WEAPONS.get(key, WEAPONS["rifle"])

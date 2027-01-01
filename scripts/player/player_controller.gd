@@ -14,6 +14,7 @@ extends CharacterBody3D
 ##   - crouch (C/Ctrl): Smooth crouch (1.75m -> 1.15m) with ceiling clearance check
 ##   - camera_toggle (V): Smooth toggle 1st-Person View <-> 3rd-Person View (real rigged Soldier.glb!)
 
+const _WeaponMeshFactory := preload("res://scripts/player/weapon_mesh_factory.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const WeaponManagerScript := preload("res://scripts/player/weapon_manager.gd")
 const GrappleControllerScript := preload("res://scripts/player/grapple_controller.gd")
@@ -136,10 +137,11 @@ var _tps_meshes: Array = []
 var _tps_soldier_mats: Array = [] # Array of { "mat": StandardMaterial3D, "is_visor": bool }
 var _tps_weapon_mount: Node3D = null
 var _tps_rifle_prop: Node3D = null
-var _tps_shotgun_prop: Node3D = null
+var _tps_sniper_prop: Node3D = null
 var _tps_magic_aura: Node3D = null
 var _tps_magic_ring_a: MeshInstance3D = null
 var _tps_magic_ring_b: MeshInstance3D = null
+var _tps_wall_aura: Node3D = null
 var _tps_current_anim: String = ""
 var _tps_flinch_timer: float = 0.0
 
@@ -330,32 +332,28 @@ func _build_tps_hero_rig() -> void:
 	_tps_weapon_mount.position = Vector3(0.24, 1.16, -0.26)
 	_tps_rig_root.add_child(_tps_weapon_mount)
 
-	var tps_rifle: Node3D = assets.call("instantiate_scene", "weapon_rifle") as Node3D
+	var tps_rifle: Node3D = _WeaponMeshFactory.build_tactical_rifle(true)
 	if tps_rifle != null:
 		_tps_rifle_prop = Node3D.new()
 		_tps_rifle_prop.name = "TPSRifleProp"
-		tps_rifle.scale = Vector3.ONE * 0.85
-		tps_rifle.rotation.y = PI
-		tps_rifle.position = Vector3(0.0, -0.14, -0.18)
+		tps_rifle.scale = Vector3.ONE * 0.94
+		tps_rifle.position = Vector3(0.0, -0.14, -0.14)
 		_tps_rifle_prop.add_child(tps_rifle)
 		_tps_weapon_mount.add_child(_tps_rifle_prop)
 		_collect_geometry_nodes(_tps_rifle_prop, _tps_meshes)
 
-	var tps_shotgun: Node3D = assets.call("instantiate_scene", "weapon_semi_shotgun") as Node3D
-	if tps_shotgun == null:
-		tps_shotgun = assets.call("instantiate_scene", "weapon_shotgun") as Node3D
-	if tps_shotgun != null:
-		_tps_shotgun_prop = Node3D.new()
-		_tps_shotgun_prop.name = "TPSShotgunProp"
-		_tps_shotgun_prop.visible = false
-		tps_shotgun.scale = Vector3.ONE * 0.88
-		tps_shotgun.rotation.y = PI
-		tps_shotgun.position = Vector3(0.0, -0.09, -0.18)
-		_tps_shotgun_prop.add_child(tps_shotgun)
-		_tps_weapon_mount.add_child(_tps_shotgun_prop)
-		_collect_geometry_nodes(_tps_shotgun_prop, _tps_meshes)
+	var tps_sniper: Node3D = _WeaponMeshFactory.build_precision_sniper(true)
+	if tps_sniper != null:
+		_tps_sniper_prop = Node3D.new()
+		_tps_sniper_prop.name = "TPSSniperProp"
+		_tps_sniper_prop.visible = false
+		tps_sniper.scale = Vector3.ONE * 0.98
+		tps_sniper.position = Vector3(0.0, -0.14, -0.16)
+		_tps_sniper_prop.add_child(tps_sniper)
+		_tps_weapon_mount.add_child(_tps_sniper_prop)
+		_collect_geometry_nodes(_tps_sniper_prop, _tps_meshes)
 
-	# 3rd-Person Arcane Magic Aura (glowing floating orb + dual rune rings around soldier's hands in Q Magic State!)
+	# 3rd-Person Arcane Magic Aura (Q) & Architectural Barrier Frame Aura (F)
 	_build_tps_magic_aura()
 
 
@@ -428,6 +426,35 @@ void fragment() {
 	aura_light.omni_range = 3.2
 	aura_light.shadow_enabled = false
 	_tps_magic_aura.add_child(aura_light)
+
+	# 3rd-Person Cyan Holographic Architectural Frame (visible in F Barrier Wall mode!)
+	_tps_wall_aura = Node3D.new()
+	_tps_wall_aura.name = "TPSWallAura"
+	_tps_wall_aura.position = Vector3(0.0, 1.26, -0.52)
+	_tps_wall_aura.visible = false
+	_tps_rig_root.add_child(_tps_wall_aura)
+	var w_mat := StandardMaterial3D.new()
+	w_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	w_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	w_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	w_mat.albedo_color = Color(0.34, 0.88, 1.0, 0.72)
+	w_mat.emission_enabled = true
+	w_mat.emission = Color(0.30, 0.86, 1.0)
+	w_mat.emission_energy_multiplier = 2.5
+	for b_def: Array in [
+		[Vector3(0.68, 0.024, 0.024), Vector3(0.0, 0.24, 0.0)],
+		[Vector3(0.68, 0.024, 0.024), Vector3(0.0, -0.24, 0.0)],
+		[Vector3(0.024, 0.48, 0.024), Vector3(-0.34, 0.0, 0.0)],
+		[Vector3(0.024, 0.48, 0.024), Vector3(0.34, 0.0, 0.0)],
+	]:
+		var bi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = b_def[0]
+		bi.mesh = bm
+		bi.position = b_def[1]
+		bi.material_override = w_mat
+		bi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_tps_wall_aura.add_child(bi)
 
 
 func _collect_and_tint_tps_meshes(node: Node) -> void:
@@ -517,7 +544,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			var ms: Variant = cfg_node.get("match_settings")
 			if ms is Dictionary:
 				base_sens = float((ms as Dictionary).get("mouse_sensitivity", base_sens))
-		var sens: float = base_sens * (_GameConfig.ADS_SENSITIVITY_MULT if is_ads else 1.0)
+		var ads_mult: float = _GameConfig.ADS_SENSITIVITY_MULT
+		if is_ads:
+			var cur_cam := get_active_camera()
+			if cur_cam != null:
+				ads_mult = minf(ads_mult, clampf(cur_cam.fov / FOV_NORMAL, 0.20, 0.85))
+		var sens: float = base_sens * (ads_mult if is_ads else 1.0)
 		rotate_y(-motion.relative.x * sens)
 		_pitch_rad = clampf(_pitch_rad - motion.relative.y * sens, deg_to_rad(-86.0), deg_to_rad(86.0))
 		if _head_pivot != null:
@@ -595,6 +627,8 @@ func _physics_process(delta: float) -> void:
 			weapon_manager.call("set_skill_equipped_visual", bomb_eq or wall_eq)
 			if weapon_manager.has_method("set_wall_preview_visual"):
 				weapon_manager.call("set_wall_preview_visual", wall_eq)
+			if weapon_manager.has_method("set_wall_horizontal_visual"):
+				weapon_manager.call("set_wall_horizontal_visual", bool(skill_manager.get("wall_is_horizontal")))
 
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
 	if weapon_manager != null:
@@ -670,7 +704,7 @@ func _handle_combat_inputs(active_cam: Camera3D) -> void:
 	if Input.is_action_just_pressed("weapon_1"):
 		_exit_skill_and_switch_weapon("rifle")
 	elif Input.is_action_just_pressed("weapon_2"):
-		_exit_skill_and_switch_weapon("shotgun")
+		_exit_skill_and_switch_weapon("sniper")
 
 	# R -> Reload active firearm
 	if Input.is_action_just_pressed("reload"):
@@ -1161,16 +1195,18 @@ func _on_camera_shake_requested(intensity: float, _duration: float, origin: Vect
 
 
 func _update_tps_character(delta: float, horiz_speed: float) -> void:
-	var skill_on: bool = skill_manager != null and bool(skill_manager.get("is_skill_equipped"))
+	var bomb_on: bool = skill_manager != null and bool(skill_manager.get("is_skill_equipped"))
+	var wall_on: bool = skill_manager != null and bool(skill_manager.get("is_wall_equipped"))
+	var skill_on: bool = bomb_on or wall_on
 	var active_wid: String = str(weapon_manager.get("current_weapon_id")) if weapon_manager != null else "rifle"
 
-	# Sync attached PBR rifle / shotgun to Soldier right hand bone and keep muzzle aimed forward!
+	# Sync attached PBR rifle / sniper to Soldier right hand bone and keep muzzle aimed forward!
 	if _tps_weapon_mount != null:
 		_tps_weapon_mount.visible = is_third_person and not skill_on
 		if _tps_rifle_prop != null:
 			_tps_rifle_prop.visible = (active_wid == "rifle")
-		if _tps_shotgun_prop != null:
-			_tps_shotgun_prop.visible = (active_wid == "shotgun")
+		if _tps_sniper_prop != null:
+			_tps_sniper_prop.visible = (active_wid == "sniper")
 		if _tps_skeleton != null and _tps_hand_r_idx >= 0:
 			var hand_world: Vector3 = _tps_skeleton.to_global(_tps_skeleton.get_bone_global_pose(_tps_hand_r_idx).origin)
 			var hand_local: Vector3 = _tps_rig_root.to_local(hand_world)
@@ -1182,7 +1218,7 @@ func _update_tps_character(delta: float, horiz_speed: float) -> void:
 		_tps_weapon_mount.rotation.x = clampf(_pitch_rad * 0.72, -0.65, 0.65)
 
 	if _tps_magic_aura != null:
-		_tps_magic_aura.visible = is_third_person and skill_on
+		_tps_magic_aura.visible = is_third_person and bomb_on
 		if _tps_magic_aura.visible:
 			_tps_magic_aura.position.y = 1.30 + sin(Time.get_ticks_msec() * 0.005) * 0.04
 			if _tps_magic_ring_a != null:
@@ -1190,6 +1226,13 @@ func _update_tps_character(delta: float, horiz_speed: float) -> void:
 			if _tps_magic_ring_b != null:
 				_tps_magic_ring_b.rotation.z -= delta * 3.6
 				_tps_magic_ring_b.rotation.y += delta * 1.8
+
+	if _tps_wall_aura != null:
+		_tps_wall_aura.visible = is_third_person and wall_on
+		if _tps_wall_aura.visible:
+			var is_h: bool = bool(skill_manager.get("wall_is_horizontal")) if skill_manager != null else false
+			var tgt_rx: float = deg_to_rad(82.0) if is_h else 0.0
+			_tps_wall_aura.rotation.x = lerpf(_tps_wall_aura.rotation.x, tgt_rx, clampf(14.0 * delta, 0.0, 1.0))
 
 	# Subtle tactical flinch/crouch torso visual polish on Soldier root
 	if _tps_flinch_timer > 0.0:
@@ -1692,6 +1735,7 @@ func get_qa_state() -> Dictionary:
 		"is_ads": is_ads,
 		"fov": cam.fov if cam != null else FOV_NORMAL,
 		"weapon_id": str(weapon_manager.get("current_weapon_id")) if weapon_manager != null else "rifle",
+		"sniper_scope_blend": float(weapon_manager.call("get_sniper_scope_blend")) if (weapon_manager != null and weapon_manager.has_method("get_sniper_scope_blend")) else 0.0,
 		"mag": int(ammo.get("mag", 0)),
 		"reserve": int(ammo.get("reserve", 0)),
 		"is_reloading": bool(weapon_manager.get("is_reloading")) if weapon_manager != null else false,

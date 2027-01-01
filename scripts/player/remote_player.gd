@@ -7,6 +7,7 @@ extends CharacterBody3D
 ## Host remains 100% authoritative for HP/kills: take_damage() forwards cleanly to NetworkManager.request_damage().
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
+const _WeaponMeshFactory := preload("res://scripts/player/weapon_mesh_factory.gd")
 const _AssetLibraryScript := preload("res://scripts/core/asset_library.gd")
 const _PlayerProfileScript := preload("res://scripts/core/player_profile.gd")
 
@@ -369,27 +370,23 @@ func _build_weapon_mount() -> void:
 	_weapon_mount.position = Vector3(0.18, 1.24, -0.34)
 	_rig_pivot.add_child(_weapon_mount)
 
-	var rifle: Node3D = _instantiate_asset_scene("weapon_rifle")
+	var rifle: Node3D = _WeaponMeshFactory.build_tactical_rifle(true)
 	if rifle != null:
 		_rifle_prop = Node3D.new()
 		_rifle_prop.name = "RifleProp"
-		rifle.rotation.y = PI
-		rifle.scale = Vector3.ONE * 0.85
-		rifle.position = Vector3(0.0, -0.14, -0.10)
+		rifle.scale = Vector3.ONE * 0.94
+		rifle.position = Vector3(0.0, -0.14, -0.08)
 		_rifle_prop.add_child(rifle)
 		_weapon_mount.add_child(_rifle_prop)
 
-	var shotgun: Node3D = _instantiate_asset_scene("weapon_semi_shotgun")
-	if shotgun == null:
-		shotgun = _instantiate_asset_scene("weapon_shotgun")
-	if shotgun != null:
+	var sniper: Node3D = _WeaponMeshFactory.build_precision_sniper(true)
+	if sniper != null:
 		_shotgun_prop = Node3D.new()
-		_shotgun_prop.name = "ShotgunProp"
+		_shotgun_prop.name = "SniperProp"
 		_shotgun_prop.visible = false
-		shotgun.rotation.y = PI
-		shotgun.scale = Vector3.ONE * 0.88
-		shotgun.position = Vector3(0.0, -0.09, -0.10)
-		_shotgun_prop.add_child(shotgun)
+		sniper.scale = Vector3.ONE * 0.98
+		sniper.position = Vector3(0.0, -0.14, -0.10)
+		_shotgun_prop.add_child(sniper)
 		_weapon_mount.add_child(_shotgun_prop)
 
 	_muzzle_marker = Marker3D.new()

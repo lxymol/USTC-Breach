@@ -33,8 +33,11 @@ const ALIASES: Dictionary = {
 	"assault_rifle": "rifle_fire",
 	"gunshot": "rifle_fire",
 	"shot": "rifle_fire",
-	"shotgun": "shotgun_fire",
-	"fire_shotgun": "shotgun_fire",
+	"shotgun": "sniper_fire",
+	"fire_shotgun": "sniper_fire",
+	"sniper": "sniper_fire",
+	"fire_sniper": "sniper_fire",
+	"sniper_rifle": "sniper_fire",
 	"reload_start": "reload",
 	"reload_end": "reload_complete",
 	"reload_done": "reload_complete",
@@ -372,6 +375,9 @@ func play_sfx(
 		elif canonical == "explosion" or canonical == "debris_crush" or canonical == "ground_crater":
 			p3d.unit_size = 24.0
 			p3d.max_distance = 190.0
+		elif canonical == "sniper_fire":
+			p3d.unit_size = 20.0
+			p3d.max_distance = 210.0
 		elif canonical == "rifle_fire" or canonical == "shotgun_fire" or canonical == "magic_cast":
 			p3d.unit_size = 15.0
 			p3d.max_distance = 150.0
@@ -580,6 +586,7 @@ func _acquire_2d_player() -> AudioStreamPlayer:
 func _build_all_samples() -> void:
 	_samples["rifle_fire"] = _synth_rifle()
 	_samples["shotgun_fire"] = _synth_shotgun()
+	_samples["sniper_fire"] = _synth_sniper()
 	_samples["reload"] = _synth_reload(false)
 	_samples["reload_complete"] = _synth_reload(true)
 	_samples["empty_click"] = _synth_click(0.055, 1950.0)
@@ -678,6 +685,40 @@ func _synth_shotgun() -> AudioStreamWAV:
 			var pt := t - 0.23
 			pump = (wn - lp) * (exp(-absf(pt - 0.025) * 140.0) + exp(-absf(pt - 0.11) * 140.0)) * 0.34
 		buf[i] = tanh((boom + blast + pump) * 1.55) * 0.94
+	return _pack_pcm16(buf)
+
+
+## High-powered 7.62/.338 supersonic sniper rifle crack + deep chest punch + crisp bolt-action rack
+func _synth_sniper() -> AudioStreamWAV:
+	var dur := 0.62
+	var n := int(dur * MIX_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 209
+	var lp := 0.0
+	var lp2 := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) / float(MIX_RATE)
+		var wn := _rng_noise(rng)
+		lp = lerpf(lp, wn, 0.24)
+		lp2 = lerpf(lp2, lp, 0.10)
+		var hp := wn - lp
+		var crack := hp * exp(-t * 36.0) * 1.15
+		var freq := lerpf(195.0, 38.0, minf(t * 11.0, 1.0))
+		phase += TAU * freq / float(MIX_RATE)
+		var punch := sin(phase) * exp(-t * 13.5) * 1.12
+		var echo := (lp * 0.65 + lp2 * 0.72) * exp(-t * 6.8) * 0.68
+		# Crisp metallic bolt-action lift-pull-lock cycle around 0.28..0.52s
+		var bolt := 0.0
+		if t > 0.26:
+			var bt := t - 0.26
+			var c1 := (sin(TAU * 1820.0 * bt) * 0.5 + hp * 0.5) * exp(-absf(bt - 0.03) * 145.0) * 0.34
+			var c2 := (sin(TAU * 1340.0 * bt) * 0.45 + hp * 0.55) * exp(-absf(bt - 0.12) * 120.0) * 0.28
+			var c3 := (sin(TAU * 2240.0 * bt) * 0.55 + hp * 0.45) * exp(-absf(bt - 0.21) * 150.0) * 0.36
+			bolt = c1 + c2 + c3
+		buf[i] = tanh((crack + punch + echo + bolt) * 1.60) * 0.94
 	return _pack_pcm16(buf)
 
 

@@ -1,5 +1,5 @@
 {
-	"schema_version": 1,
+	"schema_version": 2,
 	"ads_sensitivity_mult": 0.48,
 	"weapons": {
 		"rifle": {
@@ -7,30 +7,34 @@
 			"headshot_mult": 2.1,
 			"rpm": 660.0,
 			"mag_size": 30,
-			"reserve_max": 150,
-			"reload_time": 1.85,
-			"spread_hip": 0.018,
-			"spread_ads": 0.0028,
-			"recoil_pitch": 1.35,
-			"recoil_yaw": 0.42,
-			"wall_damage": 22.0,
-			"range": 180.0,
-			"ads_fov": 40.0
+			"reserve_max": -1,
+			"infinite_ammo": true,
+			"reload_time": 1.65,
+			"spread_hip": 0.016,
+			"spread_ads": 0.0022,
+			"recoil_pitch": 1.25,
+			"recoil_yaw": 0.38,
+			"wall_damage": 24.0,
+			"range": 195.0,
+			"ads_fov": 38.0
 		},
-		"shotgun": {
-			"damage": 17.0,
-			"headshot_mult": 1.65,
-			"rpm": 88.0,
-			"mag_size": 8,
-			"reserve_max": 40,
-			"reload_time": 2.25,
-			"spread_hip": 0.068,
-			"spread_ads": 0.038,
-			"recoil_pitch": 3.8,
-			"recoil_yaw": 1.1,
-			"wall_damage": 58.0,
-			"range": 62.0,
-			"ads_fov": 48.0
+		"sniper": {
+			"damage": 88.0,
+			"headshot_mult": 2.4,
+			"rpm": 54.0,
+			"mag_size": 5,
+			"reserve_max": -1,
+			"infinite_ammo": true,
+			"reload_time": 2.10,
+			"pellets": 1,
+			"spread_hip": 0.042,
+			"spread_ads": 0.0002,
+			"recoil_pitch": 4.2,
+			"recoil_yaw": 0.65,
+			"wall_damage": 92.0,
+			"range": 340.0,
+			"ads_fov": 18.0,
+			"has_sniper_scope": true
 		}
 	},
 	"bomb_skill": {

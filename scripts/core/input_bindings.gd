@@ -20,8 +20,8 @@ const ACTION_DEFS: Array[Dictionary] = [
 	{"action": "skill_toggle", "label_zh": "奥术爆破 (准备)", "category": "技能", "type": "key", "code": KEY_Q},
 	{"action": "skill_wall", "label_zh": "构筑墙体 (准备)", "category": "技能", "type": "key", "code": KEY_F},
 	{"action": "reload", "label_zh": "换弹", "category": "战斗", "type": "key", "code": KEY_R},
-	{"action": "weapon_1", "label_zh": "突击步枪", "category": "武器", "type": "key", "code": KEY_1},
-	{"action": "weapon_2", "label_zh": "战术霰弹枪", "category": "武器", "type": "key", "code": KEY_2},
+	{"action": "weapon_1", "label_zh": "战术步枪", "category": "武器", "type": "key", "code": KEY_1},
+	{"action": "weapon_2", "label_zh": "战术狙击枪", "category": "武器", "type": "key", "code": KEY_2},
 	{"action": "camera_toggle", "label_zh": "切换 1P/3P 视角", "category": "视角", "type": "key", "code": KEY_V},
 	{"action": "scoreboard", "label_zh": "战绩面板", "category": "界面", "type": "key", "code": KEY_TAB},
 ]

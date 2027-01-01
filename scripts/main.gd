@@ -635,6 +635,8 @@ func _push_live_hud_telemetry(delta: float) -> void:
 		"location_name": loc_name,
 		"time_remaining": match_time_remaining,
 		"move_speed": move_spd,
+		"weapon_id": str(pstate.get("weapon_id", "rifle")),
+		"sniper_scope_blend": float(pstate.get("sniper_scope_blend", 0.0)),
 		"skill_range": float(pstate.get("skill_aim_distance", -1.0)),
 		"grapple_locked": bool(pstate.get("grapple_can_attach", false)),
 		"grapple_pulling": bool(pstate.get("is_grappling", false)),
@@ -1579,12 +1581,12 @@ func _on_net_bullet_vfx_received(
 	if not in_match:
 		return
 	if is_instance_valid(vfx_manager):
-		vfx_manager.spawn_bullet_tracer(muzzle, hit_pos, weapon_id == "shotgun")
+		vfx_manager.spawn_bullet_tracer(muzzle, hit_pos, weapon_id == "sniper" or weapon_id == "shotgun")
 		if surface != "sky":
-			vfx_manager.spawn_impact(hit_pos, normal, surface, 0.9, false)
+			vfx_manager.spawn_impact(hit_pos, normal, surface, 1.25 if weapon_id == "sniper" else 0.9, false)
 	var ev := get_node_or_null("/root/GameEvents")
 	if ev != null:
-		var sfx_id := "shotgun_fire" if weapon_id == "shotgun" else "rifle_fire"
+		var sfx_id := "sniper_fire" if (weapon_id == "sniper" or weapon_id == "shotgun") else "rifle_fire"
 		ev.emit_signal("sfx_requested", sfx_id, muzzle, -5.0, randf_range(0.95, 1.06))
 
 	var spid := _peer_id_from_actor(shooter_id)
