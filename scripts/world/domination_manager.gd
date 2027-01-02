@@ -8,9 +8,9 @@ extends Node3D
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 
 const DOMINATION_POINTS: Array[Dictionary] = [
-	{"id": "A", "name": "一教前庭", "pos": Vector3(0.0, 0.0, -40.0), "radius": 8.0},
-	{"id": "B", "name": "国旗台", "pos": Vector3(0.4, 0.0, 83.0), "radius": 9.2},
-	{"id": "C", "name": "水报·少院", "pos": Vector3(92.5, 0.0, 44.95), "radius": 4.8},
+	{"id": "A", "name": "A", "pos": Vector3(0.0, 0.0, -40.0), "radius": 8.0},
+	{"id": "B", "name": "B", "pos": Vector3(0.4, 0.0, 83.0), "radius": 9.2},
+	{"id": "C", "name": "C", "pos": Vector3(75.3, 0.0, 65.0), "radius": 4.4},
 ]
 
 const COLOR_NEUTRAL: Color = Color(0.902, 0.827, 0.588, 1.0)    # #E6D396 Ivory-Gold

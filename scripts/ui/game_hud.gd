@@ -362,9 +362,10 @@ class DominationStripWidget extends Control:
 				points_state.append((p as Dictionary).duplicate())
 		if points_state.is_empty():
 			for cfg in _GameConfig.DOMINATION_POINTS:
+				var fallback_id := str(cfg.get("id", "A"))
 				points_state.append({
-					"id": str(cfg.get("id", "A")),
-					"name": str(cfg.get("name", "")).replace(" / ", "/"),
+					"id": fallback_id,
+					"name": fallback_id,
 					"owner": -1,
 					"capturing": -1,
 					"progress": 0.0,
@@ -455,7 +456,8 @@ class DominationStripWidget extends Control:
 			draw_rect(panel_r, Color(0.036, 0.044, 0.058, 0.74), true)
 			draw_rect(panel_r, Color(z_col.r, z_col.g, z_col.b, 0.52), false, 1.0)
 			if f != null:
-				var lbl_txt := "争夺中 · %s" % zname if z_cont else ("%s · %s" % [zid, zname] if zid != "" else zname)
+				var base_lbl := zid if zid != "" else zname
+				var lbl_txt := "争夺中 · %s" % base_lbl if z_cont else base_lbl
 				draw_string(f, Vector2(bar_x + 6.0, 44.0), lbl_txt, HORIZONTAL_ALIGNMENT_CENTER, bar_w - 12.0, 11, _Kit.COL_TEXT_PRIMARY)
 
 			var track_x := bar_x + 12.0
@@ -4648,7 +4650,28 @@ func _on_barrier_charges_changed(charges: int, max_charges: int, cooldown_remain
 	_refresh_barrier_tile()
 
 
-func _on_barrier_wall_deployed(_actor_id: String, _wall_id: String, _center: Vector3, grounded: bool) -> void:
+func _is_local_actor_id(actor_id: String) -> bool:
+	var aid := actor_id.strip_edges()
+	if aid == "":
+		return false
+	var nm := _get_net()
+	if nm != null and bool(nm.call("is_multiplayer")):
+		if nm.has_method("get_local_actor_id"):
+			var local_aid := str(nm.call("get_local_actor_id")).strip_edges()
+			if local_aid != "":
+				return aid == local_aid
+		if bool(nm.call("is_host")):
+			return aid == "peer_1"
+		var mp := get_tree().get_multiplayer() if is_inside_tree() else null
+		if mp != null and mp.has_multiplayer_peer():
+			return aid == "peer_%d" % mp.get_unique_id()
+		return false
+	return aid == "player" or aid == "peer_1"
+
+
+func _on_barrier_wall_deployed(actor_id: String, _wall_id: String, _center: Vector3, grounded: bool) -> void:
+	if not _is_local_actor_id(actor_id):
+		return
 	_barrier_deploy_flash = 0.9
 	if _barrier_tile != null:
 		_barrier_tile.micro_tag = "已构筑" if grounded else "空中构筑"

@@ -169,12 +169,12 @@ func _test_p1_domination_mode() -> void:
 			pt_map[str(pd.get("id", ""))] = pd
 	var pts_ok: bool = (
 		pts.size() == 3
-		and pt_map.has("A") and str((pt_map["A"] as Dictionary).get("name", "")) == "一教前庭"
+		and pt_map.has("A") and str((pt_map["A"] as Dictionary).get("name", "")) == "A"
 		and ((pt_map["A"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(0.0, 0.0, -40.0)) < 0.1
-		and pt_map.has("B") and str((pt_map["B"] as Dictionary).get("name", "")) == "国旗台"
+		and pt_map.has("B") and str((pt_map["B"] as Dictionary).get("name", "")) == "B"
 		and ((pt_map["B"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(0.4, 0.0, 83.0)) < 0.1
-		and pt_map.has("C") and str((pt_map["C"] as Dictionary).get("name", "")) == "水报·少院"
-		and ((pt_map["C"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(92.5, 0.0, 44.95)) < 0.1
+		and pt_map.has("C") and str((pt_map["C"] as Dictionary).get("name", "")) == "C"
+		and ((pt_map["C"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(75.3, 0.0, 65.0)) < 0.1
 	)
 
 	# 2. Park all bots away from Point A, place blue player at Point A -> capture progression 0 -> +1.0
@@ -441,7 +441,21 @@ func _test_p2_crouch_slide() -> void:
 		and is_instance_valid((lobby as Node).get("_host_target_slider"))
 	)
 
-	var ok: bool = no_slide_method and not_sliding and fast_debris_ok and sliders_ok
+	# Verify remote/bot barrier_wall_deployed NEVER flashes local HUD _barrier_tile ("已构筑")
+	var ev := get_node_or_null("/root/GameEvents")
+	var bt: Variant = (hud as Node).get("_barrier_tile")
+	var remote_wall_ignored_ok: bool = false
+	var local_wall_shown_ok: bool = false
+	if is_instance_valid(ev) and is_instance_valid(bt):
+		(bt as Object).set("micro_tag", "")
+		ev.emit_signal("barrier_wall_deployed", "bot_1", "w_bot_1", Vector3.ZERO, true)
+		ev.emit_signal("barrier_wall_deployed", "peer_99999", "w_remote_1", Vector3.ZERO, true)
+		remote_wall_ignored_ok = str((bt as Object).get("micro_tag")) == ""
+		ev.emit_signal("barrier_wall_deployed", "player", "w_local_1", Vector3.ZERO, true)
+		local_wall_shown_ok = str((bt as Object).get("micro_tag")) == "已构筑"
+		(bt as Object).set("micro_tag", "")
+
+	var ok: bool = no_slide_method and not_sliding and fast_debris_ok and sliders_ok and remote_wall_ignored_ok and local_wall_shown_ok
 	_record_check("p2_crouch_slide", ok, {
 		"no_slide_method": no_slide_method,
 		"not_sliding": not_sliding,
@@ -449,6 +463,8 @@ func _test_p2_crouch_slide() -> void:
 		"settle_time": settle_t,
 		"fast_debris_ok": fast_debris_ok,
 		"sliders_ok": sliders_ok,
+		"remote_wall_ignored_ok": remote_wall_ignored_ok,
+		"local_wall_shown_ok": local_wall_shown_ok,
 	})
 
 
