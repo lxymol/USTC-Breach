@@ -304,13 +304,13 @@ func get_location_name(pos: Vector3) -> String:
 
 func get_spawn_points(team: String = "all") -> Array[Vector3]:
 	var def_spawns: Array[Vector3] = GameConfigScript.SPAWN_POINTS_DEFENDERS.duplicate()
-	# Balanced corridor approach spawns near 老北门 / 樱花大道 (North) & 中直路 (West)
-	def_spawns.append(Vector3(0.0, 0.25, -118.0))
-	def_spawns.append(Vector3(-8.0, 0.25, -192.0))
+	# Balanced corridor approach spawns centered on 樱花大道 / 老北门 road (X=-0.35) & 中直路 (Z=44.2)
+	def_spawns.append(Vector3(-0.35, 0.25, -118.0))
+	def_spawns.append(Vector3(-0.35, 0.25, -192.0))
 
 	var raid_spawns: Array[Vector3] = GameConfigScript.SPAWN_POINTS_RAIDERS.duplicate()
-	raid_spawns.append(Vector3(-135.0, 0.25, 44.5))
-	raid_spawns.append(Vector3(-176.0, 0.25, 38.0))
+	raid_spawns.append(Vector3(-135.0, 0.25, 44.2))
+	raid_spawns.append(Vector3(-176.0, 0.25, 43.2))
 
 	var key := team.to_lower()
 	if key == "blue" or key == "defenders" or key == "0":

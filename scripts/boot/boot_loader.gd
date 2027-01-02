@@ -19,7 +19,26 @@ const HASH_CHUNK_BYTES := 65536
 func _ready() -> void:
 	_mount_modular_packs()
 	_apply_active_delta_patch()
+	_apply_runtime_window_icon()
 	get_tree().change_scene_to_file.call_deferred(NEXT_SCENE)
+
+
+func _apply_runtime_window_icon() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var tex: Variant = ResourceLoader.load("res://assets/ui/ustc_emblem.png")
+	if tex is Texture2D:
+		var img: Image = (tex as Texture2D).get_image()
+		if img != null and not img.is_empty():
+			if img.is_compressed():
+				img.decompress()
+			if img.has_mipmaps():
+				img.clear_mipmaps()
+			if img.get_format() != Image.FORMAT_RGBA8:
+				img.convert(Image.FORMAT_RGBA8)
+			if img.get_width() > 256 or img.get_height() > 256:
+				img.resize(128, 128, Image.INTERPOLATE_LANCZOS)
+			DisplayServer.set_icon(img)
 
 
 func _resolve_packs_dir() -> String:

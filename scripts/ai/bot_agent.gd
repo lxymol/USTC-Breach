@@ -154,6 +154,7 @@ var _drop_pos: Vector3 = Vector3.ZERO
 var _drop_seq: int = 0
 var _updraft_positions: Array[Vector3] = []
 var _dom_goal_id: String = ""
+var _dom_path_goal_id: String = ""
 var _dom_goal_pos: Vector3 = Vector3.ZERO
 var _dom_goal_radius: float = 8.0
 var _dom_goal_owner: int = -1
@@ -493,8 +494,14 @@ func _tick_patrol(delta: float) -> Vector3:
 			var v_dist: float = absf(_dom_goal_pos.y - global_position.y)
 			var hold_r: float = _dom_goal_radius * 0.7
 			if h_dist > hold_r or v_dist > 4.5:
-				if (not _has_active_path() and not _has_direct_goal) or _repath_timer <= 0.0:
-					_repath_timer = 1.5
+				var need_dom_path: bool = (
+					(not _has_active_path() and not _has_direct_goal)
+					or _dom_path_goal_id != _dom_goal_id
+					or _repath_timer <= 0.0
+				)
+				if need_dom_path:
+					_repath_timer = 5.5
+					_dom_path_goal_id = _dom_goal_id
 					var ang: float = float(abs(actor_id.hash()) % 360) * (PI / 180.0)
 					var ring_r: float = _dom_goal_radius * 0.48
 					var zone_pt := _dom_goal_pos + Vector3(cos(ang) * ring_r, 0.0, sin(ang) * ring_r)
@@ -1400,9 +1407,20 @@ func _set_destination(world_goal: Vector3) -> void:
 			if not nodes.is_empty():
 				_path_nodes = nodes
 				_path_index = 0
-				# Skip first waypoint if we are already standing right on it
-				if _path_nodes.size() > 1 and global_position.distance_to(_path_nodes[0]["pos"]) < 1.8:
-					_path_index = 1
+				# Skip leading waypoint(s) already reached or passed along the forward segment (prevents repath backtrack loops!)
+				while _path_index < _path_nodes.size() - 1:
+					var p0: Vector3 = _path_nodes[_path_index]["pos"] as Vector3
+					var p1: Vector3 = _path_nodes[_path_index + 1]["pos"] as Vector3
+					if global_position.distance_to(p0) < 2.2:
+						_path_index += 1
+						continue
+					if absf(p0.y - global_position.y) < 2.6 and absf(p1.y - p0.y) < 2.6:
+						var seg := Vector2(p1.x - p0.x, p1.z - p0.z)
+						var rel := Vector2(global_position.x - p0.x, global_position.z - p0.z)
+						if seg.length_squared() > 0.5 and seg.dot(rel) > 0.0:
+							_path_index += 1
+							continue
+					break
 				return
 	_direct_goal = _clamp_to_playable(world_goal)
 	_has_direct_goal = true
@@ -1859,6 +1877,10 @@ func respawn(spawn_pos: Vector3, spawn_yaw: float = 0.0) -> void:
 	_last_hit_pierced_glass = false
 	_contesting_drop = false
 	_cover_seek_timer = 0.0
+	_dom_path_goal_id = ""
+	_dom_eval_timer = 0.0
+	_repath_timer = 0.0
+	_clear_path()
 	global_position = spawn_pos
 	rotation = Vector3(0.0, spawn_yaw, 0.0)
 	velocity = Vector3.ZERO

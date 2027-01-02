@@ -1865,7 +1865,9 @@ func _build_true_coordinate_skyline_vistas() -> void:
 			_set_ignore_occlusion_recursive(einst)
 		_vista_root.add_child(einst)
 		# Give Glasses Lake (眼镜湖 arched bridges & banks) real Jolt trimesh collision + shimmering emerald animated water overlay!
-		if env_key == "ustc_env_glasses_lake":
+		if env_key == "ustc_env_ground_roads" or env_key == "ustc_env_streetscape_near":
+			_stratify_env_ground_layers(einst, env_key)
+		elif env_key == "ustc_env_glasses_lake":
 			_attach_jolt_physics_to_imported(einst, true, "concrete", false)
 			_overlay_glasses_lake_animated_water(einst)
 		elif env_key == "ustc_env_hedges_all":
@@ -1918,6 +1920,11 @@ func _build_true_coordinate_skyline_vistas() -> void:
 		# Shift imported Second Teaching Building +3.8m east to maintain a crisp 3.3m pedestrian lane behind SGY East wall (X=104.8)!
 		if bid == "bldg_271958257":
 			inst.position.x += 3.8
+		# Prevent West Gate & NW corridor base aprons/granite pads from Z-fighting with ustc_env_ground_roads grass/pavers!
+		if bid == "bldg_298813543":
+			inst.position.y += 0.032
+		elif bid in ["bldg_306371639", "bldg_306371640", "bldg_306371641", "bldg_306371643", "bldg_306371644"]:
+			inst.position.y += 0.036
 		inst.rotation.y = deg_to_rad(float(entry.get("rot_y_deg", 0.0)))
 
 		var dist_plaza: float = float(entry.get("dist_plaza", 999.0))
@@ -2097,9 +2104,84 @@ func _build_summer_skyline_ring() -> void:
 		pm.size = Vector2(cr.size.x, cr.size.y)
 		cmi.mesh = pm
 		cmi.material_override = outer_lawn_mat
-		cmi.position = Vector3(cr.position.x + cr.size.x * 0.5, 0.065, cr.position.y + cr.size.y * 0.5)
+		cmi.position = Vector3(cr.position.x + cr.size.x * 0.5, 0.168, cr.position.y + cr.size.y * 0.5)
 		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_vista_root.add_child(cmi)
+
+
+## Separates coplanar horizontal surfaces inside imported USTC ground/streetscape layers
+## (grass < pavers < asphalt < white road markings) by >= 24mm so zero grazing-angle Z-fighting
+## or black-and-white shimmer strips appear near West Gate, 中直路, or outer lawns!
+func _stratify_env_ground_layers(einst: Node3D, env_key: String) -> void:
+	if not is_instance_valid(einst):
+		return
+	var stack: Array[Node] = [einst]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if not (cur is MeshInstance3D):
+			continue
+		var mi := cur as MeshInstance3D
+		if mi.mesh == null or mi.mesh.get_surface_count() <= 0:
+			continue
+		var src_mesh: Mesh = mi.mesh
+		var new_mesh := ArrayMesh.new()
+		var changed: bool = false
+		for s in range(src_mesh.get_surface_count()):
+			var arr: Array = src_mesh.surface_get_arrays(s)
+			var mat: Material = mi.get_active_material(s)
+			if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var mname: String = str(mat.resource_name).to_lower() if mat != null else ""
+			var verts: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+			var surf_changed: bool = false
+			if env_key == "ustc_env_ground_roads":
+				if mname.contains("grass"):
+					for i in range(verts.size()):
+						var v := verts[i]
+						if v.y >= -0.08 and v.y <= 0.14:
+							v.y -= 0.030
+							verts[i] = v
+							surf_changed = true
+				elif mname.contains("asphalt"):
+					for i in range(verts.size()):
+						var v := verts[i]
+						if v.y >= 0.02 and v.y <= 0.12:
+							v.y = maxf(v.y + 0.008, 0.093)
+							verts[i] = v
+							surf_changed = true
+				elif mname.contains("plain"):
+					for i in range(verts.size()):
+						var v := verts[i]
+						if v.y >= 0.068 and v.y <= 0.096:
+							# Underlying white base slab sits 2-7mm under dark asphalt -> sink safely below asphalt!
+							v.y -= 0.045
+							verts[i] = v
+							surf_changed = true
+			elif env_key == "ustc_env_streetscape_near":
+				if mname.contains("paver"):
+					for i in range(verts.size()):
+						var v := verts[i]
+						if v.y >= 0.08 and v.y <= 0.14:
+							v.y -= 0.015
+							verts[i] = v
+							surf_changed = true
+				elif mname.contains("plain"):
+					for i in range(verts.size()):
+						var v := verts[i]
+						if v.y >= 0.108 and v.y <= 0.132:
+							v.y += 0.015
+							verts[i] = v
+							surf_changed = true
+			if surf_changed:
+				arr[Mesh.ARRAY_VERTEX] = verts
+				changed = true
+			new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			if mat != null:
+				new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
+		if changed:
+			mi.mesh = new_mesh
 
 
 ## Builds real Jolt StaticBody3D colliders on LAYER_WORLD for an imported USTC building scene:

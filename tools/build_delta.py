@@ -320,6 +320,82 @@ def validate_from_base_path(
     return base_pck_path
 
 
+def embed_win32_exe_icon(exe_path: Path, ico_path: Path) -> None:
+    """Stamp app_icon.ico into Windows PE RT_GROUP_ICON ('GODOT_ICON' & #1) via Win32 UpdateResourceW.
+
+    Godot 4.8's native PE resource writer can omit the named 'GODOT_ICON' group resource when
+    exporting headlessly without rcedit, causing DisplayServerWindows's LoadIconW(hInstance,
+    "GODOT_ICON") to fall back to the generic blank IDI_APPLICATION taskbar icon once launched.
+    """
+    if os.name != "nt" or not exe_path.exists() or not ico_path.exists():
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    raw = ico_path.read_bytes()
+    if len(raw) < 6:
+        raise RuntimeError(f"Invalid ICO file (too short): {ico_path}")
+    reserved, ico_type, count = struct.unpack_from("<HHH", raw, 0)
+    if reserved != 0 or ico_type != 1 or count <= 0:
+        raise RuntimeError(f"Invalid ICO header in {ico_path}")
+
+    rt_icon = ctypes.c_void_p(3)         # RT_ICON
+    rt_group_icon = ctypes.c_void_p(14)  # RT_GROUP_ICON
+    lang_en_us = 0x0409
+
+    k32 = ctypes.windll.kernel32
+    k32.BeginUpdateResourceW.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
+    k32.BeginUpdateResourceW.restype = wintypes.HANDLE
+    k32.UpdateResourceW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.WORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    k32.UpdateResourceW.restype = wintypes.BOOL
+    k32.EndUpdateResourceW.argtypes = [wintypes.HANDLE, wintypes.BOOL]
+    k32.EndUpdateResourceW.restype = wintypes.BOOL
+
+    entries: list[tuple[bytes, bytes, int]] = []
+    for idx in range(count):
+        w, h, color_cnt, res_b, planes, bpp, img_size, img_ofs = struct.unpack_from(
+            "<BBBBHHII", raw, 6 + idx * 16
+        )
+        img_bytes = raw[img_ofs : img_ofs + img_size]
+        icon_id = idx + 1
+        # GRPICONDIRENTRY (14 bytes: same header as ICONDIRENTRY, with uint16 nID instead of uint32 dwImageOffset)
+        grp_entry = struct.pack(
+            "<BBBBHHIH", w, h, color_cnt, res_b, planes or 1, bpp or 32, img_size, icon_id
+        )
+        entries.append((grp_entry, img_bytes, icon_id))
+
+    grp_blob = struct.pack("<HHH", 0, 1, len(entries)) + b"".join(e[0] for e in entries)
+
+    h_upd = k32.BeginUpdateResourceW(str(exe_path), False)
+    if not h_upd:
+        raise RuntimeError(f"BeginUpdateResourceW failed for {exe_path} (err={ctypes.GetLastError()})")
+    try:
+        for _grp_e, img_bytes, icon_id in entries:
+            buf = ctypes.create_string_buffer(img_bytes, len(img_bytes))
+            ok = k32.UpdateResourceW(h_upd, rt_icon, ctypes.c_void_p(icon_id), lang_en_us, buf, len(img_bytes))
+            if not ok:
+                raise RuntimeError(f"UpdateResourceW(RT_ICON #{icon_id}) failed (err={ctypes.GetLastError()})")
+        grp_buf = ctypes.create_string_buffer(grp_blob, len(grp_blob))
+        # Stamp BOTH "GODOT_ICON" (used by Godot 4 DisplayServerWindows LoadIconW) and #1 (Windows Explorer default)
+        if not k32.UpdateResourceW(h_upd, rt_group_icon, ctypes.c_wchar_p("GODOT_ICON"), lang_en_us, grp_buf, len(grp_blob)):
+            raise RuntimeError(f"UpdateResourceW(GODOT_ICON) failed (err={ctypes.GetLastError()})")
+        if not k32.UpdateResourceW(h_upd, rt_group_icon, ctypes.c_void_p(1), lang_en_us, grp_buf, len(grp_blob)):
+            raise RuntimeError(f"UpdateResourceW(RT_GROUP_ICON #1) failed (err={ctypes.GetLastError()})")
+    except Exception:
+        k32.EndUpdateResourceW(h_upd, True)
+        raise
+    if not k32.EndUpdateResourceW(h_upd, False):
+        raise RuntimeError(f"EndUpdateResourceW failed for {exe_path} (err={ctypes.GetLastError()})")
+    print(f"[build_delta] Embedded Win32 PE icon ({len(entries)} sizes -> GODOT_ICON & #1): {exe_path.name}")
+
+
 def bundle_vcrt_runtime_dlls(pkg_dir: Path) -> list[str]:
     """Copy app-local Visual C++ 2015-2022 runtime DLLs required by EOSSDK-Win64-Shipping.dll."""
     bundled: list[str] = []
@@ -351,6 +427,7 @@ def build_modular_folder(
     run_godot(godot_bin, project_dir, ["--export-release", core_preset, str(exe_path)])
     if not exe_path.exists():
         raise RuntimeError(f"Expected modular exe missing: {exe_path}")
+    embed_win32_exe_icon(exe_path, project_dir / "assets" / "ui" / "app_icon.ico")
     core_pck_path = pkg_dir / "CampusFight.pck"
     if not core_pck_path.exists():
         raise RuntimeError(f"Expected core pack missing: {core_pck_path}")
@@ -432,6 +509,7 @@ def build_delta(args: argparse.Namespace) -> int:
     elif args.export_full_exe:
         exe_out = out_dir / DEFAULT_EXE_NAME
         run_godot(godot_bin, project_dir, ["--export-release", args.preset, str(exe_out)])
+        embed_win32_exe_icon(exe_out, project_dir / "assets" / "ui" / "app_icon.ico")
         full_pkg_path = exe_out
     elif args.full_exe:
         cand_exe = Path(args.full_exe)

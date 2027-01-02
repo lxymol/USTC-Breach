@@ -651,9 +651,28 @@ func _parse_cli_flags() -> void:
 		i += 1
 
 
+func _apply_runtime_window_icon() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var tex: Variant = ResourceLoader.load("res://assets/ui/ustc_emblem.png")
+	if tex is Texture2D:
+		var img: Image = (tex as Texture2D).get_image()
+		if img != null and not img.is_empty():
+			if img.is_compressed():
+				img.decompress()
+			if img.has_mipmaps():
+				img.clear_mipmaps()
+			if img.get_format() != Image.FORMAT_RGBA8:
+				img.convert(Image.FORMAT_RGBA8)
+			if img.get_width() > 256 or img.get_height() > 256:
+				img.resize(128, 128, Image.INTERPOLATE_LANCZOS)
+			DisplayServer.set_icon(img)
+
+
 func _apply_window_cli_flags() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	_apply_runtime_window_icon()
 	var nick := str(_cli_opts.get("nick", ""))
 	if nick != "":
 		_update_window_title_for_nick(_PlayerProfileScript.sanitize_nickname(nick))

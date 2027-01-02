@@ -609,6 +609,8 @@ func pick_respawn_transform(team: String, exclude_bot: Variant = null) -> Dictio
 
 	var valid_exclude: Variant = exclude_bot if is_instance_valid(exclude_bot) else null
 	var enemy_positions: Array[Vector3] = []
+	var ally_positions: Array[Vector3] = []
+	var my_team := BotAgentClass.normalize_team(team)
 	var tree := get_tree()
 	if tree != null:
 		for node in tree.get_nodes_in_group("combatants"):
@@ -618,18 +620,31 @@ func pick_respawn_transform(team: String, exclude_bot: Variant = null) -> Dictio
 			if actor.has_method("is_alive") and not bool(actor.call("is_alive")):
 				continue
 			var other_team := BotAgentClass.normalize_team(actor.get("team"))
-			var my_team := BotAgentClass.normalize_team(team)
 			if my_team == "ffa" or other_team == "ffa" or my_team != other_team:
 				enemy_positions.append(actor.global_position)
+			else:
+				ally_positions.append(actor.global_position)
 
-	# Pick spawn maximizing nearest-enemy distance with slight randomization
+	var is_dom := (_ctx_mode == "domination")
+	var core_center := Vector3(18.0, 0.0, 28.0)
+
+	# Pick safe spawn near the active campus combat zone without funneling every respawn to far outer gates
 	var best_pos: Vector3 = pool[0]
 	var best_score: float = -INF
 	for candidate in pool:
-		var min_enemy_dist := 90.0
+		var min_enemy_dist := 60.0
 		for epos in enemy_positions:
 			min_enemy_dist = minf(min_enemy_dist, candidate.distance_to(epos))
-		var score := min_enemy_dist + randf_range(0.0, 12.0)
+		# Once safely >= 42m from enemies, extra distance gives no bonus (prevents West Gate 176m monopoly!)
+		var score := minf(min_enemy_dist, 42.0) + randf_range(0.0, 14.0)
+		var dist_core := Vector2(candidate.x - core_center.x, candidate.z - core_center.z).length()
+		if is_dom and dist_core > 92.0:
+			score -= (dist_core - 92.0) * 0.45
+		elif dist_core > 115.0:
+			score -= (dist_core - 115.0) * 0.22
+		for apos in ally_positions:
+			if candidate.distance_to(apos) < 18.0:
+				score -= 8.0
 		if score > best_score:
 			best_score = score
 			best_pos = candidate

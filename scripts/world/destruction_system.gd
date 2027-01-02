@@ -418,18 +418,21 @@ func _build_convex_chunk_from_points(pts: PackedVector3Array) -> Dictionary:
 
 
 func _get_material_max_hp(material_key: String) -> float:
+	# Moderate structural durability boost for campus building masonry (still clean to breach with
+	# sustained rifle bursts, sniper, or Q Arcane Bomb), while player-deployed Barrier Walls keep
+	# their dedicated 52.0 HP override in deploy_player_wall() untouched!
 	var cfg: Dictionary = GameConfigScript.DESTRUCTION
 	match material_key:
 		"glass_window", "glass_clear":
 			return float(cfg.get("glass_hp", 12.0))
 		"plaster_cream", "plaster_sage":
-			return float(cfg.get("plaster_hp", 35.0))
+			return maxf(54.0, float(cfg.get("plaster_hp", 35.0)) * 1.54)
 		"wood", "h2o_slats":
-			return float(cfg.get("wood_hp", 38.0))
+			return maxf(56.0, float(cfg.get("wood_hp", 38.0)) * 1.47)
 		"concrete", "concrete_dark", "granite_plaza", "granite_maroon", "terrazzo":
-			return float(cfg.get("concrete_hp", 85.0))
+			return maxf(120.0, float(cfg.get("concrete_hp", 85.0)) * 1.41)
 		_:
-			return float(cfg.get("brick_hp", 45.0))
+			return maxf(72.0, float(cfg.get("brick_hp", 45.0)) * 1.60)
 
 
 func _get_material_block_mass(material_key: String) -> float:

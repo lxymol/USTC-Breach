@@ -455,7 +455,27 @@ func _test_p2_crouch_slide() -> void:
 		local_wall_shown_ok = str((bt as Object).get("micro_tag")) == "已构筑"
 		(bt as Object).set("micro_tag", "")
 
-	var ok: bool = no_slide_method and not_sliding and fast_debris_ok and sliders_ok and remote_wall_ignored_ok and local_wall_shown_ok
+	# Verify moderate building wall HP boost while player Barrier Wall stays unchanged (52.0 HP)
+	var brick_hp: float = float((ds as Node).call("_get_material_max_hp", "red_brick"))
+	var conc_hp: float = float((ds as Node).call("_get_material_max_hp", "concrete"))
+	var bw_pid: int = int((ds as Node).call("deploy_player_wall", "qa_hp_wall", Vector3(25.0, 1.4, 30.0), 0.0, "player", "QA", true, 0.0))
+	var bw_hp: float = -1.0
+	if bw_pid >= 0:
+		var panels_v: Variant = (ds as Node).get("_panels")
+		if panels_v is Array and bw_pid < (panels_v as Array).size():
+			bw_hp = float(((panels_v as Array)[bw_pid] as Dictionary).get("max_hp", -1.0))
+	var wall_hp_ok: bool = brick_hp >= 70.0 and brick_hp <= 90.0 and conc_hp >= 115.0 and conc_hp <= 145.0 and absf(bw_hp - 52.0) < 0.01
+
+	# Verify North Gate spawn centered on Sakura Ave road centerline (X = -0.35)
+	var def_spawns: Array = (cw as Node).call("get_spawn_points", "blue") as Array
+	var north_spawn_centered_ok: bool = false
+	for sp_v in def_spawns:
+		if sp_v is Vector3:
+			var sp := sp_v as Vector3
+			if absf(sp.z - (-192.0)) < 1.0:
+				north_spawn_centered_ok = absf(sp.x - (-0.35)) < 0.15
+
+	var ok: bool = no_slide_method and not_sliding and fast_debris_ok and sliders_ok and remote_wall_ignored_ok and local_wall_shown_ok and wall_hp_ok and north_spawn_centered_ok
 	_record_check("p2_crouch_slide", ok, {
 		"no_slide_method": no_slide_method,
 		"not_sliding": not_sliding,
@@ -465,6 +485,11 @@ func _test_p2_crouch_slide() -> void:
 		"sliders_ok": sliders_ok,
 		"remote_wall_ignored_ok": remote_wall_ignored_ok,
 		"local_wall_shown_ok": local_wall_shown_ok,
+		"brick_hp": brick_hp,
+		"concrete_hp": conc_hp,
+		"barrier_wall_hp": bw_hp,
+		"wall_hp_ok": wall_hp_ok,
+		"north_spawn_centered_ok": north_spawn_centered_ok,
 	})
 
 
