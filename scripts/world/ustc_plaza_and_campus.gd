@@ -26,6 +26,7 @@ var _decor_root: Node3D
 var _vista_root: Node3D
 var _al: Node = null
 var _rich_lawn_mat: Material = null
+var _outer_grass_match_mat: Material = null
 var _destructible_ground: Node = null
 var _physics_building_count: int = 0
 var _env_layer_count: int = 0
@@ -104,13 +105,13 @@ func _build_ground_and_roads() -> void:
 	_add_invisible_floor(Vector3(24.0, -0.25, -224.0), Vector3(208.0, 0.50, 272.0))    # North: Z[-360..-88]
 	_add_invisible_floor(Vector3(24.0, -0.25, 436.0), Vector3(208.0, 0.50, 568.0))     # South: Z[+152..+720]
 
-	# Deep far-horizon fallback ground sheet at Y=-0.65m (well below ustc_env_ground_roads, zero z-fighting!)
+	# Deep far-horizon fallback ground sheet at Y=-1.85m (below -1.60m blast craters & H2O sunken pond!)
 	var far_mi := MeshInstance3D.new()
 	var far_pm := PlaneMesh.new()
 	far_pm.size = Vector2(1200.0, 1300.0)
 	far_mi.mesh = far_pm
 	far_mi.material_override = _rich_lawn_mat if _rich_lawn_mat != null else _al.call("get_material", "grass")
-	far_mi.position = Vector3(0.0, -0.65, 180.0)
+	far_mi.position = Vector3(0.0, -1.85, 180.0)
 	far_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_vista_root.add_child(far_mi)
 
@@ -1922,9 +1923,11 @@ func _build_true_coordinate_skyline_vistas() -> void:
 			inst.position.x += 3.8
 		# Prevent West Gate & NW corridor base aprons/granite pads from Z-fighting with ustc_env_ground_roads grass/pavers!
 		if bid == "bldg_298813543":
-			inst.position.y += 0.032
+			inst.position.y += 0.062
+			_strip_ground_backfaces(inst, 0.25)
 		elif bid in ["bldg_306371639", "bldg_306371640", "bldg_306371641", "bldg_306371643", "bldg_306371644"]:
-			inst.position.y += 0.036
+			inst.position.y += 0.064
+			_strip_ground_backfaces(inst, 0.25)
 		inst.rotation.y = deg_to_rad(float(entry.get("rot_y_deg", 0.0)))
 
 		var dist_plaza: float = float(entry.get("dist_plaza", 999.0))
@@ -2103,17 +2106,47 @@ func _build_summer_skyline_ring() -> void:
 		var pm := PlaneMesh.new()
 		pm.size = Vector2(cr.size.x, cr.size.y)
 		cmi.mesh = pm
-		cmi.material_override = outer_lawn_mat
-		cmi.position = Vector3(cr.position.x + cr.size.x * 0.5, 0.168, cr.position.y + cr.size.y * 0.5)
+		# Match ustc_full_grass seamlessly on NW & SW west-corridor borders to avoid 2-tone color jumps!
+		cmi.material_override = _outer_grass_match_mat if ((ci == 3 or ci == 4) and _outer_grass_match_mat != null) else outer_lawn_mat
+		cmi.position = Vector3(cr.position.x + cr.size.x * 0.5, 0.195, cr.position.y + cr.size.y * 0.5)
 		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_vista_root.add_child(cmi)
 
+	# Seamless outer grass underlay strictly OUTSIDE DestructibleGround X[-80..+128], Z[-88..+152]
+	# at Y=-0.078m (33mm below main ustc_full_grass at -0.045m): seals polygon slits/gaps in imported
+	# ground_roads (e.g. south lawn Z=62..71 & NW West Gate edge) with zero Z-fighting and zero craters/pond overlap!
+	var underlay_mat: Material = _outer_grass_match_mat if _outer_grass_match_mat != null else outer_lawn_mat
+	var underlay_specs: Array[Array] = [
+		[Vector3(-250.0, -0.078, 180.0), Vector2(340.0, 1080.0)], # West: X[-420..-80]
+		[Vector3(274.0, -0.078, 180.0), Vector2(292.0, 1080.0)],  # East: X[+128..+420]
+		[Vector3(24.0, -0.078, -224.0), Vector2(208.0, 272.0)],   # North: Z[-360..-88]
+		[Vector3(24.0, -0.078, 436.0), Vector2(208.0, 568.0)],    # South: Z[+152..+720]
+	]
+	for ui in range(underlay_specs.size()):
+		var umi := MeshInstance3D.new()
+		umi.name = "OuterGrassUnderlay_%d" % ui
+		var upm := PlaneMesh.new()
+		upm.size = underlay_specs[ui][1] as Vector2
+		umi.mesh = upm
+		umi.material_override = underlay_mat
+		umi.position = underlay_specs[ui][0] as Vector3
+		umi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_vista_root.add_child(umi)
 
-## Separates coplanar horizontal surfaces inside imported USTC ground/streetscape layers
-## (grass < pavers < asphalt < white road markings) by >= 24mm so zero grazing-angle Z-fighting
-## or black-and-white shimmer strips appear near West Gate, 中直路, or outer lawns!
+
+## Rebuilds imported USTC ground & streetscape meshes per-triangle:
+##   1. Drops all downward-facing bottom faces (gny > +0.5, which render pitch-black under CULL_DISABLED!)
+##      and underground crust/skirt polygons (y <= -0.12) that caused black-and-white Z-fighting slits
+##      across the grass and a 47k-pixel flickering asphalt slab right outside West Gate.
+##   2. Drops the hidden beige road base slab (d8c89d at y~0.082) and interior DestructibleGround duplicates.
+##   3. Strictly stratifies remaining upward layers (underlay < grass < dark grass < pavers < asphalt <
+##      streetscape road decals < sidewalk caps < lane markings) with >= 12-35mm clean vertical clearance.
 func _stratify_env_ground_layers(einst: Node3D, env_key: String) -> void:
 	if not is_instance_valid(einst):
+		return
+	var is_roads: bool = (env_key == "ustc_env_ground_roads")
+	var is_street: bool = (env_key == "ustc_env_streetscape_near")
+	if not is_roads and not is_street:
 		return
 	var stack: Array[Node] = [einst]
 	while not stack.is_empty():
@@ -2134,48 +2167,274 @@ func _stratify_env_ground_layers(einst: Node3D, env_key: String) -> void:
 			if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
 				continue
 			var mname: String = str(mat.resource_name).to_lower() if mat != null else ""
+			if is_roads and mname.contains("grass") and _outer_grass_match_mat == null and mat is StandardMaterial3D:
+				var gm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				# ustc_full_grass uses vertex_color_is_srgb=false (raw linear vertex color #5f8c3b),
+				# while StandardMaterial3D.albedo_color is sRGB-encoded -> convert linear->sRGB for exact RGB match!
+				var vcol_lin := Color(0.3725, 0.5490, 0.2314, 1.0)
+				var base_lin: Color = gm.albedo_color.srgb_to_linear()
+				gm.vertex_color_use_as_albedo = false
+				gm.albedo_color = Color(
+					base_lin.r * vcol_lin.r,
+					base_lin.g * vcol_lin.g,
+					base_lin.b * vcol_lin.b,
+					1.0
+				).linear_to_srgb()
+				gm.uv1_triplanar = true
+				gm.uv1_scale = Vector3(0.08, 0.08, 0.08)
+				gm.cull_mode = BaseMaterial3D.CULL_BACK
+				_outer_grass_match_mat = gm
+			# Leave 3D bushhammer stone street props untouched for speed & fidelity
+			if is_street and mname.contains("bushhammer"):
+				new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				if mat != null:
+					new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
+				continue
+
 			var verts: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-			var surf_changed: bool = false
-			if env_key == "ustc_env_ground_roads":
+			var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR] as PackedColorArray if (arr.size() > Mesh.ARRAY_COLOR and arr[Mesh.ARRAY_COLOR] is PackedColorArray) else PackedColorArray()
+			var raw_idx: Variant = arr[Mesh.ARRAY_INDEX] if arr.size() > Mesh.ARRAY_INDEX else null
+			var idxs: PackedInt32Array = raw_idx as PackedInt32Array if raw_idx is PackedInt32Array else PackedInt32Array()
+			var has_idx: bool = not idxs.is_empty()
+			var n_tris: int = (idxs.size() / 3) if has_idx else (verts.size() / 3)
+			var kept_idxs := PackedInt32Array()
+			kept_idxs.resize(n_tris * 3)
+			var kept_n: int = 0
+			var dropped_any: bool = false
+
+			for ti in range(n_tris):
+				var i0: int = idxs[ti * 3] if has_idx else (ti * 3)
+				var i1: int = idxs[ti * 3 + 1] if has_idx else (ti * 3 + 1)
+				var i2: int = idxs[ti * 3 + 2] if has_idx else (ti * 3 + 2)
+				if i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
+					dropped_any = true
+					continue
+				var v0: Vector3 = verts[i0]
+				var v1: Vector3 = verts[i1]
+				var v2: Vector3 = verts[i2]
+				var cv: Vector3 = (v1 - v0).cross(v2 - v0)
+				var area2: float = cv.length()
+				if area2 < 1e-6:
+					dropped_any = true
+					continue
+				var gny: float = cv.y / area2
+				var min_y: float = minf(v0.y, minf(v1.y, v2.y))
+				var max_y: float = maxf(v0.y, maxf(v1.y, v2.y))
+				var avg_y: float = (v0.y + v1.y + v2.y) / 3.0
+
+				if is_roads:
+					# Drop downward-facing bottom faces (gny > +0.5), underground sheets (max_y <= -0.12),
+					# and underground vertical boundary skirts (min_y <= -0.15 and near-vertical)!
+					if gny > 0.5 or max_y <= -0.12 or (min_y <= -0.15 and absf(gny) < 0.5):
+						dropped_any = true
+						continue
+					# Drop triangles fully inside DestructibleGround X[-79.5..+127.5], Z[-87.5..+151.5]
+					if v0.x > -79.5 and v0.x < 127.5 and v1.x > -79.5 and v1.x < 127.5 and v2.x > -79.5 and v2.x < 127.5:
+						if v0.z > -87.5 and v0.z < 151.5 and v1.z > -87.5 and v1.z < 151.5 and v2.z > -87.5 and v2.z < 151.5:
+							dropped_any = true
+							continue
+					# Drop hidden beige road under-slab (d8c89d at y~0.082 sitting right beneath asphalt!)
+					if mname.contains("plain") and avg_y >= 0.072 and avg_y <= 0.088 and i0 < cols.size():
+						var c0: Color = cols[i0]
+						if c0.r > 0.70 and c0.g > 0.65 and c0.b > 0.50:
+							dropped_any = true
+							continue
+				elif is_street:
+					# Drop ground-level downward-facing bottom faces (leave elevated lamps/canopies > 0.30m untouched!)
+					if max_y <= 0.30 and gny > 0.5:
+						dropped_any = true
+						continue
+					# Drop duplicate lower layer of West Gate yellow no-parking hatching (y~0.116 vs 0.118)
+					if mname.contains("plain") and avg_y >= 0.112 and avg_y < 0.117 and i0 < cols.size():
+						var cs0: Color = cols[i0]
+						if cs0.r > 0.70 and cs0.g > 0.35 and cs0.b < 0.20:
+							dropped_any = true
+							continue
+
+				kept_idxs[kept_n] = i0
+				kept_idxs[kept_n + 1] = i1
+				kept_idxs[kept_n + 2] = i2
+				kept_n += 3
+
+			if kept_n <= 0:
+				changed = true
+				continue
+			kept_idxs.resize(kept_n)
+
+			# Strictly stratify Y on remaining upward-facing surfaces (>= 12-35mm clearance everywhere!)
+			var surf_changed: bool = dropped_any
+			if is_roads:
 				if mname.contains("grass"):
 					for i in range(verts.size()):
 						var v := verts[i]
-						if v.y >= -0.08 and v.y <= 0.14:
-							v.y -= 0.030
+						if v.y >= -0.05 and v.y <= 0.006:
+							v.y = -0.045
+							verts[i] = v
+							surf_changed = true
+						elif v.y > 0.006 and v.y <= 0.025:
+							v.y = -0.012
+							verts[i] = v
+							surf_changed = true
+						elif v.y > 0.025 and v.y <= 0.060:
+							v.y = 0.014
+							verts[i] = v
+							surf_changed = true
+				elif mname.contains("paver"):
+					for i in range(verts.size()):
+						var v := verts[i]
+						if v.y >= 0.010 and v.y <= 0.036:
+							v.y = 0.028
+							verts[i] = v
+							surf_changed = true
+						elif v.y > 0.036 and v.y <= 0.053:
+							v.y = 0.050
+							verts[i] = v
+							surf_changed = true
+						elif v.y > 0.053 and v.y <= 0.064:
+							v.y = 0.072
+							verts[i] = v
+							surf_changed = true
+						elif v.y > 0.064 and v.y <= 0.085:
+							v.y = 0.092
+							verts[i] = v
+							surf_changed = true
+						elif v.y > 0.085 and v.y <= 0.130:
+							v.y = 0.128
 							verts[i] = v
 							surf_changed = true
 				elif mname.contains("asphalt"):
 					for i in range(verts.size()):
 						var v := verts[i]
-						if v.y >= 0.02 and v.y <= 0.12:
-							v.y = maxf(v.y + 0.008, 0.093)
+						# Only touch top-surface asphalt vertices (leave vertical side bases y~0.036 untouched!)
+						if v.y >= 0.080 and v.y < 0.088:
+							v.y = 0.098
+							verts[i] = v
+							surf_changed = true
+						elif v.y >= 0.088 and v.y <= 0.105:
+							v.y = 0.112
 							verts[i] = v
 							surf_changed = true
 				elif mname.contains("plain"):
 					for i in range(verts.size()):
 						var v := verts[i]
-						if v.y >= 0.068 and v.y <= 0.096:
-							# Underlying white base slab sits 2-7mm under dark asphalt -> sink safely below asphalt!
-							v.y -= 0.045
+						if v.y >= 0.072 and v.y <= 0.088:
+							v.y = 0.054
 							verts[i] = v
 							surf_changed = true
-			elif env_key == "ustc_env_streetscape_near":
+						elif v.y >= 0.115 and v.y < 0.132:
+							v.y = 0.130
+							verts[i] = v
+							surf_changed = true
+						elif v.y >= 0.132 and v.y < 0.145:
+							v.y = 0.146
+							verts[i] = v
+							surf_changed = true
+						elif v.y >= 0.145 and v.y <= 0.165:
+							v.y = 0.162
+							verts[i] = v
+							surf_changed = true
+			elif is_street:
 				if mname.contains("paver"):
 					for i in range(verts.size()):
 						var v := verts[i]
-						if v.y >= 0.08 and v.y <= 0.14:
-							v.y -= 0.015
+						if v.y >= 0.095 and v.y <= 0.135:
+							v.y = 0.136
+							verts[i] = v
+							surf_changed = true
+				elif mname.contains("grass"):
+					for i in range(verts.size()):
+						var v := verts[i]
+						if v.y >= 0.088 and v.y <= 0.108:
+							v.y = 0.122
 							verts[i] = v
 							surf_changed = true
 				elif mname.contains("plain"):
 					for i in range(verts.size()):
 						var v := verts[i]
-						if v.y >= 0.108 and v.y <= 0.132:
-							v.y += 0.015
+						if v.y >= 0.090 and v.y <= 0.109:
+							# Preserve internal manhole/grate sub-layer height deltas while clearing asphalt (0.112)
+							v.y += 0.024
 							verts[i] = v
 							surf_changed = true
+						elif v.y >= 0.112 and v.y <= 0.122:
+							v.y = 0.134
+							verts[i] = v
+							surf_changed = true
+						elif v.y > 0.122 and v.y <= 0.132:
+							v.y = 0.146
+							verts[i] = v
+							surf_changed = true
+
 			if surf_changed:
 				arr[Mesh.ARRAY_VERTEX] = verts
+				arr[Mesh.ARRAY_INDEX] = kept_idxs
+				changed = true
+			new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			if mat != null:
+				new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
+		if changed:
+			mi.mesh = new_mesh
+
+
+## Drops downward-facing ground-apron bottom faces (gny > +0.5, local y <= max_y_cutoff) on imported
+## buildings/gates so plinth undersides never Z-fight black-and-white with their own top faces or pavers.
+func _strip_ground_backfaces(inst: Node3D, max_y_cutoff: float = 0.25) -> void:
+	if not is_instance_valid(inst):
+		return
+	var stack: Array[Node] = [inst]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if not (cur is MeshInstance3D):
+			continue
+		var mi := cur as MeshInstance3D
+		if mi.mesh == null or mi.mesh.get_surface_count() <= 0:
+			continue
+		var src_mesh: Mesh = mi.mesh
+		var new_mesh := ArrayMesh.new()
+		var changed: bool = false
+		for s in range(src_mesh.get_surface_count()):
+			var arr: Array = src_mesh.surface_get_arrays(s)
+			var mat: Material = mi.get_active_material(s)
+			if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			var raw_idx: Variant = arr[Mesh.ARRAY_INDEX] if arr.size() > Mesh.ARRAY_INDEX else null
+			var idxs: PackedInt32Array = raw_idx as PackedInt32Array if raw_idx is PackedInt32Array else PackedInt32Array()
+			var has_idx: bool = not idxs.is_empty()
+			var n_tris: int = (idxs.size() / 3) if has_idx else (verts.size() / 3)
+			var kept_idxs := PackedInt32Array()
+			kept_idxs.resize(n_tris * 3)
+			var kept_n: int = 0
+			var dropped: bool = false
+			for ti in range(n_tris):
+				var i0: int = idxs[ti * 3] if has_idx else (ti * 3)
+				var i1: int = idxs[ti * 3 + 1] if has_idx else (ti * 3 + 1)
+				var i2: int = idxs[ti * 3 + 2] if has_idx else (ti * 3 + 2)
+				if i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
+					dropped = true
+					continue
+				var v0: Vector3 = verts[i0]
+				var v1: Vector3 = verts[i1]
+				var v2: Vector3 = verts[i2]
+				var max_y: float = maxf(v0.y, maxf(v1.y, v2.y))
+				if max_y <= max_y_cutoff:
+					var cv: Vector3 = (v1 - v0).cross(v2 - v0)
+					var a2: float = cv.length()
+					if a2 < 1e-6 or (cv.y / a2) > 0.5:
+						dropped = true
+						continue
+				kept_idxs[kept_n] = i0
+				kept_idxs[kept_n + 1] = i1
+				kept_idxs[kept_n + 2] = i2
+				kept_n += 3
+			if kept_n <= 0:
+				changed = true
+				continue
+			if dropped:
+				kept_idxs.resize(kept_n)
+				arr[Mesh.ARRAY_INDEX] = kept_idxs
 				changed = true
 			new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 			if mat != null:
