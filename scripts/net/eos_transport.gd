@@ -333,6 +333,16 @@ func ensure_ready_async(_display_name: String = "CF_Player") -> Dictionary:
 	if not _platform_ready or not is_inside_tree():
 		_init_in_progress = false
 		return {"ok": false, "puid": "", "error": "已退出"}
+	if not bool(login_attempt.get("ok", false)) and bool(login_attempt.get("retry_transient", false)):
+		_log_diag("Transient EOS connect failure (%s); retrying once after 1.5s..." % str(login_attempt.get("code_str", "")))
+		await get_tree().create_timer(1.5).timeout
+		if not _platform_ready or not is_inside_tree():
+			_init_in_progress = false
+			return {"ok": false, "puid": "", "error": "已退出"}
+		login_attempt = await _login_anonymous_device_id(true)
+		if not _platform_ready or not is_inside_tree():
+			_init_in_progress = false
+			return {"ok": false, "puid": "", "error": "已退出"}
 	if not bool(login_attempt.get("ok", false)) and bool(login_attempt.get("retry_with_fresh_device", false)):
 		_log_diag("Stale/corrupt local DeviceID detected (%s); recreating cleanly..." % str(login_attempt.get("code_str", "")))
 		await EOS.wait(EOS.Connect.ConnectInterface.delete_device_id(EOS.Connect.DeleteDeviceIdOptions.new()))
@@ -453,11 +463,17 @@ func _login_anonymous_device_id(is_retry: bool) -> Dictionary:
 			or login_res == EOS.Result.InvalidCredentials
 			or login_res == EOS.Result.UnexpectedError
 		)
+		var can_retry_transient := (not is_retry) and (
+			login_res == EOS.Result.NoConnection
+			or login_res == EOS.Result.TimedOut
+			or login_res == EOS.Result.NetworkDisconnected
+		)
 		return {
 			"ok": false,
 			"puid": "",
 			"code_str": cstr3,
 			"retry_with_fresh_device": can_reset_dev,
+			"retry_transient": can_retry_transient,
 			"error": _friendly_eos_error("连接全球节点失败", login_res),
 		}
 

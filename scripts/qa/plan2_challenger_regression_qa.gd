@@ -292,18 +292,13 @@ func _probe_crouch_slide_boundary_and_cancels() -> void:
 	ceil_body.global_position = Vector3(-12.0, 1.70, 56.0) # Underside at Y = 1.55m (< 1.81m!)
 	await _wait_physics(3)
 
-	player.call("teleport_to", Vector3(-12.0, 0.05, 60.0), 0.0, 0.0)
-	await _wait_physics(4)
-	player.velocity = Vector3(0.0, 0.0, -9.4)
-	var slid_ceil: bool = bool(player.call("qa_trigger_slide"))
-	# Step 0.78s (> 0.65s slide_duration) under low ceiling
-	await _wait_physics(48)
-
+	# 3a. Verify crouch stays crouched under low ceiling and stands cleanly once clear (no slide!)
+	player.call("teleport_to", Vector3(-12.0, 0.05, 56.0), 0.0, 0.0)
+	player.set("is_crouching", true)
+	await _wait_physics(15)
 	var h_under_ceil: float = float(cap.height) if cap != null else 0.0
 	var crouch_under_ceil: bool = bool(player.get("is_crouching"))
-	var sliding_after_exp: bool = bool(player.get("_is_sliding"))
 
-	# Remove ceiling and step frames -> should stand cleanly back to 1.75m
 	_main.remove_child(ceil_body)
 	ceil_body.free()
 	await _wait_physics(25)
@@ -311,92 +306,45 @@ func _probe_crouch_slide_boundary_and_cancels() -> void:
 	var crouch_after_clear: bool = bool(player.get("is_crouching"))
 
 	var low_ceil_ok: bool = (
-		slid_ceil
-		and not sliding_after_exp
+		not player.has_method("qa_trigger_slide")
 		and crouch_under_ceil
-		and h_under_ceil <= 1.22
-		and h_under_ceil >= 1.00
+		and h_under_ceil <= 1.25
 		and not crouch_after_clear
 		and absf(h_after_clear - 1.75) < 0.04
 	)
 
-	# 3b. Teleport / Respawn / Death mid-slide resets capsule=1.75, z-roll=0.0, buffs cleared
+	# 3b. Teleport / Respawn / Death resets capsule=1.75, z-roll=0.0, buffs cleared
 	player.call("teleport_to", Vector3(-12.0, 0.05, 50.0), 0.0, 0.0)
 	await _wait_physics(4)
 	player.call("apply_supply_buff", "shield", 20.0)
-	player.set("_slide_cooldown_timer", 0.0)
-	player.velocity = Vector3(0.0, 0.0, -9.4)
-	var s_tp: bool = bool(player.call("qa_trigger_slide"))
-	await _wait_physics(6)
 	player.call("teleport_to", Vector3(-12.0, 0.05, 30.0), 0.0, 0.0)
 	var tp_ok: bool = (
-		s_tp
-		and not bool(player.get("_is_sliding"))
-		and absf(float(cap.height) - 1.75) < 0.001
+		absf(float(cap.height) - 1.75) < 0.001
 		and absf(rpivot.rotation.z) < 0.0001
 		and str(player.get("_active_supply_buff")) == ""
 	)
 
 	await _wait_physics(4)
 	player.call("apply_supply_buff", "overclock", 20.0)
-	player.set("_slide_cooldown_timer", 0.0)
-	player.velocity = Vector3(0.0, 0.0, -9.4)
-	var s_rp: bool = bool(player.call("qa_trigger_slide"))
-	await _wait_physics(6)
 	player.call("respawn", Vector3(-12.0, 0.05, 30.0), 0.0)
 	var rp_ok: bool = (
-		s_rp
-		and not bool(player.get("_is_sliding"))
-		and absf(float(cap.height) - 1.75) < 0.001
+		absf(float(cap.height) - 1.75) < 0.001
 		and absf(rpivot.rotation.z) < 0.0001
 		and str(player.get("_active_supply_buff")) == ""
 	)
 
 	await _wait_physics(4)
 	player.call("apply_supply_buff", "grapple", 20.0)
-	player.set("_slide_cooldown_timer", 0.0)
-	player.velocity = Vector3(0.0, 0.0, -9.4)
-	var s_die: bool = bool(player.call("qa_trigger_slide"))
-	await _wait_physics(6)
 	player.set("_spawn_invuln_timer", 0.0)
 	player.call("take_damage", 999.0, "sniper", "qa_bot", "QABot")
 	var die_ok: bool = (
-		s_die
-		and not bool(player.call("is_alive"))
-		and not bool(player.get("_is_sliding"))
+		not bool(player.call("is_alive"))
 		and absf(float(cap.height) - 1.75) < 0.001
 		and absf(rpivot.rotation.z) < 0.0001
 		and str(player.get("_active_supply_buff")) == ""
 	)
 
-	# 3c. Jump-cancel slide-hop
-	player.call("respawn", Vector3(-12.0, 0.05, 45.0), 0.0)
-	await _wait_physics(5)
-	player.set("_slide_cooldown_timer", 0.0)
-	player.velocity = Vector3(0.0, 0.0, -9.4)
-	var s_hop: bool = bool(player.call("qa_trigger_slide"))
-	await _wait_physics(3)
-	player.set("_jump_buffer_timer", 0.12)
-	await _wait_physics(2)
-	var hop_hspd: float = Vector2(player.velocity.x, player.velocity.z).length()
-	var hop_ok: bool = (
-		s_hop
-		and not bool(player.get("_is_sliding"))
-		and player.velocity.y > 4.0
-		and hop_hspd >= 8.0
-	)
-
-	# 3d. Updraft Vent cancels active slide AND active grapple cleanly
-	player.call("respawn", Vector3(-12.0, 0.05, 40.0), 0.0)
-	await _wait_physics(8)
-	player.set("_slide_cooldown_timer", 0.0)
-	player.velocity = Vector3(0.0, 0.0, -9.4)
-	var s_up: bool = bool(player.call("qa_trigger_slide"))
-	await _wait_physics(3)
-	player.call("apply_updraft_launch", 13.5)
-	var up_slide_ok: bool = s_up and not bool(player.get("_is_sliding")) and player.velocity.y >= 13.4
-
-	# Attach grapple toward First Teaching Building facade from (0, 0.2, -36)
+	# 3c. Updraft Vent cancels active grapple cleanly
 	player.call("respawn", Vector3(0.0, 0.25, -36.0), 0.0)
 	await _wait_physics(4)
 	player.set("_pitch_rad", deg_to_rad(14.0))
@@ -406,7 +354,7 @@ func _probe_crouch_slide_boundary_and_cancels() -> void:
 	player.call("apply_updraft_launch", 13.5)
 	var up_grapple_ok: bool = g_attached and not bool(gc.get("is_grappling")) and player.velocity.y >= 13.4
 
-	var ok: bool = low_ceil_ok and tp_ok and rp_ok and die_ok and hop_ok and up_slide_ok and up_grapple_ok
+	var ok: bool = low_ceil_ok and tp_ok and rp_ok and die_ok and up_grapple_ok
 	_record("crouch_slide_boundary_and_cancels", ok, {
 		"low_ceil_ok": low_ceil_ok,
 		"h_under_ceil": snappedf(h_under_ceil, 0.01),
@@ -414,9 +362,6 @@ func _probe_crouch_slide_boundary_and_cancels() -> void:
 		"tp_ok": tp_ok,
 		"rp_ok": rp_ok,
 		"die_ok": die_ok,
-		"hop_ok": hop_ok,
-		"hop_hspd": snappedf(hop_hspd, 0.01),
-		"up_slide_ok": up_slide_ok,
 		"up_grapple_ok": up_grapple_ok,
 	})
 

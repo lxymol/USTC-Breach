@@ -15,26 +15,7 @@ const DEFAULT_MOVEMENT: Dictionary = {
 	"grapple_max_range": 46.0,
 	"grapple_pull_speed": 27.0,
 	"grapple_cooldown": 1.6,
-	"slide_duration": 0.65,
-	"slide_initial_speed": 12.2,
-	"slide_end_speed": 3.1,
-	"slide_min_sprint_speed": 7.2,
-	"slide_cooldown": 1.1,
-	"slide_camera_roll_deg": 7.0,
-	"slide_capsule_height": 1.02,
-	"slide_eye_height": 0.80,
 }
-
-const DEFAULT_SLIDE_KEYS: Array[String] = [
-	"slide_duration",
-	"slide_initial_speed",
-	"slide_end_speed",
-	"slide_min_sprint_speed",
-	"slide_cooldown",
-	"slide_camera_roll_deg",
-	"slide_capsule_height",
-	"slide_eye_height",
-]
 
 const DEFAULT_COMBAT: Dictionary = {
 	"regen_delay_sec": 5.0,
@@ -81,14 +62,6 @@ static func _merge_float_block(defaults: Dictionary, tuning: Dictionary, section
 
 static func get_movement(tuning: Dictionary = {}) -> Dictionary:
 	return _merge_float_block(DEFAULT_MOVEMENT, tuning, "movement")
-
-
-static func get_slide_tuning(tuning: Dictionary = {}) -> Dictionary:
-	var mv: Dictionary = get_movement(tuning)
-	var out: Dictionary = {}
-	for k in DEFAULT_SLIDE_KEYS:
-		out[k] = float(mv.get(k, DEFAULT_MOVEMENT.get(k, 0.0)))
-	return out
 
 
 static func get_combat(tuning: Dictionary = {}) -> Dictionary:

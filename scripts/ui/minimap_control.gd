@@ -3,6 +3,7 @@ extends Control
 
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const _Kit := preload("res://scripts/ui/aaa_ui_kit.gd")
+const _DominationManager := preload("res://scripts/world/domination_manager.gd")
 ## Modern Tactical Military Radar Minimap (《科大战境 // USTC: BREACH》)
 ## Renders 1:1 USTC East Campus architectural footprints on a matte gunmetal radar disc
 ## with crisp Cobalt/Cyan tactical bezel, North badge, player FOV cone,
@@ -825,11 +826,11 @@ func _draw_domination_zones(center: Vector2, inner_r: float, px_per_m: float) ->
 		if pid != "":
 			state_by_id[pid] = pt
 
-	for cfg in _GameConfig.DOMINATION_POINTS:
+	for cfg in _DominationManager.DOMINATION_POINTS:
 		var pid := str(cfg.get("id", "A")).strip_edges()
-		var p_world: Vector3 = cfg.get("pos", Vector3.ZERO) as Vector3
-		var z_radius_m := maxf(2.0, float(cfg.get("radius", 8.0)))
 		var st: Dictionary = state_by_id.get(pid, {}) as Dictionary
+		var p_world: Vector3 = st.get("pos", cfg.get("pos", Vector3.ZERO)) as Vector3
+		var z_radius_m := maxf(2.0, float(st.get("radius", cfg.get("radius", 8.0))))
 		var own := int(st.get("owner", _domination_owners.get(pid, -1)))
 		var contested := bool(st.get("contested", false))
 

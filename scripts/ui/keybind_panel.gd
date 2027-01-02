@@ -193,43 +193,36 @@ func _on_keybindings_changed() -> void:
 
 
 # ---------------------------------------------------------------------------
-# UI Construction (Chamfered Warm-Obsidian & Brushed Gold AAA Modal)
+# UI Construction (Homepage Minimalist Translucent Smoked-Glass Sheet)
 # ---------------------------------------------------------------------------
 func _build_ui() -> void:
 	var dim := ColorRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.025, 0.036, 0.74)
+	dim.color = Color(0.016, 0.021, 0.031, 0.90)
 	add_child(dim)
 
-	var panel := _Kit.ChamferPanel.new()
-	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 4.0
-	panel.cut_bl = 4.0
-	panel.configure_margins(30.0, 24.0, 30.0, 22.0)
-	panel.anchor_left = 0.14
-	panel.anchor_right = 0.86
+	var panel := MarginContainer.new()
+	panel.anchor_left = 0.16
+	panel.anchor_right = 0.84
 	panel.anchor_top = 0.07
 	panel.anchor_bottom = 0.93
 	add_child(panel)
 
 	var root_v := VBoxContainer.new()
-	root_v.add_theme_constant_override("separation", 12)
+	root_v.add_theme_constant_override("separation", 14)
 	panel.add_child(root_v)
 
-	# Sculpted Crest + Warm Ivory Header (ZERO "|" pipes!)
+	# Minimalist Crest + Alabaster Header (ZERO heavy modal frames!)
 	var hdr_row := HBoxContainer.new()
-	hdr_row.add_theme_constant_override("separation", 12)
+	hdr_row.add_theme_constant_override("separation", 14)
 	root_v.add_child(hdr_row)
 
-	var crest := _Kit.make_emblem_rect(32.0)
+	var crest := _Kit.make_emblem_rect(34.0)
 	if crest.texture != null:
 		hdr_row.add_child(crest)
 
-	var title := Label.new()
-	title.text = "自定义按键配置"
+	var title := _Kit.make_shadow_label("按键设置", 24, _Kit.COL_TEXT_PRIMARY)
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 21)
-	title.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	hdr_row.add_child(title)
 
 	var spacer_h := Control.new()
@@ -240,10 +233,14 @@ func _build_ui() -> void:
 	_hint_label.text = "点击键位修改 · Esc 取消"
 	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hint_label.add_theme_font_size_override("font_size", 12)
-	_hint_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
+	_hint_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	hdr_row.add_child(_hint_label)
 
-	root_v.add_child(_make_hairline())
+	var gold_bar := ColorRect.new()
+	gold_bar.custom_minimum_size = Vector2(40.0, 2.0)
+	gold_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	gold_bar.color = _Kit.COL_AMBER
+	root_v.add_child(gold_bar)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -253,30 +250,30 @@ func _build_ui() -> void:
 	_grid = GridContainer.new()
 	_grid.columns = 2
 	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_grid.add_theme_constant_override("h_separation", 18)
-	_grid.add_theme_constant_override("v_separation", 6)
+	_grid.add_theme_constant_override("h_separation", 28)
+	_grid.add_theme_constant_override("v_separation", 2)
 	scroll.add_child(_grid)
 
 	root_v.add_child(_make_hairline())
 
 	var footer := HBoxContainer.new()
 	footer.alignment = BoxContainer.ALIGNMENT_END
-	footer.add_theme_constant_override("separation", 12)
+	footer.add_theme_constant_override("separation", 16)
 	root_v.add_child(footer)
 
 	var reset_btn := _Kit.KineticButton.new()
-	reset_btn.variant = "secondary"
+	reset_btn.variant = "menu"
 	reset_btn.label_text = "恢复默认"
 	reset_btn.cjk_font = _cjk_font
-	reset_btn.custom_minimum_size = Vector2(136.0, 38.0)
+	reset_btn.custom_minimum_size = Vector2(124.0, 38.0)
 	reset_btn.pressed.connect(_on_reset_defaults_pressed)
 	footer.add_child(reset_btn)
 
 	var done_btn := _Kit.KineticButton.new()
-	done_btn.variant = "primary_gold"
+	done_btn.variant = "hero_gold"
 	done_btn.label_text = "完成返回"
 	done_btn.cjk_font = _cjk_font
-	done_btn.custom_minimum_size = Vector2(142.0, 38.0)
+	done_btn.custom_minimum_size = Vector2(156.0, 42.0)
 	done_btn.pressed.connect(close_panel)
 	footer.add_child(done_btn)
 
@@ -297,12 +294,12 @@ func _populate_grid(entries: Array) -> void:
 		var row_panel := PanelContainer.new()
 		row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var rsb := StyleBoxFlat.new()
-		rsb.bg_color = Color(0.082, 0.105, 0.140, 0.45)
-		rsb.border_color = _Kit.COL_GRID_LINE
+		rsb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		rsb.border_color = Color(1.0, 1.0, 1.0, 0.09)
 		rsb.border_width_bottom = 1
 		rsb.set_corner_radius_all(0)
-		rsb.content_margin_left = 12.0
-		rsb.content_margin_right = 8.0
+		rsb.content_margin_left = 4.0
+		rsb.content_margin_right = 4.0
 		rsb.content_margin_top = 6.0
 		rsb.content_margin_bottom = 6.0
 		row_panel.add_theme_stylebox_override("panel", rsb)
@@ -425,15 +422,16 @@ func _update_hint(text: String, col: Color) -> void:
 
 func _style_key_button(btn: Button, is_listening: bool) -> void:
 	if is_listening:
-		var sb := _make_keycap_box(Color(0.18, 0.12, 0.03, 0.96), _Kit.COL_AMBER, 2)
+		var sb := _make_keycap_box(Color(0.84, 0.71, 0.43, 0.16), _Kit.COL_AMBER, 0)
+		sb.border_width_bottom = 2
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", sb)
 		btn.add_theme_stylebox_override("pressed", sb)
 		btn.add_theme_color_override("font_color", _Kit.COL_AMBER)
 	else:
-		var sb := _make_keycap_box(Color(0.06, 0.08, 0.11, 0.95), _Kit.COL_GRID_LINE, 1)
-		sb.border_width_bottom = 2
-		var hover := _make_keycap_box(Color(0.11, 0.15, 0.21, 0.98), _Kit.COL_CYAN, 1)
+		var sb := _make_keycap_box(Color(1.0, 1.0, 1.0, 0.04), Color(1.0, 1.0, 1.0, 0.18), 0)
+		sb.border_width_bottom = 1
+		var hover := _make_keycap_box(Color(1.0, 1.0, 1.0, 0.11), _Kit.COL_AMBER, 0)
 		hover.border_width_bottom = 2
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("hover", hover)

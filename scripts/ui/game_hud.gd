@@ -106,20 +106,16 @@ class ShowcaseGearCard extends Button:
 		if size.x < 30.0 or size.y < 30.0:
 			return
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
-		var poly := _Kit.Poly.chamfer(Rect2(Vector2.ZERO, size), 10.0, 10.0, 0.0, 0.0)
-		var bg := Color(0.085, 0.098, 0.132, 0.90)
+		var rect := Rect2(Vector2.ZERO, size)
+		# Pure borderless Homepage-minimalist hover row (zero chamfered dark slabs!)
+		var wash_a := 0.10 if is_selected else lerpf(0.0, 0.07, _hover_t)
+		if wash_a > 0.005:
+			draw_rect(rect, Color(1.0, 1.0, 1.0, wash_a), true)
+		draw_line(Vector2(0.0, size.y - 0.5), Vector2(size.x, size.y - 0.5), Color(1.0, 1.0, 1.0, 0.08), 1.0, true)
 		if is_selected:
-			bg = Color(accent_color.r * 0.20 + 0.07, accent_color.g * 0.18 + 0.07, accent_color.b * 0.14 + 0.08, 0.94)
-		elif is_coming_soon:
-			bg = Color(0.052, 0.062, 0.084, 0.68)
+			draw_rect(Rect2(0.0, 4.0, 2.5, maxf(4.0, size.y - 8.0)), accent_color, true)
 		elif _hover_t > 0.05:
-			bg = bg.lerp(_Kit.COL_OBSIDIAN_HOVER, _hover_t)
-		_Kit.Poly.safe_fill(self, poly, bg)
-
-		var rim := accent_color if is_selected else Color(0.875, 0.761, 0.471, lerpf(0.22, 0.72, _hover_t))
-		_Kit.Poly.outline(self, poly, rim, 1.8 if is_selected else 1.1)
-		if is_selected:
-			draw_line(Vector2(0.0, 1.2), Vector2(size.x - 10.0, 1.2), accent_color, 2.5, true)
+			draw_rect(Rect2(0.0, 8.0, 2.0, maxf(4.0, size.y - 16.0)), Color(accent_color.r, accent_color.g, accent_color.b, _hover_t * 0.75), true)
 
 		# Small crisp vector glyph on top-left
 		var ic := Vector2(24.0, size.y * 0.5)
@@ -719,7 +715,6 @@ class TacticalReticleLayer extends Control:
 	var grapple_locked: bool = false
 	var grapple_pulling: bool = false
 	var grapple_distance: float = 0.0
-	var is_sliding: bool = false
 	var move_speed: float = 0.0
 	var speedline_intensity: float = 0.0
 	var speedline_time: float = 0.0
@@ -754,7 +749,6 @@ class TacticalReticleLayer extends Control:
 	var _prev_grapple_locked: bool = false
 	var _prev_grapple_pulling: bool = false
 	var _prev_grapple_dist: float = 0.0
-	var _prev_sliding: bool = false
 
 	func _process(delta: float) -> void:
 		if not is_visible_in_tree():
@@ -771,8 +765,6 @@ class TacticalReticleLayer extends Control:
 		var target_sl := 0.0
 		if (grapple_pulling and move_speed > 14.0) or move_speed > 14.0:
 			target_sl = clampf(0.46 + (move_speed - 14.0) / 16.0, 0.44, 0.95)
-		elif is_sliding:
-			target_sl = clampf((move_speed - 5.0) / 7.5, 0.0, 1.0) * 0.72
 		if absf(speedline_intensity - target_sl) > 0.004 or speedline_intensity > 0.005:
 			speedline_intensity = lerpf(speedline_intensity, target_sl, clampf(delta * (10.0 if target_sl > speedline_intensity else 5.5), 0.0, 1.0))
 			if speedline_intensity <= 0.005 and target_sl <= 0.005:
@@ -813,7 +805,6 @@ class TacticalReticleLayer extends Control:
 			or _prev_grapple_locked != grapple_locked
 			or _prev_grapple_pulling != grapple_pulling
 			or absf(_prev_grapple_dist - grapple_distance) > 0.2
-			or _prev_sliding != is_sliding
 		):
 			_prev_ads = is_ads
 			_prev_weapon_id = active_weapon_id
@@ -829,7 +820,6 @@ class TacticalReticleLayer extends Control:
 			_prev_grapple_locked = grapple_locked
 			_prev_grapple_pulling = grapple_pulling
 			_prev_grapple_dist = grapple_distance
-			_prev_sliding = is_sliding
 			dirty = true
 
 		if dirty:
@@ -1066,13 +1056,20 @@ var _selected_difficulty: String = "normal"
 var _selected_target_kills: int = 25
 var _selected_graphics: String = "high"
 
-# Selector button groups (SkewChipButton)
+# Selector button groups & Minimalist Sliders
 var _mode_buttons: Dictionary = {}
 var _bot_buttons: Dictionary = {}
 var _diff_buttons: Dictionary = {}
 var _kills_buttons: Dictionary = {}
 var _gfx_buttons: Dictionary = {}
 var _pause_gfx_buttons: Dictionary = {}
+var _sp_bots_slider: _Kit.MinimalSlider = null
+var _sp_diff_slider: _Kit.MinimalSlider = null
+var _sp_target_slider: _Kit.MinimalSlider = null
+var _sp_gfx_slider: _Kit.MinimalSlider = null
+var _pause_gfx_slider: _Kit.MinimalSlider = null
+var _pause_mute_toggle: _Kit.MinimalToggleRow = null
+var _pause_window_toggle: _Kit.MinimalToggleRow = null
 
 # Top-level UI layers
 var _menu_root: Control = null
@@ -1186,9 +1183,9 @@ var _reload_bar: ProgressBar = null
 var _reload_label: Label = null
 
 var _scoreboard_rows_box: VBoxContainer = null
-var _sens_slider: HSlider = null
+var _sens_slider: _Kit.MinimalSlider = null
 var _sens_val_label: Label = null
-var _vol_slider: HSlider = null
+var _vol_slider: _Kit.MinimalSlider = null
 var _vol_val_label: Label = null
 var _mute_check: CheckButton = null
 
@@ -1660,6 +1657,7 @@ func set_paused(paused: bool) -> void:
 		return
 	_is_paused = paused
 	_pause_root.visible = paused
+	_combat_root.visible = _in_match and not paused
 	_scoreboard_root.visible = false
 	if not paused and _keybind_panel != null:
 		_keybind_panel.close_panel()
@@ -1844,7 +1842,7 @@ func show_result_screen(summary: Dictionary) -> void:
 			pk, pd, phs, plong, pstreak, pblocks, pwings
 		]
 
-	# Earned Gold Title Badges
+	# Earned Gold Title Badges (minimalist borderless inline pills!)
 	if _result_badges_row != null:
 		for ch in _result_badges_row.get_children():
 			ch.queue_free()
@@ -1857,10 +1855,11 @@ func show_result_screen(summary: Dictionary) -> void:
 				continue
 			var pill := PanelContainer.new()
 			var psb := StyleBoxFlat.new()
-			psb.bg_color = Color(0.14, 0.11, 0.05, 0.92)
-			psb.border_color = _Kit.COL_GOLD_BRIGHT
-			psb.set_border_width_all(1)
-			psb.set_corner_radius_all(2)
+			psb.bg_color = Color(0.84, 0.71, 0.43, 0.10)
+			psb.border_color = Color(0.84, 0.71, 0.43, 0.65)
+			psb.set_border_width_all(0)
+			psb.border_width_bottom = 1
+			psb.set_corner_radius_all(0)
 			psb.content_margin_left = 10.0
 			psb.content_margin_right = 10.0
 			psb.content_margin_top = 3.0
@@ -1869,7 +1868,7 @@ func show_result_screen(summary: Dictionary) -> void:
 			var bl := Label.new()
 			bl.text = "★ " + b_txt
 			bl.add_theme_font_size_override("font_size", 12)
-			bl.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+			bl.add_theme_color_override("font_color", _Kit.COL_AMBER)
 			pill.add_child(bl)
 			_result_badges_row.add_child(pill)
 
@@ -1979,8 +1978,6 @@ func update_hud_telemetry(data: Dictionary) -> void:
 			_reticle.grapple_pulling = bool(data["grapple_pulling"])
 		if data.has("grapple_distance"):
 			_reticle.grapple_distance = float(data["grapple_distance"])
-		if data.has("is_sliding"):
-			_reticle.is_sliding = bool(data["is_sliding"])
 		if data.has("move_speed"):
 			var spd := float(data["move_speed"])
 			_reticle.move_speed = maxf(spd, float(data.get("grapple_pull_speed", 0.0)))
@@ -3091,8 +3088,7 @@ func _build_main_menu() -> void:
 	_home_overlay.add_child(footer)
 
 	# ========================================================================
-	# VIEW B: SLEEK SUB-SCREENS ("single", "host", "join", "lobby", "loadout")
-	# Leaves right ~60% open for Live 3D Hero & Multiplayer Squad Lineup!
+	# VIEW B: MINIMALIST OPEN-CANVAS SUB-SCREENS (Matches Homepage Aesthetic!)
 	# ========================================================================
 	_subscreen_root = Control.new()
 	_subscreen_root.name = "AAASubscreenRoot"
@@ -3101,22 +3097,43 @@ func _build_main_menu() -> void:
 	_subscreen_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_menu_root.add_child(_subscreen_root)
 
-	# Top Angled Navigation Ribbon (← 主页 + borderless gold-underlined tabs)
+	# Extra-smooth left-rail atmospheric gradient (zero heavy box frame!)
+	var sub_scrim := TextureRect.new()
+	sub_scrim.anchor_left = 0.0
+	sub_scrim.anchor_right = 0.50
+	sub_scrim.anchor_top = 0.0
+	sub_scrim.anchor_bottom = 1.0
+	sub_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sub_scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	sub_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub_scrim.texture = _Kit.make_linear_scrim(
+		Vector2(0.0, 0.5),
+		Vector2(1.0, 0.5),
+		[0.0, 0.58, 0.84, 1.0],
+		[
+			Color(0.020, 0.025, 0.036, 0.78),
+			Color(0.020, 0.025, 0.036, 0.62),
+			Color(0.020, 0.025, 0.036, 0.22),
+			Color(0.020, 0.025, 0.036, 0.0),
+		]
+	)
+	_subscreen_root.add_child(sub_scrim)
+
+	# Top Borderless Typography Navigation Ribbon (← 主页 + gold-underlined tabs)
 	var nav_ribbon := HBoxContainer.new()
 	nav_ribbon.anchor_left = 0.0
 	nav_ribbon.anchor_top = 0.0
-	nav_ribbon.offset_left = 42.0
-	nav_ribbon.offset_top = 20.0
-	nav_ribbon.offset_right = 630.0
+	nav_ribbon.offset_left = 48.0
+	nav_ribbon.offset_top = 24.0
+	nav_ribbon.offset_right = 560.0
 	nav_ribbon.offset_bottom = 58.0
-	nav_ribbon.add_theme_constant_override("separation", 8)
+	nav_ribbon.add_theme_constant_override("separation", 6)
 	_subscreen_root.add_child(nav_ribbon)
 
-	var back_btn := _Kit.KineticButton.new()
-	back_btn.variant = "secondary"
+	var back_btn := _Kit.MinimalTabButton.new()
 	back_btn.label_text = "← 主页"
 	back_btn.cjk_font = _cjk_font
-	back_btn.custom_minimum_size = Vector2(88.0, 34.0)
+	back_btn.custom_minimum_size = Vector2(72.0, 32.0)
 	back_btn.pressed.connect(func() -> void: select_menu_tab("home"))
 	nav_ribbon.add_child(back_btn)
 
@@ -3130,97 +3147,78 @@ func _build_main_menu() -> void:
 		var tab := _Kit.NavRibbonTab.new()
 		tab.label_text = str(tab_d[1])
 		tab.cjk_font = _cjk_font
-		tab.custom_minimum_size = Vector2(96.0, 34.0)
+		tab.custom_minimum_size = Vector2(86.0, 32.0)
 		tab.pressed.connect(func() -> void: select_menu_tab(tk))
 		nav_ribbon.add_child(tab)
 		_sub_nav_tabs[tk] = tab
 
-	# Left Tactical Frame (x: 42..504)
-	var sub_frame := _Kit.ChamferPanel.new()
-	sub_frame.name = "SubscreenChamferFrame"
-	sub_frame.bg_color = _Kit.COL_OBSIDIAN_GLASS
-	sub_frame.cut_tr = 4.0
-	sub_frame.cut_bl = 4.0
-	sub_frame.configure_margins(22.0, 18.0, 22.0, 18.0)
-	sub_frame.anchor_left = 0.0
-	sub_frame.anchor_top = 0.0
-	sub_frame.anchor_bottom = 1.0
-	sub_frame.offset_left = 42.0
-	sub_frame.offset_right = 504.0
-	sub_frame.offset_top = 72.0
-	sub_frame.offset_bottom = -34.0
-	_subscreen_root.add_child(sub_frame)
-
+	# Open Borderless Left Column Container (x: 48..452 — zero heavy outer box!)
 	var frame_body := VBoxContainer.new()
-	frame_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	frame_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame_body.name = "SubscreenMinimalRail"
+	frame_body.anchor_left = 0.0
+	frame_body.anchor_top = 0.0
+	frame_body.anchor_bottom = 1.0
+	frame_body.offset_left = 48.0
+	frame_body.offset_right = 452.0
+	frame_body.offset_top = 78.0
+	frame_body.offset_bottom = -36.0
 	frame_body.add_theme_constant_override("separation", 10)
-	sub_frame.add_child(frame_body)
+	_subscreen_root.add_child(frame_body)
 
-	# --- SUB-SCREEN 1: SINGLEPLAYER BRIEFING ("single") ---
+	# --- SUB-SCREEN 1: MINIMALIST SINGLEPLAYER ("single") ---
 	_singleplayer_view = VBoxContainer.new()
 	_singleplayer_view.name = "SingleplayerView"
 	_singleplayer_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_singleplayer_view.add_theme_constant_override("separation", 11)
+	_singleplayer_view.add_theme_constant_override("separation", 13)
 	frame_body.add_child(_singleplayer_view)
 
-	var sp_hdr := _Kit.SectionHeader.new()
-	sp_hdr.title_text = "单人模式"
-	sp_hdr.cjk_font = _cjk_font
-	_singleplayer_view.add_child(sp_hdr)
+	var sp_title := _Kit.make_shadow_label("单人模式", 24, _Kit.COL_TEXT_PRIMARY)
+	_singleplayer_view.add_child(sp_title)
+	var sp_wedge := GoldUnderlineWedge.new()
+	_singleplayer_view.add_child(sp_wedge)
 
 	_add_chip_row(_singleplayer_view, "模式", [
-		{"key": "ffa", "label": "混战模式"},
-		{"key": "tdm", "label": "红蓝对抗"},
-		{"key": "domination", "label": "据点争夺"},
-		{"key": "sandbox", "label": "自由沙盒"},
+		{"key": "ffa", "label": "混战"},
+		{"key": "tdm", "label": "红蓝"},
+		{"key": "domination", "label": "据点"},
+		{"key": "sandbox", "label": "沙盒"},
 	], _mode_buttons, func(k: String) -> void:
 		_selected_mode = k
 		_refresh_chips(_mode_buttons, k)
 		_selected_bots = _clamp_bots_for_mode(k, _selected_bots)
-		_refresh_bot_chip_availability()
-		_refresh_chips(_bot_buttons, str(_selected_bots))
-		if k == "domination":
-			_selected_target_kills = 500
-			_refresh_chips(_kills_buttons, "500")
-		elif k in ["ffa", "tdm"] and _selected_target_kills == 500:
-			_selected_target_kills = 25
-			_refresh_chips(_kills_buttons, "25")
+		_sync_sp_sliders_for_mode(k)
 	)
-	_add_chip_row(_singleplayer_view, "AI", [
-		{"key": "0", "label": "0"},
-		{"key": "2", "label": "2"},
-		{"key": "5", "label": "5"},
-		{"key": "8", "label": "8"},
-		{"key": "12", "label": "12"},
-	], _bot_buttons, func(k: String) -> void:
-		_selected_bots = _clamp_bots_for_mode(_selected_mode, int(k))
-		_refresh_chips(_bot_buttons, str(_selected_bots))
+
+	_sp_bots_slider = _Kit.MinimalSlider.new()
+	_sp_bots_slider.cjk_font = _cjk_font
+	_sp_bots_slider.value_changed.connect(func(v: float) -> void:
+		_selected_bots = _clamp_bots_for_mode(_selected_mode, int(round(v)))
 	)
-	_add_chip_row(_singleplayer_view, "难度", [
-		{"key": "easy", "label": "普通"},
-		{"key": "normal", "label": "标准"},
-		{"key": "hard", "label": "困难"},
-	], _diff_buttons, func(k: String) -> void:
-		_selected_difficulty = k
-		_refresh_chips(_diff_buttons, k)
+	_singleplayer_view.add_child(_sp_bots_slider)
+
+	_sp_diff_slider = _Kit.MinimalSlider.new()
+	_sp_diff_slider.cjk_font = _cjk_font
+	_sp_diff_slider.configure_discrete("难度", PackedStringArray(["轻松", "标准", "困难"]), _diff_key_to_idx(_selected_difficulty))
+	_sp_diff_slider.value_changed.connect(func(v: float) -> void:
+		_selected_difficulty = _diff_idx_to_key(int(round(v)))
 	)
-	_add_chip_row(_singleplayer_view, "目标", [
-		{"key": "15", "label": "15"},
-		{"key": "25", "label": "25"},
-		{"key": "500", "label": "500"},
-	], _kills_buttons, func(k: String) -> void:
-		_selected_target_kills = int(k)
-		_refresh_chips(_kills_buttons, k)
+	_singleplayer_view.add_child(_sp_diff_slider)
+
+	_sp_target_slider = _Kit.MinimalSlider.new()
+	_sp_target_slider.cjk_font = _cjk_font
+	_sp_target_slider.value_changed.connect(func(v: float) -> void:
+		_selected_target_kills = maxi(1, int(round(v)))
 	)
-	_refresh_bot_chip_availability()
-	_add_chip_row(_singleplayer_view, "画质", [
-		{"key": "ultra", "label": "极致"},
-		{"key": "high", "label": "高"},
-		{"key": "performance", "label": "流畅"},
-	], _gfx_buttons, func(k: String) -> void:
-		_set_graphics_selection(k)
+	_singleplayer_view.add_child(_sp_target_slider)
+
+	_sp_gfx_slider = _Kit.MinimalSlider.new()
+	_sp_gfx_slider.cjk_font = _cjk_font
+	_sp_gfx_slider.configure_discrete("画质", PackedStringArray(["流畅", "高", "极致"]), _gfx_key_to_idx(_selected_graphics))
+	_sp_gfx_slider.value_changed.connect(func(v: float) -> void:
+		_set_graphics_selection(_gfx_idx_to_key(int(round(v))))
 	)
+	_singleplayer_view.add_child(_sp_gfx_slider)
+	_sync_sp_sliders_for_mode(_selected_mode)
 
 	var sp_spacer := Control.new()
 	sp_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3235,7 +3233,7 @@ func _build_main_menu() -> void:
 	deploy_btn.pressed.connect(_on_deploy_pressed)
 	_singleplayer_view.add_child(deploy_btn)
 
-	# --- SUB-SCREEN 2: CLEAN LOADOUT & KEYBINDS ("loadout") ---
+	# --- SUB-SCREEN 2: MINIMALIST LOADOUT & KEYBINDS ("loadout") ---
 	_loadout_view = VBoxContainer.new()
 	_loadout_view.name = "LoadoutShowcaseView"
 	_loadout_view.visible = false
@@ -3243,14 +3241,19 @@ func _build_main_menu() -> void:
 	_loadout_view.add_theme_constant_override("separation", 10)
 	frame_body.add_child(_loadout_view)
 
+	var lo_title := _Kit.make_shadow_label("装备与按键", 24, _Kit.COL_TEXT_PRIMARY)
+	_loadout_view.add_child(lo_title)
+	var lo_wedge := GoldUnderlineWedge.new()
+	_loadout_view.add_child(lo_wedge)
+
 	var w_hdr := _Kit.SectionHeader.new()
 	w_hdr.title_text = "武器"
 	w_hdr.cjk_font = _cjk_font
 	_loadout_view.add_child(w_hdr)
 
-	var w_row := HBoxContainer.new()
-	w_row.add_theme_constant_override("separation", 8)
-	_loadout_view.add_child(w_row)
+	var w_col := VBoxContainer.new()
+	w_col.add_theme_constant_override("separation", 4)
+	_loadout_view.add_child(w_col)
 
 	for wd: Array in [
 		["rifle", "QBZ-191 战术步枪", "[1] 消音全息 · 无限弹药", "rifle"],
@@ -3263,35 +3266,30 @@ func _build_main_menu() -> void:
 		wcard.accent_color = _Kit.COL_GOLD_BRIGHT
 		wcard.cjk_font = _cjk_font
 		wcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		wcard.custom_minimum_size.y = 52.0
+		wcard.custom_minimum_size.y = 48.0
 		var pm := str(wd[0])
 		wcard.pressed.connect(func() -> void: set_hero_preview_mode(pm))
-		w_row.add_child(wcard)
+		w_col.add_child(wcard)
 		_loadout_weapon_cards[pm] = wcard
 
 	var sk_hdr := _Kit.SectionHeader.new()
-	sk_hdr.title_text = "技能"
+	sk_hdr.title_text = "技能与机动"
 	sk_hdr.cjk_font = _cjk_font
 	_loadout_view.add_child(sk_hdr)
 
 	_loadout_skill_box = VBoxContainer.new()
-	_loadout_skill_box.add_theme_constant_override("separation", 7)
+	_loadout_skill_box.add_theme_constant_override("separation", 4)
 	_loadout_view.add_child(_loadout_skill_box)
 	_rebuild_loadout_skill_cards()
 
-	var univ_hdr := _Kit.SectionHeader.new()
-	univ_hdr.title_text = "机动"
-	univ_hdr.cjk_font = _cjk_font
-	_loadout_view.add_child(univ_hdr)
-
 	_loadout_grapple_card = ShowcaseGearCard.new()
 	_loadout_grapple_card.title_text = "[%s] 战术抓钩" % _key_label("grapple", "E")
-	_loadout_grapple_card.subtitle_text = "钢索抓钩"
+	_loadout_grapple_card.subtitle_text = "通用钢索机动"
 	_loadout_grapple_card.tag_text = "通用"
 	_loadout_grapple_card.icon_kind = "grapple"
 	_loadout_grapple_card.accent_color = _Kit.COL_CYAN
 	_loadout_grapple_card.cjk_font = _cjk_font
-	_loadout_grapple_card.custom_minimum_size.y = 48.0
+	_loadout_grapple_card.custom_minimum_size.y = 46.0
 	_loadout_grapple_card.pressed.connect(func() -> void: set_hero_preview_mode("grapple"))
 	_loadout_view.add_child(_loadout_grapple_card)
 
@@ -3300,10 +3298,10 @@ func _build_main_menu() -> void:
 	_loadout_view.add_child(lo_spacer)
 
 	var kb_cta := _Kit.KineticButton.new()
-	kb_cta.variant = "primary_gold"
+	kb_cta.variant = "hero_gold"
 	kb_cta.label_text = "按键设置"
 	kb_cta.cjk_font = _cjk_font
-	kb_cta.custom_minimum_size.y = 44.0
+	kb_cta.custom_minimum_size.y = 46.0
 	kb_cta.pressed.connect(open_keybinds)
 	_loadout_view.add_child(kb_cta)
 
@@ -3323,12 +3321,8 @@ func _build_main_menu() -> void:
 	)
 	frame_body.add_child(_lobby_panel)
 
-	# Initialize chip states & default hero preview
+	# Initialize tab states & default hero preview
 	_refresh_chips(_mode_buttons, _selected_mode)
-	_refresh_chips(_bot_buttons, str(_selected_bots))
-	_refresh_chips(_diff_buttons, _selected_difficulty)
-	_refresh_chips(_kills_buttons, str(_selected_target_kills))
-	_refresh_chips(_gfx_buttons, _selected_graphics)
 	set_hero_preview_mode("rifle")
 
 
@@ -4062,7 +4056,7 @@ func _update_damage_number_pool(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# 3. UNIFIED AAA SCOREBOARD, PAUSE & MATCH RESULT (ChamferPanel + Crest!)
+# 3. MINIMALIST SCOREBOARD, HOMEPAGE-STYLE PAUSE & CINEMATIC MATCH RESULT
 # ---------------------------------------------------------------------------
 func _build_scoreboard_overlay() -> void:
 	_scoreboard_root = Control.new()
@@ -4072,40 +4066,44 @@ func _build_scoreboard_overlay() -> void:
 	_scoreboard_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_scoreboard_root)
 
-	var panel := _Kit.ChamferPanel.new()
-	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 4.0
-	panel.cut_bl = 4.0
-	panel.configure_margins(26.0, 22.0, 26.0, 22.0)
+	var veil := ColorRect.new()
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.color = Color(0.016, 0.021, 0.031, 0.72)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scoreboard_root.add_child(veil)
+
+	var panel := MarginContainer.new()
 	panel.anchor_left = 0.20
 	panel.anchor_right = 0.80
-	panel.anchor_top = 0.17
-	panel.anchor_bottom = 0.81
+	panel.anchor_top = 0.16
+	panel.anchor_bottom = 0.82
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_scoreboard_root.add_child(panel)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(v)
 
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
+	hdr.add_theme_constant_override("separation", 12)
 	v.add_child(hdr)
-	var crest := _Kit.make_emblem_rect(26.0)
+	var crest := _Kit.make_emblem_rect(28.0)
 	if crest.texture != null:
 		hdr.add_child(crest)
 
-	_scoreboard_title_label = Label.new()
-	_scoreboard_title_label.text = "战绩面板"
+	_scoreboard_title_label = _Kit.make_shadow_label("战绩面板", 22, _Kit.COL_TEXT_PRIMARY)
 	_scoreboard_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_scoreboard_title_label.add_theme_font_size_override("font_size", 19)
-	_scoreboard_title_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
 	hdr.add_child(_scoreboard_title_label)
+
+	var sb_wedge := GoldUnderlineWedge.new()
+	v.add_child(sb_wedge)
 
 	v.add_child(_make_scoreboard_header_row())
 	v.add_child(_make_hairline())
 
 	_scoreboard_rows_box = VBoxContainer.new()
-	_scoreboard_rows_box.add_theme_constant_override("separation", 4)
+	_scoreboard_rows_box.add_theme_constant_override("separation", 2)
 	v.add_child(_scoreboard_rows_box)
 
 
@@ -4117,140 +4115,102 @@ func _build_pause_overlay() -> void:
 	_pause_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	_root.add_child(_pause_root)
 
-	var dim := ColorRect.new()
+	# Homepage-Identical Directional Left Scrim (live battlefield remains subtly visible on right!)
+	var dim := TextureRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.025, 0.036, 0.72)
+	dim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	dim.stretch_mode = TextureRect.STRETCH_SCALE
+	dim.texture = _Kit.make_linear_scrim(
+		Vector2(0.0, 0.5),
+		Vector2(1.0, 0.5),
+		[0.0, 0.45, 0.72, 1.0],
+		[
+			Color(0.018, 0.023, 0.034, 0.88),
+			Color(0.018, 0.023, 0.034, 0.76),
+			Color(0.018, 0.023, 0.034, 0.36),
+			Color(0.018, 0.023, 0.034, 0.14),
+		]
+	)
 	_pause_root.add_child(dim)
 
-	var panel := _Kit.ChamferPanel.new()
-	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 4.0
-	panel.cut_bl = 4.0
-	panel.configure_margins(30.0, 22.0, 30.0, 22.0)
-	panel.anchor_left = 0.29
-	panel.anchor_right = 0.71
-	panel.anchor_top = 0.08
-	panel.anchor_bottom = 0.92
-	_pause_root.add_child(panel)
-
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 13)
-	panel.add_child(v)
-
+	# Top-Left Minimalist Header (identical to Homepage lockup!)
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 12)
-	v.add_child(hdr)
-	var crest := _Kit.make_emblem_rect(32.0)
+	hdr.anchor_left = 0.0
+	hdr.anchor_top = 0.0
+	hdr.offset_left = 48.0
+	hdr.offset_top = 38.0
+	hdr.offset_right = 460.0
+	hdr.offset_bottom = 104.0
+	hdr.add_theme_constant_override("separation", 14)
+	_pause_root.add_child(hdr)
+
+	var crest := _Kit.make_emblem_rect(48.0)
 	if crest.texture != null:
 		hdr.add_child(crest)
-	var title := Label.new()
-	title.text = "战术暂停"
-	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", _Kit.COL_IVORY)
-	hdr.add_child(title)
 
-	v.add_child(_make_hairline())
+	var title_stack := VBoxContainer.new()
+	title_stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_stack.add_theme_constant_override("separation", 4)
+	hdr.add_child(title_stack)
 
-	var sens_row := HBoxContainer.new()
-	sens_row.add_theme_constant_override("separation", 12)
-	v.add_child(sens_row)
-	var sens_lbl := Label.new()
-	sens_lbl.text = "鼠标灵敏度"
-	sens_lbl.custom_minimum_size.x = 92.0
-	sens_lbl.add_theme_font_size_override("font_size", 13)
-	sens_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
-	sens_row.add_child(sens_lbl)
+	var title := _Kit.make_shadow_label("暂停", 30, _Kit.COL_TEXT_PRIMARY)
+	title_stack.add_child(title)
+	title_stack.add_child(GoldUnderlineWedge.new())
 
-	_sens_slider = HSlider.new()
-	_sens_slider.min_value = 0.4
-	_sens_slider.max_value = 2.5
-	_sens_slider.step = 0.05
-	_sens_slider.value = 1.0
-	_sens_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sens_slider.value_changed.connect(_on_sensitivity_slider_changed)
-	sens_row.add_child(_sens_slider)
+	# Left Column: Homepage-Style Floating Borderless Action Stack
+	var nav_col := VBoxContainer.new()
+	nav_col.anchor_left = 0.0
+	nav_col.anchor_top = 0.0
+	nav_col.anchor_bottom = 1.0
+	nav_col.offset_left = 48.0
+	nav_col.offset_right = 318.0
+	nav_col.offset_top = 136.0
+	nav_col.offset_bottom = -42.0
+	nav_col.add_theme_constant_override("separation", 8)
+	_pause_root.add_child(nav_col)
 
-	_sens_val_label = Label.new()
-	_sens_val_label.text = "1.00x"
-	_sens_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_sens_val_label.custom_minimum_size.x = 50.0
-	_sens_val_label.add_theme_font_size_override("font_size", 13)
-	_sens_val_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
-	sens_row.add_child(_sens_val_label)
-
-	var vol_row := HBoxContainer.new()
-	vol_row.add_theme_constant_override("separation", 12)
-	v.add_child(vol_row)
-	var vol_lbl := Label.new()
-	vol_lbl.text = "主音量"
-	vol_lbl.custom_minimum_size.x = 92.0
-	vol_lbl.add_theme_font_size_override("font_size", 13)
-	vol_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
-	vol_row.add_child(vol_lbl)
-
-	_vol_slider = HSlider.new()
-	_vol_slider.min_value = 0.0
-	_vol_slider.max_value = 1.0
-	_vol_slider.step = 0.02
-	_vol_slider.value = 0.85
-	_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_vol_slider.value_changed.connect(_on_volume_slider_changed)
-	vol_row.add_child(_vol_slider)
-
-	_vol_val_label = Label.new()
-	_vol_val_label.text = "85%"
-	_vol_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_vol_val_label.custom_minimum_size.x = 50.0
-	_vol_val_label.add_theme_font_size_override("font_size", 13)
-	_vol_val_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
-	vol_row.add_child(_vol_val_label)
-
-	var toggle_row := HBoxContainer.new()
-	toggle_row.add_theme_constant_override("separation", 10)
-	v.add_child(toggle_row)
-
-	_mute_check = CheckButton.new()
-	_mute_check.text = "快速静音"
-	_mute_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mute_check.add_theme_font_size_override("font_size", 13)
-	_mute_check.add_theme_color_override("font_color", _Kit.COL_IVORY)
-	_mute_check.toggled.connect(func(pressed: bool) -> void:
-		_is_muted_state = pressed
-		_refresh_quick_toggles()
-		mute_toggled.emit(pressed)
+	var resume_btn := _Kit.KineticButton.new()
+	resume_btn.variant = "hero_gold"
+	resume_btn.icon_kind = "play"
+	resume_btn.label_text = "继续战斗"
+	resume_btn.cjk_font = _cjk_font
+	resume_btn.custom_minimum_size = Vector2(266.0, 50.0)
+	resume_btn.pressed.connect(func() -> void:
+		set_paused(false)
+		resume_requested.emit()
 	)
-	toggle_row.add_child(_mute_check)
+	nav_col.add_child(resume_btn)
 
-	_pause_window_btn = _Kit.KineticButton.new()
-	_pause_window_btn.variant = "secondary"
-	_pause_window_btn.label_text = "切换全屏"
-	_pause_window_btn.cjk_font = _cjk_font
-	_pause_window_btn.custom_minimum_size = Vector2(126.0, 32.0)
-	_pause_window_btn.pressed.connect(func() -> void: set_windowed_mode(not _is_windowed_mode))
-	toggle_row.add_child(_pause_window_btn)
+	var gap1 := Control.new()
+	gap1.custom_minimum_size.y = 8.0
+	nav_col.add_child(gap1)
 
-	_add_chip_row(v, "画质预设", [
-		{"key": "ultra", "label": "极致"},
-		{"key": "high", "label": "高画质"},
-		{"key": "performance", "label": "流畅"},
-	], _pause_gfx_buttons, func(k: String) -> void:
-		_set_graphics_selection(k)
-	)
-	_refresh_chips(_pause_gfx_buttons, _selected_graphics)
+	var keybinds_pause_btn := _Kit.KineticButton.new()
+	keybinds_pause_btn.variant = "menu"
+	keybinds_pause_btn.icon_kind = "loadout"
+	keybinds_pause_btn.label_text = "按键设置"
+	keybinds_pause_btn.cjk_font = _cjk_font
+	keybinds_pause_btn.custom_minimum_size = Vector2(246.0, 38.0)
+	keybinds_pause_btn.pressed.connect(open_keybinds)
+	nav_col.add_child(keybinds_pause_btn)
 
-	var sp := Control.new()
-	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(sp)
+	var restart_btn := _Kit.KineticButton.new()
+	restart_btn.variant = "menu"
+	restart_btn.icon_kind = "drill"
+	restart_btn.label_text = "重新开始"
+	restart_btn.cjk_font = _cjk_font
+	restart_btn.custom_minimum_size = Vector2(246.0, 38.0)
+	restart_btn.pressed.connect(func() -> void: restart_match_requested.emit())
+	nav_col.add_child(restart_btn)
 
 	_sandbox_pause_row = HBoxContainer.new()
 	_sandbox_pause_row.visible = _sandbox_controls_visible
-	_sandbox_pause_row.add_theme_constant_override("separation", 10)
-	v.add_child(_sandbox_pause_row)
+	_sandbox_pause_row.add_theme_constant_override("separation", 6)
+	nav_col.add_child(_sandbox_pause_row)
 
 	var sb_restore_btn := _Kit.KineticButton.new()
-	sb_restore_btn.variant = "secondary"
-	sb_restore_btn.label_text = "一键复原校园"
+	sb_restore_btn.variant = "menu"
+	sb_restore_btn.label_text = "复原校园"
 	sb_restore_btn.cjk_font = _cjk_font
 	sb_restore_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sb_restore_btn.custom_minimum_size.y = 36.0
@@ -4258,54 +4218,20 @@ func _build_pause_overlay() -> void:
 	_sandbox_pause_row.add_child(sb_restore_btn)
 
 	var sb_collapse_btn := _Kit.KineticButton.new()
-	sb_collapse_btn.variant = "secondary"
-	sb_collapse_btn.label_text = "模拟楼翼爆破"
+	sb_collapse_btn.variant = "menu"
+	sb_collapse_btn.label_text = "楼翼爆破"
 	sb_collapse_btn.cjk_font = _cjk_font
 	sb_collapse_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sb_collapse_btn.custom_minimum_size.y = 36.0
 	sb_collapse_btn.pressed.connect(func() -> void: sandbox_collapse_requested.emit())
 	_sandbox_pause_row.add_child(sb_collapse_btn)
 
-	v.add_child(_make_hairline())
-
-	var resume_btn := _Kit.KineticButton.new()
-	resume_btn.variant = "primary_gold"
-	resume_btn.label_text = "继续游戏"
-	resume_btn.cjk_font = _cjk_font
-	resume_btn.custom_minimum_size.y = 44.0
-	resume_btn.pressed.connect(func() -> void:
-		set_paused(false)
-		resume_requested.emit()
-	)
-	v.add_child(resume_btn)
-
-	var keybinds_pause_btn := _Kit.KineticButton.new()
-	keybinds_pause_btn.variant = "secondary"
-	keybinds_pause_btn.label_text = "自定义按键配置"
-	keybinds_pause_btn.cjk_font = _cjk_font
-	keybinds_pause_btn.custom_minimum_size.y = 38.0
-	keybinds_pause_btn.pressed.connect(open_keybinds)
-	v.add_child(keybinds_pause_btn)
-
-	var row_mid := HBoxContainer.new()
-	row_mid.add_theme_constant_override("separation", 10)
-	v.add_child(row_mid)
-
-	var restart_btn := _Kit.KineticButton.new()
-	restart_btn.variant = "secondary"
-	restart_btn.label_text = "重新开始"
-	restart_btn.cjk_font = _cjk_font
-	restart_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	restart_btn.custom_minimum_size.y = 38.0
-	restart_btn.pressed.connect(func() -> void: restart_match_requested.emit())
-	row_mid.add_child(restart_btn)
-
 	_pause_menu_btn = _Kit.KineticButton.new()
-	_pause_menu_btn.variant = "secondary"
+	_pause_menu_btn.variant = "menu"
+	_pause_menu_btn.icon_kind = "host"
 	_pause_menu_btn.label_text = "返回主页"
 	_pause_menu_btn.cjk_font = _cjk_font
-	_pause_menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_pause_menu_btn.custom_minimum_size.y = 38.0
+	_pause_menu_btn.custom_minimum_size = Vector2(246.0, 38.0)
 	_pause_menu_btn.pressed.connect(func() -> void:
 		var nm := _get_net()
 		if nm != null and bool(nm.call("is_multiplayer")):
@@ -4314,15 +4240,84 @@ func _build_pause_overlay() -> void:
 		show_main_menu()
 		return_to_menu_requested.emit()
 	)
-	row_mid.add_child(_pause_menu_btn)
+	nav_col.add_child(_pause_menu_btn)
+
+	var nav_sp := Control.new()
+	nav_sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav_col.add_child(nav_sp)
 
 	var quit_btn := _Kit.KineticButton.new()
-	quit_btn.variant = "danger"
-	quit_btn.label_text = "退出桌面"
+	quit_btn.variant = "ghost"
+	quit_btn.icon_kind = "quit"
+	quit_btn.label_text = "退出游戏"
 	quit_btn.cjk_font = _cjk_font
-	quit_btn.custom_minimum_size.y = 38.0
+	quit_btn.custom_minimum_size = Vector2(140.0, 30.0)
+	quit_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	quit_btn.pressed.connect(_on_quit_pressed)
-	v.add_child(quit_btn)
+	nav_col.add_child(quit_btn)
+
+	# Adjacent Minimalist Settings Column (Sliders + Hairline Switches — ZERO boxes!)
+	var set_col := VBoxContainer.new()
+	set_col.anchor_left = 0.0
+	set_col.anchor_top = 0.0
+	set_col.anchor_bottom = 1.0
+	set_col.offset_left = 368.0
+	set_col.offset_right = 636.0
+	set_col.offset_top = 136.0
+	set_col.offset_bottom = -42.0
+	set_col.add_theme_constant_override("separation", 14)
+	_pause_root.add_child(set_col)
+
+	var set_hdr := _Kit.SectionHeader.new()
+	set_hdr.title_text = "快捷设置"
+	set_hdr.cjk_font = _cjk_font
+	set_col.add_child(set_hdr)
+
+	_sens_slider = _Kit.MinimalSlider.new()
+	_sens_slider.cjk_font = _cjk_font
+	_sens_slider.configure_range("鼠标灵敏度", 0.40, 2.50, 0.05, 1.00, "x", 2)
+	_sens_slider.value_changed.connect(_on_sensitivity_slider_changed)
+	set_col.add_child(_sens_slider)
+
+	_vol_slider = _Kit.MinimalSlider.new()
+	_vol_slider.cjk_font = _cjk_font
+	_vol_slider.configure_range("主音量", 0.0, 100.0, 2.0, 85.0, "%", 0)
+	_vol_slider.value_changed.connect(func(pct: float) -> void: _on_volume_slider_changed(pct * 0.01))
+	set_col.add_child(_vol_slider)
+
+	_pause_gfx_slider = _Kit.MinimalSlider.new()
+	_pause_gfx_slider.cjk_font = _cjk_font
+	_pause_gfx_slider.configure_discrete("画质", PackedStringArray(["流畅", "高", "极致"]), _gfx_key_to_idx(_selected_graphics))
+	_pause_gfx_slider.value_changed.connect(func(v: float) -> void:
+		_set_graphics_selection(_gfx_idx_to_key(int(round(v))))
+	)
+	set_col.add_child(_pause_gfx_slider)
+
+	set_col.add_child(_make_hairline())
+
+	_pause_mute_toggle = _Kit.MinimalToggleRow.new()
+	_pause_mute_toggle.title_text = "静音"
+	_pause_mute_toggle.on_text = "已静音"
+	_pause_mute_toggle.off_text = "开启"
+	_pause_mute_toggle.cjk_font = _cjk_font
+	_pause_mute_toggle.set_state_no_signal(_is_muted_state)
+	_pause_mute_toggle.toggled.connect(func(pressed: bool) -> void:
+		_is_muted_state = pressed
+		_refresh_quick_toggles()
+		mute_toggled.emit(pressed)
+	)
+	set_col.add_child(_pause_mute_toggle)
+
+	_pause_window_toggle = _Kit.MinimalToggleRow.new()
+	_pause_window_toggle.title_text = "显示模式"
+	_pause_window_toggle.on_text = "全屏"
+	_pause_window_toggle.off_text = "窗口"
+	_pause_window_toggle.cjk_font = _cjk_font
+	_pause_window_toggle.set_state_no_signal(not _is_windowed_mode)
+	_pause_window_toggle.toggled.connect(func(full_on: bool) -> void:
+		set_windowed_mode(not full_on)
+	)
+	set_col.add_child(_pause_window_toggle)
 
 
 func _build_result_overlay() -> void:
@@ -4333,24 +4328,21 @@ func _build_result_overlay() -> void:
 	_result_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	_root.add_child(_result_root)
 
+	# Soft Cinematic Smoked Veil (ZERO giant dark modal box!)
 	var dim := ColorRect.new()
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.025, 0.036, 0.74)
+	dim.color = Color(0.016, 0.021, 0.031, 0.84)
 	_result_root.add_child(dim)
 
-	var panel := _Kit.ChamferPanel.new()
-	panel.bg_color = _Kit.COL_OBSIDIAN_SOLID
-	panel.cut_tr = 4.0
-	panel.cut_bl = 4.0
-	panel.configure_margins(30.0, 20.0, 30.0, 20.0)
-	panel.anchor_left = 0.14
-	panel.anchor_right = 0.86
-	panel.anchor_top = 0.06
-	panel.anchor_bottom = 0.94
+	var panel := MarginContainer.new()
+	panel.anchor_left = 0.16
+	panel.anchor_right = 0.84
+	panel.anchor_top = 0.07
+	panel.anchor_bottom = 0.93
 	_result_root.add_child(panel)
 
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 8)
+	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
 
 	var title_box := HBoxContainer.new()
@@ -4362,64 +4354,61 @@ func _build_result_overlay() -> void:
 	if crest.texture != null:
 		title_box.add_child(crest)
 
-	_result_title_label = Label.new()
-	_result_title_label.text = "胜利"
+	_result_title_label = _Kit.make_shadow_label("胜利", 38, _Kit.COL_AMBER)
 	_result_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_result_title_label.add_theme_font_size_override("font_size", 32)
-	_result_title_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	title_box.add_child(_result_title_label)
 
 	_result_sub_label = Label.new()
 	_result_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_sub_label.add_theme_font_size_override("font_size", 13)
-	_result_sub_label.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
+	_result_sub_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	v.add_child(_result_sub_label)
 
+	# Minimalist Hairline MVP Strip (transparent — zero boxy gold slabs!)
 	_result_mvp_panel = PanelContainer.new()
 	_result_mvp_panel.visible = false
 	var mvp_sb := StyleBoxFlat.new()
-	mvp_sb.bg_color = Color(0.10, 0.09, 0.06, 0.88)
-	mvp_sb.border_color = _Kit.COL_GOLD_BRIGHT
-	mvp_sb.border_width_left = 3
-	mvp_sb.border_width_right = 3
+	mvp_sb.bg_color = Color(1.0, 1.0, 1.0, 0.035)
+	mvp_sb.border_color = Color(0.84, 0.71, 0.43, 0.35)
+	mvp_sb.set_border_width_all(0)
 	mvp_sb.border_width_top = 1
 	mvp_sb.border_width_bottom = 1
-	mvp_sb.set_corner_radius_all(2)
+	mvp_sb.set_corner_radius_all(0)
 	mvp_sb.content_margin_left = 14.0
 	mvp_sb.content_margin_right = 14.0
-	mvp_sb.content_margin_top = 6.0
-	mvp_sb.content_margin_bottom = 6.0
+	mvp_sb.content_margin_top = 8.0
+	mvp_sb.content_margin_bottom = 8.0
 	_result_mvp_panel.add_theme_stylebox_override("panel", mvp_sb)
 	v.add_child(_result_mvp_panel)
 
 	var mvp_v := VBoxContainer.new()
-	mvp_v.add_theme_constant_override("separation", 2)
+	mvp_v.add_theme_constant_override("separation", 3)
 	_result_mvp_panel.add_child(mvp_v)
 
 	_result_mvp_label = Label.new()
 	_result_mvp_label.text = "MVP"
 	_result_mvp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_mvp_label.add_theme_font_size_override("font_size", 15)
-	_result_mvp_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
+	_result_mvp_label.add_theme_color_override("font_color", _Kit.COL_AMBER)
 	mvp_v.add_child(_result_mvp_label)
 
 	_result_mvp_detail_label = Label.new()
 	_result_mvp_detail_label.text = ""
 	_result_mvp_detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_result_mvp_detail_label.add_theme_font_size_override("font_size", 12)
-	_result_mvp_detail_label.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	_result_mvp_detail_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
 	mvp_v.add_child(_result_mvp_detail_label)
 
 	_result_stats_label = Label.new()
 	_result_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_result_stats_label.add_theme_font_size_override("font_size", 13)
+	_result_stats_label.add_theme_font_size_override("font_size", 12)
 	_result_stats_label.add_theme_color_override("font_color", _Kit.COL_CHAMPAGNE)
 	v.add_child(_result_stats_label)
 
 	_result_badges_row = HBoxContainer.new()
 	_result_badges_row.visible = false
 	_result_badges_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_result_badges_row.add_theme_constant_override("separation", 8)
+	_result_badges_row.add_theme_constant_override("separation", 10)
 	v.add_child(_result_badges_row)
 
 	v.add_child(_make_hairline())
@@ -4427,30 +4416,30 @@ func _build_result_overlay() -> void:
 
 	_result_board_box = VBoxContainer.new()
 	_result_board_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_result_board_box.add_theme_constant_override("separation", 4)
+	_result_board_box.add_theme_constant_override("separation", 2)
 	v.add_child(_result_board_box)
 
 	v.add_child(_make_hairline())
 
 	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 12)
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 18)
 	v.add_child(btn_row)
 
 	var again_btn := _Kit.KineticButton.new()
-	again_btn.variant = "primary_gold"
+	again_btn.variant = "hero_gold"
+	again_btn.icon_kind = "play"
 	again_btn.label_text = "再来一局"
 	again_btn.cjk_font = _cjk_font
-	again_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	again_btn.custom_minimum_size.y = 42.0
+	again_btn.custom_minimum_size = Vector2(210.0, 46.0)
 	again_btn.pressed.connect(func() -> void: restart_match_requested.emit())
 	btn_row.add_child(again_btn)
 
 	var menu_btn := _Kit.KineticButton.new()
-	menu_btn.variant = "secondary"
+	menu_btn.variant = "menu"
 	menu_btn.label_text = "返回主页"
 	menu_btn.cjk_font = _cjk_font
-	menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	menu_btn.custom_minimum_size.y = 42.0
+	menu_btn.custom_minimum_size = Vector2(148.0, 42.0)
 	menu_btn.pressed.connect(func() -> void:
 		show_main_menu()
 		return_to_menu_requested.emit()
@@ -4458,10 +4447,11 @@ func _build_result_overlay() -> void:
 	btn_row.add_child(menu_btn)
 
 	var quit_btn := _Kit.KineticButton.new()
-	quit_btn.variant = "danger"
-	quit_btn.label_text = "退出桌面"
+	quit_btn.variant = "ghost"
+	quit_btn.icon_kind = "quit"
+	quit_btn.label_text = "退出游戏"
 	quit_btn.cjk_font = _cjk_font
-	quit_btn.custom_minimum_size = Vector2(132.0, 42.0)
+	quit_btn.custom_minimum_size = Vector2(116.0, 34.0)
 	quit_btn.pressed.connect(_on_quit_pressed)
 	btn_row.add_child(quit_btn)
 
@@ -4876,45 +4866,111 @@ func _make_flat_bar(col: Color, radius: int) -> StyleBoxFlat:
 
 func _add_chip_row(parent: VBoxContainer, label_text: String, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 8)
 	parent.add_child(row)
 
 	var lbl := Label.new()
 	lbl.text = label_text
-	lbl.custom_minimum_size.x = 72.0
+	lbl.custom_minimum_size.x = 52.0
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", _Kit.COL_IVORY_MUTED)
+	lbl.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	row.add_child(lbl)
 
 	var tabs := HBoxContainer.new()
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tabs.add_theme_constant_override("separation", 6)
+	tabs.add_theme_constant_override("separation", 4)
 	row.add_child(tabs)
 
 	for opt in options:
 		var key := str(opt["key"])
-		var chip := _Kit.SkewChipButton.new()
-		chip.label_text = str(opt["label"])
-		chip.cjk_font = _cjk_font
-		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		chip.custom_minimum_size.y = 30.0
-		chip.pressed.connect(func() -> void: on_pick.call(key))
-		tabs.add_child(chip)
-		dict_out[key] = chip
+		var btn := _Kit.MinimalTabButton.new()
+		btn.label_text = str(opt["label"])
+		btn.cjk_font = _cjk_font
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size.y = 28.0
+		btn.pressed.connect(func() -> void: on_pick.call(key))
+		tabs.add_child(btn)
+		dict_out[key] = btn
 
 
 func _refresh_chips(group: Dictionary, selected_key: String) -> void:
 	for k in group.keys():
 		var raw_chip: Variant = group[k]
-		if is_instance_valid(raw_chip) and raw_chip is _Kit.SkewChipButton:
+		if is_instance_valid(raw_chip) and raw_chip is _Kit.MinimalTabButton:
+			(raw_chip as _Kit.MinimalTabButton).set_selected(str(k) == selected_key)
+		elif is_instance_valid(raw_chip) and raw_chip is _Kit.SkewChipButton:
 			(raw_chip as _Kit.SkewChipButton).set_selected(str(k) == selected_key)
+
+
+func _diff_key_to_idx(k: String) -> int:
+	match k.strip_edges().to_lower():
+		"easy":
+			return 0
+		"hard":
+			return 2
+		_:
+			return 1
+
+
+func _diff_idx_to_key(i: int) -> String:
+	match clampi(i, 0, 2):
+		0:
+			return "easy"
+		2:
+			return "hard"
+		_:
+			return "normal"
+
+
+func _gfx_key_to_idx(k: String) -> int:
+	match k.strip_edges().to_lower():
+		"performance", "low", "fast":
+			return 0
+		"ultra":
+			return 2
+		_:
+			return 1
+
+
+func _gfx_idx_to_key(i: int) -> String:
+	match clampi(i, 0, 2):
+		0:
+			return "performance"
+		2:
+			return "ultra"
+		_:
+			return "high"
+
+
+func _sync_sp_sliders_for_mode(mode_key: String) -> void:
+	var m := mode_key.strip_edges().to_lower()
+	if _sp_bots_slider != null:
+		var min_b := 0.0 if m == "sandbox" else (2.0 if m == "domination" else 1.0)
+		_selected_bots = _clamp_bots_for_mode(m, _selected_bots)
+		_sp_bots_slider.configure_range("AI 数量", min_b, 12.0, 1.0, float(_selected_bots), " 名", 0)
+	if _sp_target_slider != null:
+		if m == "sandbox":
+			_sp_target_slider.visible = false
+		elif m == "domination":
+			_sp_target_slider.visible = true
+			if _selected_target_kills < 200:
+				_selected_target_kills = 500
+			_sp_target_slider.configure_range("目标积分", 200.0, 1000.0, 50.0, float(_selected_target_kills), " 分", 0)
+		else:
+			_sp_target_slider.visible = true
+			if _selected_target_kills > 60:
+				_selected_target_kills = 25
+			_sp_target_slider.configure_range("目标击败", 10.0, 50.0, 5.0, float(_selected_target_kills), " 次", 0)
 
 
 func _set_graphics_selection(preset: String) -> void:
 	_selected_graphics = preset
-	_refresh_chips(_gfx_buttons, preset)
-	_refresh_chips(_pause_gfx_buttons, preset)
+	var g_idx := float(_gfx_key_to_idx(preset))
+	if _sp_gfx_slider != null:
+		_sp_gfx_slider.set_value_no_signal(g_idx)
+	if _pause_gfx_slider != null:
+		_pause_gfx_slider.set_value_no_signal(g_idx)
 	graphics_preset_changed.emit(preset)
 
 
@@ -4970,15 +5026,15 @@ func _populate_board_container(container: VBoxContainer, rows: Array) -> void:
 
 		var row_panel := PanelContainer.new()
 		var rsb := StyleBoxFlat.new()
-		rsb.bg_color = Color(0.169, 0.478, 0.894, 0.20) if is_player else Color(0.082, 0.105, 0.140, 0.45)
-		rsb.border_color = _Kit.COL_CYAN if is_player else _Kit.COL_GRID_LINE
-		rsb.border_width_left = 3 if is_player else 0
+		rsb.bg_color = Color(1.0, 1.0, 1.0, 0.065) if is_player else Color(0.0, 0.0, 0.0, 0.0)
+		rsb.border_color = _Kit.COL_AMBER if is_player else Color(1.0, 1.0, 1.0, 0.08)
+		rsb.border_width_left = 2 if is_player else 0
 		rsb.border_width_bottom = 1
 		rsb.set_corner_radius_all(0)
-		rsb.content_margin_left = 8.0
-		rsb.content_margin_right = 8.0
-		rsb.content_margin_top = 4.0
-		rsb.content_margin_bottom = 4.0
+		rsb.content_margin_left = 10.0
+		rsb.content_margin_right = 10.0
+		rsb.content_margin_top = 5.0
+		rsb.content_margin_bottom = 5.0
 		row_panel.add_theme_stylebox_override("panel", rsb)
 
 		var hbox := HBoxContainer.new()
@@ -5111,6 +5167,10 @@ func _refresh_quick_toggles() -> void:
 		_quick_window_btn.set_icon_mode("fullscreen" if _is_windowed_mode else "window", not _is_windowed_mode, "切换全屏模式" if _is_windowed_mode else "切换窗口模式")
 	if _pause_window_btn != null:
 		_pause_window_btn.set_label("切换全屏" if _is_windowed_mode else "切换窗口")
+	if _pause_window_toggle != null:
+		_pause_window_toggle.set_state_no_signal(not _is_windowed_mode)
+	if _pause_mute_toggle != null:
+		_pause_mute_toggle.set_state_no_signal(_is_muted_state)
 	if _quick_mute_btn != null:
 		_quick_mute_btn.set_icon_mode("sound_muted" if _is_muted_state else "sound_on", _is_muted_state, "取消静音" if _is_muted_state else "快速静音")
 

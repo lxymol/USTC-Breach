@@ -19,7 +19,6 @@ const MAX_WALL_DEPLOY_SLOTS: int = 2
 const MAX_TREE_SLOTS: int = 3
 const MAX_TRACER_SLOTS: int = 16
 const MAX_MUZZLE_SLOTS: int = 6
-const MAX_SLIDE_DUST_SLOTS: int = 4
 const MAX_UPDRAFT_BURST_SLOTS: int = 4
 const MAX_SUPPLY_IMPACT_SLOTS: int = 2
 const MAX_CANISTER_SPARK_SLOTS: int = 6
@@ -222,7 +221,6 @@ var _pm_grapple_anchor_dust: ParticleProcessMaterial = null
 var _pm_wall_deploy_shards: ParticleProcessMaterial = null
 var _pm_tree_petals: ParticleProcessMaterial = null
 var _pm_tree_splinters: ParticleProcessMaterial = null
-var _pm_slide_dust: ParticleProcessMaterial = null
 var _pm_updraft_burst: ParticleProcessMaterial = null
 var _pm_updraft_motes: ParticleProcessMaterial = null
 var _pm_supply_impact_sparks: ParticleProcessMaterial = null
@@ -270,9 +268,6 @@ var _tracer_cursor: int = 0
 
 var _muzzle_pool: Array[Dictionary] = []
 var _muzzle_cursor: int = 0
-
-var _slide_dust_pool: Array[GPUParticles3D] = []
-var _slide_dust_cursor: int = 0
 
 var _updraft_pool: Array[Dictionary] = []
 var _updraft_cursor: int = 0
@@ -404,10 +399,8 @@ func _disconnect_events() -> void:
 			ev.disconnect(sig_name, cb)
 
 
-func _on_vfx_requested(vfx_id: String, pos: Vector3, dir_or_normal: Vector3 = Vector3.UP, _scale_val: float = 1.0) -> void:
+func _on_vfx_requested(vfx_id: String, pos: Vector3, _dir_or_normal: Vector3 = Vector3.UP, _scale_val: float = 1.0) -> void:
 	match vfx_id.strip_edges().to_lower():
-		"slide_dust":
-			spawn_slide_dust(pos, dir_or_normal)
 		"updraft_burst":
 			spawn_updraft_burst(pos)
 		"supply_beam_impact":
@@ -491,8 +484,6 @@ func _apply_quality_to_pools() -> void:
 	for slot in _tree_pool:
 		(slot["splinters"] as GPUParticles3D).amount_ratio = ratio
 		(slot["petals"] as GPUParticles3D).amount_ratio = ratio
-	for sdp in _slide_dust_pool:
-		sdp.amount_ratio = sec_ratio
 	for slot in _updraft_pool:
 		(slot["burst"] as GPUParticles3D).amount_ratio = ratio
 		(slot["motes"] as GPUParticles3D).amount_ratio = sec_ratio
@@ -562,7 +553,6 @@ func get_pool_stats() -> Dictionary:
 		"crater_slots": _crater_pool.size(),
 		"tracer_slots": _tracer_pool.size(),
 		"muzzle_slots": _muzzle_pool.size(),
-		"slide_dust_slots": _slide_dust_pool.size(),
 		"updraft_slots": _updraft_pool.size(),
 		"supply_impact_slots": _supply_impact_pool.size(),
 		"canister_spark_slots": _canister_spark_pool.size(),
@@ -1369,33 +1359,6 @@ func _init_shared_process_materials() -> void:
 		[1.0, Color(0.16, 0.40, 0.95, 0.0)],
 	])
 
-	# 17. Tactical Crouch-Slide Ground Dust Trail (local +Y aligned opposite slide velocity)
-	_pm_slide_dust = ParticleProcessMaterial.new()
-	_pm_slide_dust.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
-	_pm_slide_dust.emission_ring_radius = 0.36
-	_pm_slide_dust.emission_ring_inner_radius = 0.08
-	_pm_slide_dust.emission_ring_height = 0.14
-	_pm_slide_dust.emission_ring_axis = Vector3.UP
-	_pm_slide_dust.direction = Vector3.UP
-	_pm_slide_dust.spread = 46.0
-	_pm_slide_dust.initial_velocity_min = 2.0
-	_pm_slide_dust.initial_velocity_max = 5.4
-	_pm_slide_dust.gravity = Vector3(0.0, 0.8, 0.0)
-	_pm_slide_dust.damping_min = 3.2
-	_pm_slide_dust.damping_max = 5.2
-	_pm_slide_dust.angle_min = -180.0
-	_pm_slide_dust.angle_max = 180.0
-	_pm_slide_dust.angular_velocity_min = -35.0
-	_pm_slide_dust.angular_velocity_max = 35.0
-	_pm_slide_dust.scale_min = 0.45
-	_pm_slide_dust.scale_max = 1.05
-	_pm_slide_dust.scale_curve = _make_curve([Vector2(0.0, 0.38), Vector2(0.35, 1.1), Vector2(1.0, 1.65)])
-	_pm_slide_dust.color_ramp = _make_gradient([
-		[0.0, Color(0.84, 0.81, 0.76, 0.56)],
-		[0.55, Color(0.76, 0.74, 0.70, 0.28)],
-		[1.0, Color(0.72, 0.70, 0.68, 0.0)],
-	])
-
 	# 18. Rooftop Updraft Vent Rising Air Burst & Cyan Energy Motes
 	_pm_updraft_burst = ParticleProcessMaterial.new()
 	_pm_updraft_burst.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
@@ -1787,10 +1750,6 @@ void fragment() {
 			"end_scale": 0.9,
 		})
 
-	# 6b. Tactical Crouch-Slide Dust Trail Pool (max 4)
-	for i in range(MAX_SLIDE_DUST_SLOTS):
-		_slide_dust_pool.append(_create_pooled_particles("PoolSlideDust_%d" % i, 16, 0.68, 0.90, _pm_slide_dust, _smoke_quad_mesh, _mat_dust_concrete))
-
 	# 6c. Rooftop Updraft Vent Rising Air Burst Pool (max 4)
 	for i in range(MAX_UPDRAFT_BURST_SLOTS):
 		var u_ring := MeshInstance3D.new()
@@ -2012,8 +1971,6 @@ func _stop_all_pooled_effects() -> void:
 	for slot in _muzzle_pool:
 		slot["active"] = false
 		(slot["node"] as Node3D).visible = false
-	for sdp in _slide_dust_pool:
-		sdp.emitting = false
 	for slot in _updraft_pool:
 		slot["active"] = false
 		(slot["ring"] as Node3D).visible = false
@@ -2664,18 +2621,8 @@ func spawn_bullet_tracer(start_pos: Vector3, end_pos: Vector3, is_heavy: bool = 
 
 
 # ---------------------------------------------------------------------------
-# 6. Plan 2 Tactical Slide, Updraft Vent, Supply Pod & Canister Pooled VFX
+# 6. Updraft Vent, Supply Pod & Canister Pooled VFX
 # ---------------------------------------------------------------------------
-func spawn_slide_dust(pos: Vector3, dir: Vector3) -> void:
-	if _slide_dust_pool.is_empty():
-		return
-	var flat := Vector3(dir.x, 0.0, dir.z)
-	var back_dir := (-flat.normalized() + Vector3(0.0, 0.45, 0.0)).normalized() if flat.length_squared() > 0.001 else Vector3.UP
-	var sdp := _slide_dust_pool[_slide_dust_cursor]
-	_slide_dust_cursor = (_slide_dust_cursor + 1) % _slide_dust_pool.size()
-	_fire_gpu_particles(sdp, pos + Vector3(0.0, 0.12, 0.0), _basis_y_aligned(back_dir), Vector3.ONE)
-
-
 func spawn_updraft_burst(pos: Vector3) -> void:
 	if _updraft_pool.is_empty():
 		return

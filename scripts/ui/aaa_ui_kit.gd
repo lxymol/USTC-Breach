@@ -568,20 +568,17 @@ class NavRibbonTab extends Button:
 	func _draw() -> void:
 		if size.x < 20.0 or size.y < 16.0:
 			return
-		var rect := Rect2(Vector2.ZERO, size)
-		var bg := Color(0.04, 0.048, 0.062, 0.72) if is_selected else Color(0.04, 0.048, 0.062, lerpf(0.36, 0.58, _hover_t))
-		draw_rect(rect, bg, true)
+		# Pure borderless floating typography tab (matches Homepage minimalism!)
 		if is_selected:
-			draw_rect(rect, Color(1.0, 1.0, 1.0, 0.22), false, 1.0)
-			draw_rect(Rect2(0.0, size.y - 2.0, size.x, 2.0), COL_AMBER, true)
-		else:
-			draw_rect(rect, Color(1.0, 1.0, 1.0, lerpf(0.08, 0.20, _hover_t)), false, 1.0)
+			draw_rect(Rect2(4.0, size.y - 2.0, maxf(2.0, size.x - 8.0), 2.0), COL_AMBER, true)
+		elif _hover_t > 0.04:
+			draw_rect(Rect2(8.0, size.y - 1.5, maxf(2.0, (size.x - 16.0) * _hover_t), 1.5), Color(1.0, 1.0, 1.0, 0.35 * _hover_t), true)
 
 		var f := cjk_font if cjk_font != null else get_theme_default_font()
 		if f != null:
 			var col := Color.WHITE if is_selected else COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t)
-			draw_string(f, Vector2(0.0, size.y * 0.5 + 4.6), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 12, Color(0.0, 0.0, 0.0, 0.70))
-			draw_string(f, Vector2(0.0, size.y * 0.5 + 3.6), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 12, col)
+			draw_string(f, Vector2(0.0, size.y * 0.5 + 4.8), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(0.0, 0.0, 0.0, 0.72))
+			draw_string(f, Vector2(0.0, size.y * 0.5 + 3.8), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, col)
 
 
 ## ---------------------------------------------------------------------------
@@ -668,10 +665,10 @@ class SquadRosterCard extends Control:
 		var t_norm := team.strip_edges().to_lower()
 		var fac_col := COL_COBALT if t_norm == "blue" else (COL_CRIMSON if t_norm == "red" else COL_AMBER)
 		var rect := Rect2(Vector2.ZERO, size)
-		var bg := Color(fac_col.r * 0.14 + 0.045, fac_col.g * 0.14 + 0.055, fac_col.b * 0.16 + 0.075, 0.92 if is_local_peer else 0.82)
+		var bg := Color(1.0, 1.0, 1.0, 0.06 if is_local_peer else 0.025)
 		draw_rect(rect, bg, true)
-		draw_rect(rect, Color(fac_col.r, fac_col.g, fac_col.b, 0.72 if is_local_peer else 0.36), false, 1.0)
-		draw_rect(Rect2(0.0, 0.0, 4.0, size.y), fac_col, true)
+		draw_line(Vector2(0.0, size.y - 0.5), Vector2(size.x, size.y - 0.5), Color(1.0, 1.0, 1.0, 0.08), 1.0, true)
+		draw_rect(Rect2(0.0, 4.0, 2.5, maxf(4.0, size.y - 8.0)), fac_col, true)
 
 		var sc := Vector2(22.0, size.y * 0.5)
 		var sh := PackedVector2Array([
@@ -742,8 +739,9 @@ class WingedScoreboard extends Control:
 				draw_string(f, Vector2(cx - 96.0, y0 + 20.0), str(left_score), HORIZONTAL_ALIGNMENT_CENTER, 50.0, 17, COL_TEXT_PRIMARY)
 				draw_string(f, Vector2(cx + 46.0, y0 + 20.0), str(right_score), HORIZONTAL_ALIGNMENT_CENTER, 50.0, 17, COL_TEXT_PRIMARY)
 				draw_string(f, Vector2(cx + 94.0, y0 + 18.0), "红", HORIZONTAL_ALIGNMENT_RIGHT, 18.0, 10, Color(0.95, 0.52, 0.52, 0.85))
-				draw_string(f, Vector2(cx - 40.0, y0 + 16.5), timer_text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, COL_TEXT_PRIMARY)
-				draw_string(f, Vector2(cx - 40.0, y0 + 26.0), "%d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 8, Color(0.70, 0.75, 0.82, 0.72))
+				draw_string(f, Vector2(cx - 40.0, y0 + 16.5 if (target_score > 0 and target_score < 9000) else y0 + 19.5), timer_text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, COL_TEXT_PRIMARY)
+				if target_score > 0 and target_score < 9000:
+					draw_string(f, Vector2(cx - 40.0, y0 + 26.0), "%d" % target_score, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 8, Color(0.70, 0.75, 0.82, 0.72))
 		elif mode_str == "sandbox":
 			var s_rect := Rect2(cx - 98.0, y0, 196.0, h)
 			draw_rect(s_rect, Color(0.038, 0.046, 0.060, 0.56), true)
@@ -761,3 +759,275 @@ class WingedScoreboard extends Control:
 			if f != null:
 				draw_string(f, Vector2(cx - 86.0, y0 + 19.0), "%d / %d" % [left_score, target_score], HORIZONTAL_ALIGNMENT_LEFT, 96.0, 14, COL_TEXT_PRIMARY)
 				draw_string(f, Vector2(cx + 8.0, y0 + 19.0), timer_text, HORIZONTAL_ALIGNMENT_RIGHT, 78.0, 13, COL_TEXT_MUTED)
+
+
+## ---------------------------------------------------------------------------
+## 10. MinimalTabButton: Pure Borderless Minimalist Text Choice (Zero Boxes!)
+## ---------------------------------------------------------------------------
+class MinimalTabButton extends Button:
+	var label_text: String = ""
+	var is_selected: bool = false
+	var cjk_font: Font = null
+	var _hover_t: float = 0.0
+	var _is_hovered: bool = false
+
+	func _ready() -> void:
+		text = ""
+		flat = true
+		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		custom_minimum_size = Vector2(54.0, 28.0)
+		var es := StyleBoxEmpty.new()
+		add_theme_stylebox_override("normal", es)
+		add_theme_stylebox_override("hover", es)
+		add_theme_stylebox_override("pressed", es)
+		add_theme_stylebox_override("disabled", es)
+		add_theme_stylebox_override("focus", es)
+		mouse_entered.connect(func() -> void: _is_hovered = true)
+		mouse_exited.connect(func() -> void: _is_hovered = false)
+
+	func set_selected(sel: bool) -> void:
+		is_selected = sel
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		var target := 1.0 if (_is_hovered and not disabled) else 0.0
+		if absf(_hover_t - target) > 0.004:
+			_hover_t = lerpf(_hover_t, target, clampf(delta * 15.0, 0.0, 1.0))
+			queue_redraw()
+
+	func _draw() -> void:
+		if size.x < 12.0 or size.y < 12.0:
+			return
+		var f := cjk_font if cjk_font != null else get_theme_default_font()
+		var base_a := 0.35 if disabled else 1.0
+		if is_selected:
+			var uw := maxf(10.0, size.x - 10.0)
+			draw_rect(Rect2((size.x - uw) * 0.5, size.y - 2.0, uw, 2.0), Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, base_a), true)
+		elif _hover_t > 0.04:
+			var hw := maxf(6.0, (size.x - 14.0) * _hover_t)
+			draw_rect(Rect2((size.x - hw) * 0.5, size.y - 1.5, hw, 1.5), Color(1.0, 1.0, 1.0, 0.28 * _hover_t * base_a), true)
+		if f != null:
+			var col := Color(1.0, 1.0, 1.0, base_a) if is_selected else COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t)
+			col.a *= base_a
+			draw_string(f, Vector2(0.0, size.y * 0.5 + 4.8), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, Color(0.0, 0.0, 0.0, 0.65 * base_a))
+			draw_string(f, Vector2(0.0, size.y * 0.5 + 3.8), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 13, col)
+
+
+## ---------------------------------------------------------------------------
+## 11. MinimalSlider: Whisper-Thin Champagne-Gold Minimalist Slider Row
+##     Supports continuous numbers AND discrete labeled tiers (e.g. 难度 / 画质)!
+## ---------------------------------------------------------------------------
+class MinimalSlider extends Control:
+	signal value_changed(new_value: float)
+
+	var title_text: String = ""
+	var cjk_font: Font = null
+	var min_value: float = 0.0
+	var max_value: float = 10.0
+	var step_value: float = 1.0
+	var value: float = 5.0
+	var suffix_text: String = ""
+	var decimal_places: int = 0
+	var discrete_labels: PackedStringArray = PackedStringArray()
+
+	var _dragging: bool = false
+	var _hovered: bool = false
+	var _hover_t: float = 0.0
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(220.0, 42.0)
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		mouse_entered.connect(func() -> void: _hovered = true)
+		mouse_exited.connect(func() -> void: _hovered = false)
+
+	func configure_range(p_title: String, p_min: float, p_max: float, p_step: float, p_val: float, p_suffix: String = "", p_decimals: int = 0) -> void:
+		title_text = p_title
+		min_value = p_min
+		max_value = maxf(p_min + 0.001, p_max)
+		step_value = maxf(0.001, p_step)
+		suffix_text = p_suffix
+		decimal_places = p_decimals
+		discrete_labels = PackedStringArray()
+		set_value_no_signal(p_val)
+
+	func configure_discrete(p_title: String, labels: PackedStringArray, p_index: int) -> void:
+		title_text = p_title
+		discrete_labels = labels
+		min_value = 0.0
+		max_value = float(maxi(1, labels.size() - 1))
+		step_value = 1.0
+		suffix_text = ""
+		decimal_places = 0
+		set_value_no_signal(float(clampi(p_index, 0, maxi(0, labels.size() - 1))))
+
+	func set_value_no_signal(v: float) -> void:
+		var snapped_v := snappedf(clampf(v, min_value, max_value), step_value)
+		value = clampf(snapped_v, min_value, max_value)
+		queue_redraw()
+
+	func set_value(v: float) -> void:
+		var prev := value
+		set_value_no_signal(v)
+		if absf(value - prev) > 0.0001:
+			value_changed.emit(value)
+
+	func _format_display() -> String:
+		if not discrete_labels.is_empty():
+			var idx := clampi(int(round(value)), 0, discrete_labels.size() - 1)
+			return discrete_labels[idx]
+		if decimal_places <= 0:
+			return "%d%s" % [int(round(value)), suffix_text]
+		return ("%." + str(decimal_places) + "f%s") % [value, suffix_text]
+
+	func _track_x0() -> float:
+		return 6.0
+
+	func _track_x1() -> float:
+		return maxf(18.0, size.x - 6.0)
+
+	func _apply_x(lx: float) -> void:
+		var x0 := _track_x0()
+		var x1 := _track_x1()
+		var t := clampf((lx - x0) / maxf(1.0, x1 - x0), 0.0, 1.0)
+		var raw := lerpf(min_value, max_value, t)
+		set_value(raw)
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_dragging = true
+					_apply_x(mb.position.x)
+					accept_event()
+				elif _dragging:
+					_dragging = false
+					queue_redraw()
+					accept_event()
+		elif event is InputEventMouseMotion and _dragging:
+			_apply_x((event as InputEventMouseMotion).position.x)
+			accept_event()
+
+	func _process(delta: float) -> void:
+		var target := 1.0 if (_hovered or _dragging) else 0.0
+		if absf(_hover_t - target) > 0.004:
+			_hover_t = lerpf(_hover_t, target, clampf(delta * 15.0, 0.0, 1.0))
+			queue_redraw()
+
+	func _draw() -> void:
+		if size.x < 30.0 or size.y < 24.0:
+			return
+		var f := cjk_font if cjk_font != null else get_theme_default_font()
+		var x0 := _track_x0()
+		var x1 := _track_x1()
+		var track_w := maxf(10.0, x1 - x0)
+		var frac := clampf((value - min_value) / maxf(0.001, max_value - min_value), 0.0, 1.0)
+		var knob_x := x0 + track_w * frac
+		var track_y := size.y - 10.0
+
+		if f != null:
+			var lbl_col := COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t * 0.65)
+			draw_string(f, Vector2(0.0, 15.0), title_text, HORIZONTAL_ALIGNMENT_LEFT, size.x * 0.62, 12, Color(0.0, 0.0, 0.0, 0.68))
+			draw_string(f, Vector2(0.0, 14.0), title_text, HORIZONTAL_ALIGNMENT_LEFT, size.x * 0.62, 12, lbl_col)
+			var val_col := COL_AMBER if _dragging else COL_TEXT_PRIMARY
+			var vtxt := _format_display()
+			draw_string(f, Vector2(size.x * 0.45, 15.0), vtxt, HORIZONTAL_ALIGNMENT_RIGHT, size.x * 0.55, 13, Color(0.0, 0.0, 0.0, 0.68))
+			draw_string(f, Vector2(size.x * 0.45, 14.0), vtxt, HORIZONTAL_ALIGNMENT_RIGHT, size.x * 0.55, 13, val_col)
+
+		# Whisper-thin track rail
+		draw_rect(Rect2(x0, track_y - 1.0, track_w, 2.0), Color(1.0, 1.0, 1.0, lerpf(0.16, 0.28, _hover_t)), true)
+		var fill_w := knob_x - x0
+		if fill_w >= 1.5:
+			draw_rect(Rect2(x0, track_y - 1.0, fill_w, 2.0), COL_AMBER, true)
+
+		# Subtle step tick marks for discrete labeled sliders (e.g. 3-tier 难度 / 画质)
+		if discrete_labels.size() >= 2:
+			var count := discrete_labels.size()
+			for i in range(count):
+				var tx := x0 + track_w * (float(i) / float(count - 1))
+				var reached := float(i) <= value + 0.01
+				draw_circle(Vector2(tx, track_y), 2.1, COL_AMBER if reached else Color(1.0, 1.0, 1.0, 0.30))
+
+		# Minimalist alabaster thumb dot
+		var r := lerpf(4.4, 5.8, _hover_t)
+		if _hover_t > 0.05:
+			draw_circle(Vector2(knob_x, track_y), r + 3.2, Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.20 * _hover_t))
+		draw_circle(Vector2(knob_x, track_y), r, COL_TEXT_PRIMARY)
+
+
+## ---------------------------------------------------------------------------
+## 12. MinimalToggleRow: Borderless Hairline Switch Row (Zero Blocky Buttons!)
+## ---------------------------------------------------------------------------
+class MinimalToggleRow extends Control:
+	signal toggled(pressed: bool)
+
+	var title_text: String = ""
+	var on_text: String = "开启"
+	var off_text: String = "关闭"
+	var is_on: bool = false
+	var cjk_font: Font = null
+
+	var _hovered: bool = false
+	var _hover_t: float = 0.0
+	var _knob_t: float = 0.0
+
+	func _ready() -> void:
+		custom_minimum_size = Vector2(200.0, 30.0)
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		mouse_entered.connect(func() -> void: _hovered = true)
+		mouse_exited.connect(func() -> void: _hovered = false)
+
+	func set_state_no_signal(val: bool) -> void:
+		is_on = val
+		_knob_t = 1.0 if val else 0.0
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				is_on = not is_on
+				toggled.emit(is_on)
+				queue_redraw()
+				accept_event()
+
+	func _process(delta: float) -> void:
+		var dirty := false
+		var ht := 1.0 if _hovered else 0.0
+		if absf(_hover_t - ht) > 0.004:
+			_hover_t = lerpf(_hover_t, ht, clampf(delta * 15.0, 0.0, 1.0))
+			dirty = true
+		var kt := 1.0 if is_on else 0.0
+		if absf(_knob_t - kt) > 0.004:
+			_knob_t = lerpf(_knob_t, kt, clampf(delta * 16.0, 0.0, 1.0))
+			dirty = true
+		if dirty:
+			queue_redraw()
+
+	func _draw() -> void:
+		if size.x < 60.0 or size.y < 18.0:
+			return
+		var f := cjk_font if cjk_font != null else get_theme_default_font()
+		var cy := size.y * 0.5
+		if f != null:
+			var lbl_col := COL_TEXT_MUTED.lerp(COL_TEXT_PRIMARY, _hover_t * 0.7)
+			draw_string(f, Vector2(0.0, cy + 5.0), title_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 96.0, 12, Color(0.0, 0.0, 0.0, 0.65))
+			draw_string(f, Vector2(0.0, cy + 4.0), title_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 96.0, 12, lbl_col)
+			var st_txt := on_text if is_on else off_text
+			var st_col := COL_AMBER if is_on else COL_TEXT_MUTED
+			draw_string(f, Vector2(size.x - 96.0, cy + 4.0), st_txt, HORIZONTAL_ALIGNMENT_RIGHT, 52.0, 11, st_col)
+
+		var sw_w := 32.0
+		var sw_h := 14.0
+		var sx := size.x - sw_w
+		var sy := cy - sw_h * 0.5
+		var track_col := Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.34).lerp(Color(1.0, 1.0, 1.0, 0.14), 1.0 - _knob_t)
+		draw_rect(Rect2(sx, sy, sw_w, sw_h), track_col, true)
+		draw_rect(Rect2(sx, sy, sw_w, sw_h), Color(COL_AMBER.r, COL_AMBER.g, COL_AMBER.b, 0.75) if is_on else Color(1.0, 1.0, 1.0, lerpf(0.20, 0.42, _hover_t)), false, 1.0)
+		var kx := lerpf(sx + 7.0, sx + sw_w - 7.0, _knob_t)
+		draw_circle(Vector2(kx, cy), 4.2, COL_TEXT_PRIMARY if is_on else Color(0.80, 0.84, 0.90, 0.85))

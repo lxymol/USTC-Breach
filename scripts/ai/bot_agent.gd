@@ -12,6 +12,7 @@ const BotNavClass := preload("res://scripts/ai/bot_nav.gd")
 const _GameConfig := preload("res://scripts/core/game_config.gd")
 const _GameEvents := preload("res://scripts/core/game_events.gd")
 const _NetworkManager := preload("res://scripts/net/network_manager.gd")
+const _DominationManager := preload("res://scripts/world/domination_manager.gd")
 
 signal bot_died(bot: BotAgent, attacker_id: String, attacker_name: String, weapon_id: String, is_headshot: bool, is_debris_crush: bool)
 
@@ -2428,7 +2429,7 @@ func _update_domination_objective() -> void:
 			pt_rad = float(pt.get("radius", 8.0))
 			found_cfg = true
 		else:
-			for cfg_pt in _GameConfig.DOMINATION_POINTS:
+			for cfg_pt in _DominationManager.DOMINATION_POINTS:
 				if str(cfg_pt.get("id", "")) == pid:
 					pt_pos = cfg_pt["pos"] as Vector3
 					pt_rad = float(cfg_pt.get("radius", 8.0))

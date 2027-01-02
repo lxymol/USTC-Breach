@@ -84,10 +84,10 @@ func _test_p1_defaults_and_4modes() -> void:
 	var mode_btns: Variant = hud.get("_mode_buttons")
 	var expected_modes: Array[String] = ["ffa", "tdm", "domination", "sandbox"]
 	var expected_labels: Dictionary = {
-		"ffa": "混战模式",
-		"tdm": "红蓝对抗",
-		"domination": "据点争夺",
-		"sandbox": "自由沙盒",
+		"ffa": "混战",
+		"tdm": "红蓝",
+		"domination": "据点",
+		"sandbox": "沙盒",
 	}
 	var sp_modes_ok: bool = mode_btns is Dictionary
 	if sp_modes_ok:
@@ -171,10 +171,10 @@ func _test_p1_domination_mode() -> void:
 		pts.size() == 3
 		and pt_map.has("A") and str((pt_map["A"] as Dictionary).get("name", "")) == "一教前庭"
 		and ((pt_map["A"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(0.0, 0.0, -40.0)) < 0.1
-		and pt_map.has("B") and str((pt_map["B"] as Dictionary).get("name", "")) == "郭沫若广场"
-		and ((pt_map["B"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(0.0, 0.0, 34.0)) < 0.1
-		and pt_map.has("C") and str((pt_map["C"] as Dictionary).get("name", "")) == "天使路/水上报告厅"
-		and ((pt_map["C"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(75.3, 0.0, 22.0)) < 0.1
+		and pt_map.has("B") and str((pt_map["B"] as Dictionary).get("name", "")) == "国旗台"
+		and ((pt_map["B"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(0.4, 0.0, 83.0)) < 0.1
+		and pt_map.has("C") and str((pt_map["C"] as Dictionary).get("name", "")) == "水报·少院"
+		and ((pt_map["C"] as Dictionary).get("pos") as Vector3).distance_to(Vector3(92.5, 0.0, 44.95)) < 0.1
 	)
 
 	# 2. Park all bots away from Point A, place blue player at Point A -> capture progression 0 -> +1.0
@@ -269,7 +269,7 @@ func _test_p1_domination_mode() -> void:
 	client_dom.free()
 
 	# 6. HUD A/B/C strip & zone progress bar + Minimap A/B/C circles
-	player.call("teleport_to", Vector3(0.0, 0.2, 34.0), 0.0, 0.0) # Inside Point B
+	player.call("teleport_to", Vector3(0.4, 1.60, 83.0), 0.0, 0.0) # Inside Point B (Flagpole)
 	await _wait_frames(3)
 	var strip: Variant = hud.get("_dom_strip_widget")
 	var mm: Variant = hud.call("get_minimap")
@@ -404,141 +404,51 @@ func _test_p1_sandbox_mode() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Pillar 2A: Tactical Crouch-Slide
+# Pillar 2A: Crouch-Slide Removed & Fast Small-Debris Cleanup + Minimalist Sliders
 # ---------------------------------------------------------------------------
 func _test_p2_crouch_slide() -> void:
 	_main.call("start_match", {"mode": "ffa", "bot_count": 2, "target_score": 50})
 	await _wait_frames(16)
 
 	var player := _get_player()
-	var bot_mgr: Variant = _main.get("bot_manager")
-	if not is_instance_valid(player) or not is_instance_valid(bot_mgr):
-		_record_check("p2_crouch_slide", false, {"error": "player or bot_manager missing"})
+	var hud: Variant = _main.get("game_hud")
+	var cw: Variant = _main.get("campus_world")
+	var ds: Variant = (cw as Node).get("destruction_system") if is_instance_valid(cw) else null
+	if not is_instance_valid(player) or not is_instance_valid(hud) or not is_instance_valid(ds):
+		_record_check("p2_crouch_slide", false, {"error": "player/hud/ds missing"})
 		return
 
-	bot_mgr.call("set_combat_enabled", false)
-	player.call("set_input_enabled", false)
+	var no_slide_method: bool = not player.has_method("qa_trigger_slide")
+	var pstate: Dictionary = player.call("get_qa_state") as Dictionary
+	var not_sliding: bool = not bool(pstate.get("is_sliding", true))
 
-	# 1. Floor + speed < 7.2 m/s MUST NOT slide
-	var slide_spot := Vector3(9.0, 0.15, 62.0)
-	player.call("teleport_to", slide_spot, 0.0, 0.0)
-	for _wf in range(25):
-		await _wait_physics_frames(1)
-		if (player as CharacterBody3D).is_on_floor():
-			break
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -5.0)
-	var slow_rejected: bool = not bool(player.call("qa_trigger_slide"))
+	var small_life: float = float((ds as Node).get("SMALL_DEBRIS_LIFETIME"))
+	var settle_t: float = float((ds as Node).get("DEBRIS_SETTLE_TIME"))
+	var fast_debris_ok: bool = small_life > 0.5 and small_life <= 3.5 and settle_t > 0.1 and settle_t <= 0.8
 
-	# 2. Mid-air even with speed >= 7.2 m/s MUST NOT slide
-	player.call("teleport_to", Vector3(9.0, 4.0, 62.0), 0.0, 0.0)
-	await _wait_physics_frames(2)
-	(player as CharacterBody3D).velocity = Vector3(0.0, -1.0, -10.0)
-	var air_rejected: bool = not bool(player.call("qa_trigger_slide"))
-
-	# 3. Floor + speed >= 7.2 m/s -> 12.2 -> 3.1 m/s burst, 1.02m capsule, 0.80m eye, 7.0 deg roll
-	player.call("teleport_to", slide_spot, 0.0, 0.0)
-	for _wf2 in range(25):
-		await _wait_physics_frames(1)
-		if (player as CharacterBody3D).is_on_floor():
-			break
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -9.4)
-	var started_ok: bool = bool(player.call("qa_trigger_slide"))
-	await _wait_physics_frames(2)
-	var spd_start: float = Vector2((player as CharacterBody3D).velocity.x, (player as CharacterBody3D).velocity.z).length()
-
-	for _sf in range(32):
-		await _wait_physics_frames(1)
-	var spd_late: float = Vector2((player as CharacterBody3D).velocity.x, (player as CharacterBody3D).velocity.z).length()
-	var cap_h: float = float(player.get("_current_height"))
-	var eye_h: float = float(player.get("_current_eye_y"))
-	var roll_deg: float = absf(float(player.get("_strafe_roll_deg")))
-	var burst_and_geom_ok: bool = (
-		started_ok
-		and spd_start >= 10.5 and spd_start <= 13.0
-		and spd_late < spd_start and spd_late >= 2.8
-		and absf(cap_h - 1.02) < 0.09
-		and absf(eye_h - 0.80) < 0.09
-		and roll_deg >= 5.5
+	var lobby: Variant = (hud as Node).call("get_lobby_panel") if (hud as Node).has_method("get_lobby_panel") else null
+	var sliders_ok: bool = (
+		is_instance_valid((hud as Node).get("_sp_bots_slider"))
+		and is_instance_valid((hud as Node).get("_sp_diff_slider"))
+		and is_instance_valid((hud as Node).get("_sp_target_slider"))
+		and is_instance_valid((hud as Node).get("_sp_gfx_slider"))
+		and is_instance_valid((hud as Node).get("_sens_slider"))
+		and is_instance_valid((hud as Node).get("_vol_slider"))
+		and is_instance_valid((hud as Node).get("_pause_gfx_slider"))
+		and is_instance_valid(lobby)
+		and is_instance_valid((lobby as Node).get("_host_maxp_slider"))
+		and is_instance_valid((lobby as Node).get("_host_bots_slider"))
+		and is_instance_valid((lobby as Node).get("_host_target_slider"))
 	)
 
-	# Wait for slide to expire naturally + verify 1.1s cooldown blocks immediate re-slide
-	await _wait_physics_frames(18)
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -9.4)
-	var cd_val: float = float(player.get("_slide_cooldown_timer"))
-	var cd_blocked: bool = cd_val > 0.2 and not bool(player.call("qa_trigger_slide"))
-	await _wait_physics_frames(75) # > 1.2s at 60Hz
-
-	# 4. Jump-cancel slide-hop preserves ~0.92x momentum
-	player.call("teleport_to", slide_spot, 0.0, 0.0)
-	for _wf3 in range(25):
-		await _wait_physics_frames(1)
-		if (player as CharacterBody3D).is_on_floor():
-			break
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -9.4)
-	var hop_slide: bool = bool(player.call("qa_trigger_slide"))
-	await _wait_physics_frames(2)
-	var pre_hop_spd: float = Vector2((player as CharacterBody3D).velocity.x, (player as CharacterBody3D).velocity.z).length()
-	player.set("_jump_buffer_timer", 0.12)
-	await _wait_physics_frames(2)
-	var post_hop_spd: float = Vector2((player as CharacterBody3D).velocity.x, (player as CharacterBody3D).velocity.z).length()
-	var slide_hop_ok: bool = (
-		hop_slide
-		and not bool(player.get("_is_sliding"))
-		and (player as CharacterBody3D).velocity.y > 4.0
-		and post_hop_spd >= pre_hop_spd * 0.82
-	)
-
-	# 5. Grapple-cancel + teleport/respawn reset
-	player.call("teleport_to", Vector3(-28.0, 0.2, -35.0), 0.0, 0.0)
-	await _wait_physics_frames(8)
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -9.4)
-	var g_slide: bool = bool(player.call("qa_trigger_slide"))
-	# Aim directly at First Teaching Spine wall (Z=-59)
-	player.call("teleport_to", Vector3(-28.0, 0.2, -35.0), 0.0, 0.32)
-	await _wait_physics_frames(6)
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -9.4)
-	g_slide = bool(player.call("qa_trigger_slide"))
-	var grappled: bool = bool(player.call("qa_trigger_grapple"))
-	await _wait_physics_frames(3)
-	var grapple_cancel_ok: bool = g_slide and grappled and not bool(player.get("_is_sliding"))
-
-	# Reset on teleport_to() and respawn()
-	player.call("teleport_to", Vector3(0.0, 0.2, 58.0), 0.0, 0.0)
-	await _wait_physics_frames(6)
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -9.4)
-	var _s2: bool = bool(player.call("qa_trigger_slide"))
-	player.call("teleport_to", Vector3(0.0, 0.2, 50.0), 0.0, 0.0)
-	var reset_tp_ok: bool = (
-		not bool(player.get("_is_sliding"))
-		and float(player.get("_slide_cooldown_timer")) == 0.0
-		and absf(float(player.get("_current_height")) - 1.75) < 0.01
-		and absf(float(player.get("_strafe_roll_deg"))) < 0.01
-	)
-	player.call("respawn", Vector3(0.0, 0.2, 50.0), 0.0)
-	var reset_respawn_ok: bool = (
-		not bool(player.get("_is_sliding"))
-		and float(player.get("_slide_cooldown_timer")) == 0.0
-		and absf(float(player.get("_current_height")) - 1.75) < 0.01
-	)
-
-	var ok: bool = slow_rejected and air_rejected and burst_and_geom_ok and cd_blocked and slide_hop_ok and grapple_cancel_ok and reset_tp_ok and reset_respawn_ok
+	var ok: bool = no_slide_method and not_sliding and fast_debris_ok and sliders_ok
 	_record_check("p2_crouch_slide", ok, {
-		"slow_rejected": slow_rejected,
-		"air_rejected": air_rejected,
-		"started_ok": started_ok,
-		"spd_start": snappedf(spd_start, 0.05),
-		"spd_late": snappedf(spd_late, 0.05),
-		"cap_h": snappedf(cap_h, 0.02),
-		"eye_h": snappedf(eye_h, 0.02),
-		"roll_deg": snappedf(roll_deg, 0.1),
-		"burst_and_geom_ok": burst_and_geom_ok,
-		"cooldown_blocked": cd_blocked,
-		"hop_slide": hop_slide,
-		"pre_hop_spd": snappedf(pre_hop_spd, 0.05),
-		"post_hop_spd": snappedf(post_hop_spd, 0.05),
-		"slide_hop_ok": slide_hop_ok,
-		"grapple_cancel_ok": grapple_cancel_ok,
-		"reset_tp_and_respawn_ok": reset_tp_ok and reset_respawn_ok,
+		"no_slide_method": no_slide_method,
+		"not_sliding": not_sliding,
+		"small_debris_life": small_life,
+		"settle_time": settle_t,
+		"fast_debris_ok": fast_debris_ok,
+		"sliders_ok": sliders_ok,
 	})
 
 
@@ -882,15 +792,9 @@ func _test_p3_energy_canisters_and_updrafts() -> void:
 		await _wait_physics_frames(1)
 		if (player as CharacterBody3D).is_on_floor():
 			break
-	(player as CharacterBody3D).velocity = Vector3(0.0, 0.0, -9.4)
-	var was_sliding: bool = bool(player.call("qa_trigger_slide"))
 	(player as CharacterBody3D).global_position = vent0
 	ipm.call("tick", 0.016, [player])
-	var player_launch_ok: bool = (
-		was_sliding
-		and not bool(player.get("_is_sliding"))
-		and (player as CharacterBody3D).velocity.y >= 13.5
-	)
+	var player_launch_ok: bool = (player as CharacterBody3D).velocity.y >= 13.5
 
 	# Force back onto vent inside 0.45s debounce window -> must NOT re-launch
 	player.call("teleport_to", vent0, 0.0, 0.0)
@@ -921,7 +825,6 @@ func _test_p3_energy_canisters_and_updrafts() -> void:
 		"fuse_35hp_035s_ok": fuse_flow_ok,
 		"chain_ignition_015s_ok": chain_ok,
 		"vents_4_ok": vents_4_ok,
-		"was_sliding": was_sliding,
 		"player_vy_after": snappedf((player as CharacterBody3D).velocity.y, 0.1),
 		"player_on_floor": (player as CharacterBody3D).is_on_floor(),
 		"player_launch_and_cancel_ok": player_launch_ok,

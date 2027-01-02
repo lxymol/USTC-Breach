@@ -535,10 +535,10 @@ func _test_3_pillar2_water_stress_flash_hud() -> void:
 	_main.remove_child(rp)
 	rp.free()
 
-	# 3e. Speedlines (grapple > 14 m/s & Crouch-Slide inner_frac >= 0.66), Low-HP Vignette at HP==30.0, Version Badge
+	# 3e. Speedlines (grapple > 14 m/s inner_frac >= 0.66), Low-HP Vignette at HP==30.0, Version Badge
 	var player: Node3D = _get_player()
 	var pstate: Dictionary = player.call("get_qa_state") as Dictionary if is_instance_valid(player) else {}
-	var pstate_has_sliding: bool = pstate.has("is_sliding")
+	var pstate_has_sliding: bool = pstate.has("is_sliding") and not bool(pstate.get("is_sliding", true))
 
 	var reticle: Control = hud.get("_reticle") as Control if is_instance_valid(hud) else null
 	var speedlines_ok: bool = false
@@ -547,27 +547,19 @@ func _test_3_pillar2_water_stress_flash_hud() -> void:
 		var inner_frac_guarded: bool = not hud_src.contains("lerpf(0.62, 0.80") and (hud_src.contains("0.66") or hud_src.contains("0.68"))
 		reticle.set("grapple_pulling", true)
 		reticle.set("move_speed", 18.0)
-		reticle.set("is_sliding", false)
 		reticle.set("speedline_intensity", 0.0)
 		reticle.call("_process", 0.25)
 		var sl_grapple: float = float(reticle.get("speedline_intensity"))
 
 		reticle.set("grapple_pulling", false)
-		reticle.set("is_sliding", true)
-		reticle.set("move_speed", 11.5)
+		reticle.set("move_speed", 6.0)
 		reticle.set("speedline_intensity", 0.0)
 		reticle.call("_process", 0.25)
-		var sl_slide_fast: float = float(reticle.get("speedline_intensity"))
+		var sl_walk: float = float(reticle.get("speedline_intensity"))
 
-		reticle.set("move_speed", 4.5)
-		reticle.set("speedline_intensity", 0.0)
-		reticle.call("_process", 0.25)
-		var sl_slide_slow: float = float(reticle.get("speedline_intensity"))
-
-		reticle.set("is_sliding", false)
 		reticle.set("move_speed", 0.0)
 		reticle.set("speedline_intensity", 0.0)
-		speedlines_ok = inner_frac_guarded and sl_grapple > 0.25 and sl_slide_fast > 0.15 and sl_slide_fast > sl_slide_slow
+		speedlines_ok = inner_frac_guarded and sl_grapple > 0.25 and sl_walk <= 0.01
 
 	var reload_bar_raw: Variant = hud.get("_reload_bar") if is_instance_valid(hud) else null
 	var reload_bar_ignore_ok: bool = (

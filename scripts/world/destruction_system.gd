@@ -24,9 +24,12 @@ const MAX_ACTIVE_DEBRIS_PERF: int = 36
 const MAX_DEBRIS_PER_EXPLOSION: int = 20
 const MAX_LAUNCHED_PROPS_PER_EXPLOSION: int = 10
 const MAX_LAUNCHED_BATCHED_PER_EXPLOSION: int = 10
-const DEBRIS_LIFETIME: float = 12.0
-const DEBRIS_SETTLE_SPEED_SQ: float = 0.0625 # 0.25^2 m/s
-const DEBRIS_SETTLE_TIME: float = 1.5
+const DEBRIS_LIFETIME: float = 5.2
+const SMALL_DEBRIS_LIFETIME: float = 2.9
+const SMALL_DEBRIS_SETTLED_GRACE: float = 0.72
+const DEBRIS_FADE_DURATION: float = 0.60
+const DEBRIS_SETTLE_SPEED_SQ: float = 0.09 # 0.30^2 m/s
+const DEBRIS_SETTLE_TIME: float = 0.60
 const CRUSH_MIN_OWN_SPEED: float = 5.8       # Debris's OWN speed required (NEVER victim walk/run speed!)
 const CRUSH_MIN_IMPACT_SPEED: float = 4.6    # Directional velocity directly TOWARD victim required!
 const CRUSH_ACTIVE_WINDOW_SEC: float = 3.0   # Post-blast active kinetic damage window
@@ -70,7 +73,7 @@ var _collider_flush_queued: bool = false
 var _victim_crush_times: Dictionary = {}  # int(victim_instance_id) -> float(time_sec)
 var _max_active_debris: int = MAX_ACTIVE_DEBRIS_HIGH
 var _frame_debris_spawned: int = 0
-const MAX_DEBRIS_RETIRE_PER_FRAME: int = 4
+const MAX_DEBRIS_RETIRE_PER_FRAME: int = 10
 
 var _panels_root: Node3D
 var _debris_root: Node3D
@@ -4783,12 +4786,15 @@ func spawn_debris_chunk(
 	rb.linear_velocity = velocity
 	rb.angular_velocity = ang_vel
 
+	var is_small_brick: bool = (rb.mass < 80.0 and maxf(scale_vec.x, maxf(scale_vec.y, scale_vec.z)) <= 1.05)
+	var chunk_life: float = (SMALL_DEBRIS_LIFETIME + rng.randf_range(-0.35, 0.55)) if is_small_brick else (DEBRIS_LIFETIME + rng.randf_range(-0.6, 1.0))
 	var entry: Dictionary = {
 		"body": rb,
 		"mesh_node": mi,
 		"base_scale": scale_vec,
 		"age": 0.0,
-		"lifetime": DEBRIS_LIFETIME + rng.randf_range(-1.2, 1.5),
+		"lifetime": chunk_life,
+		"is_small": is_small_brick,
 		"settle_time": 0.0,
 		"settled": false,
 		"can_damage": true,
@@ -4981,12 +4987,15 @@ func _process_active_debris(delta: float) -> void:
 					rb.angular_velocity = Vector3.ZERO
 					rb.sleeping = true
 					rb.freeze = true
+					if bool(entry.get("is_small", false)):
+						life = minf(life, age + SMALL_DEBRIS_SETTLED_GRACE)
+						entry["lifetime"] = life
 			else:
 				entry["settle_time"] = 0.0
 
-		# Cleanly shrink & fade out during final 1.0s (works for both MeshInstance3D chunks and Node3D launched props!)
-		if age >= life - 1.0:
-			var t: float = clampf((life - age) / 1.0, 0.01, 1.0)
+		# Cleanly shrink & fade out during final DEBRIS_FADE_DURATION (works for both MeshInstance3D chunks and Node3D launched props!)
+		if age >= life - DEBRIS_FADE_DURATION:
+			var t: float = clampf((life - age) / DEBRIS_FADE_DURATION, 0.01, 1.0)
 			var vis_node: Node3D = _safe_node3d(entry.get("mesh_node", null))
 			if vis_node != null:
 				vis_node.scale = (entry["base_scale"] as Vector3) * t

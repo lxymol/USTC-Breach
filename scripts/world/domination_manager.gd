@@ -7,6 +7,12 @@ extends Node3D
 
 const GameConfigScript = preload("res://scripts/core/game_config.gd")
 
+const DOMINATION_POINTS: Array[Dictionary] = [
+	{"id": "A", "name": "一教前庭", "pos": Vector3(0.0, 0.0, -40.0), "radius": 8.0},
+	{"id": "B", "name": "国旗台", "pos": Vector3(0.4, 0.0, 83.0), "radius": 9.2},
+	{"id": "C", "name": "水报·少院", "pos": Vector3(92.5, 0.0, 44.95), "radius": 4.8},
+]
+
 const COLOR_NEUTRAL: Color = Color(0.902, 0.827, 0.588, 1.0)    # #E6D396 Ivory-Gold
 const COLOR_BLUE: Color = Color(0.231, 0.510, 0.965, 1.0)       # #3B82F6 USTC Cobalt Blue
 const COLOR_RED: Color = Color(0.937, 0.267, 0.267, 1.0)        # #EF4444 Raiders Crimson Red
@@ -73,7 +79,7 @@ func initialize() -> void:
 	_anim_time = 0.0
 	_client_interp_active = false
 
-	var pts_cfg: Array[Dictionary] = GameConfigScript.DOMINATION_POINTS
+	var pts_cfg: Array[Dictionary] = DOMINATION_POINTS
 	for cfg in pts_cfg:
 		var pt_id: String = str(cfg.get("id", "A")).strip_edges()
 		var raw_name: String = str(cfg.get("name", pt_id))

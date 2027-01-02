@@ -28,6 +28,9 @@ var _host_maxp_btns: Dictionary = {}
 var _host_bots_btns: Dictionary = {}
 var _host_target_btns: Dictionary = {}
 var _host_transport_btns: Dictionary = {}
+var _host_maxp_slider: _Kit.MinimalSlider = null
+var _host_bots_slider: _Kit.MinimalSlider = null
+var _host_target_slider: _Kit.MinimalSlider = null
 
 # Sub-views
 var _host_setup_view: VBoxContainer = null
@@ -516,72 +519,60 @@ func _build_host_setup_view() -> void:
 	_host_setup_view = VBoxContainer.new()
 	_host_setup_view.name = "HostSetupView"
 	_host_setup_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_host_setup_view.add_theme_constant_override("separation", 10)
+	_host_setup_view.add_theme_constant_override("separation", 12)
 	add_child(_host_setup_view)
 
-	_host_setup_view.add_child(_make_section_header("房间设置"))
+	var h_title := _Kit.make_shadow_label("创建房间", 22, _Kit.COL_TEXT_PRIMARY)
+	_host_setup_view.add_child(h_title)
+	var h_rule := ColorRect.new()
+	h_rule.custom_minimum_size = Vector2(36.0, 2.0)
+	h_rule.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	h_rule.color = _Kit.COL_AMBER
+	_host_setup_view.add_child(h_rule)
 
 	var row1 := HBoxContainer.new()
-	row1.add_theme_constant_override("separation", 10)
+	row1.add_theme_constant_override("separation", 14)
 	_host_setup_view.add_child(row1)
 	_host_nick_edit = _make_labeled_input(row1, "呼号", _PlayerProfileScript.DEFAULT_NICKNAME, 1.0)
 	_host_nick_edit.text_submitted.connect(func(t: String) -> void: _commit_nick_from_input(t))
 	_host_room_edit = _make_labeled_input(row1, "房间名称", "Campus Fight", 1.35)
 
-	_add_chip_row(_host_setup_view, "联机方式", [
+	_add_tab_row(_host_setup_view, "联机", [
 		{"key": "eos", "label": "全球联机"},
-		{"key": "lan", "label": "局域网联机"},
+		{"key": "lan", "label": "局域网"},
 	], _host_transport_btns, func(k: String) -> void:
 		_host_transport_mode = k
-		_refresh_chips(_host_transport_btns, k)
+		_refresh_tabs(_host_transport_btns, k)
 	)
 
-	_add_chip_row(_host_setup_view, "模式", [
-		{"key": "ffa", "label": "混战模式"},
-		{"key": "tdm", "label": "红蓝对抗"},
-		{"key": "domination", "label": "据点争夺"},
-		{"key": "sandbox", "label": "自由沙盒"},
+	_add_tab_row(_host_setup_view, "模式", [
+		{"key": "ffa", "label": "混战"},
+		{"key": "tdm", "label": "红蓝"},
+		{"key": "domination", "label": "据点"},
+		{"key": "sandbox", "label": "沙盒"},
 	], _host_mode_btns, func(k: String) -> void:
 		_host_mode = k
-		_refresh_chips(_host_mode_btns, k)
-		if k == "domination":
-			_host_target_score = 500
-			_refresh_chips(_host_target_btns, "500")
-		elif k in ["ffa", "tdm"] and _host_target_score == 500:
-			_host_target_score = 25
-			_refresh_chips(_host_target_btns, "25")
+		_refresh_tabs(_host_mode_btns, k)
+		_sync_host_target_slider_for_mode(k)
 	)
 
-	_add_chip_row(_host_setup_view, "人数", [
-		{"key": "2", "label": "2人"},
-		{"key": "4", "label": "4人"},
-		{"key": "6", "label": "6人"},
-		{"key": "8", "label": "8人"},
-	], _host_maxp_btns, func(k: String) -> void:
-		_host_max_players = int(k)
-		_refresh_chips(_host_maxp_btns, k)
-	)
+	_host_maxp_slider = _Kit.MinimalSlider.new()
+	_host_maxp_slider.cjk_font = _cjk_font
+	_host_maxp_slider.configure_range("人数上限", 2.0, 8.0, 1.0, float(_host_max_players), " 人", 0)
+	_host_maxp_slider.value_changed.connect(func(v: float) -> void: _host_max_players = clampi(int(round(v)), 2, 8))
+	_host_setup_view.add_child(_host_maxp_slider)
 
-	_add_chip_row(_host_setup_view, "AI", [
-		{"key": "0", "label": "0"},
-		{"key": "2", "label": "2"},
-		{"key": "4", "label": "4"},
-		{"key": "6", "label": "6"},
-		{"key": "8", "label": "8"},
-		{"key": "12", "label": "12"},
-	], _host_bots_btns, func(k: String) -> void:
-		_host_bot_count = int(k)
-		_refresh_chips(_host_bots_btns, k)
-	)
+	_host_bots_slider = _Kit.MinimalSlider.new()
+	_host_bots_slider.cjk_font = _cjk_font
+	_host_bots_slider.configure_range("AI 数量", 0.0, 12.0, 1.0, float(_host_bot_count), " 名", 0)
+	_host_bots_slider.value_changed.connect(func(v: float) -> void: _host_bot_count = clampi(int(round(v)), 0, 12))
+	_host_setup_view.add_child(_host_bots_slider)
 
-	_add_chip_row(_host_setup_view, "目标", [
-		{"key": "15", "label": "15"},
-		{"key": "25", "label": "25"},
-		{"key": "500", "label": "500"},
-	], _host_target_btns, func(k: String) -> void:
-		_host_target_score = int(k)
-		_refresh_chips(_host_target_btns, k)
-	)
+	_host_target_slider = _Kit.MinimalSlider.new()
+	_host_target_slider.cjk_font = _cjk_font
+	_host_target_slider.value_changed.connect(func(v: float) -> void: _host_target_score = maxi(1, int(round(v))))
+	_host_setup_view.add_child(_host_target_slider)
+	_sync_host_target_slider_for_mode(_host_mode)
 
 	var nm_init := _get_net()
 	var eos_avail := bool(nm_init.call("is_eos_available")) if (nm_init != null and nm_init.has_method("is_eos_available")) else false
@@ -599,15 +590,30 @@ func _build_host_setup_view() -> void:
 	host_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_host_setup_view.add_child(host_spacer)
 
-	_host_create_btn = _make_gold_cta("创建房间", 46.0)
+	_host_create_btn = _make_hero_cta("创建房间", 48.0)
 	_host_create_btn.pressed.connect(_on_create_room_pressed)
 	_host_setup_view.add_child(_host_create_btn)
 
-	_refresh_chips(_host_mode_btns, _host_mode)
-	_refresh_chips(_host_maxp_btns, str(_host_max_players))
-	_refresh_chips(_host_bots_btns, str(_host_bot_count))
-	_refresh_chips(_host_target_btns, str(_host_target_score))
-	_refresh_chips(_host_transport_btns, _host_transport_mode)
+	_refresh_tabs(_host_mode_btns, _host_mode)
+	_refresh_tabs(_host_transport_btns, _host_transport_mode)
+
+
+func _sync_host_target_slider_for_mode(mode_key: String) -> void:
+	if _host_target_slider == null:
+		return
+	var m := mode_key.strip_edges().to_lower()
+	if m == "sandbox":
+		_host_target_slider.visible = false
+	elif m == "domination":
+		_host_target_slider.visible = true
+		if _host_target_score < 200:
+			_host_target_score = 500
+		_host_target_slider.configure_range("目标积分", 200.0, 1000.0, 50.0, float(_host_target_score), " 分", 0)
+	else:
+		_host_target_slider.visible = true
+		if _host_target_score > 60:
+			_host_target_score = 25
+		_host_target_slider.configure_range("目标击败", 10.0, 50.0, 5.0, float(_host_target_score), " 次", 0)
 
 
 func _build_join_browser_view() -> void:
@@ -615,15 +621,23 @@ func _build_join_browser_view() -> void:
 	_join_browser_view.name = "JoinBrowserView"
 	_join_browser_view.visible = false
 	_join_browser_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_join_browser_view.add_theme_constant_override("separation", 10)
+	_join_browser_view.add_theme_constant_override("separation", 12)
 	add_child(_join_browser_view)
+
+	var j_title := _Kit.make_shadow_label("加入房间", 22, _Kit.COL_TEXT_PRIMARY)
+	_join_browser_view.add_child(j_title)
+	var j_rule := ColorRect.new()
+	j_rule.custom_minimum_size = Vector2(36.0, 2.0)
+	j_rule.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	j_rule.color = _Kit.COL_AMBER
+	_join_browser_view.add_child(j_rule)
 
 	var nick_row := HBoxContainer.new()
 	_join_browser_view.add_child(nick_row)
 	_join_nick_edit = _make_labeled_input(nick_row, "呼号", _PlayerProfileScript.DEFAULT_NICKNAME, 1.0)
 	_join_nick_edit.text_submitted.connect(func(t: String) -> void: _commit_nick_from_input(t))
 
-	# Clean LAN Room List
+	# Clean Minimalist LAN Room List (Zero nested boxes!)
 	var lan_hdr := HBoxContainer.new()
 	lan_hdr.add_theme_constant_override("separation", 8)
 	_join_browser_view.add_child(lan_hdr)
@@ -636,30 +650,28 @@ func _build_join_browser_view() -> void:
 	lan_lbl.text = "局域网房间"
 	lan_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lan_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lan_lbl.add_theme_font_size_override("font_size", 13)
-	lan_lbl.add_theme_color_override("font_color", _Kit.COL_IVORY)
+	lan_lbl.add_theme_font_size_override("font_size", 12)
+	lan_lbl.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	lan_hdr.add_child(lan_lbl)
 
-	var refresh_btn := _make_brass_btn("刷新", 58.0)
+	var refresh_btn := _Kit.MinimalTabButton.new()
+	refresh_btn.label_text = "刷新"
+	refresh_btn.cjk_font = _cjk_font
+	refresh_btn.custom_minimum_size = Vector2(44.0, 24.0)
 	refresh_btn.pressed.connect(_on_refresh_lan_pressed)
 	lan_hdr.add_child(refresh_btn)
 
-	var lan_panel := _Kit.ChamferPanel.new()
-	lan_panel.bg_color = _Kit.COL_GUNMETAL
-	lan_panel.cut_tr = 4.0
-	lan_panel.cut_bl = 4.0
-	lan_panel.show_header_stripes = false
-	lan_panel.show_shadow = false
-	lan_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lan_panel.custom_minimum_size.y = 176.0
-	lan_panel.configure_margins(10.0, 8.0, 10.0, 8.0)
-	_join_browser_view.add_child(lan_panel)
+	var lan_sep := ColorRect.new()
+	lan_sep.custom_minimum_size.y = 1.0
+	lan_sep.color = Color(1.0, 1.0, 1.0, 0.12)
+	_join_browser_view.add_child(lan_sep)
 
 	var lan_scroll := ScrollContainer.new()
 	lan_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lan_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lan_scroll.custom_minimum_size.y = 148.0
 	lan_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	lan_panel.add_child(lan_scroll)
+	_join_browser_view.add_child(lan_scroll)
 
 	_lan_list_box = VBoxContainer.new()
 	_lan_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -674,13 +686,14 @@ func _build_join_browser_view() -> void:
 	_lan_list_box.add_child(_lan_empty_label)
 
 	# Clean Room Code Join
-	_join_browser_view.add_child(_make_section_header("房间号加入"))
+	var rc_lbl := _make_dim_label("房间号加入", 11)
+	_join_browser_view.add_child(rc_lbl)
 
 	var addr_row := HBoxContainer.new()
 	addr_row.add_theme_constant_override("separation", 8)
 	_join_browser_view.add_child(addr_row)
 	_join_addr_edit = LineEdit.new()
-	_join_addr_edit.placeholder_text = "粘贴房间号"
+	_join_addr_edit.placeholder_text = "粘贴房间号（支持全球与局域网）"
 	_join_addr_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_Kit.style_line_edit(_join_addr_edit)
 	_join_addr_edit.custom_minimum_size.y = 34.0
@@ -697,7 +710,7 @@ func _build_join_browser_view() -> void:
 	_join_status_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	_join_browser_view.add_child(_join_status_label)
 
-	_join_connect_btn = _make_gold_cta("加入房间", 44.0)
+	_join_connect_btn = _make_hero_cta("加入房间", 46.0)
 	_join_connect_btn.pressed.connect(_on_direct_connect_pressed)
 	_join_browser_view.add_child(_join_connect_btn)
 
@@ -707,41 +720,24 @@ func _build_active_lobby_view() -> void:
 	_active_lobby_view.name = "ActiveLobbyView"
 	_active_lobby_view.visible = false
 	_active_lobby_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_active_lobby_view.add_theme_constant_override("separation", 9)
+	_active_lobby_view.add_theme_constant_override("separation", 11)
 	add_child(_active_lobby_view)
 
-	# Room Briefing Header
-	var hdr_card := _Kit.ChamferPanel.new()
-	hdr_card.bg_color = _Kit.COL_GUNMETAL
-	hdr_card.cut_tr = 4.0
-	hdr_card.cut_bl = 4.0
-	hdr_card.show_header_stripes = false
-	hdr_card.show_shadow = false
-	hdr_card.configure_margins(12.0, 9.0, 12.0, 9.0)
-	_active_lobby_view.add_child(hdr_card)
-
-	var hv := VBoxContainer.new()
-	hv.add_theme_constant_override("separation", 6)
-	hdr_card.add_child(hv)
-
-	_lobby_header_label = Label.new()
-	_lobby_header_label.text = "Campus Fight"
-	_lobby_header_label.add_theme_font_size_override("font_size", 17)
-	_lobby_header_label.add_theme_color_override("font_color", _Kit.COL_TEXT_PRIMARY)
-	hv.add_child(_lobby_header_label)
+	_lobby_header_label = _Kit.make_shadow_label("Campus Fight", 20, _Kit.COL_TEXT_PRIMARY)
+	_active_lobby_view.add_child(_lobby_header_label)
 
 	_lobby_sub_label = Label.new()
 	_lobby_sub_label.text = "混战模式 · 1/8人 · AI 4 · 目标 25"
 	_lobby_sub_label.add_theme_font_size_override("font_size", 11)
-	_lobby_sub_label.add_theme_color_override("font_color", _Kit.COL_CYAN)
-	hv.add_child(_lobby_sub_label)
+	_lobby_sub_label.add_theme_color_override("font_color", _Kit.COL_AMBER)
+	_active_lobby_view.add_child(_lobby_sub_label)
 
 	# Active Lobby Callsign Inline Rename Bar
 	var nick_bar := HBoxContainer.new()
-	nick_bar.add_theme_constant_override("separation", 6)
-	hv.add_child(nick_bar)
+	nick_bar.add_theme_constant_override("separation", 8)
+	_active_lobby_view.add_child(nick_bar)
 	var ln_tag := _make_dim_label("呼号", 11)
-	ln_tag.custom_minimum_size.x = 36.0
+	ln_tag.custom_minimum_size.x = 34.0
 	ln_tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	nick_bar.add_child(ln_tag)
 	_lobby_nick_edit = LineEdit.new()
@@ -753,14 +749,14 @@ func _build_active_lobby_view() -> void:
 	_lobby_nick_edit.custom_minimum_size.y = 26.0
 	_lobby_nick_edit.text_submitted.connect(func(_t: String) -> void: _on_lobby_rename_pressed())
 	nick_bar.add_child(_lobby_nick_edit)
-	_lobby_rename_btn = _make_brass_btn("改名", 54.0)
+	_lobby_rename_btn = _make_brass_btn("改名", 50.0)
 	_lobby_rename_btn.custom_minimum_size.y = 26.0
 	_lobby_rename_btn.pressed.connect(_on_lobby_rename_pressed)
 	nick_bar.add_child(_lobby_rename_btn)
 
 	_lobby_addr_strip = VBoxContainer.new()
 	_lobby_addr_strip.add_theme_constant_override("separation", 6)
-	hv.add_child(_lobby_addr_strip)
+	_active_lobby_view.add_child(_lobby_addr_strip)
 
 	_lobby_nat_label = Label.new()
 	_lobby_nat_label.text = ""
@@ -769,7 +765,6 @@ func _build_active_lobby_view() -> void:
 	_lobby_nat_label.add_theme_color_override("font_color", _Kit.COL_TEXT_MUTED)
 	_lobby_addr_strip.add_child(_lobby_nat_label)
 
-	# Single Clean One-Click Room Code Copy Button
 	_lobby_room_code_btn = _make_brass_btn("复制房间号", 180.0)
 	_lobby_room_code_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lobby_room_code_btn.custom_minimum_size.y = 32.0
@@ -778,27 +773,16 @@ func _build_active_lobby_view() -> void:
 
 	_active_lobby_view.add_child(_make_section_header("房间成员"))
 
-	# Squad Roster Scroll Area
-	var roster_panel := _Kit.ChamferPanel.new()
-	roster_panel.bg_color = _Kit.COL_GUNMETAL
-	roster_panel.cut_tr = 4.0
-	roster_panel.cut_bl = 4.0
-	roster_panel.show_header_stripes = false
-	roster_panel.show_shadow = false
-	roster_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	roster_panel.custom_minimum_size.y = 188.0
-	roster_panel.configure_margins(8.0, 8.0, 8.0, 8.0)
-	_active_lobby_view.add_child(roster_panel)
-
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size.y = 172.0
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	roster_panel.add_child(scroll)
+	_active_lobby_view.add_child(scroll)
 
 	_roster_box = VBoxContainer.new()
 	_roster_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_roster_box.add_theme_constant_override("separation", 6)
+	_roster_box.add_theme_constant_override("separation", 4)
 	scroll.add_child(_roster_box)
 
 	_lobby_wait_label = Label.new()
@@ -809,21 +793,28 @@ func _build_active_lobby_view() -> void:
 	_lobby_wait_label.add_theme_color_override("font_color", _Kit.COL_GOLD_BRIGHT)
 	_active_lobby_view.add_child(_lobby_wait_label)
 
-	_lobby_start_btn = _make_gold_cta("开始战斗", 46.0)
+	_lobby_start_btn = _make_hero_cta("开始战斗", 48.0)
 	_lobby_start_btn.pressed.connect(_on_host_start_pressed)
 	_active_lobby_view.add_child(_lobby_start_btn)
 
 	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 8)
+	act_row.add_theme_constant_override("separation", 12)
 	_active_lobby_view.add_child(act_row)
 
-	_lobby_switch_team_btn = _make_secondary_btn("切换阵营", 36.0)
+	_lobby_switch_team_btn = _Kit.KineticButton.new()
+	_lobby_switch_team_btn.variant = "menu"
+	_lobby_switch_team_btn.label_text = "切换阵营"
+	_lobby_switch_team_btn.cjk_font = _cjk_font
 	_lobby_switch_team_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_switch_team_btn.custom_minimum_size.y = 34.0
 	_lobby_switch_team_btn.pressed.connect(_on_switch_team_pressed)
 	act_row.add_child(_lobby_switch_team_btn)
 
-	_lobby_leave_btn = _make_secondary_btn("解散房间", 36.0, true)
-	_lobby_leave_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_leave_btn = _Kit.KineticButton.new()
+	_lobby_leave_btn.variant = "ghost"
+	_lobby_leave_btn.label_text = "解散房间"
+	_lobby_leave_btn.cjk_font = _cjk_font
+	_lobby_leave_btn.custom_minimum_size = Vector2(106.0, 32.0)
 	_lobby_leave_btn.pressed.connect(_on_leave_room_pressed)
 	act_row.add_child(_lobby_leave_btn)
 
@@ -859,15 +850,19 @@ func _populate_lan_rooms(rooms: Array) -> void:
 		var r_max := int(r.get("max_players", 8))
 		var in_match := bool(r.get("in_match", false))
 
-		var card := _Kit.ChamferPanel.new()
-		card.bg_color = _Kit.COL_SLATE
-		card.rim_color = _Kit.COL_AMBER if in_match else _Kit.COL_CYAN
-		card.top_accent_color = _Kit.COL_AMBER if in_match else _Kit.COL_EMERALD
-		card.cut_tr = 4.0
-		card.cut_bl = 4.0
-		card.show_header_stripes = false
-		card.show_shadow = false
-		card.configure_margins(10.0, 6.0, 8.0, 6.0)
+		var card := PanelContainer.new()
+		var csb := StyleBoxFlat.new()
+		csb.bg_color = Color(1.0, 1.0, 1.0, 0.04)
+		csb.border_color = Color(1.0, 1.0, 1.0, 0.10)
+		csb.border_width_bottom = 1
+		csb.border_width_left = 2
+		csb.border_color = _Kit.COL_AMBER if in_match else _Kit.COL_EMERALD
+		csb.set_corner_radius_all(0)
+		csb.content_margin_left = 10.0
+		csb.content_margin_right = 6.0
+		csb.content_margin_top = 6.0
+		csb.content_margin_bottom = 6.0
+		card.add_theme_stylebox_override("panel", csb)
 		_lan_list_box.add_child(card)
 
 		var row := HBoxContainer.new()
@@ -1283,41 +1278,57 @@ func _make_labeled_input(parent: HBoxContainer, title: String, default_val: Stri
 	return le
 
 
-func _add_chip_row(parent: VBoxContainer, label_text: String, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:
+func _add_tab_row(parent: VBoxContainer, label_text: String, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	parent.add_child(row)
 
 	var lbl := _make_dim_label(label_text, 12)
-	lbl.custom_minimum_size.x = 68.0
+	lbl.custom_minimum_size.x = 52.0
 	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(lbl)
 
 	var tabs := HBoxContainer.new()
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tabs.add_theme_constant_override("separation", 6)
+	tabs.add_theme_constant_override("separation", 4)
 	row.add_child(tabs)
-	_populate_chips(tabs, options, dict_out, on_pick)
-
-
-func _populate_chips(parent: HBoxContainer, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:
 	for opt in options:
 		var key := str(opt["key"])
-		var chip := _Kit.SkewChipButton.new()
-		chip.label_text = str(opt["label"])
-		chip.cjk_font = _cjk_font
-		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		chip.custom_minimum_size.y = 30.0
-		chip.pressed.connect(func() -> void: on_pick.call(key))
-		parent.add_child(chip)
-		dict_out[key] = chip
+		var btn := _Kit.MinimalTabButton.new()
+		btn.label_text = str(opt["label"])
+		btn.cjk_font = _cjk_font
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size.y = 28.0
+		btn.pressed.connect(func() -> void: on_pick.call(key))
+		tabs.add_child(btn)
+		dict_out[key] = btn
+
+
+func _refresh_tabs(group: Dictionary, selected_key: String) -> void:
+	for k in group.keys():
+		var raw_btn: Variant = group[k]
+		if is_instance_valid(raw_btn) and raw_btn is _Kit.MinimalTabButton:
+			(raw_btn as _Kit.MinimalTabButton).set_selected(str(k) == selected_key)
+		elif is_instance_valid(raw_btn) and raw_btn is _Kit.SkewChipButton:
+			(raw_btn as _Kit.SkewChipButton).set_selected(str(k) == selected_key)
+
+
+func _make_hero_cta(text: String, height: float) -> _Kit.KineticButton:
+	var btn := _Kit.KineticButton.new()
+	btn.variant = "hero_gold"
+	btn.icon_kind = "play"
+	btn.label_text = text
+	btn.cjk_font = _cjk_font
+	btn.custom_minimum_size.y = height
+	return btn
+
+
+func _add_chip_row(parent: VBoxContainer, label_text: String, options: Array, dict_out: Dictionary, on_pick: Callable) -> void:
+	_add_tab_row(parent, label_text, options, dict_out, on_pick)
 
 
 func _refresh_chips(group: Dictionary, selected_key: String) -> void:
-	for k in group.keys():
-		var raw_chip: Variant = group[k]
-		if is_instance_valid(raw_chip) and raw_chip is _Kit.SkewChipButton:
-			(raw_chip as _Kit.SkewChipButton).set_selected(str(k) == selected_key)
+	_refresh_tabs(group, selected_key)
 
 
 func _make_gold_cta(text: String, height: float) -> _Kit.KineticButton:

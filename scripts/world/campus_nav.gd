@@ -360,8 +360,13 @@ func _build_h2o_auditorium_nodes() -> void:
 # ---------------------------------------------------------------------------
 func _build_sgy_building_nodes() -> void:
 	_add("sgy_entry", Vector3(77.8, 0.14, 73.0), 0, "sgy_building", "plaza")
+	_add("dom_c_courtyard", Vector3(92.5, 0.10, 44.95), 0, "h2o_auditorium", "plaza")
 	_add("sgy_breezeway", Vector3(95.0, 0.14, 65.7), 0, "sgy_building", "corridor")
 	_add("sgy_f2_terrace", Vector3(85.8, 4.38, 73.0), 1, "sgy_building", "plaza")
+	_link("ts_2", "dom_c_courtyard")
+	_link("ts_3", "dom_c_courtyard")
+	_link("h2o_bridge_s", "dom_c_courtyard")
+	_link("dom_c_courtyard", "sgy_entry")
 	_link("ts_3", "sgy_entry")
 	_link("ts_4", "sgy_entry")
 	_link("sgy_entry", "sgy_breezeway")

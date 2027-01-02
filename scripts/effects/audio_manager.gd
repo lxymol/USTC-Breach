@@ -147,9 +147,6 @@ const ALIASES: Dictionary = {
 	"health_regen": "armor_regen_tick",
 	"skill_equip": "skill_toggle",
 	"ui_click": "skill_toggle",
-	"slide": "slide_scrape",
-	"crouch_slide": "slide_scrape",
-	"tactical_slide": "slide_scrape",
 	"updraft": "updraft_whoosh",
 	"vent_launch": "updraft_whoosh",
 	"supply_drop_inbound": "supply_inbound",
@@ -390,10 +387,6 @@ func stop_magic_channel() -> void:
 		_magic_channel_player.stop()
 
 
-func play_slide_scrape(world_pos: Vector3 = Vector3.ZERO) -> void:
-	play_sfx("slide_scrape", world_pos, -1.5, randf_range(0.95, 1.06), world_pos == Vector3.ZERO)
-
-
 func play_updraft_whoosh(world_pos: Vector3 = Vector3.ZERO) -> void:
 	play_sfx("updraft_whoosh", world_pos, 0.0, randf_range(0.96, 1.06), world_pos == Vector3.ZERO)
 
@@ -625,7 +618,7 @@ func _configure_3d_spatial_profile(p3d: AudioStreamPlayer3D, canonical: String) 
 			p3d.attenuation_filter_cutoff_hz = 4800.0
 			p3d.attenuation_filter_db = -22.0
 			p3d.max_db = 3.0
-		"footstep", "land", "slide_scrape", "reload", "reload_complete", "sniper_bolt", "grapple_fire", "grapple_attach", "grapple_detach", "grapple_vault":
+		"footstep", "land", "reload", "reload_complete", "sniper_bolt", "grapple_fire", "grapple_attach", "grapple_detach", "grapple_vault":
 			p3d.unit_size = 6.5
 			p3d.max_distance = 48.0
 			p3d.attenuation_filter_cutoff_hz = 6200.0
@@ -974,7 +967,6 @@ func _build_all_samples() -> void:
 	_samples["kill_confirm"] = _synth_kill_confirm()
 	_samples["armor_regen_tick"] = _synth_armor_regen_tick()
 	_samples["skill_toggle"] = _synth_skill_toggle()
-	_samples["slide_scrape"] = _synth_slide_scrape()
 	_samples["updraft_whoosh"] = _synth_updraft_whoosh()
 	_samples["supply_inbound"] = _synth_supply_inbound()
 	_samples["supply_landed"] = _synth_supply_landed()
@@ -1923,36 +1915,6 @@ func _synth_ground_crater() -> AudioStreamWAV:
 		var ejecta := (lp2 * 0.85 + lp * clod * 0.65) * exp(-t * 3.2)
 		buf[i] = tanh((thump + crack + ejecta) * 1.55) * 0.92
 	return _pack_pcm16(buf)
-
-
-## Tactical crouch-slide friction burst: cloth swoosh + granular granite/gravel scrape
-func _synth_slide_scrape() -> AudioStreamWAV:
-	var dur := 0.36
-	var n := int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2101
-	var lp := 0.0
-	var lp2 := 0.0
-	var grit := 0.0
-	var phase := 0.0
-	for i in range(n):
-		var t := float(i) / float(MIX_RATE)
-		var wn := _rng_noise(rng)
-		lp = lerpf(lp, wn, 0.24)
-		lp2 = lerpf(lp2, lp, 0.08)
-		var bp := lp - lp2
-		if rng.randf() > 0.986:
-			grit = rng.randf_range(0.55, 1.0)
-		grit *= 0.984
-		var env := clampf(t / 0.018, 0.0, 1.0) * exp(-t * 6.8)
-		phase += TAU * lerpf(118.0, 48.0, minf(t * 7.5, 1.0)) / float(MIX_RATE)
-		var knee_thump := sin(phase) * exp(-t * 24.0) * 0.65
-		var cloth := bp * env * 1.05
-		var gravel := (wn - lp) * grit * env * 0.68
-		buf[i] = tanh((knee_thump + cloth + gravel) * 1.48) * 0.88
-	return _pack_pcm16(buf, false, 2.0, 18.0)
 
 
 ## Rising filtered air-lift whoosh for Tactical Rooftop Updraft Vents
